@@ -25,5 +25,5 @@ Use the same SDK 1.17 transactional replay as shopping group 3, including author
 
 ## 5. Show the next person and date
 
-- [ ] 5.1 `weekly_chore_on_two_phones` and `denied_chore_clears_names` prove the mobile view, picker, completion and refresh. Update UI guidance and user instructions.
+- [x] 5.1 `weekly_chore_on_two_phones` and `denied_chore_clears_names` prove the mobile view, picker, completion and refresh. Update UI guidance and user instructions.
 - [ ] 5.2 Run the synthetic two-phone proof across a date boundary, focused tests, web checks, make check, verify and all applicable required CI checks.
