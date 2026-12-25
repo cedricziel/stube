@@ -67,6 +67,8 @@ For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
 exact destination in the service. Never grant view or edit to the link.
 
+The default Tasks feature exposes GET and POST `/api/tasks/v1/shopping` alongside `tasks_list_shopping` and `tasks_add_item`. Use `Shopping::open` before returning a stored reply. Run `cargo test -p stube --test shopping` for parity and demotion checks.
+
 Tasks uses the SDK default purge for its household tables. Its shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
 
 ## Tests a module change needs

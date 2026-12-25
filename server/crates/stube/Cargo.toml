@@ -58,7 +58,7 @@ utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [features]
-default = ["files", "music", "photos"]
+default = ["files", "music", "photos", "tasks"]
 # The Files module (files design D1).
 files = ["dep:stube-files"]
 # The Music module (music design D1).
