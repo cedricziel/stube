@@ -123,6 +123,11 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 `stube backup verify <set>` SHALL check the manifest, the dump checksum, that `pg_restore --list` reads the dump, and (when blobs are included) that every listed object exists with the recorded size. `--deep` SHALL additionally create a scratch database with the administrator credential, restore the set into it, run the server's invariant check and row-count comparison against the manifest, and drop the scratch database even on failure.
 
+#### Scenario: Provisioning loses a response
+
+- **WHEN** the administrator connection drops during database or role creation
+- **THEN** cleanup waits for that session to finish before checking for scratch resources, or reports incomplete cleanup on timeout
+
 #### Scenario: Verification cannot finish
 
 - **WHEN** the archive utility cannot start or times out
