@@ -151,7 +151,7 @@ async fn assign_current_editor_only() {
         .unwrap();
     service.into_transaction().commit().await.unwrap();
     assert_eq!(chore.title, "Bins");
-    assert_eq!(chore.assignee, Some(sam));
+    assert_eq!(chore.assignee, Some(AccountId::from_uuid(sam).unwrap()));
     assert_eq!(
         list(&ctx, &alex, &PageRequest::default())
             .await
