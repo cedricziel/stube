@@ -290,3 +290,135 @@ async fn archive_of_invisible_folder_is_not_found() {
     let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(problem["type"], "urn:stube:problem:not-found");
 }
+
+async fn trip_archive(router: &axum::Router, root: Uuid) -> Vec<(String, Vec<u8>)> {
+    let (status, _, body) =
+        request(router.clone(), Method::GET, &archive_path(root), TOKEN, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut entries = zip_entries(body.to_vec()).await;
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries
+}
+
+async fn save_trip_file(
+    router: &axum::Router,
+    root: Uuid,
+    name: &str,
+    blob: &stube_sdk::BlobHash,
+    conflict: &str,
+    key: &str,
+) -> (StatusCode, serde_json::Value) {
+    let body = serde_json::json!({
+        "parent": format!("stube:files:folder:{root}"),
+        "name": name,
+        "blob": blob.to_string(),
+        "on_conflict": conflict,
+    });
+    let (status, _, bytes) = common::send(
+        router.clone(),
+        Method::POST,
+        "/api/files/v1/files",
+        TOKEN,
+        &[
+            ("content-type", "application/json"),
+            ("idempotency-key", key),
+        ],
+        Some(body.to_string().as_bytes()),
+    )
+    .await;
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn offline_directions_round_trip() {
+    let (db, alice, bob, mut tx, _, root) = base().await;
+    let editor = (
+        ObjectRef::new("files/folder", root),
+        "editor",
+        account_of(&bob),
+    );
+    grant(
+        &mut tx,
+        &alice,
+        vec![
+            (
+                ObjectRef::new("files/folder", root),
+                "owner",
+                account_of(&alice),
+            ),
+            editor.clone(),
+        ],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let storage = common::Storage::unlimited(db.db());
+    let ctx = context_with(db.db(), storage.handle());
+    let owner = app(&db, ctx.clone(), alice.clone(), TOKEN);
+    let traveler = app(&db, ctx, bob.clone(), TOKEN);
+    let original = "# Chalet\n[Map](map.svg)\nTurn left at the café.\n";
+    let map = br#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M5 5V40H0"/></svg>"#;
+    let note = "directions.md";
+    for (name, bytes, key) in [
+        (note, original.as_bytes(), "\"note\""),
+        ("map.svg", map.as_slice(), "\"map\""),
+    ] {
+        let hash = storage.upload(&alice, bytes, None).await;
+        let (status, _) = save_trip_file(&owner, root, name, &hash, "rename", key).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+
+    let extracted = trip_archive(&traveler, root).await;
+    let attachment = ("map.svg".to_owned(), map.to_vec());
+    assert_eq!(
+        extracted,
+        [
+            (note.to_owned(), original.as_bytes().to_vec()),
+            attachment.clone()
+        ]
+    );
+    let local = std::str::from_utf8(&extracted[0].1)
+        .unwrap()
+        .replace("left", "right");
+    let remote = original.replace("café", "bridge");
+    let changed = storage.upload(&alice, remote.as_bytes(), None).await;
+    let (status, _) = save_trip_file(&owner, root, note, &changed, "replace", "\"online\"").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let returned = storage.upload(&bob, local.as_bytes(), None).await;
+    for _ in 0..2 {
+        let (status, item) =
+            save_trip_file(&traveler, root, note, &returned, "rename", "\"offline\"").await;
+        assert_eq!(status, StatusCode::CREATED, "{item}");
+        assert_eq!(item["name"], "directions (1).md");
+    }
+    let expected = [
+        ("directions (1).md".to_owned(), local.into_bytes()),
+        (note.to_owned(), remote.into_bytes()),
+        attachment,
+    ];
+    assert_eq!(trip_archive(&owner, root).await, expected);
+
+    let mut tx = begin(db.db(), alice.household_id().unwrap()).await;
+    common::revoke(&mut tx, &alice, vec![editor]).await;
+    tx.commit().await.unwrap();
+    let (status, _, body) = request(
+        traveler.clone(),
+        Method::GET,
+        &archive_path(root),
+        TOKEN,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["type"],
+        "urn:stube:problem:not-found"
+    );
+    let fresh = storage.upload(&bob, b"Another edit", None).await;
+    let (status, problem) =
+        save_trip_file(&traveler, root, note, &fresh, "rename", "\"denied\"").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(problem["type"], "urn:stube:problem:not-found");
+    assert_eq!(trip_archive(&owner, root).await, expected);
+}
