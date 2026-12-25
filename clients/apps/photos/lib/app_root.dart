@@ -45,6 +45,7 @@ import 'import/imports_offer.dart';
 import 'import/inbox_takeover.dart' show ShareInboxOf;
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
+import 'import/share_notice.dart';
 import 'import/share_run_hold.dart';
 import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'import/share_snapshot_feed.dart'
@@ -767,6 +768,37 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   ShareRunHold? _shareHold;
   ShareWorkSchedule? _shareWork;
   ForegroundImport? _heldImport;
+  VoidCallback? _stopShareNotices;
+  static const _shareNotices = MethodChannelShareNotices();
+
+  bool get _tellsShares =>
+      widget.shareImport != null &&
+      defaultTargetPlatform == TargetPlatform.android;
+
+  /// Tells the person of the shown account's shares that a week did not finish.
+  void _followShareNotices(ForegroundImport? engine) {
+    _stopShareNotices?.call();
+    _stopShareNotices = null;
+    final session = _shareImportSession;
+    final directories = _services?.directories;
+    if (engine == null ||
+        session == null ||
+        directories == null ||
+        !_tellsShares) {
+      return;
+    }
+    final record = session.record;
+    _stopShareNotices = followShareNotices(
+      engine,
+      ShareNotices(
+        record: shareNoticesFileFor(
+          directories.durableFor(record.server, record.accountId),
+        ),
+        account: record.accountKey,
+        poster: _shareNotices,
+      ),
+    );
+  }
 
   static const _shareWorkChannel = MethodChannel('dev.stube.photos/share_work');
 
@@ -784,6 +816,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareHold?.dispose();
     _shareWork?.dispose();
     _heldImport = engine;
+    _followShareNotices(engine);
     final queue = _shareImport?.queue;
     _shareWork =
         engine == null ||
@@ -1251,6 +1284,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _stopWatchingLibrary();
     _shareHold?.dispose();
     _shareWork?.dispose();
+    _stopShareNotices?.call();
     if (widget.shareImport != null) {
       _shareWorkChannel.setMethodCallHandler(null);
     }
@@ -1542,6 +1576,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void _retainNativeUploads(RestoreResult result) {
     final kept = NativeAccountCleanup.keptBy(result);
     final cleanup = _nativeCleanup;
+    // Notices of accounts that are gone end too.
+    if (kept != null && _tellsShares) {
+      unawaited(
+        _shareNotices.retain({
+          for (final s in result.sessions) s.record.accountKey,
+          for (final u in result.unavailable) u.record.accountKey,
+        }),
+      );
+    }
     if (_nativeRetained || kept == null || cleanup == null) return;
     _nativeRetained = true;
     unawaited(cleanup.retain(kept));
@@ -1567,6 +1610,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   ) async {
     // Whatever the system still holds of this account's photos goes first: no copy may stay or go up.
     await _nativeCleanup?.signedOut(account);
+    if (_tellsShares) await _shareNotices.forget(account.accountKey);
     // Bound to the very record the SDK hands the hook (the session being signed out), never to
     // the account key: a newer session or attempt of the same account is not this one.
     Future<void> stopImport() async {
@@ -3302,6 +3346,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       }
       if (_isOpenAgain(session)) return;
       await cleanup?.signedOut(session.record);
+      if (_tellsShares) await _shareNotices.forget(session.record.accountKey);
     }());
   }
 

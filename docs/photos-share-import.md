@@ -40,7 +40,7 @@ A share you added shows in the Imports list and in the tray above the navigation
 - **Uploading**, **Adding** and **Waiting** mean the file is on its way and goes on without you. **Waiting** names what it waits for, for example a connection, or a busy server.
 - **Added** means the file is in your library, and in the album if you chose one. **Already in your library** means the same file was there, so nothing was uploaded.
 - **Left out** and **Too large** mean the file was not added, and say why.
-- **Needs you** is a held item: it stopped and waits for your decision, for example "This didn't finish. Retry or discard?", a sign-in that has to be renewed, or "Confirm who can see the album." Nothing is deleted while it waits; you retry it or discard it.
+- **Needs you** is a held item: it stopped and waits for your decision, for example "This didn't finish. Retry or discard?", a sign-in that has to be renewed, or "Confirm who can see the album." Nothing is deleted while it waits; you retry it or discard it. On Android, a file that did not finish for a week also brings one "A share needs you" notification, if you allow Photos to show notifications.
 
 On Android the upload goes on when you switch to another app or turn the screen off, and a notification, **Adding shared photos**, shows how far it is. If a backup runs at the same time, one notification shows both. A share that waits for Wi-Fi or for you does not keep the notification up.
 

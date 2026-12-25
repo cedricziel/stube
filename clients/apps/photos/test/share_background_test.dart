@@ -18,6 +18,7 @@ import 'package:photos/import/import_session.dart';
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
 import 'package:photos/import/share_intake.dart';
+import 'package:photos/import/share_notice.dart';
 import 'package:photos/share_background.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -31,6 +32,25 @@ const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
 const _mobile = DeviceConditions(
   network: NetworkState(link: NetworkLink.cellular),
 );
+
+class _Notices implements ShareNoticePoster {
+  final posted = <String>[];
+
+  @override
+  Future<bool> post(String account, String share) async {
+    posted.add(share);
+    return true;
+  }
+
+  @override
+  Future<void> cancel(String account, String share) async {}
+
+  @override
+  Future<void> forget(String account) async {}
+
+  @override
+  Future<void> retain(Set<String> accounts) async {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -111,18 +131,21 @@ void main() {
     await earlier.dispose();
   }
 
-  Future<bool> run({DeviceConditions conditions = _wifi}) =>
-      runBackgroundSharesFor(
-        [alex],
-        phone.accounts,
-        wire,
-        Completer<void>().future,
-        HeadlessBackupParts(
-          conditions: () async => conditions,
-          currentHousehold: () async => _household,
-        ),
-        freeSpace: (_) async => 1 << 40,
-      );
+  Future<bool> run({
+    DeviceConditions conditions = _wifi,
+    ShareNoticePoster notices = const MethodChannelShareNotices(),
+  }) => runBackgroundSharesFor(
+    [alex],
+    phone.accounts,
+    wire,
+    Completer<void>().future,
+    HeadlessBackupParts(
+      conditions: () async => conditions,
+      currentHousehold: () async => _household,
+    ),
+    freeSpace: (_) async => 1 << 40,
+    notices: notices,
+  );
 
   Future<List<String>> states() async {
     final durable = durableOf(alex);
@@ -147,6 +170,27 @@ void main() {
     final sent = wire.log.length;
     expect(await run(), isTrue);
     expect(wire.log, hasLength(sent));
+  });
+
+  test('a run without the app tells a share a week old, and sends nothing', () async {
+    await confirmedByAnEarlierRun();
+    final scope = backupScopeFor(alex.record.server, alex.record.accountId);
+    final queue = await ImportQueue.open(
+      openImportWriterDatabase(importQueueFileFor(durableOf(alex))),
+      scope,
+    );
+    await queue.database.customStatement(
+      'UPDATE import_batch SET confirmed_at = confirmed_at - ${const Duration(days: 8).inMilliseconds}',
+    );
+    await queue.close();
+    final notices = _Notices();
+
+    expect(await run(notices: notices), isTrue);
+    expect(await run(notices: notices), isTrue);
+
+    expect(notices.posted, ['b1']);
+    expect(wire.where('POST', '/api/files/v1/files'), isEmpty);
+    expect(await states(), ['held']);
   });
 
   test('a_share_without_mobile_data_waits_for_wifi', () async {

@@ -19,6 +19,7 @@ import 'import/import_gate.dart';
 import 'import/import_queue_file.dart';
 import 'import/import_session.dart';
 import 'import/share_import_setup.dart' show NoShareIntake;
+import 'import/share_notice.dart';
 import 'import/share_run_hold.dart';
 
 /// How often a run looks for a sign-out of its account.
@@ -74,6 +75,7 @@ Future<bool> runBackgroundSharesFor(
   Future<void> cancel,
   HeadlessBackupParts parts, {
   Future<int> Function(Directory directory)? freeSpace,
+  ShareNoticePoster notices = const MethodChannelShareNotices(),
 }) async {
   var over = false;
   unawaited(cancel.then((_) => over = true));
@@ -94,6 +96,7 @@ Future<bool> runBackgroundSharesFor(
         cancel,
         parts,
         freeSpace ?? (directory) => freeBytesOf(directory)(),
+        notices,
       );
     } on Object {
       done = false;
@@ -110,6 +113,7 @@ Future<bool> _takeUp(
   Future<void> cancel,
   HeadlessBackupParts parts,
   Future<int> Function(Directory directory) freeSpace,
+  ShareNoticePoster notices,
 ) async {
   var over = false;
   unawaited(cancel.then((_) => over = true));
@@ -159,21 +163,30 @@ Future<bool> _takeUp(
   unawaited(stop.then((_) => import.end()));
   try {
     final opening = await import.tryOpen();
-    return switch (opening) {
-      ImportOpened(:final composition) => await settleShares(
-        composition.engine,
-        stop,
-      ),
+    switch (opening) {
+      case ImportOpened(:final composition):
+        final settled = await settleShares(composition.engine, stop);
+        if (!signedOut.isCompleted) {
+          await ShareNotices(
+            record: shareNoticesFileFor(durable),
+            account: accountKey,
+            poster: notices,
+          ).sync(await composition.engine.queue.heldForTheWeek(DateTime.now()));
+        }
+        return settled;
       // The app, or another run, has it: asked again.
-      ImportHeldElsewhere() => false,
+      case ImportHeldElsewhere():
+        return false;
       // It does not open, and waiting would not change that.
-      ImportClosed() => !over,
-    };
+      case ImportClosed():
+        return !over;
+    }
   } finally {
     watch.cancel();
     await import.end();
     // What the sign-out owes can only be done by whoever owns the account: this run, just now.
     if (signedOut.isCompleted) {
+      await notices.forget(accountKey);
       await settleImportGate(
         durable: durable,
         scope: scope,
