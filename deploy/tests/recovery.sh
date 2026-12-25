@@ -1,7 +1,9 @@
 #!/bin/bash
 # Disposable local cluster. No external database, Docker project or real keys.
 set -euo pipefail
+umask 077
 bin=$(realpath "${1:-target/debug/stube}")
+household=$(realpath deploy/tests/household.py)
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -51,6 +53,7 @@ start() {
     exit 1
 }
 start
+python3 "$household" "$addr" create
 house=0190aa00-0000-7000-8000-000000000001
 hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
 psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.blobs(household_id,hash,size,sha256,state)
@@ -175,4 +178,6 @@ test "$(stat -c %a keys/master.key)" = 600
 cmp offline.key keys/master.key
 test -f "data/blobs/v1/$house/af/13/$hash"
 start
+python3 "$household" "$addr" restored
+test ! -f data/setup-token
 echo 'clean replacement ready'
