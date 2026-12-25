@@ -544,3 +544,13 @@ Requires: mobile-apps group 37.
 - [x] 45.4 System Back closes one step at a time in Albums, in Photos and Hub; failing tests `back_leaves_a_photo_then_the_album_then_the_tab`, `back_in_the_library_leaves_an_open_album_alone`, `back_waits_for_a_running_removal`, `back_leaves_the_editor_like_its_cancel`, `back_leaves_the_albums_left_behind`, `back_leaves_sharing_for_the_album`, `back_keeps_the_album_when_asked_to_leave`, `system_back_closes_the_album_before_the_albums_page`.
 - [x] 45.5 A tab's bar follows its own page, album lists count items, and a person without own albums starts on Shared with me; failing tests `the_bar_follows_the_scrolling_of_its_own_destination`, `shared_with_me_lists_albums_with_their_owner`, `without_own_albums_it_starts_on_the_shared_ones`.
 - [x] 45.6 Back and Escape wait while an album is being left; failing test `back_waits_while_the_album_is_being_left`.
+
+## 46. Photos app: iCloud Shared Albums (scope `app-photos`)
+
+Group 46 builds on group 44 and, like it, has no group-level `Requires:` line because the repository checker expresses only whole-group dependencies.
+
+- [ ] 46.1 Save the ticked shared albums and list them after the library; failing tests `no_shared_album_ticked_changes_nothing`, `shared_items_follow_the_library`, `an_older_reader_never_backs_up_more`.
+- [ ] 46.2 Shared items that cannot be read wait with a delay that grows to at most one day, never stop the run, are counted, and are tried once at once by "Back up now"; one that a successful listing no longer has stops waiting; failing tests `an_unreadable_shared_item_does_not_stop_the_run`, `a_shared_item_waits_longer_each_time`, `a_shared_item_not_found_is_not_skipped`, `a_read_that_does_not_end_is_given_up`, `back_up_now_tries_waiting_items_once`, `an_item_removed_from_the_album_stops_waiting`, `a_failed_listing_drops_nothing`.
+- [ ] 46.3 Pick shared albums in setup and backup settings, with the segmented control and the count of ticked albums, and replace the "aren't backed up" note; failing widget tests `shared_albums_are_unticked_under_all_photos`, `ticks_survive_switching_the_choice`, `a_single_group_has_no_control`, `the_count_covers_hidden_segments`, `segments_fit_large_text`. Update the guide.
+- [ ] 46.4 Run the focused checks and the `verify` skill; all required CI checks pass. Try it on an iPhone from a TestFlight build and record what PhotoKit gave.
+

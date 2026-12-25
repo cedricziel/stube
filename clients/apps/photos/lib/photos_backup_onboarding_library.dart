@@ -6,6 +6,7 @@ import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
 import 'backup/covered_library.dart';
 import 'backup/library_source.dart';
+import 'backup/photo_manager_platform.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_setup_form.dart';
@@ -72,6 +73,7 @@ final class PhotosBackupOnboardingLibrary {
     required this._settings,
     required this._currentScope,
     this._albumCover = deviceAlbumCover,
+    this._sharedAlbums = PhotoManagerPlatform.mayHaveSharedAlbums,
   });
 
   final BackupAccessFlow _access;
@@ -79,6 +81,7 @@ final class PhotosBackupOnboardingLibrary {
   final AppSettingsOpener _settings;
   final AccountScope? Function() _currentScope;
   final Future<Uint8List?> Function(String localId) _albumCover;
+  final Future<bool> Function() _sharedAlbums;
 
   Future<void>? _opening;
   _Pass? _pass;
@@ -103,6 +106,9 @@ final class PhotosBackupOnboardingLibrary {
             list: () => listAlbums(scope),
             cover: _albumCover,
             knowsEmpty: defaultTargetPlatform != TargetPlatform.android,
+            mayHaveSharedAlbums: defaultTargetPlatform == TargetPlatform.iOS
+                ? _sharedAlbums
+                : null,
           )
         : null,
     suggestedDeviceName: suggestedDeviceName,

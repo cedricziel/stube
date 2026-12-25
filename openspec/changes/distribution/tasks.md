@@ -166,3 +166,16 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 26. Portable Compose snapshot (D7, first slice of group 4)
 
 - [x] 26.1 Exercise `deploy/tests/recovery.sh` against local PostgreSQL. Reject the application URL, capture all household rows and original bytes, reject a missing object, keep the key separate and publish only complete sets. Exercise child credential isolation with `pg::tests::passfile_is_private_and_ephemeral`.
+
+## 27. Verify portable recovery sets (group 5)
+
+- [x] 27.1 Extend `deploy/tests/recovery.sh` to catch a changed dump and a missing object offline and to verify forced RLS, row counts and scratch database and disposable login cleanup on success and mismatch. Assert the provisioning session holds the drill lock, the restore client uses only the disposable login and cleanup survives an idle provisioning connection timeout. Check missing tools and bad provisioning settings in the drill and preserve the original failure in `cleanup_failure_preserves_verification_error`.
+
+## 28. Clean replacement only (group 6)
+
+- [x] 28.1 Extend `deploy/tests/recovery.sh` to discard the source cluster, refuse missing and foreign keys, corrupted sets and non-empty destinations, then boot on a new cluster with restored originals and an independently saved key. Preserve the separate destructive replacement task in group 6.
+
+## 29. Scheduled portable copies on separate storage (group 7)
+
+- [x] 29.1 Extend `deploy/tests/recovery.sh` to run a due tick, retry after destination loss, skip a recent set and restore the scheduled copy. Prove capped retry, retention and stale health in `schedule::tests`.
+- [x] 29.2 Prove with `test_backup_overlay` that the operator can select a pre-existing off-host mount with host path creation disabled and no server write access.

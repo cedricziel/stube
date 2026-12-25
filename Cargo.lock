@@ -5307,6 +5307,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-contacts"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "stube-authz",
+ "stube-db",
+ "stube-identity",
+ "stube-sdk",
+ "stube-testkit",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "stube-dav"
 version = "0.1.0"
 dependencies = [
@@ -5601,6 +5615,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "stube-db",
  "tempfile",
  "time",
  "tokio",

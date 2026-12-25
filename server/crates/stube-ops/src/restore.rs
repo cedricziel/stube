@@ -1,0 +1,98 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection};
+use stube_db::sealer::KeyRing;
+
+use super::{Error, Result, copy, data, directory, private, setting, verify};
+
+fn check_key(manifest: &verify::Manifest, key: &str) -> Result<()> {
+    let ring = KeyRing::parse(key).map_err(|_| Error::Key)?;
+    let latest = manifest
+        .key
+        .versions
+        .iter()
+        .map(|v| v.version)
+        .max()
+        .ok_or(Error::Key)?;
+    for v in &manifest.key.versions {
+        if v.version != latest && !ring.versions().contains(&v.version) {
+            continue;
+        }
+        let check = ring.key_check(v.version).ok_or(Error::Key)?;
+        let digest = super::hex(&Sha256::digest(check));
+        if v.fingerprint != format!("v{}:{}", v.version, &digest[..16]) {
+            return Err(Error::Key);
+        }
+    }
+    Ok(())
+}
+
+async fn empty(conn: &mut PgConnection) -> Result<()> {
+    let sessions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity
+        WHERE datname=current_database() AND usename='stube'",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if sessions != 0 {
+        return Err(Error::Busy(sessions));
+    }
+    let occupied: bool = sqlx::query_scalar("SELECT EXISTS (
+        SELECT FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
+        WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND NOT starts_with(n.nspname,'pg_')
+        AND c.relkind IN ('r','p','v','m','S','f') AND NOT EXISTS (
+            SELECT FROM pg_depend d WHERE d.classid='pg_class'::regclass
+            AND d.objid=c.oid AND d.deptype='e'))").fetch_one(conn).await?;
+    if occupied {
+        return Err(Error::Occupied);
+    }
+    Ok(())
+}
+
+pub(super) async fn restore(path: &str, key_file: Option<&str>) -> Result<PathBuf> {
+    let set = Path::new(path);
+    let manifest = verify::inspect(set).await?;
+    let target = setting("STUBE_SERVER__MASTER_KEY_FILE", "/keys/master.key");
+    let source = match (target.try_exists()?, key_file) {
+        (true, None) => target.as_path(),
+        (false, Some(file)) => Path::new(file),
+        _ => return Err(Error::Key),
+    };
+    let key = fs::read_to_string(source).map_err(|_| Error::Key)?;
+    check_key(&manifest, &key)?;
+    let (app, admin) = verify::credentials()?;
+    let mut conn = PgConnection::connect(admin.as_str()).await?;
+    empty(&mut conn).await?;
+    let blobs = data();
+    if blobs.try_exists()? {
+        return Err(Error::Occupied);
+    }
+    let parent = blobs.parent().ok_or(Error::Config)?;
+    directory(parent, true)?;
+    let stage = tempfile::tempdir_in(parent)?;
+    for object in &manifest.blobs.objects {
+        let name = object.path()?;
+        let dest = stage.path().join(&name);
+        copy(&set.join("blobs").join(name), &dest)?;
+        object.check(&dest)?;
+    }
+    for (name, hash) in &manifest.blobs.metadata {
+        let dest = stage.path().join(name);
+        copy(&set.join("blobs").join(name), &dest)?;
+        if super::checksum(&dest)? != *hash {
+            return Err(Error::Integrity);
+        }
+    }
+    empty(&mut conn).await?;
+    verify::load(set, &manifest, &app, &mut conn).await?;
+    fs::rename(stage.path(), &blobs)?;
+    if key_file.is_some() {
+        let mut file = private(&target)?;
+        file.write_all(key.as_bytes())?;
+        file.sync_all()?;
+    }
+    Ok(set.to_owned())
+}

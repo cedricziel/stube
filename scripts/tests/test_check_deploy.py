@@ -223,6 +223,19 @@ class ComposeTest(unittest.TestCase):
         errors = self.errors(lambda config: config["services"]["upgrade"]["volumes"].append(socket))
         self.assertTrue(any("docker.sock" in error for error in errors), errors)
 
+    def test_backup_overlay(self) -> None:
+        config = check_deploy.render_compose({
+            "STUBE_SERVER__PUBLIC_URL": PUBLIC_URL,
+            "STUBE_BACKUP_PATH": "/mnt/offsite/stube",
+            "COMPOSE_FILE": "compose.yaml:compose.backup.yaml",
+        })
+        mounts = config["services"]["backup"]["volumes"]
+        destination = next(m for m in mounts if m["target"] == "/backups")
+        self.assertEqual(destination["source"], "/mnt/offsite/stube")
+        self.assertEqual(destination["type"], "bind")
+        self.assertFalse(destination.get("bind", {}).get("create_host_path", False))
+        self.assertEqual(check_deploy.check_compose(config), [])
+
     def test_backup_credential_is_isolated(self) -> None:
         services = self.config["services"]
         readers = {name for name, service in services.items()

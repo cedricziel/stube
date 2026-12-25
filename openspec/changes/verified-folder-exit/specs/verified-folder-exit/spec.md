@@ -24,3 +24,13 @@ Files web SHALL let a signed-in member in a supporting browser copy a managed fo
 
 - **WHEN** an external entry, occupied local path, changed listing, interrupted read, unavailable hash or mismatching saved file prevents verification
 - **THEN** the member sees the affected path or scope and cannot mistake the result for a fully verified copy
+
+#### Scenario: Display settings hide readable items
+
+- **WHEN** a member exports a folder with readable dotfiles hidden in the Files view
+- **THEN** the dialog warns before destination selection that hidden files and folders are included, and the same access checks apply to them
+
+#### Scenario: Folder access changes during copying
+
+- **WHEN** a refreshed listing returns HTTP 404 with type `urn:stube:problem:not-found` while the export is active
+- **THEN** the dialog remains available to stop the copy or inspect its result, and subsequent denied reads cannot count as verified

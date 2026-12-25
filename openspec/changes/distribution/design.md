@@ -672,9 +672,37 @@ the BYPASSRLS credential. This volume contains only regenerable credentials.
 The Compose recovery slice uses the D3 command names and environment
 settings before the general configuration and upgrade commands land.
 On PostgreSQL 16 as well as newer clients select core and m_* schemas
-explicitly instead of --exclude-extension (vector lives in public).
+explicitly instead of --exclude-extension (vector lives in public). Provision btree_gin on the replacement too, since Search and Music index household UUIDs with GIN.
 Use the exporting transaction itself for the object list. Record each
 household UUID, hash and size alongside row counts in the manifest for
 offline verification. The portable workflow requires --with-blobs and
 a separately saved key. Database-only exports and opt-in key inclusion
 remain separate group 4 work. Only local filesystem blobs are supported.
+
+For clean replacement run pg_restore directly as the provisioned stube login
+with no administrator credentials in the child. This is the same owner as
+D7's SET ROLE but cannot reset to a privileged session. Deep verification
+uses the administrator only to create, provision and remove a uniquely
+named scratch database and disposable login. Only that login executes the
+archive. After checking forced RLS, compare inventory as the restored owner
+inside a rolled-back transaction. Keep the application credential out of
+the verification subprocess. Do not execute
+archive statements as an administrator. Only restore trusted sets. Checksums
+detect damage, not malicious replacements of both dump and manifest.
+
+For the first clean replacement, provision a blank Compose database with
+the upgrade one-shot before running restore. Refuse all replacement flags.
+Stage verified blobs on the destination filesystem, restore the dump in a
+single transaction and check its inventory against the manifest before
+publishing the blob tree and installing the separately saved key. If a
+post-commit check fails, keep the replacement offline and retry on new
+empty storage. Never delete or overwrite an existing instance.
+
+The backup profile is opt-in. The separate-storage overlay replaces only
+the scheduler's /backups mount with a pre-existing operator path. Check
+its .stube-backup marker every minute, including between due times.
+A one-shot schedule --once runs the same due check and returns; restarting
+the service resets failure backoff. Each daily set contains its own object
+paths. Reuse an immutable object from the previous complete set by hard
+link when supported, after checking the hash. Fall back to copying on
+filesystems without hard links. The manifest is the final publication step.

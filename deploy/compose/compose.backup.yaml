@@ -1,0 +1,9 @@
+# Apply with -f compose.yaml -f compose.backup.yaml --profile backup.
+services:
+  backup:
+    volumes:
+      - type: bind
+        source: ${STUBE_BACKUP_PATH:?set STUBE_BACKUP_PATH to the mounted destination}
+        target: /backups
+        bind:
+          create_host_path: false
