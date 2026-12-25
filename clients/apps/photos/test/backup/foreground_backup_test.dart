@@ -4,6 +4,7 @@
 // data.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -561,6 +562,85 @@ void main() {
   });
 
   group('a run for the signed-in account', () {
+    /// The server lists one restore and has none of the files; [asked] collects what for.
+    void restored(List<String> asked, {int exists = 200}) {
+      final answer = network;
+      network = MockClient.streaming((request, body) async {
+        final bytes = await body.toBytes();
+        http.StreamedResponse json(Object value, [int status = 200]) =>
+            http.StreamedResponse(
+              Stream.value(utf8.encode(jsonEncode(value))),
+              status,
+              headers: {'content-type': 'application/json'},
+            );
+        if (request.url.path == '/api/v1/me/households') {
+          return json({
+            'items': [
+              {
+                'id': 'h1',
+                'name': 'Home',
+                'role': 'member',
+                'current': true,
+                'restores': [
+                  {'id': 'r1', 'backup_taken_at': '2026-01-01T00:00:00Z'},
+                ],
+              },
+            ],
+            'next_cursor': null,
+          });
+        }
+        if (request.url.path == '/api/files/v1/nodes/exists') {
+          final ids = ((jsonDecode(utf8.decode(bytes)) as Map)['ids'] as List)
+              .cast<String>();
+          asked.addAll(ids);
+          return json({
+            'exists': [
+              for (final id in ids)
+                if (id.contains(':folder:')) id,
+            ],
+            'gone': [
+              for (final id in ids)
+                if (id.contains(':file:')) id,
+            ],
+          }, exists);
+        }
+        return answer.send(
+          http.Request(request.method, request.url)
+            ..headers.addAll(request.headers)
+            ..bodyBytes = bytes,
+        );
+      });
+    }
+
+    test('a_restore_is_checked_before_the_run_sends', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      await assemble().run();
+      files.loseFiles();
+      final asked = <String>[];
+      restored(asked);
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(filed(), hasLength(1));
+      expect(asked.where((id) => id.contains(':file:')), hasLength(1));
+    });
+
+    test('a_server_without_the_question_leaves_the_backup_as_it_was', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      await assemble().run();
+      library.assetList = [photo(2), photo(1)];
+      claim([2]);
+      restored([], exists: 404);
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(filed(), hasLength(2));
+    });
+
     test(
       'backs_up_through_the_accounts_session_into_its_private_folder',
       () async {

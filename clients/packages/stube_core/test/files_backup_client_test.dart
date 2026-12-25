@@ -56,6 +56,32 @@ void main() {
     answer = _node();
   });
 
+  test('existing_nodes_says_which_are_there_and_which_are_gone', () async {
+    const other = 'stube:files:file:00000000-0000-4000-8000-000000000003';
+    answer = {
+      'exists': [_file],
+      'gone': [other],
+    };
+
+    final told = await client().existingNodes([_file, other]);
+
+    expect(told.exists, {_file});
+    expect(told.gone, {other});
+    expect(seen.single.url.path, '/api/files/v1/nodes/exists');
+    expect(jsonDecode(seen.single.body), {
+      'ids': [_file, other],
+    });
+  });
+
+  test('existing_nodes_takes_no_other_shape_for_an_answer', () async {
+    answer = {'exists': <String>[]};
+
+    await expectLater(
+      client().existingNodes([_file]),
+      throwsA(isA<FilesAnswerMalformed>()),
+    );
+  });
+
   test(
     'ensure_home_folder_asks_for_a_path_below_home_and_reads_the_folder',
     () async {
