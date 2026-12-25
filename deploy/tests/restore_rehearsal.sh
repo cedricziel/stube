@@ -5,8 +5,6 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=${STUBE_REHEARSAL_DIR:-$HOME/.stube-rehearsal}
-# Absolute, because the commands change directory and `down` removes it.
-case $work in /*) ;; *) work=$PWD/$work ;; esac
 port=${STUBE_REHEARSAL_PORT:-18123}
 proxy_port=${STUBE_REHEARSAL_PROXY_PORT:-$((port + 1))}
 pictures=/sdcard/Pictures
