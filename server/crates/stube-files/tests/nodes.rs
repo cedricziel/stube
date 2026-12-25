@@ -232,7 +232,7 @@ const TRASH: &str = "UPDATE m_files.nodes SET trashed_at = now() WHERE id = $1";
 const PURGING: &str = "UPDATE m_files.nodes SET purging = true WHERE id = $1";
 
 #[tokio::test(flavor = "multi_thread")]
-async fn exists_counts_live_and_trashed_nodes_the_caller_may_know() {
+async fn exists_counts_live_and_trashed_nodes_the_caller_can_view() {
     let db = migrated().await;
     let h = household(db.db(), "A").await;
     let other = household(db.db(), "B").await;
@@ -253,7 +253,7 @@ async fn exists_counts_live_and_trashed_nodes_the_caller_may_know() {
     run(&mut tx, TRASH, doomed).await;
     run(&mut tx, PURGING, doomed).await;
     let theirs = linked_file(&mut tx, &bob, bob_space, bob_root, "theirs").await;
-    // Alice's upload, since moved where she cannot look.
+    // Alice's upload, since moved where she cannot look: as hidden as any other.
     let moved = linked_file(&mut tx, &bob, bob_space, bob_root, "moved").await;
     sqlx::query("UPDATE m_files.nodes SET created_by = $2 WHERE id = $1")
         .bind(moved)
@@ -282,8 +282,8 @@ async fn exists_counts_live_and_trashed_nodes_the_caller_may_know() {
     let (status, body) = exists(app(&db, ctx, alice, "test"), &ids).await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["exists"], json!(ids[..5]));
-    assert_eq!(body["gone"], json!(ids[5..]));
+    assert_eq!(body["exists"], json!(ids[..4]));
+    assert_eq!(body["gone"], json!(ids[4..]));
 
     let elsewhere = app(&db, context(db.db()), carol, "test");
     let (status, body) = exists(elsewhere, &ids).await;

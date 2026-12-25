@@ -306,22 +306,16 @@ async fn known(
     }
     // A permanent delete of a folder marks what was trashed, not all that is below it.
     let above: Vec<Uuid> = chain.nodes().iter().map(|node| node.id).collect();
-    let (created_by, purging): (Option<Uuid>, bool) = sqlx::query_as(
-        "SELECT created_by, EXISTS (SELECT 1 FROM m_files.nodes \
-           WHERE household_id = core.current_household() AND id = ANY($2) AND purging) \
-         FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1",
+    let purging: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1) AND purging)",
     )
-    .bind(id)
     .bind(above)
     .fetch_one(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
     if purging {
         return Ok(false);
-    }
-    let account = principal.account_id().map(|account| account.uuid());
-    if account.is_some() && created_by == account {
-        return Ok(true);
     }
     let authz = ctx.authz()?;
     let view = AuthzView { authz, principal };
@@ -1021,8 +1015,8 @@ fn exists_operation() -> Operation {
         .tag("files")
         .description(Some(
             "Which of up to 100 file and folder IDs are still here, live or in the trash, \
-             and either visible to the caller or created by them. gone does not tell a node \
-             that never was from one the caller may not see.",
+             and visible to the caller. gone does not tell a node that never was from one \
+             the caller may not see.",
         ))
         .request_body(Some(
             RequestBody::builder()

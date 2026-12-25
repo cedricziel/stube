@@ -5646,7 +5646,7 @@
     },
     "/api/files/v1/nodes/exists": {
       "post": {
-        "description": "Which of up to 100 file and folder IDs are still here, live or in the trash, and either visible to the caller or created by them. gone does not tell a node that never was from one the caller may not see.",
+        "description": "Which of up to 100 file and folder IDs are still here, live or in the trash, and visible to the caller. gone does not tell a node that never was from one the caller may not see.",
         "operationId": "nodesExist",
         "parameters": [
           {

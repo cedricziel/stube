@@ -171,12 +171,12 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 
 ### Requirement: Which nodes still exist
 
-`POST /api/files/v1/nodes/exists` SHALL accept up to 100 file and folder IDs and list each, as sent, in `exists` or `gone`. A node is in `exists` when it is there, live or in the trash, is not being permanently deleted, and the caller may view it or their account created it. Every other ID, one naming the other kind included, is in `gone`, which does not tell a node that never was from one the caller may not see. It is client sync support and has no MCP tool.
+`POST /api/files/v1/nodes/exists` SHALL accept up to 100 file and folder IDs and list each, as sent, in `exists` or `gone`. A node is in `exists` when it is there, live or in the trash, is not being permanently deleted, and the caller may view it. Having created a node grants nothing. Every other ID, one naming the other kind included, is in `gone`, which does not tell a node that never was from one the caller may not see. It is client sync support and has no MCP tool.
 
 #### Scenario: Own upload moved out of sight
 
 - **WHEN** a member asks about a file they uploaded that now sits where they cannot view it
-- **THEN** it is in `exists`, and another member's private file is in `gone`
+- **THEN** it is in `gone`, like another member's private file
 
 #### Scenario: Trash and permanent delete
 
