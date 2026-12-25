@@ -11,6 +11,7 @@ pub mod config;
 pub mod crypto;
 pub mod egress;
 pub mod events;
+pub mod federation;
 pub mod household;
 pub mod invitations;
 pub mod join_rules;
@@ -26,7 +27,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 13] = [
+const MIGRATIONS: [Migration; 14] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -91,6 +92,11 @@ const MIGRATIONS: [Migration; 13] = [
         version: 13,
         name: "refresh_family_parent",
         sql: include_str!("../migrations/0013_refresh_family_parent.sql"),
+    },
+    Migration {
+        version: 14,
+        name: "federated_identities",
+        sql: include_str!("../migrations/0014_federated_identities.sql"),
     },
 ];
 
