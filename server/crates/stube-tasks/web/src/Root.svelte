@@ -108,7 +108,6 @@
       await refresh();
       const original = write.item;
       if (
-        !denied &&
         !stale &&
         !reading &&
         original &&
