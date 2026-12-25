@@ -1277,6 +1277,27 @@
         ],
         "type": "object"
       },
+      "FileVersions": {
+        "properties": {
+          "content_etag": {
+            "type": "string"
+          },
+          "previous": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PreviousSave"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "content_etag"
+        ],
+        "type": "object"
+      },
       "FilesCopyAccepted": {
         "additionalProperties": false,
         "properties": {
@@ -1639,6 +1660,158 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "type": "object"
+      },
+      "IdentityProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_account_creation": {
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "has_client_secret": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "trusted_for_auto_join": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "display_name",
+          "issuer",
+          "client_id",
+          "has_client_secret",
+          "scopes",
+          "enabled",
+          "allow_account_creation",
+          "trusted_for_auto_join"
+        ],
+        "type": "object"
+      },
+      "IdentityProviderChange": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_account_creation": {
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "trusted_for_auto_join": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "display_name",
+          "client_id",
+          "scopes",
+          "enabled",
+          "allow_account_creation",
+          "trusted_for_auto_join"
+        ],
+        "type": "object"
+      },
+      "IdentityProviderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_account_creation": {
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "trusted_for_auto_join": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slug",
+          "display_name",
+          "issuer",
+          "client_id"
+        ],
+        "type": "object"
+      },
+      "IdentityProviders": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IdentityProvider"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -3169,6 +3342,27 @@
         },
         "type": "object"
       },
+      "PreviousSave": {
+        "properties": {
+          "replaced_at": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "size",
+          "replaced_at"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": true,
         "description": "An RFC 9457 problem document; extension members vary by type.",
@@ -3319,6 +3513,13 @@
           "expires_at": {
             "description": "When it expires, RFC 3339.",
             "type": "string"
+          },
+          "submission_url": {
+            "description": "Relative destination for an upload-only link. Absent for viewer and editor links.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4151,10 +4352,11 @@
     },
     "/api/files/v1/files": {
       "post": {
+        "description": "Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail.",
         "operationId": "createFile",
         "parameters": [
           {
-            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -4221,6 +4423,17 @@
     "/api/files/v1/files/{id}/content": {
       "get": {
         "operationId": "downloadFile",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4266,6 +4479,17 @@
       },
       "head": {
         "operationId": "headFile",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4312,6 +4536,15 @@
       "put": {
         "operationId": "replaceFileContent",
         "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -4377,12 +4610,202 @@
         ]
       }
     },
+    "/api/files/v1/files/{id}/versions": {
+      "get": {
+        "operationId": "listFileVersions",
+        "parameters": [
+          {
+            "description": "The file’s UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersions"
+                }
+              }
+            },
+            "description": "Current content tag and the previous save, if available"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "No editable Home file"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/files/{id}/versions/{version}/restore": {
+      "post": {
+        "operationId": "restoreFileVersion",
+        "parameters": [
+          {
+            "description": "The file’s UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous save number listed for this file UUID",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current quoted content_etag from listFileVersions",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersions"
+                }
+              }
+            },
+            "description": "Updated content tag and the displaced save",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "No editable Home file"
+          },
+          "412": {
+            "description": "Select a previous save with the current content tag"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/files/v1/folders": {
       "post": {
+        "description": "Set private_home_only to true to require a fresh folder under the caller’s private Home. Incompatible with ensure.",
         "operationId": "createFolder",
         "parameters": [
           {
-            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -4448,6 +4871,17 @@
     "/api/files/v1/folders/{id}/archive": {
       "get": {
         "operationId": "archiveFolder",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4506,6 +4940,17 @@
     "/api/files/v1/folders/{id}/children": {
       "get": {
         "operationId": "listFolderChildren",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4715,7 +5160,7 @@
         "operationId": "detachMount",
         "parameters": [
           {
-            "description": "The attachment's global ID",
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -4801,6 +5246,17 @@
       },
       "get": {
         "operationId": "getMount",
+        "parameters": [
+          {
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4849,6 +5305,15 @@
       "post": {
         "operationId": "rescanMount",
         "parameters": [
+          {
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5026,6 +5491,15 @@
         "operationId": "trashNode",
         "parameters": [
           {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -5089,7 +5563,19 @@
         ]
       },
       "get": {
+        "description": "With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true.",
         "operationId": "statNode",
+        "parameters": [
+          {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5136,6 +5622,15 @@
       "patch": {
         "operationId": "updateNode",
         "parameters": [
+          {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "The node's current ETag",
             "in": "header",
@@ -5238,6 +5733,15 @@
         "operationId": "copyNode",
         "parameters": [
           {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -5335,6 +5839,17 @@
     "/api/files/v1/nodes/{id}/path": {
       "get": {
         "operationId": "nodePath",
+        "parameters": [
+          {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5603,6 +6118,15 @@
         "operationId": "deleteSpace",
         "parameters": [
           {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -5668,6 +6192,15 @@
       "patch": {
         "operationId": "renameSpace",
         "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5735,6 +6268,17 @@
     "/api/files/v1/spaces/{id}/changes": {
       "get": {
         "operationId": "listSpaceChanges",
+        "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5783,6 +6327,15 @@
       "delete": {
         "operationId": "emptyTrash",
         "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5858,6 +6411,17 @@
       },
       "get": {
         "operationId": "listTrash",
+        "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5902,10 +6466,119 @@
         ]
       }
     },
+    "/api/files/v1/submissions/{id}": {
+      "post": {
+        "operationId": "submitFile",
+        "parameters": [
+          {
+            "description": "The destination folder’s module-local UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The filename, renamed automatically on conflict",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "One file received. No file details are returned."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:submit"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/files/v1/trash/{id}": {
       "delete": {
         "operationId": "deleteTrashNode",
         "parameters": [
+          {
+            "description": "The UUID of the deleted folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5987,6 +6660,15 @@
       "post": {
         "operationId": "restoreNode",
         "parameters": [
+          {
+            "description": "The UUID of the deleted folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -6153,6 +6835,7 @@
         "operationId": "getAlbum",
         "parameters": [
           {
+            "description": "The album's full ID, `stube:music:album:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -6315,6 +6998,7 @@
         "operationId": "getArtist",
         "parameters": [
           {
+            "description": "The artist's full ID, `stube:music:artist:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -6726,6 +7410,7 @@
         "operationId": "getTrack",
         "parameters": [
           {
+            "description": "The track's full ID, `stube:music:track:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -6803,6 +7488,7 @@
         "operationId": "getTrackLyrics",
         "parameters": [
           {
+            "description": "The track's full ID, `stube:music:track:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -9053,6 +9739,15 @@
         "operationId": "deleteHouseholdQuota",
         "parameters": [
           {
+            "description": "The household's full ID, `stube:core:household:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "household_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -9119,6 +9814,15 @@
         "operationId": "setHouseholdQuota",
         "parameters": [
           {
+            "description": "The household's full ID, `stube:core:household:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "household_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -9179,6 +9883,372 @@
         ],
         "tags": [
           "core"
+        ]
+      }
+    },
+    "/api/v1/admin/identity-providers": {
+      "get": {
+        "operationId": "listIdentityProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProviders"
+                }
+              }
+            },
+            "description": "The sign-in providers"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "createIdentityProvider",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityProviderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProvider"
+                }
+              }
+            },
+            "description": "The added provider"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/identity-providers/{id}": {
+      "delete": {
+        "operationId": "deleteIdentityProvider",
+        "parameters": [
+          {
+            "description": "The provider's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The provider is gone"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "operationId": "getIdentityProvider",
+        "parameters": [
+          {
+            "description": "The provider's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProvider"
+                }
+              }
+            },
+            "description": "The provider"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "updateIdentityProvider",
+        "parameters": [
+          {
+            "description": "The provider's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityProviderChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProvider"
+                }
+              }
+            },
+            "description": "The changed provider"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -9311,6 +10381,7 @@
         "operationId": "coreAdminCancelJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -9428,6 +10499,7 @@
         "operationId": "coreAdminRetryJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -9807,6 +10879,17 @@
     "/api/v1/blobs/{blake3}": {
       "get": {
         "operationId": "getBlob",
+        "parameters": [
+          {
+            "description": "The content's BLAKE3 hash in lowercase hex",
+            "in": "path",
+            "name": "blake3",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -9853,6 +10936,17 @@
       },
       "head": {
         "operationId": "headBlob",
+        "parameters": [
+          {
+            "description": "The content's BLAKE3 hash in lowercase hex",
+            "in": "path",
+            "name": "blake3",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -9991,7 +11085,7 @@
         "operationId": "getExport",
         "parameters": [
           {
-            "description": "The export id",
+            "description": "The export's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -10465,6 +11559,15 @@
         "operationId": "revokeInvitation",
         "parameters": [
           {
+            "description": "The invitation's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -10676,6 +11779,7 @@
         "operationId": "deleteJoinRule",
         "parameters": [
           {
+            "description": "The rule's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -10812,6 +11916,15 @@
         "operationId": "removeHouseholdMember",
         "parameters": [
           {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -10877,6 +11990,15 @@
       "patch": {
         "operationId": "updateHouseholdMember",
         "parameters": [
+          {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -11316,6 +12438,7 @@
         "operationId": "deleteServiceAccount",
         "parameters": [
           {
+            "description": "The service account's full ID, `stube:core:account:<uuid>`; the UUID alone is refused",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11395,6 +12518,7 @@
         "operationId": "rotateServiceAccountSecret",
         "parameters": [
           {
+            "description": "The service account's full ID, `stube:core:account:<uuid>`; the UUID alone is refused",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11728,6 +12852,7 @@
         "operationId": "coreGetJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11817,6 +12942,7 @@
         "operationId": "coreCancelJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11935,6 +13061,7 @@
         "operationId": "coreRetryJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12343,6 +13470,15 @@
         "operationId": "revokeAppPassword",
         "parameters": [
           {
+            "description": "The app password's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -12445,6 +13581,130 @@
           {
             "oidc": [
               "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/me/federated-identities": {
+      "get": {
+        "operationId": "listMyFederatedIdentities",
+        "responses": {
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/me/federated-identities/{id}": {
+      "delete": {
+        "operationId": "unlinkMyFederatedIdentity",
+        "parameters": [
+          {
+            "description": "The linked identity's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
             ]
           }
         ],
@@ -12695,6 +13955,15 @@
       "delete": {
         "operationId": "deleteMyPasskey",
         "parameters": [
+          {
+            "description": "The passkey's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -12992,6 +14261,15 @@
         "operationId": "endMySession",
         "parameters": [
           {
+            "description": "The session's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -13172,6 +14450,15 @@
       "delete": {
         "operationId": "revokePersonalAccessToken",
         "parameters": [
+          {
+            "description": "The token's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -13557,7 +14844,7 @@
         "operationId": "getSearchReindex",
         "parameters": [
           {
-            "description": "The reindex run id",
+            "description": "The reindex run's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14033,6 +15320,15 @@
         "operationId": "listShareLinks",
         "parameters": [
           {
+            "description": "Only links created by the caller",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Only live links of this object",
             "in": "query",
             "name": "object",
@@ -14280,7 +15576,7 @@
         "operationId": "revokeShareLink",
         "parameters": [
           {
-            "description": "The link id",
+            "description": "The link's full ID, `stube:core:link:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14541,7 +15837,7 @@
         "operationId": "revokeShare",
         "parameters": [
           {
-            "description": "The share id",
+            "description": "The share's full ID, `stube:core:share:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14619,7 +15915,7 @@
         "operationId": "updateShare",
         "parameters": [
           {
-            "description": "The share id",
+            "description": "The share's full ID, `stube:core:share:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14781,6 +16077,15 @@
         "operationId": "deleteAccountQuota",
         "parameters": [
           {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -14847,6 +16152,15 @@
       "put": {
         "operationId": "setAccountQuota",
         "parameters": [
+          {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",

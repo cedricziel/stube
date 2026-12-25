@@ -80,6 +80,13 @@ class FilesApi {
   Future<void> listAvailableMounts() =>
       _client.get<void>('/api/files/v1/mounts/available');
 
+  /// listFileVersions
+  Future<FileVersions> listFileVersions({required String id}) =>
+      _client.get<FileVersions>(
+        '/api/files/v1/files/${id}/versions',
+        decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listFolderChildren
   Future<void> listFolderChildren({required String id}) =>
       _client.get<void>('/api/files/v1/folders/${id}/children');
@@ -118,6 +125,17 @@ class FilesApi {
     '/api/files/v1/mounts/${id}/scan',
     body: body?.toJson(),
     decode: (json) => RescanAccepted.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// restoreFileVersion
+  Future<FileVersions> restoreFileVersion({
+    required String id,
+    required String version,
+    String? ifMatch,
+  }) => _client.post<FileVersions>(
+    '/api/files/v1/files/${id}/versions/${version}/restore',
+    ifMatch: ifMatch,
+    decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
   );
 
   /// restoreNode

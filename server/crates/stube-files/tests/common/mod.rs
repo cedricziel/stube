@@ -270,6 +270,7 @@ pub fn context_with_services(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs)
     .content(Arc::new(NoContent))
@@ -319,6 +320,7 @@ pub fn context_with_recorders(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events_service)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
@@ -848,7 +850,7 @@ impl Storage {
                 staging_available: u64::MAX,
                 quotas,
                 gc_grace: std::time::Duration::from_secs(7 * 86_400),
-                gc_delete: false,
+                gc_delete: true,
             },
         );
         Self {
@@ -864,6 +866,22 @@ impl Storage {
             self.store
                 .for_module(stube_files::MODULE_ID, Arc::new(engine())),
         )
+    }
+
+    /// Whether a caller can renew a claim using a charged reference.
+    pub async fn can_claim(&self, actor: &Principal, hash: BlobHash) -> bool {
+        let scope = TxScope::from_principal(actor).unwrap();
+        !self
+            .store
+            .check(&scope, actor.account_id().unwrap(), &[hash])
+            .await
+            .unwrap()
+            .is_empty()
+    }
+
+    /// Collect unreferenced blobs in the disposable store.
+    pub async fn collect(&self) -> i64 {
+        self.store.collect_garbage(&|| false).await.unwrap().removed
     }
 
     /// Uploads `bytes` as `p`, leaving the claim the create route needs.
@@ -1044,6 +1062,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1055,6 +1074,9 @@ pub fn app_with_authenticators(
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
@@ -1137,6 +1159,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1148,6 +1171,9 @@ pub fn contributions() -> stube_sdk::AllContributions {
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     stube_sdk::contributions::collect(&order, &validators)
         .unwrap()
         .contributions

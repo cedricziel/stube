@@ -99,6 +99,38 @@ void main() {
     );
   });
 
+  test('browser_only_body_has_no_empty_client_method', () {
+    final document = _document({
+      'get': _operation('getThing'),
+      'post': _operation(
+        'postThing',
+        extra: {
+          'requestBody': {
+            'required': true,
+            'content': {
+              'application/octet-stream': {
+                'schema': {'type': 'string', 'format': 'binary'},
+              },
+            },
+          },
+        },
+      ),
+    });
+    final source = emitOperations(
+      document,
+      strict: true,
+      exceptions: const {
+        'postThing': GeneratorException(
+          {GeneratorGap.nonJsonRequestBody},
+          'Browser form sends raw bytes.',
+          omitMethod: true,
+        ),
+      },
+    )['things.dart']!;
+    expect(source, contains('getThing'));
+    expect(source, isNot(contains('postThing')));
+  });
+
   test('unsupported_header_parameter_fails_generation', () {
     const range = {
       'name': 'Range',

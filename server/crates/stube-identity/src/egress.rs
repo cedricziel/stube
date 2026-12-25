@@ -1,7 +1,7 @@
 //! Outbound HTTP for documents a client names (Client ID Metadata Documents,
 //! upstream `OpenID` discovery), guarded against SSRF (design.md, "CIMD fetch
 //! as SSRF vector"):
-//! - `https` on port 443 only, no proxy, no redirects, 5 s, 5 KB;
+//! - `https` on port 443 only, no proxy, no redirects, 5 s, 5 KB unless the caller sets another limit;
 //! - every address a host resolves to must be globally routable and outside
 //!   the instance's own networks (each interface address and, for IPv6, its
 //!   /64, re-read at every lookup) and `identity.egress_deny`, checked after
@@ -24,7 +24,7 @@ use url::Url;
 
 /// Longest a fetch may take, connection included.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
-/// Largest accepted response body, in bytes.
+/// Largest accepted response body of [`Egress::get`], in bytes.
 pub const MAX_BODY: usize = 5 * 1024;
 /// Most DNS lookups in flight; the system resolver cannot be cancelled, so a
 /// slow name server must not tie up the blocking pool.
@@ -46,8 +46,8 @@ pub enum EgressError {
     /// The answer was a redirect or another non-200 status.
     #[error("the server answered {0}")]
     Status(u16),
-    /// The body exceeds [`MAX_BODY`].
-    #[error("the document exceeds {MAX_BODY} bytes")]
+    /// The body exceeds the fetch's limit.
+    #[error("the document is too large")]
     TooLarge,
     /// The fetch took longer than [`TIMEOUT`].
     #[error("the fetch timed out")]
@@ -157,7 +157,7 @@ impl Egress {
         let policy = Arc::new(AddressPolicy { deny });
         #[expect(
             deprecated,
-            reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain; these fetches carry public documents only"
+            reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain"
         )]
         let provider = rustls::crypto::ring::default_provider();
         let tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
@@ -187,6 +187,61 @@ impl Egress {
     ///
     /// [`EgressError`] naming the rule or failure.
     pub async fn get(&self, url: &Url) -> Result<Fetched, EgressError> {
+        self.get_up_to(url, MAX_BODY).await
+    }
+
+    /// [`Self::get`] accepting a body of at most `limit` bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get`].
+    pub(crate) async fn get_up_to(&self, url: &Url, limit: usize) -> Result<Fetched, EgressError> {
+        self.check(url)?;
+        let response = self
+            .client
+            .get(url.clone())
+            .header(http::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|e| classify(&e))?;
+        read_body(response, limit).await
+    }
+
+    /// Posts the urlencoded `form` to `url` under the same rules, with the
+    /// `Authorization` header `authorization`, if any.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get`].
+    pub(crate) async fn post_form_up_to(
+        &self,
+        url: &Url,
+        form: String,
+        authorization: Option<&str>,
+        limit: usize,
+    ) -> Result<Fetched, EgressError> {
+        self.check(url)?;
+        let mut request = self
+            .client
+            .post(url.clone())
+            .header(http::header::ACCEPT, "application/json")
+            .header(
+                http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form);
+        if let Some(value) = authorization {
+            let mut value = http::HeaderValue::from_str(value)
+                .map_err(|e| EgressError::Failed(e.to_string()))?;
+            value.set_sensitive(true);
+            request = request.header(http::header::AUTHORIZATION, value);
+        }
+        let response = request.send().await.map_err(|e| classify(&e))?;
+        read_body(response, limit).await
+    }
+
+    /// The rules a URL must meet before any connection.
+    fn check(&self, url: &Url) -> Result<(), EgressError> {
         if url.scheme() != "https" {
             return Err(EgressError::NotHttps);
         }
@@ -205,32 +260,25 @@ impl Egress {
         {
             return Err(EgressError::NotGlobal);
         }
-        let response = self
-            .client
-            .get(url.clone())
-            .header(http::header::ACCEPT, "application/json")
-            .send()
-            .await
-            .map_err(|e| classify(&e))?;
-        read_body(response).await
+        Ok(())
     }
 }
 
-/// The body of a 200 answer of at most [`MAX_BODY`] bytes. A redirect is an
+/// The body of a 200 answer of at most `limit` bytes. A redirect is an
 /// error like any other status, since the client follows none.
-async fn read_body(mut response: reqwest::Response) -> Result<Fetched, EgressError> {
+async fn read_body(mut response: reqwest::Response, limit: usize) -> Result<Fetched, EgressError> {
     if response.status() != http::StatusCode::OK {
         return Err(EgressError::Status(response.status().as_u16()));
     }
     if response
         .content_length()
-        .is_some_and(|len| len > MAX_BODY as u64)
+        .is_some_and(|len| len > limit as u64)
     {
         return Err(EgressError::TooLarge);
     }
-    let mut body = Vec::with_capacity(MAX_BODY);
+    let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| classify(&e))? {
-        if body.len() + chunk.len() > MAX_BODY {
+        if body.len() + chunk.len() > limit {
             return Err(EgressError::TooLarge);
         }
         body.extend_from_slice(&chunk);
@@ -436,19 +484,19 @@ mod tests {
             )
         };
         assert_eq!(
-            read_body(answer(302, Vec::new())).await,
+            read_body(answer(302, Vec::new()), MAX_BODY).await,
             Err(EgressError::Status(302))
         );
         assert_eq!(
-            read_body(answer(200, vec![b'x'; MAX_BODY + 1])).await,
+            read_body(answer(200, vec![b'x'; MAX_BODY + 1]), MAX_BODY).await,
             Err(EgressError::TooLarge)
         );
         assert_eq!(
-            read_body(answer(200, b"{}".to_vec())).await,
+            read_body(answer(200, b"{}".to_vec()), MAX_BODY).await,
             Ok(Fetched::new(b"{}".to_vec(), Some(600)))
         );
         assert_eq!(
-            read_body(answer(200, vec![b'x'; MAX_BODY]))
+            read_body(answer(200, vec![b'x'; MAX_BODY]), MAX_BODY)
                 .await
                 .map(|f| f.body.len()),
             Ok(MAX_BODY)

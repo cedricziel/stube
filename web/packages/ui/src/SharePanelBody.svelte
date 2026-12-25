@@ -478,7 +478,9 @@
           <ul>
             {#each access.links as link (link.id)}
               <li>
-                <span class="who">View link</span>
+                <span class="who">
+                  {link.role === "uploader" ? "Upload request" : "View link"}
+                </span>
                 <span class="meta">
                   {link.expires_at
                     ? `Expires ${formats.date(link.expires_at)}`

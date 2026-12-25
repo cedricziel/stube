@@ -43,6 +43,15 @@ Files SHALL NOT offer its own sharing endpoints: per-object shares and share lin
 - **WHEN** member A posts `{"object": "stube:files:folder:F", "subject": "stube:core:account:B", "role": "editor"}` to `/api/v1/shares`
 - **THEN** the response is 201 and B can upload into F
 
+#### Scenario: Rebuild a private folder share after copying
+
+- **GIVEN** A has copied a folder into Home and neither B nor C has access to the copy
+- **WHEN** A grants B alone the editor role on the copied folder
+- **THEN** B finds it in received shares, lists it, renames a copied file and replaces its contents, and A reads the edit while the source stays unchanged
+- **AND** C cannot list the folder, read the file or replace its contents even with the IDs
+- **WHEN** A revokes the only grant, B loses the received share and the same session cannot list, download or replace the file, even with a blob uploaded before revocation
+- **THEN** denied requests return 404 with problem type `urn:stube:problem:not-found` and A still reads the last permitted edit
+
 #### Scenario: Share an invisible file
 
 - **WHEN** member B posts a share for a file in member A's private home
