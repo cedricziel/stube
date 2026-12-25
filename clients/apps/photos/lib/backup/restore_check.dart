@@ -63,7 +63,8 @@ abstract interface class RestoredFiles {
 
 /// The record of the albums made from the phone's, for what a restore lost of it.
 abstract interface class RestoredAlbums {
-  /// What holds [localIds] is sent again, and belongs into its albums again.
+  /// The server lost files of [localIds]. Whenever one of them is sent again, now or once it is
+  /// covered again, it belongs into its albums again.
   Future<void> unsent(Set<String> localIds);
 
   /// Forgets the albums made after [backupTaken] that the server does not have. A question
@@ -356,7 +357,9 @@ final class RestoreCheck {
       state.notCovered.addAll(notCovered);
     });
     // Before the links go, so that a run that ends in between tells the albums again.
-    if (resent.isNotEmpty) await albums?.unsent(resent);
+    if (lost.isNotEmpty) {
+      await albums?.unsent({for (final link in lost) link.key.localId});
+    }
     await ledger.dropLostLinks(lost);
     return undecided;
   }

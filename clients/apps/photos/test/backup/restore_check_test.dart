@@ -4,7 +4,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/restore_check.dart';
+import 'package:photos/backup/restore_run.dart';
 
 const _scope = AccountScope(server: 'https://example.invalid', account: 'a1');
 const _device = 'dev-1';
@@ -60,6 +62,31 @@ final class _Albums implements RestoredAlbums {
   Future<void> forgetLost(DateTime backupTaken) async {
     if (fails) throw const SocketException('offline');
     asked.add(backupTaken);
+  }
+}
+
+final class _Stube implements PhoneAlbumRemote {
+  final inAlbum = <String>{};
+  var assetsOf = {'h1': 'a1'};
+
+  @override
+  Future<Set<String>> ownedIds() async => {'album-1'};
+
+  @override
+  Future<Set<String>> ownedTitles() async => {};
+
+  @override
+  Future<String> create(String title, {required String key}) async => 'album-1';
+
+  @override
+  Future<Map<String, String>> lookup(List<String> blake3) async => {
+    for (final hash in blake3) hash: ?assetsOf[hash],
+  };
+
+  @override
+  Future<Set<String>?> add(String albumId, List<String> assetIds) async {
+    inAlbum.addAll(assetIds);
+    return assetIds.toSet();
   }
 }
 
@@ -464,7 +491,8 @@ void main() {
 
     await check.run(_Server(), phone(), albums: albums);
 
-    expect(albums.unsentIds, {'p1'});
+    // p9 is not on the phone: were it back, it would belong in its albums again.
+    expect(albums.unsentIds, {'p1', 'p9'});
     expect(albums.asked, [_backup]);
   });
 
@@ -485,5 +513,48 @@ void main() {
       (await check.run(_Server(), phone(), albums: albums)).pending,
       isFalse,
     );
+  });
+
+  test('what_is_covered_again_later_returns_to_its_album', () async {
+    final record = PhoneAlbumRecord.of(durable);
+    final stube = _Stube();
+    Future<void> syncAlbums() =>
+        PhoneAlbumSync(
+          record: record,
+          remote: stube,
+          deviceName: 'iPhone',
+          wanted: () async => true,
+        ).sync(
+          [
+            const PhoneAlbumContents(
+              id: 'camera',
+              name: 'Camera',
+              assetIds: {'p1'},
+            ),
+          ],
+          {'p1': 'h1'},
+        );
+    await backedUp('p1', fileId(_after));
+    await syncAlbums();
+    // The restore lost it, from the album too.
+    stube
+      ..inAlbum.clear()
+      ..assetsOf = {'h1': 'a9'};
+    await check.note([_marker]);
+
+    await check.run(
+      _Server(),
+      phone(covered: {}),
+      albums: RestoredPhoneAlbums(
+        record: record,
+        owned: stube.ownedIds,
+        household: 'h1',
+        currentHousehold: () async => 'h1',
+      ),
+    );
+    // Covered and sent again.
+    await syncAlbums();
+
+    expect(stube.inAlbum, {'a9'});
   });
 }
