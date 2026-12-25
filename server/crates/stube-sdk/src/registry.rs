@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn private_retention_is_additive_for_module_contracts() {
-        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 15, 0));
+        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 16, 0));
 
         assert_eq!(
             check_contract(&WithContract("^1").manifest(), &MODULE_CONTRACT_VERSION),
@@ -512,7 +512,13 @@ mod tests {
             check_contract(&WithContract("^1.14").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
         );
         assert!(
-            check_contract(&WithContract("^1.16").manifest(), &MODULE_CONTRACT_VERSION).is_err()
+            check_contract(&WithContract("^1.15").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
+        );
+        assert!(
+            check_contract(&WithContract("^1.16").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
+        );
+        assert!(
+            check_contract(&WithContract("^1.17").manifest(), &MODULE_CONTRACT_VERSION).is_err()
         );
     }
 

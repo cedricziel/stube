@@ -516,6 +516,14 @@ fn validate_share_roles(def: &AuthzTypeDef, report: &mut impl FnMut(String)) {
                 "share role `{}` is not a relation of the type",
                 role.relation
             )),
+            Some(relation) if role.implies == "submit" => {
+                if relation.allowed != [SubjectType::LINK] {
+                    report(format!(
+                        "submission role `{}` must accept only links",
+                        role.relation
+                    ));
+                }
+            }
             Some(relation) => {
                 // A members-only relation names who it takes; the others are refused when
                 // shared with.
