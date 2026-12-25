@@ -14,7 +14,9 @@ use http::HeaderMap;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Failure, FamilyRow, Form, TokenEndpoint, read, respond, revoke_family, standing};
+use super::{
+    Failure, FamilyRow, Form, TokenEndpoint, read, respond, revoke_family, standing_since,
+};
 use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::clients::Client;
 use crate::tokens::jwt::TokenKind;
@@ -101,7 +103,9 @@ impl TokenEndpoint {
             .await?
             .filter(|f| f.revoked_at.is_none() && f.rotated_at.is_none() && f.expires_at() > now);
         let standing = match &family {
-            Some(f) => standing(&mut tx, f.account_id, f.household_id).await?,
+            Some(f) => {
+                standing_since(&mut tx, f.account_id, f.household_id, Some(f.auth_time)).await?
+            }
             None => None,
         };
         tx.commit().await?;

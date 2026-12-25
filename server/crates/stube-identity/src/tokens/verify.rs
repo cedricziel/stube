@@ -35,7 +35,7 @@ use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::metadata::issuer;
 use crate::oauth::scopes::for_role;
-use crate::oauth::token::{Standing, standing};
+use crate::oauth::token::{Standing, standing_since};
 
 /// Clock skew accepted on `exp` and `iat`, in seconds.
 pub(crate) const SKEW: i64 = 30;
@@ -191,7 +191,10 @@ impl TokenVerifiers {
         let standing = if revoked {
             None
         } else {
-            standing(&mut tx, account, household).await?
+            let auth_time = claims
+                .auth_time
+                .and_then(|t| OffsetDateTime::from_unix_timestamp(t).ok());
+            standing_since(&mut tx, account, household, auth_time).await?
         };
         tx.commit().await?;
         Ok(standing.map(|standing| Checked {

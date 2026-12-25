@@ -237,6 +237,14 @@ for path in ui/manifest ui/desktop me/tokens me/app-passwords household/former-m
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Signing out everywhere needs a signed-in person.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
+  -d '{"keep_current":false}' "http://127.0.0.1:$port/api/v1/me/sign-out" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# So does signing a member out of the household.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' \
+  "http://127.0.0.1:$port/api/v1/household/members/0190aa00-0000-7000-8000-000000000001/sign-out" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Music artist, album and track reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \

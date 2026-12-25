@@ -13,6 +13,7 @@ export interface Household {
 /** An item of `GET /api/v1/household/members`; `email` is null when the account has none. */
 export interface Member {
   readonly id: string;
+  readonly kind: "person" | "service";
   readonly display_name: string;
   readonly username: string;
   readonly email: string | null;

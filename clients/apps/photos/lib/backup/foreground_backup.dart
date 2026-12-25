@@ -364,7 +364,7 @@ final class ForegroundBackup {
       backupScopeFor(session.record.server, session.record.accountId),
     );
     Future<bool> wanted(String itemKey) =>
-        stillUploading(ledger, deviceId, itemKey);
+        stillUploading(ledger, deviceId, itemKey, sharedAlbums());
     final reconcile = native == null
         ? null
         : NativeReconcile(uploads: native, accountKey: accountKey);
@@ -578,6 +578,7 @@ final class ForegroundBackup {
     BackupLedger ledger,
     String deviceId,
     String itemKey,
+    Set<String>? sharedAlbums,
   ) async {
     final ({String localId, String resource}) key;
     try {
@@ -592,7 +593,9 @@ final class ForegroundBackup {
         resource: key.resource,
       ),
     );
-    return row != null && row.status == 'uploading';
+    return row != null &&
+        row.status == 'uploading' &&
+        !fromUntickedAlbum(row, sharedAlbums);
   }
 
   /// The account's access token for a chunk handed to the system: null only when the account is

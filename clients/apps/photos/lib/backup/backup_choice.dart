@@ -42,21 +42,22 @@ Future<bool> saveAlbumChoice({
   final run = await _lock(backupLockFile(durable), wait);
   if (run == null) return false;
   try {
+    // First, and without listing anything: an unticked shared album may be gone, or not be
+    // listable now.
+    for (final row in await ledger.dropUnticked(
+      setup.deviceId,
+      ticked: shared,
+    )) {
+      await discard(row);
+    }
+    if (albums == null) return true;
     final bool Function(String) keep;
     try {
-      Future<Set<String>> sharedAssets(Set<String> ids) async =>
-          ids.isEmpty ? const {} : await assetsOfSharedAlbums!(ids);
-      if (albums == null) {
-        final gone = await sharedAssets(unticked);
-        final still = await sharedAssets(shared);
-        keep = (id) => !gone.contains(id) || still.contains(id);
-      } else {
-        final kept = {
-          if (albums.isNotEmpty) ...await assetsOfAlbums(albums),
-          ...await sharedAssets(shared),
-        };
-        keep = kept.contains;
-      }
+      final kept = {
+        if (albums.isNotEmpty) ...await assetsOfAlbums(albums),
+        if (shared.isNotEmpty) ...await assetsOfSharedAlbums!(shared),
+      };
+      keep = kept.contains;
     } on Exception {
       return false;
     }

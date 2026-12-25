@@ -11,6 +11,7 @@ mod invitations;
 mod join_rules;
 mod me;
 mod service_accounts;
+mod sign_out;
 mod tokens;
 
 use std::sync::{Arc, OnceLock};
@@ -242,6 +243,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(join_rules::routes())
         .chain(service_accounts::routes())
         .chain(tokens::routes())
+        .chain(sign_out::routes())
         .map(|route| spec(handle, route))
         .chain(admin)
         .collect()
@@ -409,7 +411,8 @@ fn account_problem(error: AccountError) -> Problem {
         }
         AccountError::UsernameTaken
         | AccountError::AlreadyMember
-        | AccountError::LastInstanceAdmin => {
+        | AccountError::LastInstanceAdmin
+        | AccountError::NeverSignsIn => {
             Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
         }
         AccountError::LastOwner { household } => Problem::core(CoreProblem::Conflict)

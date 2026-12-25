@@ -246,8 +246,17 @@ impl Form {
 }
 
 /// Username, display name, email, whether it is verified, whether the
-/// account is an instance admin, and its role in the household.
-type StandingRow = (String, String, Option<String>, bool, bool, Option<String>);
+/// account is an instance admin, its role in the household, and when the
+/// household signed it out.
+type StandingRow = (
+    String,
+    String,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+    Option<OffsetDateTime>,
+);
 
 /// The account behind a grant, as it stands now.
 pub(crate) struct Standing {
@@ -256,9 +265,16 @@ pub(crate) struct Standing {
     display_name: String,
     email: Option<String>,
     email_verified: bool,
+    signed_out_at: Option<OffsetDateTime>,
 }
 
 impl Standing {
+    /// Whether the household still accepts a sign-in at `auth_time`; see
+    /// [`crate::sign_out::accepts`].
+    pub(crate) fn accepts(&self, auth_time: Option<OffsetDateTime>) -> bool {
+        crate::sign_out::accepts(self.signed_out_at, auth_time)
+    }
+
     /// `scopes` without `core:admin` unless the live role allows it.
     pub(crate) fn allowed(&self, scopes: Vec<String>) -> Vec<String> {
         scopes::for_role(scopes, self.role)
@@ -315,6 +331,7 @@ struct CodeRow {
     used_at: Option<OffsetDateTime>,
     family_id: Option<Uuid>,
     amr: Vec<String>,
+    session_id: Uuid,
 }
 
 #[derive(sqlx::FromRow)]
@@ -566,7 +583,7 @@ impl TokenEndpoint {
         let mut tx = self.0.db.instance_tx().await?;
         let row: Option<CodeRow> = sqlx::query_as(
             "SELECT client_id, account_id, household_id, redirect_uri, code_challenge, resource, \
-               scopes, nonce, auth_time, expires_at, used_at, family_id, amr \
+               scopes, nonce, auth_time, expires_at, used_at, family_id, amr, session_id \
              FROM core.authorization_codes WHERE code_hash = $1 FOR UPDATE",
         )
         .bind(hash.as_bytes().as_slice())
@@ -588,7 +605,14 @@ impl TokenEndpoint {
         if row.client_id != client.id {
             return Err(invalid_grant("the code is not valid"));
         }
-        let standing = standing(&mut tx, row.account_id, row.household_id).await?;
+        // Locks the sign-in, so ending it waits for the family begun here.
+        let signed_in: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM core.sessions WHERE id = $1 FOR KEY SHARE")
+                .bind(row.session_id)
+                .fetch_optional(tx.conn())
+                .await?;
+        let at = Some(row.auth_time);
+        let standing = standing_since(&mut tx, row.account_id, row.household_id, at).await?;
         let refused = if row.expires_at <= now {
             Some(invalid_grant("the code has expired"))
         } else if row.redirect_uri != redirect_uri {
@@ -597,6 +621,8 @@ impl TokenEndpoint {
             Some(invalid_grant("code_verifier does not match"))
         } else if standing.is_none() {
             Some(invalid_grant("the account may no longer use this grant"))
+        } else if signed_in.is_none() {
+            Some(invalid_grant("the sign-in behind the code has ended"))
         } else if caller == Caller::Web && row.resource != self.api_resource() {
             Some(invalid_grant("the code is not for the API"))
         } else {
@@ -743,7 +769,9 @@ impl TokenEndpoint {
             tracing::warn!(client = %client.id, sid = %family.id, "refresh token reused; family revoked");
             return Err(invalid_grant("the refresh token was already used"));
         }
-        let Some(standing) = standing(&mut tx, family.account_id, family.household_id).await?
+        let at = Some(family.auth_time);
+        let Some(standing) =
+            standing_since(&mut tx, family.account_id, family.household_id, at).await?
         else {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
@@ -1060,6 +1088,19 @@ fn offers_refresh(client: &Client, scopes: &[String]) -> bool {
         && (client.kind == ClientKind::FirstParty || scopes.iter().any(|s| s == "offline_access"))
 }
 
+/// [`standing`] for a credential from a sign-in at `auth_time`: also `None`
+/// when the household signed the member out since. App passwords and personal
+/// access tokens come from no sign-in, so they ask [`standing`].
+pub(crate) async fn standing_since(
+    tx: &mut InstanceTx,
+    account: AccountId,
+    household: Option<HouseholdId>,
+    auth_time: Option<OffsetDateTime>,
+) -> Result<Option<Standing>, sqlx::Error> {
+    let standing = standing(tx, account, household).await?;
+    Ok(standing.filter(|s| s.accepts(auth_time)))
+}
+
 /// The account's standing for a grant bound to `household`: active, and a
 /// member of that live household (or, without a household, still an
 /// instance admin). `None` when the grant may no longer be used.
@@ -1074,14 +1115,18 @@ pub(crate) async fn standing(
                   JOIN core.households h ON h.id = m.household_id \
                   LEFT JOIN core.household_settings s ON s.household_id = h.id \
                  WHERE m.account_id = a.id AND m.household_id = $2 \
-                   AND h.deleted_at IS NULL AND s.suspended_at IS NULL) \
+                   AND h.deleted_at IS NULL AND s.suspended_at IS NULL), \
+               (SELECT m.signed_out_at FROM core.memberships m \
+                 WHERE m.account_id = a.id AND m.household_id = $2) \
              FROM core.accounts a WHERE a.id = $1 AND a.status = 'active'",
     )
     .bind(account)
     .bind(household)
     .fetch_optional(tx.conn())
     .await?;
-    let Some((username, display_name, email, email_verified, instance_admin, role)) = row else {
+    let Some((username, display_name, email, email_verified, instance_admin, role, signed_out_at)) =
+        row
+    else {
         return Ok(None);
     };
     let role = role.as_deref().and_then(parse_role);
@@ -1095,6 +1140,7 @@ pub(crate) async fn standing(
         display_name,
         email,
         email_verified,
+        signed_out_at,
     }))
 }
 

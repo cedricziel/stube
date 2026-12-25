@@ -377,7 +377,11 @@ async fn members_openapi_matches_wire() {
     let member = &schemas["HouseholdMember"];
     let item = &wire.body["items"][0];
     assert_eq!(keys(&member["properties"]), keys(item));
-    assert_eq!(sorted(&member["required"]), keys(item));
+    // `kind` is always sent, but newer clients also read lists of servers without it.
+    let mut required = sorted(&member["required"]);
+    required.push("kind".to_owned());
+    required.sort();
+    assert_eq!(required, keys(item));
     // The address is there for those who manage members and null, but still there, for the rest.
     let guest = home.as_(&f, home.guest, Role::Guest);
     let hidden = api.get(&guest, "/household/members").await;

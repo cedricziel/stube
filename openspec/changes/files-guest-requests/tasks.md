@@ -32,3 +32,8 @@
 
 - [x] 5.1 Start with `owner creates and revokes a request across folders`. Add expiry, copy and central revocation controls and document the workflow.
 - [x] 5.2 Run the two-guest proof, focused checks, make check and verify. Require green applicable CI and independent review for each PR.
+
+## 6. Bound a request
+
+- [x] 6.1 Start with `parallel_submissions_cannot_pass_the_budget`, `a_links_bytes_and_uploads_per_minute_are_bounded`, `a_refused_submission_stores_no_blob` and `each_link_has_its_own_budget_and_a_closed_one_stays_closed`. Add the per-link budget and the guest page's full and busy messages.
+- [x] 6.2 Start with `a_locked_folder_refusal_is_not_replayed` and `a_submission_is_named_when_the_numbered_names_are_taken`.
