@@ -185,6 +185,8 @@ album_path = f"/api/photos/v1/albums/{album}"
 assert owner.api(album_path)["title"] == "At the lake"
 assert [item["id"] for item in owner.api(album_path + "/assets")["items"]] == [asset]
 if phase == "restored":
+    restores = owner.api("/api/v1/me/households")["items"][0]["restores"]
+    assert len(restores) == 1 and restores[0]["backup_taken_at"], restores
     # More changes than the old server made, so no state is refused just for being ahead.
     for number in range(8):
         write(dav_password, "private.txt", f"Written after the restore {number}\n".encode())

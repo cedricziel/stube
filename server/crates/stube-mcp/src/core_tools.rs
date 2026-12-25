@@ -84,6 +84,18 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
                             "name": {"type": "string"},
                             "role": {"type": "string"},
                             "current": {"type": "boolean"},
+                            "restores": {
+                                "type": ["array", "null"],
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "backup_taken_at": {"type": "string"},
+                                    },
+                                    "required": ["id", "backup_taken_at"],
+                                    "additionalProperties": false,
+                                },
+                            },
                         },
                         "required": ["id", "name", "role", "current"],
                         "additionalProperties": false,

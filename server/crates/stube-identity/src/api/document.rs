@@ -8,7 +8,8 @@ use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{
-    AdditionalProperties, Array, ObjectBuilder, OneOfBuilder, Schema, SchemaType, Type,
+    AdditionalProperties, Array, ArrayBuilder, ObjectBuilder, OneOfBuilder, Schema, SchemaType,
+    Type,
 };
 use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
@@ -134,6 +135,7 @@ pub(super) fn components() -> Components {
         ("SignOutRequest", sign_out_request()),
         ("MemberSignOutRequest", member_sign_out_request()),
         ("MyHousehold", my_household()),
+        ("Restore", restore()),
         ("MyHouseholds", my_households()),
         ("IdentityProvider", identity_provider()),
         ("IdentityProviders", identity_providers()),
@@ -368,8 +370,27 @@ fn my_household() -> Schema {
             ("name", inline(text())),
             ("role", inline(text())),
             ("current", inline(flag())),
+            ("restores", inline(restores())),
         ],
         &["id", "name", "role", "current"],
+    )
+}
+
+/// The restores of the instance, oldest first; `null` when it was never restored.
+fn restores() -> Schema {
+    Schema::Array(
+        ArrayBuilder::new()
+            .schema_type(SchemaType::Array(vec![Type::Array, Type::Null]))
+            .items(reference("Restore"))
+            .build(),
+    )
+}
+
+/// One restore of the instance.
+fn restore() -> Schema {
+    object(
+        &[("id", inline(text())), ("backup_taken_at", inline(text()))],
+        &["id", "backup_taken_at"],
     )
 }
 

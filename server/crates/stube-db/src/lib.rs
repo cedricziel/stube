@@ -10,6 +10,7 @@ pub mod invariants;
 pub mod master_key;
 pub mod migrate;
 mod pool;
+pub mod restores;
 pub mod sealer;
 pub mod settings;
 #[cfg(feature = "testing")]

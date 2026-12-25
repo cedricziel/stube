@@ -219,8 +219,10 @@ async fn current_household_flagged() {
     assert_eq!(
         items,
         [
-            json!({"id": a.to_string(), "name": "A", "role": "admin", "current": true}),
-            json!({"id": b.to_string(), "name": "B", "role": "guest", "current": false}),
+            json!({"id": a.to_string(), "name": "A", "role": "admin", "current": true,
+                   "restores": null}),
+            json!({"id": b.to_string(), "name": "B", "role": "guest", "current": false,
+                   "restores": null}),
         ]
     );
 }
@@ -275,7 +277,10 @@ async fn households_openapi_matches_wire() {
         .map(|name| name.as_str().unwrap().to_owned())
         .collect();
     required.sort();
-    assert_eq!(required, keys(item));
+    // `restores` is optional: a client may talk to a server that does not send it.
+    let mut always = keys(item);
+    always.retain(|key| key != "restores");
+    assert_eq!(required, always);
 }
 
 #[tokio::test]

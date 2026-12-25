@@ -270,7 +270,7 @@ async fn scratch(set: &Path, m: &Manifest, app: &Url, admin: &Url) -> Result<()>
     let mut conn = PgConnection::connect(admin.as_str()).await?;
     conn.execute("CREATE EXTENSION vector").await?;
     load(set, m, app, admin).await?;
-    finish::finish(admin).await
+    finish::finish(admin, &m.created_at).await
 }
 
 // A disconnected backend may still commit CREATE DATABASE. A session

@@ -88,6 +88,6 @@ pub(super) async fn restore(path: &str, key_file: Option<&str>) -> Result<PathBu
     empty(&mut conn).await?;
     verify::load(set, &manifest, &app, &admin).await?;
     let new_key = key_file.map(|_| (target.as_path(), key.as_str()));
-    finish::install(&admin, stage.path(), &blobs, new_key).await?;
+    finish::install(&admin, stage.path(), &blobs, new_key, &manifest.created_at).await?;
     Ok(set.to_owned())
 }
