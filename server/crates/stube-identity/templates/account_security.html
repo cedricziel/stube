@@ -3,7 +3,7 @@
 {% block head %}{% if passkeys_available %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Account security</h1>
-{% if restricted %}<p class="notice">You signed in with a recovery code. Add {% if passkeys_available %}a passkey or {% endif %}a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
+{% if restricted %}<p class="notice">You signed in to recover this account. Add {% if passkeys_available %}a passkey or {% endif %}a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 
 <section aria-labelledby="passkeys-heading">

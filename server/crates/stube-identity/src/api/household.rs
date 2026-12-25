@@ -91,13 +91,13 @@ type RecoveryRow = (
     uuid::Uuid,
     uuid::Uuid,
     Option<String>,
-    uuid::Uuid,
+    Option<uuid::Uuid>,
     Option<String>,
     OffsetDateTime,
     Option<OffsetDateTime>,
 );
 
-/// `GET /household/audit/recoveries`: the recovery links an instance admin issued for an
+/// `GET /household/audit/recoveries`: the recovery links issued, by an instance admin or on the server host, for an
 /// account that is (or was) a member of this household (design.md §3, `accounts` spec).
 async fn recovery_audit(
     State(ctx): State<ModuleCtx>,
@@ -144,7 +144,7 @@ async fn recovery_audit(
                 RecoveryBody {
                     id,
                     account: named(account, account_name),
-                    issued_by: named(issued_by, issuer_name),
+                    issued_by: issued_by.and_then(|id| named(id, issuer_name)),
                     issued_at,
                     used_at,
                 }
