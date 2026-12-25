@@ -1031,6 +1031,12 @@ fn exists_operation() -> Operation {
                 .content("application/json", schema("FilesNodesExist"))
                 .build(),
         )
+        .response(
+            "400",
+            crate::scan::problem_response(
+                "`validation`: more than 100 IDs, or one that is not a file or folder ID",
+            ),
+        )
         .build()
 }
 

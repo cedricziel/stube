@@ -5680,6 +5680,16 @@
             },
             "description": "Every ID as sent, in one of the two lists"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: more than 100 IDs, or one that is not a file or folder ID"
+          },
           "401": {
             "content": {
               "application/problem+json": {
