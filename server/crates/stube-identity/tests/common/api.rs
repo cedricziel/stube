@@ -211,7 +211,11 @@ impl Fixture {
         .unwrap();
         let mut router = axum::Router::new();
         for spec in stube_identity::api::routes(&handle) {
-            router = router.route(&format!("/api/v{}{}", spec.major, spec.path), spec.handler);
+            let admin = if spec.instance_admin { "/admin" } else { "" };
+            router = router.route(
+                &format!("/api/v{}{admin}{}", spec.major, spec.path),
+                spec.handler,
+            );
         }
         Api {
             router: router.with_state(ctx),

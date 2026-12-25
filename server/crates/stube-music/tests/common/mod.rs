@@ -412,6 +412,19 @@ const WORLD_CAPABILITIES: [Capability; 8] = [
     Capability::Search,
 ];
 
+fn world_validators(production_files: bool) -> stube_sdk::contributions::Validators {
+    let mut validators = stube_sdk::contributions::Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    if production_files {
+        stube_web::WebBundleValidator::register(&mut validators).unwrap();
+        validators
+            .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+            .unwrap();
+    }
+    validators
+}
+
 fn world_with_file_module(
     db: &Db,
     files: Box<dyn Module>,
@@ -427,12 +440,7 @@ fn world_with_file_module(
         registry.provide(capability);
     }
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
-    let mut validators = stube_sdk::contributions::Validators::new();
-    stube_gateway::register_validators(&mut validators);
-    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    if production_files {
-        stube_web::WebBundleValidator::register(&mut validators).unwrap();
-    }
+    let validators = world_validators(production_files);
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
@@ -584,6 +592,7 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn stube_sdk::search::Search>(
         Capability::Search,
         Arc::new(RecordedSearch::default()),

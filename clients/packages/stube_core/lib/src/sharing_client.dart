@@ -51,6 +51,7 @@ typedef ObjectShare = ({
   String role,
   String? expiresAt,
   Audience? audience,
+  String? etag,
 });
 
 /// Reads the direct shares and public links of one object: the two questions that decide
@@ -144,6 +145,7 @@ final class SharingClient {
         role: share.role,
         expiresAt: share.expiresAt,
         audience: share.audience,
+        etag: share.etag,
       ),
   ];
 
@@ -171,6 +173,18 @@ final class SharingClient {
               ? Audience.members
               : null),
     ),
+  );
+
+  /// Gives the share [id] another [role], if it is still at the version [etag]. It never
+  /// makes a share: a 404 [StubeProblem] says it is gone, a 412 one that it was changed.
+  Future<void> changeRole(
+    String id, {
+    required String etag,
+    required String role,
+  }) => CoreApi(_client).updateShare(
+    id: id,
+    ifMatch: etag,
+    body: ShareUpdate(role: Patch.set(role)),
   );
 
   /// Ends the share [id]. One that is gone already counts as ended.

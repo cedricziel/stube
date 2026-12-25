@@ -255,3 +255,10 @@ export async function changeShare(
   });
   return (await response.json()) as Share;
 }
+
+/** Active links the caller created across objects, without any secrets. */
+export const myLinks = (
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<ShareLink[]> =>
+  listAll<ShareLink>(api, "/api/v1/share-links?mine=true", signal);
