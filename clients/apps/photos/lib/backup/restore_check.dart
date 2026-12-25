@@ -122,30 +122,28 @@ final class RestoreCheck {
   final String deviceId;
 
   /// Where the check stands, from what is kept.
-  Future<RestoreStatus> status() async => (await _read()).status;
+  Future<RestoreStatus> status() async => _read().status;
 
   /// Takes in the restores the server lists; `null` is a server that does not list any.
-  Future<RestoreStatus> note(List<RestoreMarker>? restores) async {
-    final state = await _read();
-    final unseen = [
-      for (final marker in restores ?? const <RestoreMarker>[])
-        if (!state.seen.contains(marker.id)) marker,
-    ];
-    if (unseen.every((marker) => state.pending.contains(marker.id))) {
-      return state.status;
-    }
-    // Counts of what is sent again belong to one check.
-    if (state.pending.isEmpty) state.resent.clear();
-    for (final marker in unseen) {
-      final cutoff = marker.backupTakenAt
-          .subtract(restoreMargin)
-          .millisecondsSinceEpoch;
-      state.cutoff = min(state.cutoff ?? cutoff, cutoff);
-      state.pending.add(marker.id);
-    }
-    await _write(state);
-    return state.status;
-  }
+  Future<RestoreStatus> note(List<RestoreMarker>? restores) async =>
+      _change((state) {
+        final unseen = [
+          for (final marker in restores ?? const <RestoreMarker>[])
+            if (!state.seen.contains(marker.id) &&
+                !state.pending.contains(marker.id))
+              marker,
+        ];
+        if (unseen.isEmpty) return;
+        // Counts of what is sent again belong to one check.
+        if (state.pending.isEmpty) state.resent.clear();
+        for (final marker in unseen) {
+          final cutoff = marker.backupTakenAt
+              .subtract(restoreMargin)
+              .millisecondsSinceEpoch;
+          state.cutoff = min(state.cutoff ?? cutoff, cutoff);
+          state.pending.add(marker.id);
+        }
+      });
 
   /// Asks [files] about every file made since the backup and drops the links to the lost ones;
   /// [phone] is asked only when something is lost. A question that fails throws with nothing
@@ -154,7 +152,7 @@ final class RestoreCheck {
     RestoredFiles files,
     Future<PhoneContents> Function() phone,
   ) async {
-    final before = await _read();
+    final before = _read();
     final cutoff = before.cutoff;
     if (before.pending.isEmpty || cutoff == null) return before.status;
     final rows = [
@@ -176,7 +174,9 @@ final class RestoreCheck {
     ];
     final contents = gone.isEmpty ? null : await phone();
     final lost = <LostLink>[];
-    final state = await _read();
+    final resent = <String>{};
+    final notOnPhone = <String>{};
+    final notCovered = <String>{};
     for (final row in gone) {
       final onPhone = contents!.present.contains(row.localId);
       final video = row.resource == 'video' || row.resource == 'paired_video';
@@ -185,10 +185,10 @@ final class RestoreCheck {
           contents.covered.contains(row.localId) &&
           (contents.includeVideos || !video);
       (sendable
-              ? state.resent
+              ? resent
               : onPhone
-              ? state.notCovered
-              : state.notOnPhone)
+              ? notCovered
+              : notOnPhone)
           .add(row.localId);
       lost.add((
         key: AssetKey(
@@ -201,27 +201,27 @@ final class RestoreCheck {
       ));
     }
     // Counted before the links go: a run that ends in between counts the same items again.
-    await _write(state);
+    _change((state) {
+      state.resent.addAll(resent);
+      state.notOnPhone.addAll(notOnPhone);
+      state.notCovered.addAll(notCovered);
+    });
     await ledger.dropLostLinks(lost);
-    if (!answers.containsValue(ServerFile.unknown)) {
-      // A restore noted meanwhile may reach further back and stays pending.
-      if (state.cutoff == cutoff) {
-        state.seen.addAll(state.pending);
-        state.pending.clear();
-        state.cutoff = null;
-      }
-      await _write(state);
-    }
-    return state.status;
+    if (answers.containsValue(ServerFile.unknown)) return _read().status;
+    // Only what was known when the files were asked about: a restore noted since stays
+    // pending, and keeps how far back to look.
+    return _change((state) {
+      state.seen.addAll(before.pending);
+      state.pending.removeAll(before.pending);
+      if (state.pending.isEmpty) state.cutoff = null;
+    });
   }
 
   /// Puts away the counts of what is lost for good.
-  Future<void> dismissGone() async {
-    final state = await _read();
+  Future<void> dismissGone() async => _change((state) {
     state.notOnPhone.clear();
     state.notCovered.clear();
-    await _write(state);
-  }
+  });
 
   // A Files id is a UUIDv7: its first 48 bits are when the server made it. One that is not is
   // checked rather than trusted.
@@ -235,43 +235,39 @@ final class RestoreCheck {
     return made == null || made > cutoff;
   }
 
-  // A state that cannot be read counts as none, so the restore is checked again.
-  Future<_State> _read() async {
+  // Read, changed and written with nothing awaited in between, so that no other change of
+  // this state can come between them and be written over.
+  RestoreStatus _change(void Function(_State state) change) {
+    final devices = _devices();
+    final state = _State.parse(devices[deviceId]);
+    change(state);
+    devices[deviceId] = state.toJson();
+    File('${file.path}.tmp')
+      ..writeAsStringSync(
+        jsonEncode({'version': 1, 'devices': devices}),
+        flush: true,
+      )
+      ..renameSync(file.path);
+    return state.status;
+  }
+
+  _State _read() => _State.parse(_devices()[deviceId]);
+
+  // A file that cannot be read counts as empty, so a restore is checked again.
+  Map<String, Object?> _devices() {
     try {
       if (file.existsSync()) {
-        if (jsonDecode(await file.readAsString()) case {
+        if (jsonDecode(file.readAsStringSync()) case {
           'version': 1,
           'devices': final Map<String, Object?> devices,
         }) {
-          return _State.parse(devices[deviceId]);
+          return devices;
         }
       }
     } on FormatException {
-      return _State();
+      // Written anew by the next change.
     }
-    return _State();
-  }
-
-  Future<void> _write(_State state) async {
-    var devices = <String, Object?>{};
-    try {
-      if (file.existsSync()) {
-        if (jsonDecode(await file.readAsString()) case {
-          'devices': final Map<String, Object?> kept,
-        }) {
-          devices = kept;
-        }
-      }
-    } on FormatException {
-      // Written anew.
-    }
-    devices[deviceId] = state.toJson();
-    final temporary = File('${file.path}.tmp');
-    await temporary.writeAsString(
-      jsonEncode({'version': 1, 'devices': devices}),
-      flush: true,
-    );
-    await temporary.rename(file.path);
+    return {};
   }
 }
 

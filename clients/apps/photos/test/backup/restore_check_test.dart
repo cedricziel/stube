@@ -31,12 +31,18 @@ final class _Server implements RestoredFiles {
   /// Batches from this one on fail.
   int? failFrom;
 
+  /// Runs once, while the first question is under way.
+  Future<void> Function()? meanwhile;
+
   @override
   Future<Map<String, ServerFile>> states(List<String> ids) async {
     if (failFrom != null && asked.length >= failFrom!) {
       throw const SocketException('offline');
     }
     asked.add(ids);
+    final during = meanwhile;
+    meanwhile = null;
+    await during?.call();
     return {for (final id in ids) id: states_[id] ?? answer};
   }
 }
@@ -152,6 +158,25 @@ void main() {
     await check.run(server, phone());
 
     expect(server.asked, hasLength(1));
+  });
+
+  test('a_restore_noted_during_a_check_is_checked_too', () async {
+    await backedUp('p1', fileId(_after));
+    final later = RestoreMarker(
+      id: 'r2',
+      backupTakenAt: _backup.add(const Duration(days: 1)),
+    );
+    await check.note([_marker]);
+    final server = _Server(answer: ServerFile.exists);
+    server.meanwhile = () => check.note([_marker, later]);
+
+    final first = await check.run(server, phone());
+
+    // Asked before the second restore: it is not checked yet.
+    expect(first.pending, isTrue);
+    server.answer = ServerFile.gone;
+    final second = await check.run(server, phone());
+    expect((second.pending, second.resent), (false, 1));
   });
 
   test('a_server_without_the_field_changes_nothing', () async {
