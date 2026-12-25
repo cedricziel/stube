@@ -299,3 +299,38 @@ async fn calendar_retry_after_revocation() {
         403
     );
 }
+
+#[tokio::test]
+async fn full_calendar_keeps_retries_and_edits_available() {
+    let (db, ctx) = setup().await;
+    let home = Households::new(db.db().clone())
+        .create("Full")
+        .await
+        .unwrap()
+        .id;
+    let mut store = Store::open(&ctx, &user(home, Role::Member), true)
+        .await
+        .unwrap();
+    let id = Uuid::now_v7();
+    let tag = store.put(id, None, PICKUP).await.unwrap();
+    sqlx::query(
+        "INSERT INTO events(household_id,id,href,uid,etag,payload)
+        SELECT $1,gen_random_uuid(),n||'.ics',n::text,gen_random_uuid(),'fixture'
+        FROM generate_series(1,1999) n",
+    )
+    .bind(home.uuid())
+    .execute(store.tx.conn())
+    .await
+    .unwrap();
+    let extra = PICKUP.replace("pickup@example", "extra@example");
+    assert_eq!(
+        store
+            .put(Uuid::now_v7(), None, &extra)
+            .await
+            .unwrap_err()
+            .status(),
+        507
+    );
+    assert_eq!(store.put(id, None, PICKUP).await.unwrap_err().status(), 412);
+    store.put(id, Some(tag), MOVED).await.unwrap();
+}

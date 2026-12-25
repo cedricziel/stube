@@ -3,10 +3,10 @@
 {% block content %}
 {% if first_party %}
 <h1>Continue as {{ display_name }}</h1>
-<p>{{ client_name }} signs in as <strong>{{ display_name }}</strong> ({{ username }}).</p>
+<p>{{ client_name }} signs in as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %}.</p>
 {% else %}
 <h1>Allow {{ client_name }}?</h1>
-<p><strong>{{ client_name }}</strong>{% if unverified %} (unverified){% endif %} wants access as <strong>{{ display_name }}</strong> ({{ username }}) and returns you to <strong>{{ redirect_host }}</strong>.</p>
+<p><strong>{{ client_name }}</strong>{% if unverified %} (unverified){% endif %} wants access as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %} and returns you to <strong>{{ redirect_host }}</strong>.</p>
 {% if unverified %}<p class="warning">Stube cannot verify who runs this application. Continue only if you trust it.</p>{% endif %}
 {% if !scopes.is_empty() %}
 <p>It will be able to:</p>
@@ -20,9 +20,9 @@
 {% endif %}{% if block.renewal %}<p>You approved this agent here before. Confirm again to continue.</p>
 {% endif %}{% for section in block.sections %}<h3>{{ section.title }}</h3>
 <ul class="tools">
-{% for item in section.items %}<li{% if item.destructive %} class="warning"{% endif %}><strong>{{ item.label }}</strong>: {{ item.detail }}</li>
+{% for item in section.items %}<li{% if item.destructive %} class="warning"{% endif %}>{% if !item.label.is_empty() %}<strong>{{ item.label }}</strong>: {% endif %}{{ item.detail }}</li>
 {% endfor %}</ul>
-{% for choice in section.choices %}<label><input type="checkbox" name="{{ choice.field }}" form="consent-form"{% if choice.checked %} checked{% endif %}> {{ choice.label }}</label>
+{% for choice in section.choices %}<label class="choice"><input type="checkbox" name="{{ choice.field }}" form="consent-form"{% if choice.checked %} checked{% endif %}> {{ choice.label }}</label>
 {% endfor %}{% endfor %}</section>
 {% endfor %}{% for note in admin_notes %}<p class="warning" role="alert">{{ note }}</p>
 {% endfor %}
@@ -32,10 +32,9 @@
 {% if households.len() > 1 %}
 <fieldset>
 <legend>Household</legend>
-{% for household in households %}<label><input type="radio" name="household" value="{{ household.id }}" required{% if loop.first %} checked{% endif %}> {{ household.name }}</label>
+{% for household in households %}<label class="choice"><input type="radio" name="household" value="{{ household.id }}" required{% if loop.first %} checked{% endif %}> {{ household.name }}</label>
 {% endfor %}</fieldset>
-{% else %}{% for household in households %}<p>Household: <strong>{{ household.name }}</strong></p>
-<input type="hidden" name="household" value="{{ household.id }}">{% endfor %}
+{% else %}{% for household in households %}<input type="hidden" name="household" value="{{ household.id }}">{% endfor %}
 {% endif %}
 <button type="submit" name="decision" value="allow" class="primary">{% if first_party %}Continue{% else %}Allow{% endif %}</button>
 <button type="submit" name="decision" value="deny">{% if first_party %}Cancel{% else %}Deny{% endif %}</button>

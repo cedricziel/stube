@@ -572,3 +572,31 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 - **WHEN** an uploaded photo is not yet in the Stube library
 - **THEN** a later run adds it, and the backup of the file does not wait for this
 
+### Requirement: A restored server is checked before anything is called backed up
+
+When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, before it uploads or says anything is backed up. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.
+
+#### Scenario: A lost file
+
+- **WHEN** a file made after the backup is gone and its item is on the phone and covered
+- **THEN** the item waits to be sent again, under the usual network, power and storage rules
+
+#### Scenario: A file in the trash
+
+- **WHEN** the file is in the trash
+- **THEN** nothing is sent again
+
+#### Scenario: No full answer
+
+- **WHEN** a question fails, is refused or leaves a file untold
+- **THEN** the restore stays unchecked, and the app does not say the items are backed up
+
+#### Scenario: What cannot be sent again
+
+- **WHEN** a lost item is not on the phone, or is not part of what is backed up now
+- **THEN** it is counted as such until the person dismisses the count
+
+#### Scenario: An older server
+
+- **WHEN** the server lists no restores field
+- **THEN** nothing changes

@@ -246,6 +246,15 @@ impl Principal {
         principal
     }
 
+    /// Replaces the scopes.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_scopes(mut self, value: Scopes) -> Self {
+        self.scopes = value;
+        self
+    }
+
     /// Sets the field of the same name.
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]

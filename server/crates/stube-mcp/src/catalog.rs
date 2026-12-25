@@ -56,6 +56,21 @@ impl Entry {
         &self.scopes
     }
 
+    /// What a call of this tool runs with: the `held` scopes and the ones the tool declares
+    /// that they satisfy. Modules check scopes exactly, so without this a tool listed for
+    /// `<module>:write` would refuse its own call. Reads the tool does not declare stay out.
+    #[must_use]
+    pub fn call_scopes(&self, held: &Scopes) -> Scopes {
+        held.iter()
+            .chain(
+                self.scopes
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|scope| satisfies(held, scope)),
+            )
+            .collect()
+    }
+
     /// The contribution, when the entry came from one.
     #[must_use]
     pub fn tool(&self) -> Option<&ToolSpec> {
@@ -86,6 +101,8 @@ impl Entry {
 }
 
 /// Whether `scopes` grant `required`, with `<module>:write` satisfying `<module>:read`.
+/// The one rule for the consent page, the tool list and the call: it never crosses modules
+/// and no admin scope takes part in it.
 #[must_use]
 pub fn satisfies(scopes: &Scopes, required: &str) -> bool {
     if scopes.has(required) {
@@ -327,6 +344,37 @@ mod tests {
         let view = view(&["demo:write"], &["demo"], &["demo_get", "demo_create"]);
 
         assert_eq!(names(&view), ["demo_create", "demo_get"]);
+    }
+
+    #[test]
+    fn only_write_satisfies_read_and_only_in_its_area() {
+        let scopes = |held: &[&str]| held.iter().copied().collect::<Scopes>();
+
+        assert!(satisfies(&scopes(&["files:write"]), "files:read"));
+        for (held, required) in [
+            ("files:write", "photos:read"),
+            ("files:write", "core:read"),
+            ("files:read", "files:write"),
+            ("core:write", "core:admin"),
+            ("core:admin", "core:read"),
+            ("core:admin", "core:write"),
+            ("instance:admin", "core:read"),
+            ("instance:admin", "files:read"),
+            ("core:write", "instance:admin"),
+        ] {
+            assert!(
+                !satisfies(&scopes(&[held]), required),
+                "{held} -> {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tool_outside_an_older_snapshot_stays_hidden() {
+        let view = view(&["demo:write"], &["demo"], &["demo_create"]);
+
+        assert_eq!(names(&view), ["demo_create"]);
+        assert!(catalog().resolve("demo_get", &view).is_none());
     }
 
     #[test]

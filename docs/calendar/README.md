@@ -29,7 +29,7 @@ To reproduce the file check from the repository root, run
 `uv run docs/calendar/test_pickup.py`. This expands both files with an
 independent reader. It does not exercise a phone or contact a Stube server.
 
-## Two-phone acceptance check once CalDAV is available
+## Two-phone acceptance check with the optional module
 
 Use fresh test calendars. Connect two separate test members of the same
 household on the two phones. Keep the display zones above.
@@ -93,3 +93,28 @@ default and decline any prompt to merge or upload existing calendars.
 Discovery and collection refresh use CalDAV protocol requests. Their
 `ParityExemption` covers client negotiation only. Event content has the
 REST and MCP counterparts above. Guests cannot browse the collection.
+
+Refresh uses full ETag listings and whole-event calendar-multiget or
+calendar-query with a VCALENDAR filter and optional VEVENT child. Clients
+requiring time-range filters, partial components or incremental sync are
+unsupported. Requests use absolute paths inside the household collection.
+Each XML request is limited to 4 KiB, multiget to 64 paths and reports to
+2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
+
+## Save one change and refresh
+
+A CalDAV client creates a resource such as `/dav/calendar/household/pickup.ics`
+with `PUT`, `Content-Type: text/calendar` and `If-None-Match: *`. For an edit,
+send the whole series with the same UID and the latest quoted ETag in
+`If-Match`. After a 412, fetch the current series and reconcile changes
+before saving. A 428 means a required condition is missing or unsupported.
+At 2,000 series the household can still edit and refresh existing entries,
+but a new series returns 507. This first version has no DAV delete operation.
+
+Run `cargo test -p stube --test calendar` with the test database configured.
+Two synthetic members use different app passwords. The test rejects a file
+containing a second, private appointment, moves only the March 28 pickup,
+checks both refresh methods and reimports the exact export into a fresh
+household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
+in both zones. These checks cover HTTP clients and an independent file reader.
+Compatibility with specific phone apps still needs the two-phone check above.
