@@ -149,11 +149,107 @@ class Trial(unittest.TestCase):
             self.copy()
         self.assertNotIn(gid('One','file'), self.items)
 
+    def restart(self, book):
+        from trial import checkpoint
+        with checkpoint(book, ROWS, 'Trial') as state:
+            return transfer(self.source, self.dest, ROWS, 'Trial', state)
+
+    def test_resume_after_disconnect_or_full_quota(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.disconnect = 'Two'
+            with self.assertRaises(OSError):
+                self.restart(book)
+            self.assertEqual(self.uploads, [b'abc'])
+            self.assertNotIn('secret', book.read_text())
+            self.assertEqual(book.stat().st_mode & 0o777, 0o600)
+            self.disconnect = None
+            self.restart(book)
+            self.assertEqual(self.uploads, [b'abc', b'def'])
+            self.assertEqual(len(self.items), 5)
+
+    def test_lost_create_reply_reuses_key(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.lost = 'One'
+            with self.assertRaises(OSError):
+                self.restart(book)
+            self.restart(book)
+            self.assertEqual(len(self.created), 4)
+            self.assertEqual(self.uploads, [b'abc', b'def'])
+
+    def test_revoked_access_stops_resume(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.disconnect = 'Two'
+            with self.assertRaises(OSError):
+                self.restart(book)
+            self.disconnect = None
+            self.shared = 'Trial'
+            with self.assertRaisesRegex(Stop, '403'):
+                self.restart(book)
+            self.shared = None
+            self.denied = 'One'
+            with self.assertRaisesRegex(Stop, 'Nextcloud 403'):
+                self.restart(book)
+            self.assertEqual(self.uploads, [b'abc'])
+
+    def test_switching_households_hides_receipt(self):
+        from trial import record_path
+        one = record_path(self.source, self.dest, 'member', 'first', 'Trial')
+        two = record_path(self.source, self.dest, 'member', 'second', 'Trial')
+        self.assertNotEqual(one, two)
+        self.assertNotIn('Trial', one.name)
+
+    def test_quota_retry_keeps_existing_folders(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.full = True
+            with self.assertRaisesRegex(Stop, '507'):
+                self.restart(book)
+            self.full = False
+            self.restart(book)
+            self.assertEqual(len(self.items), 5)
+
     def test_wrong_hash_refuses_verification(self):
         self.corrupt = True
         with self.assertRaisesRegex(Stop, 'mismatch'):
             self.copy()
         self.assertNotIn('Two', self.reads)
+
+    def test_forget_only_discards_local_progress(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from trial import checkpoint
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.restart(book)
+            with checkpoint(book, ROWS, 'Trial', forget=True):
+                pass
+            self.assertFalse(book.exists())
+            self.assertEqual(len(self.items), 5)
+
+    def test_expired_reply_never_recreates_a_moved_item(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.lost = 'Trial'
+            with patch('trial.time.time',return_value=1), self.assertRaises(OSError):
+                self.restart(book)
+            self.items.pop(gid('Trial'))
+            with self.assertRaisesRegex(Stop, 'uncertain'):
+                self.restart(book)
+            self.assertEqual(len(self.items), 1)
 
     def test_change_during_confirmation_prevents_first_write(self):
         from trial import run
@@ -174,3 +270,30 @@ class Trial(unittest.TestCase):
         }), self.assertRaisesRegex(Stop, 'Stube'):
             run(self.source,'https://new.test','token','Trial')
         scan.assert_not_called()
+
+    def test_uncertain_reply_cannot_replay_under_rotated_client(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.lost = 'Trial'
+            with self.assertRaises(OSError):
+                self.restart(book)
+            self.items.pop(gid('Trial'))
+            self.dest.client = 'replacement'
+            self.lost = None
+            with self.assertRaisesRegex(Stop, 'client'):
+                self.restart(book)
+            self.assertEqual(len(self.items), 1)
+
+    def test_malformed_success_keeps_pending_key(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            book = Path(tmp) / 'record'
+            self.malformed = True
+            with self.assertRaisesRegex(Stop, 'identity'):
+                self.restart(book)
+            self.malformed = False
+            self.restart(book)
+            self.assertEqual(len(self.created), 4)

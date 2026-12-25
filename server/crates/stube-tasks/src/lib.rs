@@ -1,0 +1,141 @@
+//! Shared household tasks.
+
+use futures_util::TryStreamExt as _;
+use serde_json::json;
+use stube_sdk::{
+    BoxFuture, Capability, Contributions, GlobalId, Manifest, Migration, Module, ModuleCtx,
+    ModuleError, ObjectResolver, ObjectSummary, Problem, TxScope,
+    authz::AuthzTypeDef,
+    db::sqlx,
+    exports::{ExportFormat, ExportSink, ExportTarget, Exporter},
+    settings::SettingsSchema,
+    surface::ClientSurface,
+    time::OffsetDateTime,
+};
+use uuid::Uuid;
+
+#[cfg(test)]
+mod tests;
+
+/// The household Tasks module.
+#[derive(Debug, Clone, Copy)]
+pub struct Tasks;
+
+fn item_type() -> AuthzTypeDef {
+    AuthzTypeDef::new("item")
+        .permission("view", ["household:edit"])
+        .permission("edit", ["household:edit"])
+        .visibility("view")
+}
+
+impl Module for Tasks {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
+            .contract("^1.7")
+            .capabilities(&[Capability::Db, Capability::Authz])
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        &[Migration {
+            version: 1,
+            name: "shopping",
+            sql: include_str!("../migrations/0001_shopping.sql"),
+        }]
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(item_type());
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self));
+        contributions.add::<Box<dyn Exporter>>(Box::new(Self));
+        contributions.add(ClientSurface::new().route("/tasks/shopping"));
+        let empty = json!({"type":"object","properties":{},"additionalProperties":false});
+        contributions.add(SettingsSchema::new(empty.clone(), empty));
+        Ok(())
+    }
+}
+
+impl ObjectResolver for Tasks {
+    fn object_type(&self) -> &'static str {
+        "tasks/item"
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            // The host checked view on this batch. RLS excludes foreign and missing rows.
+            let wanted: Vec<_> = ids
+                .iter()
+                .filter(|id| id.module() == "tasks" && id.type_name() == "item")
+                .map(GlobalId::uuid)
+                .collect();
+            let mut tx = ctx.begin(scope).await?;
+            let rows: Vec<(Uuid, String, OffsetDateTime)> =
+                sqlx::query_as("SELECT id,label,updated_at FROM shopping_items WHERE id = ANY($1)")
+                    .bind(wanted)
+                    .fetch_all(tx.conn())
+                    .await
+                    .map_err(|e| Problem::internal(&e))?;
+            tx.commit().await?;
+            rows.into_iter()
+                .map(|(id, label, updated)| {
+                    let global = GlobalId::from_parts("tasks", "item", id)
+                        .map_err(|e| Problem::internal(&e))?;
+                    Ok(ObjectSummary::new(
+                        global,
+                        self.object_type(),
+                        label,
+                        "list",
+                        updated,
+                        "/tasks/shopping",
+                    ))
+                })
+                .collect()
+        })
+    }
+}
+
+const FORMATS: &[ExportFormat] = &[ExportFormat::new("json", "RFC 8259", "json")];
+
+impl Exporter for Tasks {
+    fn formats(&self) -> &'static [ExportFormat] {
+        FORMATS
+    }
+
+    fn export<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        target: ExportTarget,
+        out: &'a mut dyn ExportSink,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move {
+            if target != ExportTarget::Household {
+                return Ok(());
+            }
+            let mut tx = ctx.begin(scope).await?;
+            let mut file = out.file("tasks/shopping.json").await?;
+            file.write_all(b"[")?;
+            let mut rows = sqlx::query_scalar::<_, String>(
+                "SELECT json_build_object('id', id, 'label', label,
+                         'checked', checked, 'revision', revision)::text
+                 FROM shopping_items ORDER BY id",
+            )
+            .fetch(tx.conn());
+            let mut first = true;
+            while let Some(row) = rows.try_next().await.map_err(|e| Problem::internal(&e))? {
+                if !first {
+                    file.write_all(b",")?;
+                }
+                file.write_all(row.as_bytes())?;
+                first = false;
+            }
+            drop(rows);
+            file.write_all(b"]")?;
+            tx.commit().await
+        })
+    }
+}
