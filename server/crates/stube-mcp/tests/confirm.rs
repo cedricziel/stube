@@ -23,7 +23,7 @@ use stube_mcp::auth::{Approved, Membership, Recheck};
 use stube_mcp::catalog::{Catalog, Enablement};
 use stube_mcp::config::McpConfig;
 use stube_mcp::confirm::{
-    Asking, Caller, Confirm, Decision, Nonces as _, PgNonces, STATE_TTL, sweep_expired,
+    Asking, Caller, Confirm, Decision, Names, Nonces as _, PgNonces, STATE_TTL, sweep_expired,
 };
 use stube_mcp::endpoint;
 use stube_mcp::pipeline::Dispatch;
@@ -31,8 +31,8 @@ use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::principal::{Jti, Scopes};
 use stube_sdk::{
-    AccountId, BoxFuture, ClientId, CoreProblem, HouseholdId, Principal, PrincipalKind, Problem,
-    Role, TokenVerifier,
+    AccountId, BoxFuture, ClientId, CoreProblem, GlobalId, HouseholdId, ObjectSummary, Principal,
+    PrincipalKind, Problem, Role, TokenVerifier,
 };
 use tower::ServiceExt as _;
 
@@ -108,6 +108,7 @@ struct Harness {
     confirm: Confirm,
     stored: Arc<Stored>,
     sign_in: Arc<SignIn>,
+    seen: Arc<Seen>,
     household: HouseholdId,
     account: AccountId,
 }
@@ -147,6 +148,31 @@ impl Approvals for Stored {
         let approval = self.0.lock().unwrap().clone();
         Box::pin(async move { Ok(approval) })
     }
+}
+
+/// The objects the caller may see; `None` when looking them up fails.
+struct Seen(Mutex<Option<Vec<ObjectSummary>>>);
+
+impl Names for Seen {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a Principal,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        let seen = self.0.lock().unwrap().clone();
+        Box::pin(async move {
+            let seen = seen.ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+            Ok(seen
+                .into_iter()
+                .filter(|summary| ids.contains(&summary.id))
+                .collect())
+        })
+    }
+}
+
+fn seen(id: &str, title: &str) -> ObjectSummary {
+    let now = stube_sdk::time::OffsetDateTime::now_utc();
+    ObjectSummary::new(id.parse().unwrap(), "demo/item", title, "file", now, "/")
 }
 
 fn approval(unattended_writes: bool) -> Approval {
@@ -192,10 +218,12 @@ impl Harness {
         let rows = Arc::new(Memory::default());
         let audit = Arc::new(Audit::new(rows.clone(), &sealer));
         let stored = Arc::new(Stored(Mutex::new(Some(approval(false)))));
+        let seen = Arc::new(Seen(Mutex::new(Some(Vec::new()))));
         let confirm = Confirm::new(
             Arc::new(sealer),
             Arc::new(PgNonces::new(test_db.db().clone())),
             stored.clone(),
+            seen.clone(),
         );
         let module = Arc::new(Module::default());
         let app = endpoint::router(
@@ -224,6 +252,7 @@ impl Harness {
             confirm,
             stored,
             sign_in: Arc::default(),
+            seen,
             household,
             account: AccountId::new(),
         }
@@ -535,24 +564,24 @@ async fn message_names_single_objects_and_counts_lists() {
     for (args, expected) in [
         (
             json!({"id": ALBUM, "photos": photos(10)}),
-            format!("album {ALBUM}; photos (10): {ten}"),
+            format!("album {ALBUM}\nphotos (10): {ten}"),
         ),
         (
             json!({"id": ALBUM, "photos": photos(11)}),
-            format!("album {ALBUM}; photos (11): {ten}, and 1 more"),
+            format!("album {ALBUM}\nphotos (11): {ten}, and 1 more"),
         ),
         (
             json!({"photos": photos(37), "zz": ALBUM}),
-            format!("album {ALBUM}; photos (37): {ten}, and 27 more"),
+            format!("album {ALBUM}\nphotos (37): {ten}, and 27 more"),
         ),
         (
             json!({"photos": photos(11), "to": {"id": ALBUM}, "zz": ITEM}),
-            format!("album {ALBUM}; item {ITEM}; photos (11): {ten}, and 1 more"),
+            format!("album {ALBUM}\nitem {ITEM}\nphotos (11): {ten}, and 1 more"),
         ),
         // Repeats count once, also when the list names a single object again.
         (
             json!({"id": photo(1), "photos": [photo(1), photo(2), photo(2)]}),
-            format!("asset {}; photos (2): {}, {}", photo(1), photo(1), photo(2)),
+            format!("asset {}\nphotos (2): {}, {}", photo(1), photo(1), photo(2)),
         ),
         // A list without a name of its own.
         (
@@ -569,6 +598,73 @@ async fn message_names_single_objects_and_counts_lists() {
         assert_eq!(
             result["inputRequests"]["confirm"]["params"]["message"],
             format!("Delete item: {expected}")
+        );
+    }
+}
+
+/// A name shows after what Stube says about the object, and cannot pass for the question.
+#[tokio::test]
+async fn message_shows_the_name_last_and_harmless() {
+    let harness = Harness::new().await;
+    let long = "n".repeat(61);
+    let cut = format!("{}…", "n".repeat(60));
+    for (title, by_others, expected) in [
+        ("Summer", false, "item \"Summer\""),
+        (
+            "Summer",
+            true,
+            "item (added or changed by someone else) \"Summer\"",
+        ),
+        // Quotes, line breaks and hidden or reordering characters.
+        (
+            "a\"\nphotos (0):\u{202E} \u{201C}b\u{200B}\u{E0041}\t c",
+            false,
+            "item \"a' photos (0): 'b c\"",
+        ),
+        (&long, false, &format!("item \"{cut}\"")),
+        // Nothing left to show.
+        ("\u{200B} ", false, "item"),
+    ] {
+        *harness.seen.0.lock().unwrap() = Some(vec![seen(ITEM, title).with_by_others(by_others)]);
+
+        let result = harness.send(harness.delete()).await;
+
+        let id = if expected == "item" {
+            ITEM.to_owned()
+        } else {
+            format!("({ITEM})")
+        };
+        assert_eq!(
+            result["inputRequests"]["confirm"]["params"]["message"],
+            format!("Delete item: {expected} {id}")
+        );
+    }
+}
+
+/// An app that may not read the module, an object the person cannot see and a failed
+/// lookup all leave the ID, and the question is still asked.
+#[tokio::test]
+async fn message_falls_back_to_the_id() {
+    const PHOTO: &str = "stube:photos:album:0190aa00-0000-7000-8000-000000000003";
+    let harness = Harness::new().await;
+    for (id, summaries) in [
+        (PHOTO, Some(vec![seen(PHOTO, "Secret")])),
+        (ITEM, Some(vec![seen(OTHER_ITEM, "Secret")])),
+        (ITEM, None),
+    ] {
+        *harness.seen.0.lock().unwrap() = summaries;
+
+        let result = harness
+            .send(Call {
+                args: json!({"id": id}),
+                ..harness.delete()
+            })
+            .await;
+
+        let kind = id.split(':').nth(2).unwrap();
+        assert_eq!(
+            result["inputRequests"]["confirm"]["params"]["message"],
+            format!("Delete item: {kind} {id}")
         );
     }
 }

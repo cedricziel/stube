@@ -2,7 +2,7 @@
 //! the person first, or is refused, and the sealed single-use state that ties an answer to
 //! the call it was given for.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,7 +22,9 @@ use stube_sdk::mcp::{Exposure, ToolSpec};
 use stube_sdk::principal::Scopes;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
-use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem, Role};
+use stube_sdk::{
+    BoxFuture, CoreProblem, GlobalId, HouseholdId, ObjectSummary, Principal, Problem, Role,
+};
 use uuid::Uuid;
 
 use crate::approvals::{Approval, Approvals};
@@ -50,6 +52,19 @@ const QUESTION: &str = "confirm";
 
 /// The most global IDs a question names; the rest are counted.
 const MAX_IDS: usize = 10;
+
+/// The most characters of an object's name that a question shows.
+const MAX_NAME: usize = 60;
+
+/// Looks up the objects a question names.
+pub trait Names: Send + Sync {
+    /// The summaries of `ids` that `principal` may view, in any order.
+    fn resolve<'a>(
+        &'a self,
+        principal: &'a Principal,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>>;
+}
 
 /// Which confirmations were used.
 pub trait Nonces: Send + Sync {
@@ -146,6 +161,7 @@ pub struct Confirm {
     sealer: Arc<dyn Sealer>,
     nonces: Arc<dyn Nonces>,
     approvals: Arc<dyn Approvals>,
+    names: Arc<dyn Names>,
 }
 
 impl std::fmt::Debug for Confirm {
@@ -336,15 +352,75 @@ fn plural(tool: &ToolSpec, field: &str, ids: &[GlobalId]) -> String {
     }
 }
 
+/// Whether `c` could hide or reorder what stands around it, or end its line.
+fn hides_text(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0000}'..='\u{E0FFF}'
+        )
+}
+
+/// `title` as a question may show it between quotes: on one line, without characters that
+/// hide text or could close the quotes, and at most [`MAX_NAME`] long. `None` when nothing
+/// is left.
+fn harmless(title: &str) -> Option<String> {
+    let plain: String = title
+        .chars()
+        .filter(|c| c.is_whitespace() || !hides_text(*c))
+        .map(|c| match c {
+            '"' | '\u{201C}'..='\u{201F}' | '\u{2033}' | '\u{2036}' | '\u{FF02}' => '\'',
+            c => c,
+        })
+        .collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut name: String = words.chars().take(MAX_NAME).collect();
+    if name.len() < words.len() {
+        name.push('…');
+    }
+    (!name.is_empty()).then_some(name)
+}
+
+/// One object of a question: its type and what Stube knows about it, then its name, which
+/// somebody may have written to talk the person into agreeing, and its ID.
+fn object(id: &GlobalId, summary: Option<&ObjectSummary>) -> String {
+    let kind = id.type_name();
+    let Some((summary, name)) = summary.and_then(|s| Some((s, harmless(&s.title)?))) else {
+        return format!("{kind} {id}");
+    };
+    let by = if summary.by_others {
+        " (added or changed by someone else)"
+    } else {
+        ""
+    };
+    format!("{kind}{by} \"{name}\" ({id})")
+}
+
 /// The question: the tool's title, every object named on its own, then how many each list
-/// holds and its first [`MAX_IDS`]. Never a name, a title or other text a person or an
-/// outside party wrote, which could talk them into agreeing.
-fn message(tool: &ToolSpec, args: &Value) -> String {
-    let targets = Targets::of(args);
+/// holds and its first [`MAX_IDS`], each on its own line.
+fn message(
+    tool: &ToolSpec,
+    targets: &Targets,
+    summaries: &HashMap<GlobalId, ObjectSummary>,
+) -> String {
     let mut parts: Vec<String> = targets
         .single
         .iter()
-        .map(|id| format!("{} {id}", id.type_name()))
+        .map(|id| object(id, summaries.get(id)))
         .collect();
     parts.extend(targets.lists.iter().map(|(field, ids)| {
         let mut shown: Vec<String> = ids.iter().take(MAX_IDS).map(ToString::to_string).collect();
@@ -357,18 +433,18 @@ fn message(tool: &ToolSpec, args: &Value) -> String {
     if parts.is_empty() {
         return format!("{}?", tool.title);
     }
-    format!("{}: {}", tool.title, parts.join("; "))
+    format!("{}: {}", tool.title, parts.join("\n"))
 }
 
-/// The form that asks for a call of `tool` with `args`.
-fn question(tool: &ToolSpec, args: &Value) -> Result<ElicitRequestParams, Problem> {
+/// The form that asks `message`.
+fn question(message: String) -> Result<ElicitRequestParams, Problem> {
     let schema = ElicitationSchema::builder()
         .required_bool(QUESTION)
         .build()
         .map_err(|_| Problem::core(CoreProblem::Internal))?;
     Ok(ElicitRequestParams::FormElicitationParams {
         meta: None,
-        message: message(tool, args),
+        message,
         requested_schema: schema,
     })
 }
@@ -394,12 +470,11 @@ fn answer(responses: Option<&InputResponses>) -> Option<bool> {
 /// cancelled call all count as "no".
 async fn ask_waiting(
     context: &RequestContext<RoleServer>,
-    tool: &ToolSpec,
-    args: &Value,
+    message: String,
 ) -> Result<bool, Problem> {
     let asked = context
         .peer
-        .create_elicitation_with_timeout(question(tool, args)?, Some(STATE_TTL));
+        .create_elicitation_with_timeout(question(message)?, Some(STATE_TTL));
     let answered = tokio::select! {
         () = context.ct.cancelled() => return Ok(false),
         answered = asked => answered,
@@ -441,11 +516,13 @@ impl Confirm {
         sealer: Arc<dyn Sealer>,
         nonces: Arc<dyn Nonces>,
         approvals: Arc<dyn Approvals>,
+        names: Arc<dyn Names>,
     ) -> Self {
         Self {
             sealer,
             nonces,
             approvals,
+            names,
         }
     }
 
@@ -518,7 +595,8 @@ impl Confirm {
             )));
         }
         if let Asking::Waiting(context) = caller.asking {
-            if !ask_waiting(context, tool, request.args).await? {
+            let message = self.message(request, caller.principal).await;
+            if !ask_waiting(context, message).await? {
                 return Ok(Decision::Refuse(declined(tool)));
             }
             return self
@@ -555,11 +633,41 @@ impl Confirm {
                 Some(true) | None => {}
             }
         }
-        let question = InputRequest::Elicitation(ElicitRequest::new(question(tool, request.args)?));
+        let message = self.message(request, caller.principal).await;
+        let question = InputRequest::Elicitation(ElicitRequest::new(question(message)?));
         Ok(Decision::Ask(Box::new(InputRequiredResult::new(
             Some([(QUESTION.to_owned(), question)].into_iter().collect()),
             Some(self.seal(household, &fresh)?),
         ))))
+    }
+
+    /// The question for `request`, with the names that `principal` may see and its app may
+    /// read. An object without one, also when the lookup fails, shows as its ID.
+    async fn message(&self, request: Request<'_>, principal: &Principal) -> String {
+        let targets = Targets::of(request.args);
+        let readable: Vec<GlobalId> = targets
+            .single
+            .iter()
+            .filter(|id| satisfies(principal.scopes(), &format!("{}:read", id.module())))
+            .take(MAX_IDS)
+            .cloned()
+            .collect();
+        let found = if readable.is_empty() {
+            Vec::new()
+        } else {
+            self.names
+                .resolve(principal, &readable)
+                .await
+                .unwrap_or_else(|problem| {
+                    tracing::warn!(
+                        problem = problem.type_uri(),
+                        "an MCP confirmation shows IDs instead of names"
+                    );
+                    Vec::new()
+                })
+        };
+        let summaries = found.into_iter().map(|s| (s.id.clone(), s)).collect();
+        message(request.tool, &targets, &summaries)
     }
 
     /// Whether a call would still be let in after its person said yes, which may be minutes

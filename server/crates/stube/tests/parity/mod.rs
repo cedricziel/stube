@@ -592,6 +592,17 @@ impl Fixture {
 
     /// A `tools/call` over `/mcp` with `token`.
     pub fn mcp_call(&self, token: &str, tool: &str, arguments: &Value) -> Reply {
+        self.mcp_call_as(token, tool, arguments, &json!({}))
+    }
+
+    /// [`Self::mcp_call`] from an app with `capabilities`.
+    pub fn mcp_call_as(
+        &self,
+        token: &str,
+        tool: &str,
+        arguments: &Value,
+        capabilities: &Value,
+    ) -> Reply {
         let body = json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -601,7 +612,7 @@ impl Fixture {
                 "arguments": arguments,
                 "_meta": {
                     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientCapabilities": capabilities,
                 },
             },
         })
