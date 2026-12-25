@@ -225,6 +225,20 @@ When a call waited for its confirmation in a legacy session, the server SHALL ch
 - **WHEN** a member becomes a `guest`, and the question is then answered with yes
 - **THEN** the call returns problem type `urn:stube:problem:forbidden` and nothing runs
 
+### Requirement: Few calls wait at once
+
+In legacy sessions, at most 5 calls of one account's client in one household SHALL wait for a confirmation at the same time. A further call that needs one SHALL be refused at once, without running, with problem type `urn:stube:problem:rate-limited` and a text that says to answer an open question first.
+
+#### Scenario: Sixth question
+
+- **WHEN** 5 calls of a client wait for their person's answer and it sends another call that needs one
+- **THEN** that call returns problem type `urn:stube:problem:rate-limited` and status 429, and the 5 questions stay open
+
+#### Scenario: Room after an answer
+
+- **WHEN** one of the 5 questions is answered and the client sends the call again
+- **THEN** the person is asked
+
 ### Requirement: Confirmation messages keep user text apart
 
 The confirmation message SHALL be built from texts the tool declares and the number, types and global IDs of the target objects. The only user-controlled text it MAY include is the name of an object named outside a list. That name SHALL come after the tool's title and the object's type, in quotes, on one line, cut to 60 characters, and without quotes, line breaks or characters that hide or reorder text.

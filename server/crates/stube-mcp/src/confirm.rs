@@ -3,7 +3,7 @@
 //! the call it was given for.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -23,7 +23,8 @@ use stube_sdk::principal::Scopes;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
-    BoxFuture, CoreProblem, GlobalId, HouseholdId, ObjectSummary, Principal, Problem, Role,
+    AccountId, BoxFuture, ClientId, CoreProblem, GlobalId, HouseholdId, ObjectSummary, Principal,
+    Problem, Role,
 };
 use uuid::Uuid;
 
@@ -37,6 +38,9 @@ pub const STATE_PURPOSE: &str = "mcp/confirmation-state/v1";
 
 /// How long a question can be answered.
 pub const STATE_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// How many calls of one person's client may wait for an answer at the same time.
+const MAX_WAITING: usize = 5;
 
 /// How often used confirmations are cleaned up.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -155,6 +159,51 @@ struct State {
     exp: u64,
 }
 
+/// Whose calls wait: one person's client in one household.
+type Waiter = (HouseholdId, AccountId, ClientId);
+
+/// How many calls wait for an answer, for each client that has any.
+#[derive(Default)]
+struct Waiting(Mutex<HashMap<Waiter, usize>>);
+
+impl Waiting {
+    /// A place for one more call of `who`, until it is dropped; `None` when all are taken.
+    fn enter(self: &Arc<Self>, who: Waiter) -> Option<Place> {
+        let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = waiting.entry(who.clone()).or_default();
+        if *count >= MAX_WAITING {
+            return None;
+        }
+        *count += 1;
+        Some(Place {
+            waiting: Arc::clone(self),
+            who,
+        })
+    }
+}
+
+/// One waiting call.
+struct Place {
+    waiting: Arc<Waiting>,
+    who: Waiter,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut waiting = self
+            .waiting
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = waiting.get_mut(&self.who) {
+            *count -= 1;
+            if *count == 0 {
+                waiting.remove(&self.who);
+            }
+        }
+    }
+}
+
 /// Seals questions and checks their answers.
 #[derive(Clone)]
 pub struct Confirm {
@@ -162,6 +211,7 @@ pub struct Confirm {
     nonces: Arc<dyn Nonces>,
     approvals: Arc<dyn Approvals>,
     names: Arc<dyn Names>,
+    waiting: Arc<Waiting>,
 }
 
 impl std::fmt::Debug for Confirm {
@@ -282,6 +332,14 @@ fn declined(tool: &ToolSpec) -> Problem {
     )
     .with_detail(format!(
         "\"{}\" did not run, because it was not confirmed.",
+        tool.title
+    ))
+}
+
+fn too_many(tool: &ToolSpec) -> Problem {
+    Problem::core(CoreProblem::RateLimited).with_detail(format!(
+        "\"{}\" did not run, because this app already waits for your answer to {MAX_WAITING} \
+         questions. Answer one of them first.",
         tool.title
     ))
 }
@@ -523,6 +581,7 @@ impl Confirm {
             nonces,
             approvals,
             names,
+            waiting: Arc::default(),
         }
     }
 
@@ -595,8 +654,14 @@ impl Confirm {
             )));
         }
         if let Asking::Waiting(context) = caller.asking {
+            let who = (household, account, client.clone());
+            let Some(place) = self.waiting.enter(who) else {
+                return Ok(Decision::Refuse(too_many(tool)));
+            };
             let message = self.message(request, caller.principal).await;
-            if !ask_waiting(context, message).await? {
+            let agreed = ask_waiting(context, message).await?;
+            drop(place);
+            if !agreed {
                 return Ok(Decision::Refuse(declined(tool)));
             }
             return self
