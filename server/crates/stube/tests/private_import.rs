@@ -98,6 +98,20 @@ async fn private_copy_listing_matches_rest_and_mcp(
 #[tokio::test(flavor = "multi_thread")]
 async fn group_membership_race_blocks_private_create_rest_and_mcp() {
     let (f, user, agent, root) = setup().await;
+    let folder = json!({"parent":root,"name":"Earlier","private_home_only":true});
+    let file = json!({"parent":root,"name":"Earlier.txt","content":"before","private_home_only":true,"idempotency_key":"earlier-file"});
+    let retry_folder = || {
+        f.rest_with_idempotency(
+            &user,
+            "POST",
+            "/api/files/v1/folders",
+            Some(folder.clone()),
+            "earlier-folder",
+        )
+    };
+    let retry_file = || f.mcp_call(&agent, "files_write", &file);
+    assert_eq!(retry_folder().status, 201);
+    assert!(retry_file().structured()["id"].is_string());
     let reader = f.new_member().await;
     let source = ModuleTxSource::core(f.db().clone());
     let scope = TxScope::for_job(f.home, "trial.test");
@@ -163,6 +177,7 @@ async fn group_membership_race_blocks_private_create_rest_and_mcp() {
         })
     };
     let mcp = {
+        let agent = agent.clone();
         let f = f.clone();
         tokio::task::spawn_blocking(move || {
             f.mcp_call(&agent,"files_write",&json!({"parent":root,"name":"One.txt","content":"private","private_home_only":true}))
@@ -179,6 +194,8 @@ async fn group_membership_race_blocks_private_create_rest_and_mcp() {
         &format!("/api/files/v1/folders/{root_id}/children"),
         None,
     );
-    assert_eq!(list.body["items"], json!([]));
+    assert_eq!(list.body["items"].as_array().unwrap().len(), 2);
+    assert_eq!(retry_folder().status, 403, "private_retry_after_share");
+    assert_eq!(retry_file().tool_problem()["status"], 403);
     Arc::into_inner(f).unwrap().stop().await;
 }

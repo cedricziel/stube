@@ -86,3 +86,20 @@ The importer SHALL stop before continuing into a shared destination, even when t
 - **WHEN** a caller retries a private creation after losing view of the item
 - **THEN** the tool SHALL reauthorize before disclosing the stored result, returning 404 `urn:stube:problem:not-found` for the hidden item without a second creation
 - **AND** an opted-in keyed creation SHALL save the result in its write transaction so a completion failure rolls the mutation back
+
+#### Scenario: Recover only the guarded node this key created
+
+- **WHEN** the server stops after committing a guarded file reference but before publishing its metadata
+- **THEN** the same REST key SHALL recover that exact node, recheck private access and publish it once
+- **AND** a different key SHALL never adopt an unfinished node by name or hash
+
+#### Scenario: A share changes after a keyed creation
+
+- **WHEN** a private folder or file gains a reader after creation and the owner retries its key
+- **THEN** both REST and MCP SHALL refuse the retry without disclosing the stored result
+
+#### Scenario: Another change advances the row before settlement
+
+- **WHEN** a subtree update bumps the row version before a guarded creation finishes
+- **THEN** the original retry SHALL still publish metadata once and an ordinary request SHALL NOT settle the unfinished file
+- **AND** ordinary create-with-replacement, content PUT and WebDAV PUT SHALL refuse replacement until the guarded retry publishes the file
