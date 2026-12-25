@@ -275,7 +275,7 @@ fn provider_problem(error: ProviderError) -> Problem {
         ProviderError::Discovery(error) => {
             Problem::validation([FieldError::new("/issuer", error.to_string())])
         }
-        ProviderError::SlugTaken | ProviderError::InUse => {
+        ProviderError::SlugTaken | ProviderError::IssuerTaken | ProviderError::InUse => {
             Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
         }
         ProviderError::NotFound => Problem::core(CoreProblem::NotFound),
