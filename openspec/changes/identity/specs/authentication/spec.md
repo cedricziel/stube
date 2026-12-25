@@ -226,7 +226,7 @@ A login SHALL create a session referenced by a `__Host-stube_session` cookie (Se
 
 ### Requirement: Session listing and sign-out
 
-An account SHALL be able to list its browser sessions and refresh-token grants (client, household, created, last used, IP) through `GET /api/v1/me/sessions` and end any of them through `DELETE /api/v1/me/sessions/{id}`. `/logout` ends the current browser session.
+An account SHALL be able to list its browser sessions and refresh-token grants (client, household, created, last used, IP) through `GET /api/v1/me/sessions` and end any of them through `DELETE /api/v1/me/sessions/{id}`. Only a first-party Stube app SHALL be able to end one. `/logout` ends the current browser session.
 
 #### Scenario: Sign out another device
 
@@ -237,6 +237,11 @@ An account SHALL be able to list its browser sessions and refresh-token grants (
 
 - **WHEN** an account deletes a session ID that belongs to a different account
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Not a Stube app
+
+- **WHEN** another OAuth client or a personal access token with `core:write` deletes one of the account's sessions
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and the session keeps working
 
 #### Scenario: Retried sign-out
 

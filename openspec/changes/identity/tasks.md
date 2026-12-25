@@ -138,6 +138,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 21.3 `/me/tokens` and `/me/app-passwords` registered with `ReplaySealed`, and app passwords added to `GET /me/export` (needs group 15); prove with `tests/api_me.rs::pat_replay_body_is_sealed` and `tests/api_me.rs::retried_app_password_create_returns_same_value`
 - [x] 21.4 Document the `GET /me/households` response (`MyHouseholds`, `MyHousehold`) so the generated Dart client decodes `id`, `name`, `role` and `current` instead of `void`; additive schema correction, wire shape, authorization and `core_list_households` parity unchanged; prove with `tests/api_me.rs::households_openapi_matches_wire`, `tests/api_me.rs::households_listing_is_refused_without_core_read` and `clients/packages/stube_api/test/my_households_test.dart`
 - [x] 21.5 `/me/federated-identities` list and unlink, on `/account/security` too, and linked identities in `GET /me/export` (needs group 18); prove with `tests/api_me.rs::unlinking_only_sign_in_conflicts` and `tests/federation.rs::only_sign_in_cannot_be_unlinked`
+- [x] 21.6 Only a first-party Stube app ends a session; prove with `tests/api_me.rs::only_a_stube_app_ends_a_session`
 
 ## 22. `/api/v1/household`: household, members, invitations
 
