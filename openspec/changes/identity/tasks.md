@@ -106,7 +106,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 16. Device authorization grant
 
 - [ ] 16.1 `POST /oauth/device_authorization` with user code alphabet and format; prove with `oauth::device::tests::user_code_uses_restricted_alphabet`
-- [ ] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`
+- [ ] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`. Redemption checks the membership with `standing_since`, and a sign-out (`sign_out::end_sign_ins`, `Accounts::sign_out_member`) ends pending device codes
 - [ ] 16.3 `/device` page with household choice, consent and 10/15 min guess limit; prove with `tests/device.rs::approved_code_yields_household_bound_tokens` and `tests/device.rs::eleventh_wrong_code_rate_limited`
 
 ## 17. Token exchange and service accounts

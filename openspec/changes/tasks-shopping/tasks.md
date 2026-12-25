@@ -23,5 +23,5 @@ Use the transactional replay shipped in nextcloud-files-import task 2.1b (SDK 1.
 
 ## 5. Shop from two phones
 
-- [ ] 5.1 `shopping_phone_shows_confirmed_state` and `denial_discards_late_response` cover the accessible module web view, audience, retry and refresh. Update the UI guidance and user guide.
+- [x] 5.1 `shopping_phone_shows_confirmed_state` and `denial_discards_late_response` cover the accessible module web view, audience, retry and refresh. Update the UI guidance and user guide.
 - [ ] 5.2 `two_members_confirm_purchase` exercises two independent mobile sessions. Record the synthetic two-phone result separately. Run focused tests, web checks, make check, verify and all applicable required CI checks.
