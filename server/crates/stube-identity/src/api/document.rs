@@ -313,10 +313,14 @@ fn flag() -> Schema {
 
 /// One member of the household, as `GET /household/members` lists it. `email` is always there and
 /// null unless the caller manages the household's members.
+///
+/// `kind` is `person` or `service`. It is not required, so that a client of a newer
+/// version still reads the list of a server that does not send it yet.
 fn household_member() -> Schema {
     object(
         &[
             ("id", inline(text())),
+            ("kind", inline(text())),
             ("username", inline(text())),
             ("display_name", inline(text())),
             ("email", inline(nullable_text())),

@@ -88,6 +88,9 @@ jobs:
           STUBE_IMAGE: stube:ci
           STUBE_SERVER__PUBLIC_URL: https://stube.example.test
         run: docker compose down --volumes --remove-orphans || true
+      - name: Recover an invited household on empty Compose volumes
+        if: matrix.platform == 'linux/amd64'
+        run: bash deploy/tests/compose_recovery.sh
       # Push the tested build by digest; the same inputs hit the cache, so nothing recompiles.
       - if: inputs.push
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

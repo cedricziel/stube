@@ -255,6 +255,16 @@ class ActivitySummary {
   };
 }
 
+class AddShoppingItem {
+  const AddShoppingItem({required this.label});
+
+  factory AddShoppingItem.fromJson(Map<String, dynamic> json) =>
+      AddShoppingItem(label: json['label'] as String);
+
+  final String label;
+  Map<String, dynamic> toJson() => {'label': label};
+}
+
 /// A safe instance-admin summary. It includes the owning household, never the payload.
 class AdminJobItem {
   const AdminJobItem({
@@ -1536,6 +1546,7 @@ class HouseholdMember {
     required this.displayName,
     required this.email,
     required this.id,
+    this.kind,
     required this.role,
     required this.username,
   });
@@ -1545,6 +1556,7 @@ class HouseholdMember {
         displayName: json['display_name'] as String,
         email: json['email'] == null ? null : json['email'] as String,
         id: json['id'] as String,
+        kind: json['kind'] == null ? null : json['kind'] as String,
         role: json['role'] as String,
         username: json['username'] as String,
       );
@@ -1552,12 +1564,14 @@ class HouseholdMember {
   final String displayName;
   final String? email;
   final String id;
+  final String? kind;
   final String role;
   final String username;
   Map<String, dynamic> toJson() => {
     'display_name': displayName,
     'email': email == null ? null : email,
     'id': id,
+    if (kind != null) 'kind': kind!,
     'role': role,
     'username': username,
   };
@@ -3866,6 +3880,53 @@ class SharesPage {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+class ShoppingItem {
+  const ShoppingItem({
+    required this.checked,
+    required this.id,
+    required this.label,
+    required this.revision,
+  });
+
+  factory ShoppingItem.fromJson(Map<String, dynamic> json) => ShoppingItem(
+    checked: json['checked'] as bool,
+    id: json['id'] as String,
+    label: json['label'] as String,
+    revision: json['revision'] as int,
+  );
+
+  final bool checked;
+  final String id;
+  final String label;
+  final int revision;
+  Map<String, dynamic> toJson() => {
+    'checked': checked,
+    'id': id,
+    'label': label,
+    'revision': revision,
+  };
+}
+
+class ShoppingPage {
+  const ShoppingPage({required this.items, required this.nextCursor});
+
+  factory ShoppingPage.fromJson(Map<String, dynamic> json) => ShoppingPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ShoppingItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<ShoppingItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
   };
 }
 

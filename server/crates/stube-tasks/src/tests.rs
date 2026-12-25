@@ -27,7 +27,7 @@ async fn fixture() -> (TestDb, TxScope, TxScope) {
             stube_db::core_migrations(),
             stube_identity::migrations(),
             stube_authz::migrations(),
-            MigrationSource::module("tasks", Tasks.migrations()),
+            MigrationSource::module("tasks", Tasks::default().migrations()),
         ],
     )
     .await
@@ -89,13 +89,14 @@ fn context(db: &TestDb) -> ModuleCtx {
     )
     .unwrap();
     ModuleCtxBuilder::new(
-        &Tasks.manifest(),
+        &Tasks::default().manifest(),
         json!({}),
         ModuleMetrics::new("tasks", Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(
         ModuleTxSource::new(db.db().clone(), "tasks").unwrap(),
     ))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
@@ -154,7 +155,10 @@ async fn mixed_shopping_resolution_hides_denials() {
             .filter(|(_, ok)| *ok)
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
-        let found = Tasks.resolve(&ctx, &scope, &visible).await.unwrap();
+        let found = Tasks::default()
+            .resolve(&ctx, &scope, &visible)
+            .await
+            .unwrap();
         if role == Role::Guest {
             assert_eq!(visible, Vec::<GlobalId>::new());
         } else {
@@ -180,7 +184,7 @@ async fn account_exports_omit_shopping() {
     let ctx = context(&db);
     insert(&ctx, &a).await;
     let mut archive = Archive::default();
-    Tasks
+    Tasks::default()
         .export(
             &ctx,
             &a,
@@ -199,7 +203,7 @@ async fn shopping_json_preserves_state() {
     let milk = insert(&ctx, &a).await;
     insert(&ctx, &b).await;
     let mut archive = Archive::default();
-    Tasks
+    Tasks::default()
         .export(&ctx, &a, ExportTarget::Household, &mut archive)
         .await
         .unwrap();

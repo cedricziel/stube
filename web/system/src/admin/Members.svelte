@@ -128,16 +128,19 @@
               onchange={(role: Role) => void changeRole(member, role)}
             />
           </div>
-          <Button
-            aria-label="Sign out {member.display_name}"
-            onclick={() => {
-              revokeCredentials = false;
-              refusal = null;
-              signingOut = member;
-            }}
-          >
-            Sign out
-          </Button>
+          <!-- A service account never signs in, so it could not come back. -->
+          {#if member.kind !== "service"}
+            <Button
+              aria-label="Sign out {member.display_name}"
+              onclick={() => {
+                revokeCredentials = false;
+                refusal = null;
+                signingOut = member;
+              }}
+            >
+              Sign out
+            </Button>
+          {/if}
           <Button
             aria-label="Remove {member.display_name}"
             onclick={() => {
