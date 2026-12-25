@@ -392,6 +392,7 @@ fn completion_routes(out: &mut Contributions, item: &Value) -> Result<(), Module
  "parameters":[{"in":"path","name":"id","description":"Module-local chore UUID.","required":true,"schema":{"type":"string","format":"uuid"}}],
  "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompleteChore"}}}},
  "responses":{"200":{"description":"Next occurrence","content":{"application/json":{"schema":{"$ref":"#/components/schemas/WeeklyChore"}}}},
+ "400":{"description":"Invalid due date or next occurrence outside the supported years","content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/Problem"}}}},
  "404":{"description":"Unknown chore"},"409":{"description":"Refresh the date and assignee before completing"}}}))?;
     out.add(
         RouteSpec::new(1, Method::POST, COMPLETE, post(complete), op)

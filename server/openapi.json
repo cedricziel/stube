@@ -9875,6 +9875,16 @@
             },
             "description": "Next occurrence"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid due date or next occurrence outside the supported years"
+          },
           "401": {
             "content": {
               "application/problem+json": {
