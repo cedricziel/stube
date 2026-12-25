@@ -2,7 +2,10 @@
 -- `federation` spec "Linking by issuer and subject"). A link is found only by the pair
 -- (`iss`, `sub`); `email` is what the provider reported when it was linked, for display.
 -- A provider with links cannot be deleted, so removing one never takes away the way
--- somebody signs in; disabling it does not touch the links.
+-- somebody signs in; disabling it does not touch the links. Two providers never share an
+-- issuer, as a link made through one would also sign in through the other.
+-- Rollback: forward-only. Restore the pre-upgrade backup and start the previous binary.
+ALTER TABLE identity_providers ADD UNIQUE (issuer);
 CREATE TABLE federated_identities (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES accounts ON DELETE CASCADE,

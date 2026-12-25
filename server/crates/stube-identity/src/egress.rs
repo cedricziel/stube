@@ -1,7 +1,7 @@
 //! Outbound HTTP for documents a client names (Client ID Metadata Documents,
 //! upstream `OpenID` discovery), guarded against SSRF (design.md, "CIMD fetch
 //! as SSRF vector"):
-//! - `https` on port 443 only, no proxy, no redirects, 5 s, 5 KB;
+//! - `https` on port 443 only, no proxy, no redirects, 5 s, 5 KB unless the caller sets another limit;
 //! - every address a host resolves to must be globally routable and outside
 //!   the instance's own networks (each interface address and, for IPv6, its
 //!   /64, re-read at every lookup) and `identity.egress_deny`, checked after
@@ -157,7 +157,7 @@ impl Egress {
         let policy = Arc::new(AddressPolicy { deny });
         #[expect(
             deprecated,
-            reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain; these fetches carry public documents only"
+            reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain"
         )]
         let provider = rustls::crypto::ring::default_provider();
         let tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))

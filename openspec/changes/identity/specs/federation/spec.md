@@ -37,7 +37,7 @@ Instance admins SHALL manage upstream OpenID Providers through `/api/v1/admin/id
 
 ### Requirement: Providers in use keep their identity
 
-The slug and issuer of a provider SHALL NOT change after creation, because the redirect registered at the provider names the one and linked identities the other. A provider that accounts are linked to SHALL NOT be deleted; disabling it stops sign-in and keeps the links.
+The slug and issuer of a provider SHALL NOT change after creation, because the redirect registered at the provider names the one and linked identities the other. Both SHALL be unique. A provider that accounts are linked to SHALL NOT be deleted; disabling it stops sign-in and keeps the links.
 
 #### Scenario: Delete a provider in use
 

@@ -168,7 +168,7 @@ CREATE TABLE core.app_passwords (id uuid PRIMARY KEY, token_hash bytea NOT NULL 
 
 -- federation
 CREATE TABLE core.identity_providers (id uuid PRIMARY KEY, slug text NOT NULL UNIQUE, display_name text NOT NULL,
-  issuer text NOT NULL, client_id text NOT NULL, client_secret_sealed bytea, scopes text[] NOT NULL,
+  issuer text NOT NULL UNIQUE, client_id text NOT NULL, client_secret_sealed bytea, scopes text[] NOT NULL,
   enabled boolean NOT NULL, allow_account_creation boolean NOT NULL, trusted_for_auto_join boolean NOT NULL);
 CREATE TABLE core.federated_identities (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES core.accounts
   ON DELETE CASCADE, provider_id uuid NOT NULL REFERENCES core.identity_providers, iss text NOT NULL,

@@ -135,6 +135,10 @@ pub enum ProviderError {
     /// Another provider has the slug.
     #[error("another provider has this slug")]
     SlugTaken,
+    /// Another provider has the issuer: a link is found by issuer and
+    /// subject, so either provider would sign the same people in.
+    #[error("another provider has this issuer")]
+    IssuerTaken,
     /// Accounts are linked to identities of the provider.
     #[error("people still sign in through this provider; disable it instead")]
     InUse,
@@ -276,8 +280,8 @@ impl Providers {
     ///
     /// # Errors
     ///
-    /// [`ProviderError::Validation`], [`ProviderError::Discovery`] or
-    /// [`ProviderError::SlugTaken`].
+    /// [`ProviderError::Validation`], [`ProviderError::Discovery`],
+    /// [`ProviderError::SlugTaken`] or [`ProviderError::IssuerTaken`].
     pub async fn create(&self, new: NewProvider) -> Result<Provider, ProviderError> {
         check_slug(&new.slug)?;
         let display_name = text("/display_name", &new.display_name)?;
@@ -313,7 +317,13 @@ impl Providers {
         .fetch_one(tx.conn())
         .await
         .map_err(|error| match error {
-            sqlx::Error::Database(db) if db.is_unique_violation() => ProviderError::SlugTaken,
+            sqlx::Error::Database(db) if db.is_unique_violation() => {
+                if db.constraint() == Some("identity_providers_issuer_key") {
+                    ProviderError::IssuerTaken
+                } else {
+                    ProviderError::SlugTaken
+                }
+            }
             error => error.into(),
         })?;
         tx.commit().await?;

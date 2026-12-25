@@ -133,7 +133,7 @@ async fn unusable_fields_name_their_pointer() {
 }
 
 #[tokio::test]
-async fn slug_is_unique_and_a_linked_provider_stays() {
+async fn slug_and_issuer_are_unique_and_a_linked_provider_stays() {
     let f = Fixture::new().await;
     let upstream = MockUpstream::new();
     let providers = f.providers(&upstream);
@@ -141,6 +141,12 @@ async fn slug_is_unique_and_a_linked_provider_stays() {
     assert!(matches!(
         providers.create(new_provider()).await,
         Err(ProviderError::SlugTaken)
+    ));
+    let mut twin = new_provider();
+    twin.slug = "twin".into();
+    assert!(matches!(
+        providers.create(twin).await,
+        Err(ProviderError::IssuerTaken)
     ));
 
     let account = f.account("alice").await;
