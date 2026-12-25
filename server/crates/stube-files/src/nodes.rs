@@ -48,6 +48,15 @@ pub struct StatBody {
     pub not_found: Vec<String>,
 }
 
+/// The answer of `POST /nodes/exists`: every id as it was sent, in one of two lists.
+#[derive(Debug, Serialize)]
+pub struct ExistsBody {
+    /// The nodes that are still here and that the caller may know of.
+    pub exists: Vec<String>,
+    /// Every other id: never there, permanently deleted, or not the caller's to see.
+    pub gone: Vec<String>,
+}
+
 /// One node of a path.
 #[derive(Debug, Serialize)]
 pub struct PathItem {
@@ -228,12 +237,7 @@ pub async fn batch_stat(
     principal: &stube_sdk::Principal,
     request: StatRequest,
 ) -> Result<StatBody, Problem> {
-    if request.ids.len() > MAX_STAT_IDS {
-        return Err(Problem::validation([FieldError::new(
-            "/ids",
-            format!("at most {MAX_STAT_IDS} ids are allowed"),
-        )]));
-    }
+    check_count(&request.ids)?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let mut items = Vec::new();
@@ -250,6 +254,88 @@ pub async fn batch_stat(
     }
     tx.commit().await?;
     Ok(StatBody { items, not_found })
+}
+
+/// `POST /nodes/exists`: which of up to [`MAX_STAT_IDS`] ids are still here, live or in
+/// the trash. A caller may know of a node it can view or that its account created.
+///
+/// # Errors
+///
+/// `validation` for more than [`MAX_STAT_IDS`] ids or an id that is not a Files node.
+pub async fn batch_exists(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    request: StatRequest,
+) -> Result<ExistsBody, Problem> {
+    check_count(&request.ids)?;
+    let ids = request
+        .ids
+        .into_iter()
+        .map(|raw| node_id(&raw).map(|id| (id, raw)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let mut body = ExistsBody {
+        exists: Vec::new(),
+        gone: Vec::new(),
+    };
+    for (id, raw) in ids {
+        if known(ctx, &mut tx, principal, id, &raw).await? {
+            body.exists.push(raw);
+        } else {
+            body.gone.push(raw);
+        }
+    }
+    tx.commit().await?;
+    Ok(body)
+}
+
+/// Whether the node `raw` names is here and `principal` may know it.
+async fn known(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    raw: &str,
+) -> Result<bool, Problem> {
+    let Some(chain) = Chain::load(tx, id).await? else {
+        return Ok(false);
+    };
+    if raw != global_id(chain.node().kind, id) {
+        return Ok(false);
+    }
+    // A permanent delete of a folder marks what was trashed, not all that is below it.
+    let above: Vec<Uuid> = chain.nodes().iter().map(|node| node.id).collect();
+    let (created_by, purging): (Option<Uuid>, bool) = sqlx::query_as(
+        "SELECT created_by, EXISTS (SELECT 1 FROM m_files.nodes \
+           WHERE household_id = core.current_household() AND id = ANY($2) AND purging) \
+         FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .bind(above)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if purging {
+        return Ok(false);
+    }
+    let account = principal.account_id().map(|account| account.uuid());
+    if account.is_some() && created_by == account {
+        return Ok(true);
+    }
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    Ok(chain.visible(tx, &view).await?.is_some())
+}
+
+fn check_count(ids: &[String]) -> Result<(), Problem> {
+    if ids.len() > MAX_STAT_IDS {
+        return Err(Problem::validation([FieldError::new(
+            "/ids",
+            format!("at most {MAX_STAT_IDS} ids are allowed"),
+        )]));
+    }
+    Ok(())
 }
 
 /// `GET /nodes/{id}/path`: the visible chain from the highest ancestor the caller sees.
@@ -840,6 +926,17 @@ async fn batch_stat_route(
     Ok(Json(batch_stat(&ctx, &principal, request).await?))
 }
 
+/// `POST /nodes/exists`.
+async fn batch_exists_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    body: Bytes,
+) -> Result<Json<ExistsBody>, Problem> {
+    let request: StatRequest = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    Ok(Json(batch_exists(&ctx, &principal, request).await?))
+}
+
 /// `GET /nodes/{id}/path`.
 async fn path_route(
     State(ctx): State<ModuleCtx>,
@@ -892,6 +989,14 @@ pub fn routes() -> Vec<RouteSpec> {
         ),
         RouteSpec::new(
             1,
+            Method::POST,
+            "/nodes/exists",
+            post(batch_exists_route),
+            exists_operation(),
+        )
+        .with_components(exists_components()),
+        RouteSpec::new(
+            1,
             Method::GET,
             "/nodes/{id}/path",
             get(path_route),
@@ -906,6 +1011,54 @@ pub fn routes() -> Vec<RouteSpec> {
         )
         .with_components(patch_components()),
     ]
+}
+
+/// The `nodesExist` operation.
+fn exists_operation() -> Operation {
+    let schema = |name: &str| Content::new(Some(RefOr::Ref(Ref::from_schema_name(name))));
+    OperationBuilder::new()
+        .operation_id(Some("nodesExist"))
+        .tag("files")
+        .description(Some(
+            "Which of up to 100 file and folder IDs are still here, live or in the trash, \
+             and either visible to the caller or created by them. gone does not tell a node \
+             that never was from one the caller may not see.",
+        ))
+        .request_body(Some(
+            RequestBody::builder()
+                .required(Some(Required::True))
+                .content("application/json", schema("FilesNodeIds"))
+                .build(),
+        ))
+        .response(
+            "200",
+            ApiResponse::builder()
+                .description("Every ID as sent, in one of the two lists")
+                .content("application/json", schema("FilesNodesExist"))
+                .build(),
+        )
+        .build()
+}
+
+/// The schemas [`exists_operation`] references.
+fn exists_components() -> Components {
+    let ids = serde_json::json!({ "type": "array", "items": { "type": "string" } });
+    let value = serde_json::json!({
+        "schemas": {
+            "FilesNodeIds": {
+                "type": "object",
+                "required": ["ids"],
+                "additionalProperties": false,
+                "properties": { "ids": ids }
+            },
+            "FilesNodesExist": {
+                "type": "object",
+                "required": ["exists", "gone"],
+                "properties": { "exists": ids, "gone": ids }
+            }
+        }
+    });
+    serde_json::from_value(value).unwrap_or_default()
 }
 
 /// The `updateNode` operation: its body, the `If-Match` precondition and the node it

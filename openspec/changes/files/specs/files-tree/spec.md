@@ -169,6 +169,30 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 - **WHEN** a client posts 101 IDs to `/nodes/stat`
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
+### Requirement: Which nodes still exist
+
+`POST /api/files/v1/nodes/exists` SHALL accept up to 100 file and folder IDs and list each, as sent, in `exists` or `gone`. A node is in `exists` when it is there, live or in the trash, is not being permanently deleted, and the caller may view it or their account created it. Every other ID, one naming the other kind included, is in `gone`, which does not tell a node that never was from one the caller may not see. It is client sync support and has no MCP tool.
+
+#### Scenario: Own upload moved out of sight
+
+- **WHEN** a member asks about a file they uploaded that now sits where they cannot view it
+- **THEN** it is in `exists`, and another member's private file is in `gone`
+
+#### Scenario: Trash and permanent delete
+
+- **WHEN** a member asks about a file in a trashed folder and about one being permanently deleted
+- **THEN** the first is in `exists` and the second in `gone`
+
+#### Scenario: Another household
+
+- **WHEN** a member of another household asks about the same IDs
+- **THEN** all are in `gone`
+
+#### Scenario: Not a Files node
+
+- **WHEN** one ID is malformed or of another module, or there are 101 IDs
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` and no list
+
 ### Requirement: Create folders
 
 `POST /api/files/v1/folders {parent, name}` SHALL create a folder when the caller holds `edit` on the parent, and `{space, path, ensure: true}` SHALL create every missing folder of a `/`-separated path below the space root (like `mkdir -p`) and return the last one, reusing existing folders. `files_create_folder` SHALL behave the same.

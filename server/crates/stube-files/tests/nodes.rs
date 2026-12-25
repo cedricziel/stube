@@ -3,11 +3,13 @@
 pub mod common;
 
 use common::{
-    app, begin, call, call_with, context, engine, home, household, linked_folder, member, migrated,
+    app, begin, call, call_with, context, engine, home, household, linked_file, linked_folder,
+    member, migrated,
 };
 use http::{Method, StatusCode, header};
 use serde_json::json;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::scope::HouseholdTx;
 use uuid::Uuid;
 
 fn gid(id: Uuid) -> String {
@@ -196,4 +198,109 @@ async fn path_and_stat_stop_at_the_highest_visible_ancestor() {
         .collect();
     assert_eq!(names, ["Home", "Trips", "2026"]);
     let _ = trips;
+}
+
+fn fid(id: Uuid) -> String {
+    format!("stube:files:file:{id}")
+}
+
+async fn exists(app: axum::Router, ids: &[String]) -> (StatusCode, serde_json::Value) {
+    call(
+        app,
+        Method::POST,
+        "/api/files/v1/nodes/exists",
+        "test",
+        None,
+        Some(&json!({"ids": ids}).to_string()),
+    )
+    .await
+}
+
+async fn run(tx: &mut HouseholdTx, sql: &'static str, node: Uuid) {
+    sqlx::query(sql)
+        .bind(node)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+}
+
+const TRASH: &str = "UPDATE m_files.nodes SET trashed_at = now() WHERE id = $1";
+const PURGING: &str = "UPDATE m_files.nodes SET purging = true WHERE id = $1";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exists_counts_live_and_trashed_nodes_the_caller_may_know() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let other = household(db.db(), "B").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let carol = member(db.db(), other, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (bob_space, bob_root) = home(&ctx, &bob).await;
+    let mut tx = begin(db.db(), h).await;
+    let live = linked_file(&mut tx, &alice, space, root, "live").await;
+    let folder = linked_folder(&mut tx, &alice, space, root, "folder").await;
+    let bin = linked_folder(&mut tx, &alice, space, root, "bin").await;
+    let in_bin = linked_file(&mut tx, &alice, space, bin, "in bin").await;
+    run(&mut tx, TRASH, bin).await;
+    let doomed = linked_folder(&mut tx, &alice, space, root, "doomed").await;
+    let in_doomed = linked_file(&mut tx, &alice, space, doomed, "in doomed").await;
+    run(&mut tx, TRASH, doomed).await;
+    run(&mut tx, PURGING, doomed).await;
+    let theirs = linked_file(&mut tx, &bob, bob_space, bob_root, "theirs").await;
+    // Alice's upload, since moved where she cannot look.
+    let moved = linked_file(&mut tx, &bob, bob_space, bob_root, "moved").await;
+    sqlx::query("UPDATE m_files.nodes SET created_by = $2 WHERE id = $1")
+        .bind(moved)
+        .bind(alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let missing = Uuid::now_v7();
+
+    let ids = [
+        fid(live),
+        gid(folder),
+        gid(bin),
+        fid(in_bin),
+        fid(moved),
+        fid(theirs),
+        fid(missing),
+        gid(missing),
+        gid(doomed),
+        fid(in_doomed),
+        // The other kind than the node is.
+        gid(live),
+        fid(folder),
+    ];
+    let (status, body) = exists(app(&db, ctx, alice, "test"), &ids).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["exists"], json!(ids[..5]));
+    assert_eq!(body["gone"], json!(ids[5..]));
+
+    let elsewhere = app(&db, context(db.db()), carol, "test");
+    let (status, body) = exists(elsewhere, &ids).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["exists"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exists_refuses_other_ids_and_more_than_100() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let many: Vec<String> = (0..101).map(|_| fid(Uuid::now_v7())).collect();
+    for ids in [
+        vec![fid(Uuid::now_v7()), "nonsense".to_owned()],
+        vec![format!("stube:photos:asset:{}", Uuid::now_v7())],
+        many,
+    ] {
+        let app = app(&db, context(db.db()), alice.clone(), "test");
+        let (status, body) = exists(app, &ids).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["type"], "urn:stube:problem:validation");
+    }
 }
