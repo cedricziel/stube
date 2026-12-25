@@ -11,3 +11,11 @@ The list doesn’t update continuously. If a change is uncertain, use **Retry** 
 ## Synthetic check
 
 Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. In a 360 × 740 Chromium viewport, two mounted sessions with distinct test accounts shared a simulated list. Alex added Milk, Sam marked it bought and Alex saw **Undo** after refreshing. Separate tests exercised a lost reply and denied access. This check uses synthetic responses. Physical phones and a live household remain unverified.
+
+## Assign a weekly chore
+
+In **Tasks**, choose **Chores**. Enter the chore, choose the first due date and select a household member under **Assigned to**. Tap **Assign weekly**. Check the name and date beside the chore.
+
+Tap **Complete** when the work is done. The due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the chore says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you. Refresh on the other phone to confirm.
+
+The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
