@@ -204,6 +204,16 @@ abstract interface class LibraryAlbumSource implements LibraryListingSource {
   Future<Set<String>> assetsInAlbums(Set<String> albumIds);
 }
 
+/// A source that knows the iCloud Shared Albums (mobile-apps A37). Their items are not part of
+/// [LibrarySource.assets].
+abstract interface class SharedAlbumSource implements LibrarySource {
+  /// The shared albums the app may see.
+  Future<List<LibraryAlbum>> sharedAlbums();
+
+  /// The assets of [albumIds], each once, without names; an unknown id adds nothing.
+  Stream<LibraryListing> sharedListing(Set<String> albumIds);
+}
+
 /// The listing of any source.
 extension LibraryListings on LibrarySource {
   /// The assets as listed: without names where the source can, else from [LibrarySource.assets].

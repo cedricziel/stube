@@ -19,6 +19,7 @@ final class BackupSetupCountRequest {
     required this.since,
     required this.includeVideos,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account the count is for. A reply for another scope is never shown.
@@ -32,6 +33,9 @@ final class BackupSetupCountRequest {
 
   /// The ids of the picked albums, or null for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or null for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// What the person confirmed in the setup form.
