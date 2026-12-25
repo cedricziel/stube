@@ -275,11 +275,27 @@ async fn scratch(set: &Path, m: &Manifest, app: &Url, admin: &Url) -> Result<()>
     load(set, m, app, &mut conn).await
 }
 
+// A disconnected backend may still commit CREATE DATABASE. A session
+// lock survives those commits and is released when the backend exits.
+async fn drill_lock(conn: &mut PgConnection, db: &str) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_lock(hashtextextended($1, 0))")
+        .bind(db)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 async fn cleanup(admin: &Url, db: &str, role: bool) -> Result<()> {
     for _ in 0..2 {
         let Ok(mut conn) = PgConnection::connect(admin.as_str()).await else {
             continue;
         };
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(30), drill_lock(&mut conn, db)).await,
+            Ok(Ok(()))
+        ) {
+            continue;
+        }
         if role {
             // Even if disabling the login fails, try both drops.
             let _ = conn
@@ -323,6 +339,7 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
         let db = format!("stube_drill_{}", Uuid::now_v7().simple());
         app.set_username(&db).map_err(|()| Error::Config)?;
         app.set_path(&db);
+        drill_lock(&mut conn, &db).await?;
         if let Err(error) = conn
             .execute(AssertSqlSafe(format!("CREATE DATABASE {db}")))
             .await
