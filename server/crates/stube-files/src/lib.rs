@@ -13,6 +13,7 @@ pub mod folders;
 mod history;
 pub mod items;
 mod jobs;
+mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
@@ -104,7 +105,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.16")
+            .contract("^1.17")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -118,6 +119,9 @@ impl Module for Files {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for tool in mcp::tools().map_err(|e| ModuleError(e.to_string()))? {
+            contributions.add(tool);
+        }
         for def in authz::types() {
             contributions.add(def);
         }
@@ -217,10 +221,6 @@ impl Module for Files {
         Ok(())
     }
 
-    fn migrations(&self) -> &'static [Migration] {
-        MIGRATIONS
-    }
-
     fn call_tool<'a>(
         &'a self,
         ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
@@ -232,8 +232,15 @@ impl Module for Files {
                 .context
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
-            versions::call(module, ctx.principal(), action, args).await
+            match action {
+                "versions" => versions::call(module, ctx.principal(), action, args).await,
+                _ => mcp::call(module, ctx, action, args).await,
+            }
         })
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        MIGRATIONS
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
@@ -310,7 +317,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.16");
+        assert_eq!(manifest.contract, "^1.17");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(

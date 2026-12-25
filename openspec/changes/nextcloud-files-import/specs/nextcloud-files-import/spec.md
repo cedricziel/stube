@@ -80,3 +80,9 @@ The importer SHALL stop before continuing into a shared destination, even when t
 - **WHEN** the owner requests GET /nodes/{id}?private_home_only=true
 - **THEN** Files SHALL confirm sole access in their Home with the header Stube-Private-Home: true or refuse a visible shared node with 403 `urn:stube:problem:forbidden`
 - **AND** an invisible node returns 404 `urn:stube:problem:not-found` and missing confirmation prevents upload
+
+#### Scenario: An MCP retry after revocation
+
+- **WHEN** a caller retries a private creation after losing view of the item
+- **THEN** the tool SHALL reauthorize before disclosing the stored result, returning 404 `urn:stube:problem:not-found` for the hidden item without a second creation
+- **AND** an opted-in keyed creation SHALL save the result in its write transaction so a completion failure rolls the mutation back

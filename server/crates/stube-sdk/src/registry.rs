@@ -481,8 +481,8 @@ mod tests {
     }
 
     #[test]
-    fn private_retention_is_additive_for_module_contracts() {
-        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 16, 0));
+    fn transactional_tool_replay_is_additive_for_module_contracts() {
+        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 17, 0));
 
         assert_eq!(
             check_contract(&WithContract("^1").manifest(), &MODULE_CONTRACT_VERSION),
@@ -508,17 +508,17 @@ mod tests {
         assert!(
             check_contract(&WithContract("^1.13").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
         );
+        for requirement in ["^1.14", "^1.15", "^1.16", "^1.17"] {
+            assert!(
+                check_contract(
+                    &WithContract(requirement).manifest(),
+                    &MODULE_CONTRACT_VERSION
+                )
+                .is_ok()
+            );
+        }
         assert!(
-            check_contract(&WithContract("^1.14").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
-        );
-        assert!(
-            check_contract(&WithContract("^1.15").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
-        );
-        assert!(
-            check_contract(&WithContract("^1.16").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
-        );
-        assert!(
-            check_contract(&WithContract("^1.17").manifest(), &MODULE_CONTRACT_VERSION).is_err()
+            check_contract(&WithContract("^1.18").manifest(), &MODULE_CONTRACT_VERSION).is_err()
         );
     }
 
