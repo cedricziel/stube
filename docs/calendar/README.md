@@ -93,3 +93,10 @@ default and decline any prompt to merge or upload existing calendars.
 Discovery and collection refresh use CalDAV protocol requests. Their
 `ParityExemption` covers client negotiation only. Event content has the
 REST and MCP counterparts above. Guests cannot browse the collection.
+
+Refresh uses full ETag listings and whole-event calendar-multiget or
+calendar-query with a VCALENDAR filter and optional VEVENT child. Clients
+requiring time-range filters, partial components or incremental sync are
+unsupported. Requests use absolute paths inside the household collection.
+Each XML request is limited to 4 KiB, multiget to 64 paths and reports to
+2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.

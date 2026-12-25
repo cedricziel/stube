@@ -132,3 +132,74 @@ async fn calendar_discovery_requires_bound_member() {
     assert!(!retry.idempotency_replayed());
     f.stop().await;
 }
+
+const PICKUP: &str = include_str!("../../../../docs/calendar/pickup.ics");
+const QUERY: &str = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter></C:calendar-query>"#;
+
+fn multiget(path: &str) -> String {
+    format!(
+        r#"<C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop><D:href>{path}</D:href></C:calendar-multiget>"#
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calendar_report_hides_revoked_series() {
+    let f = enabled().await;
+    let second = f.new_member().await;
+    let reader = Phone::new(&f, second).await;
+    let id = uuid::Uuid::now_v7();
+    let path = format!("{COLLECTION}{id}.ics");
+    let token = f.token("user", "calendar:write", "/api", f.home);
+    let created = f.rest(
+        &token,
+        "PUT",
+        &format!("/api/calendar/v1/events/{id}"),
+        Some(serde_json::json!({"ical":PICKUP})),
+    );
+    assert_eq!(created.status, 200);
+    let tag = &created.headers["etag"];
+    let listing = reader.send("PROPFIND", COLLECTION, &[("Depth", "1")], "");
+    assert!(listing.text.contains(&path));
+    for body in [QUERY, &multiget(&path)] {
+        let report = reader.send("REPORT", COLLECTION, &[("Depth", "1")], body);
+        assert_eq!(report.status, 207, "{}", report.text);
+        assert!(report.text.contains(&path));
+        assert!(report.text.contains("Practice pickup"));
+    }
+    for invalid in [
+        multiget("/dav/calendar/other/secret.ics"),
+        QUERY.replace("VEVENT", "VTODO"),
+        QUERY.replace("VEVENT\"/>", "VEVENT\"><C:time-range/></C:comp-filter>"),
+    ] {
+        assert_eq!(reader.send("REPORT", COLLECTION, &[], &invalid).status, 400);
+    }
+    let exported = reader.send("GET", &path, &[], "");
+    assert_eq!(exported.text, PICKUP);
+    assert_eq!(exported.headers["etag"], *tag);
+    assert_eq!(reader.send("HEAD", &path, &[], "").headers["etag"], *tag);
+    assert_eq!(
+        reader
+            .send("GET", &path, &[("If-None-Match", tag)], "")
+            .status,
+        304
+    );
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(second)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for (method, href, body) in [
+        ("GET", path.as_str(), ""),
+        ("REPORT", COLLECTION, QUERY),
+        ("REPORT", COLLECTION, &multiget(&path)),
+    ] {
+        let denied = reader.send(method, href, &[("If-None-Match", tag)], body);
+        assert!(matches!(denied.status, 401 | 403));
+        assert!(!denied.headers.contains_key("etag"));
+        assert!(!denied.text.contains("Practice pickup"));
+    }
+    f.stop().await;
+}
