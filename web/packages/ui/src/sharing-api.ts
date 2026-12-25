@@ -28,3 +28,11 @@ export const listMembers = async (
 export const unshare = async (
   ...args: Parameters<typeof Sharing.unshare>
 ): ReturnType<typeof Sharing.unshare> => (await sharing()).unshare(...args);
+
+export const myLinks = async (
+  ...args: Parameters<typeof Sharing.myLinks>
+): ReturnType<typeof Sharing.myLinks> => (await sharing()).myLinks(...args);
+export const createLink = async (
+  ...args: Parameters<typeof Sharing.createLink>
+): ReturnType<typeof Sharing.createLink> =>
+  (await sharing()).createLink(...args);

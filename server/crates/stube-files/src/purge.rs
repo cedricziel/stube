@@ -190,6 +190,7 @@ pub async fn purge_step(
 /// The failures of reading the settings, opening or committing the transaction, the
 /// jobs service and the database.
 pub async fn expire(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> {
+    crate::history::expire(ctx, scope).await?;
     let days = crate::settings::retention_days(ctx, scope).await?;
     let cutoff = OffsetDateTime::now_utc() - Duration::days(days);
     let mut tx = ctx.begin(scope).await?;
@@ -287,6 +288,7 @@ async fn delete_batch(
         if kind == Kind::File
             && let Some(bytes) = blob_hash
         {
+            crate::history::discard(ctx, tx, id).await?;
             let hash: [u8; 32] = bytes
                 .try_into()
                 .map_err(|_| Problem::core(CoreProblem::Internal))?;

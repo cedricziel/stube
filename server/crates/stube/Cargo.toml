@@ -34,6 +34,7 @@ stube-authz.workspace = true
 stube-blobs.workspace = true
 stube-contacts = { workspace = true, optional = true }
 stube-db.workspace = true
+stube-ops.workspace = true
 stube-files = { workspace = true, optional = true }
 stube-gateway.workspace = true
 stube-identity.workspace = true

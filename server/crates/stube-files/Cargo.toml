@@ -17,6 +17,7 @@ kind = "module"
 ignored = ["utoipa"]
 
 [dependencies]
+base64.workspace = true
 async_zip = { workspace = true, default-features = false, features = ["tokio"] }
 axum = { workspace = true, default-features = false, features = ["json", "query"] }
 bytes = { workspace = true }
@@ -49,7 +50,7 @@ notify = { workspace = true }
 stube-web-embed.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
+stube-mcp.workspace = true
 stube-authz.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true

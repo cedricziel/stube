@@ -29,6 +29,12 @@ Files SHALL retain exactly the most recent displaced contents of each managed Ho
 - **WHEN** a share recipient including an editor, a link visitor, another household or an owner who lost access requests history or restore
 - **THEN** REST and MCP disclose no version information and make no change, returning 404 `urn:stube:problem:not-found` for an authenticated request with the operation scopes
 
+#### Scenario: An interrupted private import is unpublished
+
+- **WHEN** a private Home creation has committed its reference but has not published the file
+- **THEN** history, restore and undo return 404 without publishing the file or retaining a save
+- **AND** only the original authorized creation retry can publish it
+
 ### Requirement: Restore without losing a newer save
 
 Files SHALL offer confirmation explaining that current recipients will see the restored bytes. Restore SHALL require the selected version and current content tag, preserve the file identity and permissions, and make the displaced contents recoverable.
@@ -53,3 +59,13 @@ Files SHALL offer confirmation explaining that current recipients will see the r
 
 - **WHEN** the owner loses edit rights before confirming a previously listed version
 - **THEN** restore returns 404 `urn:stube:problem:not-found` and leaves both versions intact
+
+### Requirement: Keep private claims with the owner
+
+The blob service SHALL retain a source reference for a module only with the writer’s view permission and the beneficiary’s live own and view permissions. It SHALL charge the beneficiary under normal quota and return the source metadata within the transaction.
+
+#### Scenario: An editor cannot renew the owner's claim
+
+- **WHEN** a shared editor replaces a Home file and later loses access
+- **THEN** its history reference lets only the Home account renew a claim
+- **AND** a missing reference or either denied permission yields the same not-found error without a charge
