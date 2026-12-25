@@ -850,7 +850,7 @@ impl Storage {
                 staging_available: u64::MAX,
                 quotas,
                 gc_grace: std::time::Duration::from_secs(7 * 86_400),
-                gc_delete: false,
+                gc_delete: true,
             },
         );
         Self {
@@ -866,6 +866,22 @@ impl Storage {
             self.store
                 .for_module(stube_files::MODULE_ID, Arc::new(engine())),
         )
+    }
+
+    /// Whether a caller can renew a claim using a charged reference.
+    pub async fn can_claim(&self, actor: &Principal, hash: BlobHash) -> bool {
+        let scope = TxScope::from_principal(actor).unwrap();
+        !self
+            .store
+            .check(&scope, actor.account_id().unwrap(), &[hash])
+            .await
+            .unwrap()
+            .is_empty()
+    }
+
+    /// Collect unreferenced blobs in the disposable store.
+    pub async fn collect(&self) -> i64 {
+        self.store.collect_garbage(&|| false).await.unwrap().removed
     }
 
     /// Uploads `bytes` as `p`, leaving the claim the create route needs.

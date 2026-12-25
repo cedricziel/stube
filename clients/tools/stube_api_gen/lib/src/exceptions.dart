@@ -48,6 +48,11 @@ class GeneratorException {
 /// whose operation vanished or no longer has the listed gap fails generation too, so this
 /// list stays honest.
 const Map<String, GeneratorException> generatorExceptions = {
+  'submitFile': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The guest browser sends raw file bytes. A bodyless method would create an empty file.',
+    omitMethod: true,
+  ),
   'headFile': GeneratorException({
     GeneratorGap.unemittedMethod,
   }, 'HEAD is not emitted; clients read the same validators through GET.'),
