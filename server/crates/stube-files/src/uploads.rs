@@ -279,6 +279,14 @@ impl PrivateFile {
                     request.media_type.as_deref(),
                 )
                 .await?;
+                sqlx::query(
+                    "UPDATE m_files.nodes SET guarded_version=version \
+                     WHERE household_id=core.current_household() AND id=$1 AND guarded_version=0",
+                )
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
                 published(ctx, &mut tx, principal, id, Verb::Created).await?;
                 let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
                 tx.commit().await?;
@@ -711,10 +719,12 @@ async fn writable_file(
         .await?
         .require()?;
     // The lock makes a concurrent replace wait here and re-read the version, so two
-    // requests cannot both pass the same `If-Match`.
+    // requests cannot both pass the same `If-Match`. Only the private retry can
+    // publish a guarded reference, including when a new editor has gained access.
     let row: Option<(String, Option<Vec<u8>>, i64)> = sqlx::query_as(
         "SELECT origin, blob_hash, content_version FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND guarded_version IS DISTINCT FROM 0 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(tx.conn())
@@ -1016,7 +1026,7 @@ async fn store_meta(
     // type) and must keep its own metadata.
     sqlx::query(
         "UPDATE m_files.nodes SET size = $2, media_type = $3, pending_media_type = NULL, \
-             guarded_version=CASE WHEN guarded_version=0 THEN version+1 ELSE guarded_version END, version = version + 1 \
+             version = version + 1 \
          WHERE household_id = core.current_household() AND id = $1 \
            AND blob_hash = $4 AND content_version = $5",
     )
