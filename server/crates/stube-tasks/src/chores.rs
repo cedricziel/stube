@@ -129,18 +129,18 @@ impl Chores {
         due_on: &str,
         take_over: bool,
     ) -> Result<Chore, Problem> {
-        let expected = date(due_on)?;
-        let (title, current, account): (String, Date, Uuid) =
+        let row: Option<(String, Date, Uuid)> =
             sqlx::query_as("SELECT title,due_on,assignee FROM chores WHERE id=$1 FOR UPDATE")
                 .bind(id)
                 .fetch_optional(self.0.conn())
                 .await
-                .map_err(|e| Problem::internal(&e))?
-                .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+                .map_err(|e| Problem::internal(&e))?;
         let allowed = editors(ctx, &mut self.0).await?;
         if !allowed.contains(&self.1.uuid()) {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        let (title, current, account) = row.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let expected = date(due_on)?;
         let needs_takeover = !allowed.contains(&account);
         if expected != current || take_over != needs_takeover {
             return Err(Problem::core(CoreProblem::Conflict));

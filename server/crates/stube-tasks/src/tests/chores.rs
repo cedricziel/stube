@@ -301,9 +301,13 @@ async fn guest_and_foreign_completion_denied() {
             .as_u16(),
         403
     );
-    let mut service = Chores::open(&ctx, &shopper(&b, Role::Member))
-        .await
-        .unwrap();
+    let other = member(&db, &b, "member").await;
+    let mut service = Chores::open(
+        &ctx,
+        &shopper(&b, Role::Member).with_account_id(AccountId::from_uuid(other).unwrap()),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         service
             .complete(&ctx, key, "2026-12-29", false)
@@ -332,15 +336,17 @@ async fn demoted_caller_cannot_complete_after_open() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(
-        service
-            .complete(&ctx, key, "2026-12-29", false)
-            .await
-            .unwrap_err()
-            .status()
-            .as_u16(),
-        403
-    );
+    for id in [key, Uuid::now_v7()] {
+        assert_eq!(
+            service
+                .complete(&ctx, id, "2026-12-29", false)
+                .await
+                .unwrap_err()
+                .status()
+                .as_u16(),
+            403
+        );
+    }
     service.into_transaction().commit().await.unwrap();
     let other = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
     assert_eq!(
