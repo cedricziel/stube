@@ -964,11 +964,12 @@ async fn next_message(body: &mut BodyDataStream) -> Value {
     }
 }
 
-/// Calls `demo_delete` in a new 2025-11-25 session; returns the session, the open
-/// question and the stream the result will come on.
-async fn legacy_question(harness: &Harness) -> (String, Value, BodyDataStream) {
-    let (session, _) = legacy(
+/// Calls `demo_delete` in a new 2025-11-25 session of `client`; returns the session, the
+/// first message and the stream it came on.
+async fn legacy_delete(harness: &Harness, client: &str) -> (String, Value, BodyDataStream) {
+    let started = legacy_as(
         harness,
+        client,
         None,
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-11-25",
@@ -977,16 +978,21 @@ async fn legacy_question(harness: &Harness) -> (String, Value, BodyDataStream) {
         }}),
     )
     .await;
-    let session = session.unwrap();
+    let session = started.headers()["mcp-session-id"].to_str().unwrap();
     let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-    drop(legacy(harness, Some(&session), ready).await);
+    drop(legacy_as(harness, client, Some(session), ready).await);
     let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
         "name": "demo_delete", "arguments": {"id": ITEM},
     }});
-    let (_, body) = legacy(harness, Some(&session), call).await;
-    let mut stream = body.into_data_stream();
+    let called = legacy_as(harness, client, Some(session), call).await;
+    let mut stream = called.into_body().into_data_stream();
+    let first = next_message(&mut stream).await;
+    (session.to_owned(), first, stream)
+}
 
-    let question = next_message(&mut stream).await;
+/// [`legacy_delete`] by the usual client, which must be asked.
+async fn legacy_question(harness: &Harness) -> (String, Value, BodyDataStream) {
+    let (session, question, stream) = legacy_delete(harness, "agent").await;
     assert_eq!(question["method"], "elicitation/create", "{question}");
     assert_eq!(
         question["params"]["message"],
@@ -1115,6 +1121,36 @@ async fn another_client_cannot_answer_in_the_session() {
     let result = next_message(&mut stream).await;
     assert_ne!(result["result"]["isError"], true, "{result}");
     assert_eq!(harness.runs(), 1);
+}
+
+/// One client cannot pile up calls that wait for a person; an answer makes room again.
+#[tokio::test]
+async fn a_client_waits_for_five_answers_at_most() {
+    let harness = Harness::new().await;
+    let mut open = Vec::new();
+    for _ in 0..5 {
+        open.push(legacy_question(&harness).await);
+    }
+
+    let (_, refused, _) = legacy_delete(&harness, "agent").await;
+
+    let refused = problem(&refused["result"]);
+    assert_eq!(refused["type"], "urn:stube:problem:rate-limited");
+    assert_eq!(
+        refused["detail"],
+        "\"Delete item\" did not run, because this app already waits for your answer to 5 \
+         questions. Answer one of them first."
+    );
+    // Another client has its own five.
+    let (_, asked, _other) = legacy_delete(&harness, "other").await;
+    assert_eq!(asked["method"], "elicitation/create", "{asked}");
+
+    let (session, question, mut stream) = open.pop().unwrap();
+    let no = json!({"jsonrpc": "2.0", "id": question["id"], "result": {"action": "decline"}});
+    drop(legacy(&harness, Some(&session), no).await);
+    next_message(&mut stream).await;
+    open.push(legacy_question(&harness).await);
+    assert_eq!(harness.runs(), 0);
 }
 
 #[tokio::test]
