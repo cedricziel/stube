@@ -191,6 +191,10 @@ restore --key-file offline.key
 test "$(stat -c %a keys/master.key)" = 600
 cmp offline.key keys/master.key
 test -f "data/blobs/v1/$house/af/13/$hash"
+# The same command again, as after a try that got as far as writing the key.
+reject 2 restore --key-file offline.key 2>error
+grep -q 'already holds data' error
+cmp offline.key keys/master.key
 start
 python3 "$household" "$addr" restored
 test ! -f data/setup-token

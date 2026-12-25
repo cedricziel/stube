@@ -197,6 +197,15 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 - **WHEN** `--replace-existing --confirm wrong` is given
 - **THEN** `stube restore` exits 2 and changes nothing
 
+### Requirement: A second restore says what is in the way
+
+When a key file exists, `--key-file` is given and the database or the blob tree holds data, `stube restore` SHALL exit 2 without changing anything, saying that the server already holds data, that the saved key is not the problem and how to start over.
+
+#### Scenario: A second try
+
+- **WHEN** `stube restore --key-file` runs again after a try that wrote the key
+- **THEN** it exits 2 saying the server already holds data, not that the key is wrong, and nothing changes
+
 ### Requirement: Restore refuses a set from a newer server
 
 `stube restore` SHALL refuse, with exit status 2 and before connecting to the database, a set whose dump records a migration, or a module, that the server does not have. It SHALL read this from the dump, so that sets of every age are covered. It SHALL name the version that made the set and the server's own when they differ, and otherwise say that a newer build made the set.
