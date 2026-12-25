@@ -49,6 +49,7 @@ import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'import/share_snapshot_feed.dart'
     show SnapshotAccountInput, shareSignInId;
 import 'import/share_snapshot_setup.dart';
+import 'import/share_work_schedule.dart';
 import 'overdue_backup_notice.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
@@ -763,13 +764,29 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   // Holds the phone's foreground service while a share of the published import runs.
   ShareRunHold? _shareHold;
+  ShareWorkSchedule? _shareWork;
   ForegroundImport? _heldImport;
 
   void _followShareRun() {
     final engine = _shareComposition.value?.engine;
     if (identical(engine, _heldImport)) return;
     _shareHold?.dispose();
+    _shareWork?.dispose();
     _heldImport = engine;
+    final queue = _shareImport?.queue;
+    _shareWork =
+        engine == null ||
+            queue == null ||
+            defaultTargetPlatform != TargetPlatform.android
+        ? null
+        : ShareWorkSchedule(
+            progress: engine.progress,
+            readings: engine.readings,
+            usesMobileData: (batches) async => (await queue.batches()).any(
+              (b) => batches.contains(b.id) && b.cellularOk,
+            ),
+            ask: BackgroundTasks().scheduleShares,
+          );
     _shareHold = engine == null
         ? null
         : ShareRunHold(
@@ -1219,6 +1236,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _endShareImport();
     _stopWatchingLibrary();
     _shareHold?.dispose();
+    _shareWork?.dispose();
     _shareComposition.dispose();
     final live = _importsLive;
     _retireImportsRoute();

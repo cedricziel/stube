@@ -41,24 +41,9 @@ final class ShareRunHold {
   Timer? _letGo;
   bool _disposed = false;
 
-  static bool _goes(ImportProgress p) => switch (p.phase) {
-    ImportPhase.queued ||
-    ImportPhase.preparing ||
-    ImportPhase.planning ||
-    ImportPhase.sending => true,
-    ImportPhase.paused || ImportPhase.done || ImportPhase.cancelled => false,
-  };
-
-  // A wait that may be over in a moment; Wi-Fi and roaming waits can take days.
-  static bool _soon(ImportProgress p) =>
-      p.phase == ImportPhase.paused &&
-      p.goesOnByItself &&
-      p.pausedFor != 'waiting_for_wifi' &&
-      p.pausedFor != 'roaming';
-
   void _look() {
     if (_disposed) return;
-    final going = _by.values.where(_goes);
+    final going = _by.values.where(shareGoes);
     if (going.isNotEmpty) {
       _letGo?.cancel();
       _letGo = null;
@@ -75,7 +60,7 @@ final class ShareRunHold {
           }),
         );
       }
-    } else if (_asked && _by.values.any(_soon)) {
+    } else if (_asked && _by.values.any(shareGoesOnSoon)) {
       _letGo ??= Timer(grace, _release);
     } else {
       _release();
@@ -123,3 +108,20 @@ final class ShareRunHold {
     unawaited(_sub.cancel());
   }
 }
+
+/// Whether a share is at work, or about to be.
+bool shareGoes(ImportProgress p) => switch (p.phase) {
+  ImportPhase.queued ||
+  ImportPhase.preparing ||
+  ImportPhase.planning ||
+  ImportPhase.sending => true,
+  ImportPhase.paused || ImportPhase.done || ImportPhase.cancelled => false,
+};
+
+/// Whether a share waits for something that may be over in a moment; Wi-Fi and roaming waits can
+/// take days.
+bool shareGoesOnSoon(ImportProgress p) =>
+    p.phase == ImportPhase.paused &&
+    p.goesOnByItself &&
+    p.pausedFor != 'waiting_for_wifi' &&
+    p.pausedFor != 'roaming';
