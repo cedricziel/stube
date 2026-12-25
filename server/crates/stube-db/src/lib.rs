@@ -15,6 +15,7 @@ pub mod sealer;
 pub mod settings;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod versions;
 
 pub use household::ModuleTxSource;
 pub use instance::InstanceTx;
@@ -33,7 +34,7 @@ pub(crate) const CORE_DB_0001: Migration = Migration {
     sql: include_str!("../migrations/0001_tenancy.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 7] = [
+static CORE_DB_MIGRATIONS: [Migration; 8] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -64,6 +65,11 @@ static CORE_DB_MIGRATIONS: [Migration; 7] = [
         version: 7,
         name: "module_write_gate",
         sql: include_str!("../migrations/0007_module_write_gate.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "version_floor",
+        sql: include_str!("../migrations/0008_version_floor.sql"),
     },
 ];
 

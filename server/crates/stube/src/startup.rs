@@ -256,6 +256,8 @@ pub async fn start(
     migrate::migrate(&db, &sources).await?;
     health.migrations_current();
     invariants::check_schema(&db).await?;
+    // Before anything serves or runs a job.
+    stube_db::versions::raise_floor(&db).await?;
 
     open_services(db, core, blobs).await
 }
@@ -357,6 +359,7 @@ pub async fn connect_current(
     migrate::require_current(&db, &sources).await?;
     health.migrations_current();
     invariants::check_schema(&db).await?;
+    stube_db::versions::raise_floor(&db).await?;
     Ok(db)
 }
 

@@ -111,6 +111,48 @@ fn an_unfinished_restore_refuses_to_start() {
     );
 }
 
+/// A restore only records the floor of the version numbers; the start applies it.
+#[test]
+fn a_start_raises_the_version_floor_a_restore_recorded() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let test_db = runtime.block_on(stube_db::testing::TestDb::new()).unwrap();
+    let data = tempfile::TempDir::new().unwrap();
+    let serve = || {
+        let addr = format!("127.0.0.1:{}", closed_port());
+        let (mut command, dir) = server(&addr, Some(test_db.url()), "30s");
+        command.env("STUBE_SERVER__DATA_DIR", data.path());
+        let mut child = command
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        wait_for(&addr, "/readyz", Duration::from_secs(60), |response| {
+            response.starts_with("HTTP/1.1 200")
+        });
+        child.kill().unwrap();
+        child.wait().unwrap();
+        drop(dir);
+    };
+    let next = || {
+        runtime
+            .block_on(
+                stube_sdk::db::sqlx::query_scalar::<_, i64>("SELECT core.next_version(0)")
+                    .fetch_one(test_db.db().pool()),
+            )
+            .unwrap()
+    };
+
+    serve();
+    assert_eq!(next(), 1);
+    runtime.block_on(async {
+        use stube_sdk::db::sqlx::{Connection, PgConnection};
+        let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
+        stube_db::versions::record_floor(&mut admin).await.unwrap();
+    });
+    serve();
+    assert!(next() > 1_700_000_000_000_000);
+}
+
 /// The transcode cache lives in the module's scratch directory, so a cache above its
 /// quota aborts startup naming the key (music design D17).
 #[test]
