@@ -184,6 +184,107 @@ verification remains **PENDING**.
   set it to a minute in a debug build), run `sweepStagingOrphans` and confirm that only
   the orphaned `<16 hex>.part` file goes, and that a copy still queued for upload stays.
 
+## Automatic camera backup on physical phones ([#1599](https://github.com/cedricziel/stube/issues/1599))
+
+**Pending on both platforms.** Run the steps in order on a dedicated iPhone
+and again on a dedicated Android phone. Start with an empty, local-only
+library. Keep the same library, account and server state between steps on
+that phone. Stop if personal media
+or a synced account is present. Use a throwaway server and fresh test account
+per phone, a private device folder and a second account with no shares.
+Keep the source files until comparison is complete. A host test, a simulator
+or a successful manual retry cannot establish automatic recovery.
+
+### Prepare synthetic media
+
+On a test computer with Bash and FFmpeg including libx264, in an empty folder,
+make three distinct stills and two silent clips.
+
+```bash
+for color in red blue green; do
+  ffmpeg -loglevel error -f lavfi -i "color=$color:s=640x480" -frames:v 1 -threads 1 "$color.jpg"
+done
+for seconds in 20 60; do
+  ffmpeg -loglevel error -f lavfi -i testsrc2=s=1280x720:r=25 -t "$seconds" \
+    -c:v libx264 -threads 1 -preset ultrafast -crf 20 "$seconds.mp4"
+done
+wc -c *.jpg *.mp4
+```
+
+Set `[blobs]` `max_upload_size = "32MiB"` on the disposable server.
+Check the shorter clip is below that limit and the longer above it. Adjust
+the limit between their measured sizes if needed. Import without conversion
+only when asked below. Verify the phone's unmodified exports against the
+fixtures first. A converted input invalidates the comparison.
+
+### Run and record
+
+1. **Limited access.** Import red and blue. In Account → Backup → Set up
+   backup allow only red, select All photos, All time, Wi-Fi only and
+   Keep backing up automatically. Confirm only red arrives and Backup
+   distinguishes the selection from the whole library. Revoke access, try
+   again and verify no new bytes arrive. Grant full access including Android
+   media location if requested. Verify blue arrives once. Record OS versions
+   without a limited picker as unsupported.
+2. **Interruption and lock.** With Photos in the background import the short
+   clip. Observe upload progress on the test server. Throttle test Wi-Fi if
+   necessary. Cut connectivity mid-transfer, lock the phone and restore Wi-Fi
+   after two minutes while still locked. Leave it locked for 30 more minutes,
+   then unlock for five minutes before opening Photos. Record when progress
+   resumes and when the file arrives, including whether either required
+   unlocking or reopening. Check for incomplete or duplicate files and false
+   completion at each step. If no run starts within a day of import or the
+   transfer remains incomplete a day after reconnecting, record that outcome
+   before trying **Back up now** to diagnose foreground recovery.
+3. **Stale and recovered.** After a completed run, block only the test server
+   and import green. Leave automatic backup enabled and the clock unchanged.
+   Reopen Backup just before and after 24 hours since completion. Expect the
+   warning after a day, also on Library unless the latest wait is for phone
+   network or power conditions. Record the displayed reason and time.
+   Restore access, record whether green arrives automatically within a day,
+   and verify completion clears the warning. Log any manual retry separately.
+4. **Skipped item.** Import the long clip. Check **Not backed up** for
+   “Too large for the server”. Confirm the clip is absent in Files. Repeat
+   a run and check that all four eligible originals still appear exactly once.
+   Verify the second account cannot list the folder or download an original.
+
+Download the contents of `Photos/<device name>` from Files as individual
+originals into an empty sibling folder named `received`. From the fixture
+folder compare byte counts and SHA-256 digests, including multiplicity even
+when the phone renamed a file. Keep the comparison local.
+
+```bash
+python3 - <<'PY'
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+
+def manifest(files):
+    return Counter((p.stat().st_size, sha256(p.read_bytes()).digest()) for p in files)
+
+expected = manifest(map(Path, ['red.jpg', 'blue.jpg', 'green.jpg', '20.mp4']))
+actual = manifest(Path('../received').iterdir())
+if expected != actual:
+    raise SystemExit('Missing, changed or extra originals')
+print('Four matching originals')
+PY
+```
+
+Record model, OS, app and server revisions, power and network settings,
+elapsed times, automatic versus manual recovery, counts, comparison result
+and platform limits per row. Share no identifiers, hashes, media or raw logs.
+On iPhone distinguish queued background transfers from confirmed Files links
+and record whether leaving the app ends a foreground run. On Android record
+whether the progress notification appears and work continues under lock.
+Keep an unobserved background launch marked unverified.
+
+| Check | Physical iPhone | Physical Android |
+| --- | --- | --- |
+| Limited, revoked and restored access | Pending | Pending |
+| Interrupted transfer and lock | Pending | Pending |
+| 24-hour warning and recovery | Pending | Pending |
+| Skip, byte comparison and private access | Pending | Pending |
+
 ## Share to Photos (Android, photos-share-import group 4)
 
 Photos is a share target for pictures and videos on Android: `.ShareReceiverActivity`

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Link {{ provider }}{% endblock %}
+{% block content %}
+<h1>Link {{ provider }}?</h1>
+<p><strong>{{ label }}</strong>{% if let Some(email) = email %} ({{ email }}){% endif %} at {{ provider }} will be able to sign in to Stube as <strong>{{ display_name }}</strong> ({{ username }}).</p>
+<form method="post" action="/account/link/{{ slug }}">
+<input type="hidden" data-form="link-identity" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="identity" value="{{ identity }}">
+<button type="submit" class="primary">Link {{ provider }}</button>
+</form>
+<a class="button" href="/account/security">Cancel</a>
+{% endblock %}

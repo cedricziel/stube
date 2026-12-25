@@ -117,9 +117,9 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 18. Federation login and linking
 
-- [ ] 18.1 Add `openidconnect`; migration `0008_federation`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation.rs::issuer_mismatch_rejected` against a mock OP
-- [ ] 18.2 `/login/federated/{slug}` + callback with PKCE, nonce and `state` bound to the `__Host-stube_fed` cookie; prove with `tests/federation.rs::state_mismatch_fails` and `tests/federation.rs::callback_in_other_browser_fails`
-- [ ] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
+- [x] 18.1 Migration `0014_federated_identities`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation_providers.rs::issuer_mismatch_rejected` and `tests/federation_providers.rs::client_secret_is_sealed_and_only_replaced_on_request` against a mock OP
+- [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to the `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
+- [x] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::confirmed_identity_is_linked_and_signs_in`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
 
 ## 19. Join rules and auto-join offers
 
@@ -135,8 +135,9 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 21.1 `GET|PATCH|DELETE /me` (deletion emits nothing yet, see group 27), `GET /me/export`, `GET /me/session`, `GET /me/households` with `current`; prove with `tests/api_me.rs::self_promotion_is_validation_error`, `tests/api_me.rs::export_contains_no_secrets`, `tests/api_me.rs::session_matches_principal` and `tests/api_me.rs::current_household_flagged`
 - [x] 21.2 `/me/sessions`, `/me/passkeys`, `/me/password`, `/me/recovery-codes` with `step-up-required`; prove with `tests/api_me.rs::stale_auth_time_requires_step_up` and `tests/api_me.rs::third_party_client_cannot_change_password`
-- [ ] 21.3 `/me/tokens`, `/me/app-passwords`, `/me/federated-identities` registered with `ReplaySealed`, and linked identities and app passwords added to `GET /me/export` (needs groups 15 and 18); prove with `tests/api_me.rs::pat_replay_body_is_sealed`, `tests/api_me.rs::retried_app_password_create_returns_same_value` and `tests/api_me.rs::unlinking_only_sign_in_conflicts`
+- [ ] 21.3 `/me/tokens` and `/me/app-passwords` registered with `ReplaySealed`, and app passwords added to `GET /me/export` (needs group 15); prove with `tests/api_me.rs::pat_replay_body_is_sealed` and `tests/api_me.rs::retried_app_password_create_returns_same_value`
 - [x] 21.4 Document the `GET /me/households` response (`MyHouseholds`, `MyHousehold`) so the generated Dart client decodes `id`, `name`, `role` and `current` instead of `void`; additive schema correction, wire shape, authorization and `core_list_households` parity unchanged; prove with `tests/api_me.rs::households_openapi_matches_wire`, `tests/api_me.rs::households_listing_is_refused_without_core_read` and `clients/packages/stube_api/test/my_households_test.dart`
+- [x] 21.5 `/me/federated-identities` list and unlink, on `/account/security` too, and linked identities in `GET /me/export` (needs group 18); prove with `tests/api_me.rs::unlinking_only_sign_in_conflicts` and `tests/federation.rs::only_sign_in_cannot_be_unlinked`
 
 ## 22. `/api/v1/household`: household, members, invitations
 
@@ -159,7 +160,8 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 - [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401` and `tests/api_admin.rs::disabled_account_tokens_rejected`
 - [ ] 24.2 Households list (ID, name, status, created_at, member_count only), create, suspend/resume; join-rule approvals; prove with `tests/api_admin.rs::household_listing_has_no_member_identities` and `tests/api_admin.rs::approval_activates_rule`
 - [ ] 24.3 Recovery links and `/recover/{token}` revoking sessions, families (sids), PATs, app passwords, passkeys, password/TOTP, recovery codes and federated links, plus `recovery_audit` row; prove with `tests/api_admin.rs::recovery_link_revokes_everything_once` and `tests/api_admin.rs::recovery_unlinks_federated_identities`
-- [ ] 24.4 Identity providers CRUD with write-only secret, client list/delete; prove with `tests/api_admin.rs::provider_secret_never_returned` and `tests/api_admin.rs::non_admin_gets_403`
+- [x] 24.4 Identity providers CRUD with write-only secret; prove with `tests/api_identity_providers.rs::provider_secret_never_returned` and `tests/api_identity_providers.rs::non_admin_gets_403`
+- [ ] 24.5 Client list and delete; prove with `tests/api_admin.rs::client_list_is_admin_only`
 
 ## 25. Share-link tokens
 

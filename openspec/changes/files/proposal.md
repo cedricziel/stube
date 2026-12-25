@@ -100,7 +100,7 @@ Sharing and share links use authorization's existing `/api/v1/shares` and `/api/
 
 ## Non-goals
 
-- File versions (a replaced blob is released; blob-storage's GC grace is the only recovery window).
+- Longer version histories. The files-version-history change keeps one displaced save in Home.
 - Writable external mounts, external mounts over SMB/NFS/S3 clients inside Stube (the host mounts them), and indexing external file content hashes.
 - Editable share links (upload into a shared folder by link), link passwords beyond what authorization provides, and per-link download limits.
 - WebDAV sync (RFC 6578), quota properties (RFC 4331), ACL (RFC 3744) and depth-infinity PROPFIND; "shared with me" is not exposed over WebDAV.

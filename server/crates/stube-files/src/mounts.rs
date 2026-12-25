@@ -1410,23 +1410,11 @@ fn parse_households(body: &[u8]) -> Result<Vec<String>, Problem> {
     Ok(households)
 }
 
-/// The `{id}` path parameter of a mount route: the attachment's global ID.
-fn mount_id_parameter() -> Parameter {
-    let mut parameter = Parameter::new("id");
-    parameter.parameter_in = ParameterIn::Path;
-    parameter.required = Required::True;
-    parameter.description = Some("The attachment's global ID".to_owned());
-    parameter.schema =
-        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
-    parameter
-}
-
 /// The detach operation.
 fn detach_operation() -> stube_sdk::openapi::openapi::path::Operation {
     OperationBuilder::new()
         .operation_id(Some("detachMount"))
         .tag("files")
-        .parameter(mount_id_parameter())
         .response(
             "202",
             described(

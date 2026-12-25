@@ -264,12 +264,22 @@ A reference SHALL be unique per (blob, owner): repeating it SHALL update only it
 
 ### Requirement: Garbage collection after a grace period
 
-The system SHALL delete a blob's object and metadata only after it has had no references for at least `gc_grace` (default 7 days) and has no unexpired claim. Freed bytes SHALL be credited to the household and to every charged account.
+The system SHALL delete a blob's object and metadata only after it has had no references for at least `gc_grace` (default 7 days) and has no unexpired claim. Freed bytes SHALL be credited to the household and to every charged account. It SHALL delete only when `blobs.gc_delete` is set; otherwise it SHALL only report how many objects and bytes it would free.
 
 #### Scenario: Deleted file is collected
 
 - **WHEN** blob B has been unreferenced for 7 days and 1 hour, has no unexpired claim, and the GC job runs
 - **THEN** B's object and its rows are deleted, and household usage drops by B's size
+
+#### Scenario: Deletion is off by default
+
+- **WHEN** `blobs.gc_delete` is not set, blob B is collectable and the GC job runs
+- **THEN** B and its rows are kept, household usage is unchanged, and the job reports one object and B's size as reclaimable
+
+#### Scenario: Content sent again
+
+- **WHEN** an unreferenced blob B past its grace is uploaded again
+- **THEN** its grace starts over
 
 #### Scenario: Within the grace period
 
@@ -292,8 +302,41 @@ If a reference or upload of a blob commits while the GC job or orphan cleanup pr
 
 #### Scenario: Upload of an orphaned object
 
-- **WHEN** scrub has listed an orphan object for hash B with no row, and an upload producing B completes before scrub deletes it
+- **WHEN** orphan cleanup has listed an orphan object for hash B with no row, and an upload producing B completes before the cleanup deletes it
 - **THEN** after both finish, B's object and row exist
+
+### Requirement: Orphan cleanup
+
+The system SHALL find stored objects that have no blob row and staging files that have neither an open or committing upload nor a live module put, once they are older than `gc_grace`. It SHALL remove them only when `gc_delete` is set, and otherwise SHALL only report them. It SHALL look only inside the blob store and the staging directory, SHALL NOT follow links, and SHALL keep and count any file it cannot place in a known household.
+
+#### Scenario: A module write pauses beyond the grace period
+
+- **WHEN** a module pauses during `Blobs::put` and another worker scans its staging file and an abandoned file, both older than the grace, with deletion enabled after a clean pass
+- **THEN** only the abandoned file is reported and removed, and the module can resume and publish its bytes
+
+#### Scenario: Orphaned object
+
+- **WHEN** an object without a row is older than the grace, `gc_delete` is set and a whole pass has counted few orphans
+- **THEN** the next pass removes it
+
+#### Scenario: Unknown household
+
+- **WHEN** the store holds an object under a household the database does not know
+- **THEN** it is kept and counted as unrecognized
+
+#### Scenario: Link out of the store
+
+- **WHEN** a directory in the store or staging is a link to a directory elsewhere
+- **THEN** nothing behind the link is read or removed
+
+### Requirement: Orphan removal waits for a count
+
+Removing orphans SHALL require that a whole pass has finished since the server started, and that neither it nor the current pass saw more than 100 objects without a row, of any age.
+
+#### Scenario: Restored database
+
+- **WHEN** the database is restored to before 101 uploads and `gc_delete` is set
+- **THEN** none of their objects is removed, after several passes or a restart
 
 ### Requirement: Periodic integrity scrubbing
 

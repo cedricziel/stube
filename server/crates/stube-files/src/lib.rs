@@ -10,11 +10,14 @@ pub mod dav;
 pub mod download;
 pub mod events;
 pub mod folders;
+mod history;
 pub mod items;
 mod jobs;
+mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+mod path_ids;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
@@ -26,6 +29,7 @@ pub mod subtree;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
+mod versions;
 pub mod watch;
 
 use std::sync::Arc;
@@ -81,6 +85,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "exclusive_dav_locks",
         sql: include_str!("../migrations/0007_exclusive_dav_locks.sql"),
     },
+    Migration {
+        version: 8,
+        name: "previous_versions",
+        sql: include_str!("../migrations/0008_previous_versions.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "guarded_pending",
+        sql: include_str!("../migrations/0009_guarded_pending.sql"),
+    },
 ];
 
 /// The Files module.
@@ -96,7 +110,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1")
+            .contract("^1.17")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -104,57 +118,62 @@ impl Module for Files {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Search,
+                Capability::Mcp,
             ])
             .protocols(&["webdav"])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for tool in mcp::tools().map_err(|e| ModuleError(e.to_string()))? {
+            contributions.add(tool);
+        }
         for def in authz::types() {
             contributions.add(def);
         }
         for route in spaces::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in folders::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in nodes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in copy::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in archive::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in mounts::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for protocol in dav::protocols() {
             contributions.add(protocol);
         }
         contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in purge::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
+        add_history(contributions)?;
         for route in uploads::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in changes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in scan::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in search::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
@@ -206,6 +225,24 @@ impl Module for Files {
         Ok(())
     }
 
+    fn call_tool<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let module = self
+                .context
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            match action {
+                "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
+                _ => mcp::call(module, ctx, action, args).await,
+            }
+        })
+    }
+
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS
     }
@@ -234,6 +271,14 @@ impl Module for Files {
         self.install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    contributions.add(versions::route());
+    contributions.add(versions::restore_route_spec());
+    contributions.add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
 }
 
 fn add_mount_jobs(contributions: &mut Contributions) {
@@ -284,7 +329,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1");
+        assert_eq!(manifest.contract, "^1.17");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
@@ -296,6 +341,7 @@ mod tests {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Search,
+                Capability::Mcp,
             ]
         );
     }

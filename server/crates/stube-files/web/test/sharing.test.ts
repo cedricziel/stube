@@ -336,3 +336,117 @@ describe("Sharing", () => {
     );
   });
 });
+
+it("owner creates and revokes a request across folders", async () => {
+  const existing = linkItem({
+    id: LINK,
+    object: objectDto(HOME, "files/folder", "Home"),
+    role: "uploader",
+    expires_at: "2027-01-03T00:00:00Z",
+    created_by: GRACE,
+  });
+  let created: unknown;
+  let finish!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const revoke = vi.fn(() => new Response(null, { status: 204 }));
+  const { el } = open({
+    "GET /api/v1/share-links?mine=true&limit=200": {
+      items: [existing, { ...existing, id: LINK.slice(0, -1) + "2" }],
+      next_cursor: null,
+    },
+    "POST /api/v1/share-links": async (request: Request) => {
+      created = await request.json();
+      await delayed;
+      return Response.json({
+        ...existing,
+        id: LINK + "1",
+        object: objectDto(DOCS.id, "files/folder", "Docs"),
+        url: "https://stube.test/s/#secret",
+      });
+    },
+    [`DELETE /api/v1/share-links/${LINK}`]: revoke,
+  });
+  const click = async (name: string) => {
+    const target = await waitFor(() => {
+      const found = button(document.body, name);
+      if (!found || found.disabled) throw new Error("Missing " + name);
+      return found;
+    });
+    fireEvent.click(target);
+  };
+  await waitFor(() => {
+    expect(el.querySelector("[data-node]")).toBeTruthy();
+  });
+  await click("Upload");
+  await click("File requests");
+  await click("Create upload link");
+  await waitFor(() => {
+    expect(created).toMatchObject({
+      role: "uploader",
+      object: DOCS.id,
+      expires_at: expect.any(String) as unknown,
+    });
+  });
+  expect(button(document.body, "Done")?.disabled).toBe(true);
+  const cancel = new Event("cancel", { cancelable: true });
+  button(document.body, "Done")?.closest("dialog")?.dispatchEvent(cancel);
+  expect(cancel.defaultPrevented).toBe(true);
+  finish();
+  await waitFor(() => {
+    expect(
+      document.querySelector<HTMLInputElement>("input[readonly]")?.value,
+    ).toBe("https://stube.test/s/#secret");
+  });
+  expect(
+    button(document.body, "Revoke request 00000062 for Home"),
+  ).toBeTruthy();
+  await click("Revoke request 00000061 for Home");
+  await waitFor(() => {
+    expect(revoke).toHaveBeenCalledOnce();
+  });
+  await waitFor(() => {
+    expect(
+      button(document.body, "Revoke request 00000061 for Home"),
+    ).toBeUndefined();
+  });
+});
+
+it("a failed list stays visibly incomplete after creating and revoking a request", async () => {
+  const { el } = open({
+    "GET /api/v1/share-links?mine=true&limit=200": () =>
+      new Response(null, { status: 503 }),
+    "POST /api/v1/share-links": {
+      id: LINK,
+      role: "uploader",
+      object: objectDto(DOCS.id, "files/folder", "Docs"),
+      url: "https://stube.test/s/#secret",
+    },
+    [`DELETE /api/v1/share-links/${LINK}`]: () =>
+      new Response(null, { status: 204 }),
+  });
+  await waitFor(() => {
+    expect(el.querySelector("[data-node]")).toBeTruthy();
+  });
+  for (const name of [
+    "Upload",
+    "File requests",
+    "Create upload link",
+    "Revoke request 00000061 for Docs",
+  ]) {
+    const target = await waitFor(() => {
+      const found = button(document.body, name);
+      if (!found || found.disabled) throw new Error("Missing " + name);
+      return found;
+    });
+    fireEvent.click(target);
+  }
+  await waitFor(() => {
+    expect(document.body.textContent).toContain("Request revoked.");
+  });
+  expect(document.body.textContent).toContain(
+    "Could not load earlier requests.",
+  );
+  expect(document.body.textContent).not.toContain("No active requests.");
+});

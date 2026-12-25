@@ -28,6 +28,7 @@ use stube_sdk::{
 };
 use time::OffsetDateTime;
 
+use crate::declare::path_parameter;
 use crate::store::BlobStore;
 
 /// `Stube-Blake3`, the blob a response is for.
@@ -105,6 +106,10 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             let operation = OperationBuilder::new()
                 .operation_id(Some(operation_id))
                 .tag("blobs")
+                .parameter(path_parameter(
+                    "blake3",
+                    "The content's BLAKE3 hash in lowercase hex",
+                ))
                 .build();
             let meta = RouteMeta::rest(&method)
                 .with_extra_scope("core:read")

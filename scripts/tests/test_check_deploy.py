@@ -223,8 +223,15 @@ class ComposeTest(unittest.TestCase):
         errors = self.errors(lambda config: config["services"]["upgrade"]["volumes"].append(socket))
         self.assertTrue(any("docker.sock" in error for error in errors), errors)
 
-    def test_five_named_volumes_and_modes(self) -> None:
-        self.assertEqual(set(self.config["volumes"]), {"db", "data", "keys", "backups", "models"})
+    def test_backup_credential_is_isolated(self) -> None:
+        services = self.config["services"]
+        readers = {name for name, service in services.items()
+                   if any(v.get("source") == "backup_keys" for v in service.get("volumes", []))}
+        self.assertEqual(readers, {"backup", "upgrade"})
+        self.assertNotIn("keys", {v.get("source") for v in services["backup"]["volumes"]})
+
+    def test_named_volumes_and_modes(self) -> None:
+        self.assertEqual(set(self.config["volumes"]), {"db", "data", "keys", "backups", "models", "backup_keys"})
 
         def mount(service: str, target: str):
             def find(config: dict) -> dict:

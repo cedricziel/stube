@@ -39,8 +39,8 @@ A household needs to try Stube while keeping the option to leave. Each participa
 
 - **P0 · Preview and verify a trial import of one Nextcloud folder** [#1601](https://github.com/cedricziel/stube/issues/1601). Preview size and exclusions, interrupt the copy, resume without duplicates and reconcile every item. Stop if the destination becomes shared. Verify the source is unchanged and no old shares silently carry over. [OpenSpec](../openspec/changes/nextcloud-files-import/proposal.md)
 - **P0 · Rebuild a private family share after a trial import** [#1602](https://github.com/cedricziel/stube/issues/1602). Invite one member to edit a copied folder, verify a third person cannot see it, then revoke access and confirm further reads and edits stop. [OpenSpec](../openspec/changes/files/proposal.md)
-- **P0 · Take new work and photos back out of Stube after a trial** [#1603](https://github.com/cedricziel/stube/issues/1603). Without admin help export additions and edits including phone photos, compare bytes and open them outside Stube. Keep both versions on name conflicts. Report omissions and leave Nextcloud unchanged.
-- **P0 · Run a 30-day switching trial with ten households** [#1604](https://github.com/cedricziel/stube/issues/1604). After all other P0 checks pass, record independent setup, assistance, missing data and day-30 decisions. Publish aggregate blockers only. Keep the original available. Count success only when both people independently choose Stube and the household completes import, recovery, private sharing, second-person use and exit. Require eight of ten and no unresolved loss or privacy incident to expand.
+- **P0 · Take new work and photos back out of Stube after a trial** [#1603](https://github.com/cedricziel/stube/issues/1603). Without admin help export additions and edits including phone photos, compare bytes and open them outside Stube. Keep both versions on name conflicts. Report omissions and leave Nextcloud unchanged. [OpenSpec](../openspec/changes/verified-folder-exit/proposal.md)
+- **P0 · Run a 30-day switching trial with ten households** [#1604](https://github.com/cedricziel/stube/issues/1604). After all other P0 checks pass, record independent setup, assistance, missing data and day-30 decisions. Publish aggregate blockers only. Keep the original available. Count success only when both people independently choose Stube and the household completes import, recovery, private sharing, second-person use and exit. Require eight of ten and no unresolved loss or privacy incident to expand. [Pilot protocol](switching-trial.md) · [Household task cards](switching-trial-cards.md)
 
 ### P1 · Share family memories and collect files privately [#1605](https://github.com/cedricziel/stube/issues/1605)
 
@@ -64,14 +64,14 @@ Bills, receipts and memories are scattered across devices. A member finds a scan
 
 - **P1 · Scan and find a bill by its contents while keeping the original** [#1614](https://github.com/cedricziel/stube/issues/1614). Scan, recognize text locally, correct the suggested supplier and find the bill by a printed phrase. Export the original and exclude private results from other accounts. [OpenSpec](../openspec/changes/private-bill-scan/proposal.md)
 - **P1 · Search across family files, photos and plans in one place** [#1615](https://github.com/cedricziel/stube/issues/1615). Search for one trip, open a matching photo and document, and verify revoked results disappear from previews and counts. Add events and notes as available. [OpenSpec](../openspec/changes/search-and-activity/proposal.md)
-- **P2 · Ask an assistant about warranties and approve reminders** [#1616](https://github.com/cedricziel/stube/issues/1616). Find the source document, confirm a proposed reminder before saving and verify declining leaves no change. Keep manual use available with AI off.
+- **P2 · Ask an assistant about warranties and approve reminders** [#1616](https://github.com/cedricziel/stube/issues/1616). Find the source document, confirm a proposed reminder before saving and verify declining leaves no change. Keep manual use available with AI off. [Discovery proposal](warranty-reminders.md)
 
 ### P2 · Collaborate with guests and small groups [#1617](https://github.com/cedricziel/stube/issues/1617)
 
 A club needs to edit documents without circulating copies. Two members can co-edit one document, discuss it and remove guest access.
 
 - **P2 · Edit a shared document together and recover earlier work** [#1618](https://github.com/cedricziel/stube/issues/1618). Open the same file with an integrated office editor, save both edits, restore an earlier version and verify revoked users lose access.
-- **P2 · Coordinate a group workspace with limited guest access** [#1619](https://github.com/cedricziel/stube/issues/1619). Invite a guest, mention them in a comment, verify notification preferences and remove access without exposing other groups.
+- **P2 · Coordinate a group workspace with limited guest access** [#1619](https://github.com/cedricziel/stube/issues/1619). Invite a guest, mention them in a comment, verify notification preferences and remove access without exposing other groups. See the [volunteer rota exercise](group-workspace-discovery.md).
 
 ## What comes next
 
