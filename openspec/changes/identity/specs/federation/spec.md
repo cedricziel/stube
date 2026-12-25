@@ -25,6 +25,11 @@ Instance admins SHALL manage upstream OpenID Providers through `/api/v1/admin/id
 - **WHEN** an instance admin reads a provider
 - **THEN** the response omits the client secret and shows only whether one is set
 
+#### Scenario: Change a provider without its secret
+
+- **WHEN** an instance admin replaces a provider's settings with `PUT` and leaves the client secret out
+- **THEN** the stored secret stays; only an explicit `null` removes it
+
 #### Scenario: Non-admin manages providers
 
 - **WHEN** an account without the instance admin flag calls `POST /api/v1/admin/identity-providers`
@@ -34,6 +39,15 @@ Instance admins SHALL manage upstream OpenID Providers through `/api/v1/admin/id
 
 - **WHEN** the creation is retried with the same `Idempotency-Key`
 - **THEN** one provider exists and the stored response is returned
+
+### Requirement: Providers in use keep their identity
+
+The slug and issuer of a provider SHALL NOT change after creation, because the redirect registered at the provider names the one and linked identities the other. Both SHALL be unique. A provider that accounts are linked to SHALL NOT be deleted; disabling it stops sign-in and keeps the links.
+
+#### Scenario: Delete a provider in use
+
+- **WHEN** an instance admin deletes a provider that an account is linked to
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the provider and its links remain
 
 ### Requirement: Upstream login flow
 
@@ -58,6 +72,20 @@ Instance admins SHALL manage upstream OpenID Providers through `/api/v1/admin/id
 
 - **WHEN** someone opens `/login/federated/{slug}` for a disabled provider
 - **THEN** the response is 404
+
+### Requirement: Upstream sign-in is only as recent as the provider says
+
+A session from an upstream sign-in SHALL carry the ID token's `auth_time`, and one without it SHALL NOT count as recent. When the browser already holds a Stube session, or the authorization request asks for a new sign-in, the server sends `max_age=0` and SHALL refuse an ID token whose `auth_time` is missing or more than 60 seconds (clock difference) before the flow started. A refused upstream sign-in SHALL offer the other ways to sign in without losing where it was going.
+
+#### Scenario: Provider still knows the person
+
+- **WHEN** the ID token's `auth_time` is an hour old
+- **THEN** the session's authentication is an hour old and a sensitive operation asks for step-up
+
+#### Scenario: Step-up through the provider
+
+- **WHEN** a signed-in browser starts `/login/federated/{slug}` and the ID token's `auth_time` predates the start or is missing
+- **THEN** no session is created and the page asks for a passkey or password
 
 ### Requirement: Linking by issuer and subject
 
@@ -90,7 +118,7 @@ Upstream identities SHALL be linked to accounts only by the pair (`iss`, `sub`),
 
 ### Requirement: Unlinking upstream identities
 
-An account SHALL be able to unlink an upstream identity through `DELETE /api/v1/me/federated-identities/{id}`, unless it is the account's only way to sign in.
+An account SHALL be able to unlink an upstream identity through `DELETE /api/v1/me/federated-identities/{id}`, or on `/account/security`, unless it is the account's only way to sign in: another way is an intact passkey, a password or an identity at an enabled provider. A linked identity is not another way when the last passkey is removed, because an instance admin can disable its provider.
 
 #### Scenario: Unlink the only sign-in method
 

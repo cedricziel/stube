@@ -455,6 +455,9 @@ async fn restore_in(
             "A folder cannot be moved into another space",
         ));
     }
+    if target_space != space {
+        crate::history::discard(ctx, tx, id).await?;
+    }
     write_restore(tx, principal, id, target, target_space, &name).await?;
     swap_parent(authz, tx, principal, kind, id, old_parent, target).await?;
     events::node(

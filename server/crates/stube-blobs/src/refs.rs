@@ -128,6 +128,64 @@ pub(crate) async fn reference_from_scoped(
     attach(blobs, tx, hash, owner, None, hint, unreferenced).await
 }
 
+/// Retention must not let an editor renew a claim from someone else's private copy.
+pub(crate) async fn retain(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    hash: &BlobHash,
+    source: &GlobalId,
+    owner: &GlobalId,
+    account: AccountId,
+) -> Result<stube_sdk::BlobMeta, BlobError> {
+    let source_object = ObjectRef::from(source);
+    let authz = blobs.authz();
+    let denied = |error| match error {
+        AuthzError::Undeclared { .. } => BlobError::NotFound,
+        other => BlobError::Backend(other.to_string()),
+    };
+    let unreferenced = lock_blob(tx, hash).await?;
+    if p.household_id() != Some(tx.household())
+        || !authz
+            .check(tx, p, "view", &source_object)
+            .await
+            .map_err(denied)?
+    {
+        return Err(BlobError::NotFound);
+    }
+    for permission in ["own", "view"] {
+        if authz
+            .check_batch_as(
+                tx,
+                account,
+                permission,
+                std::slice::from_ref(&source_object),
+            )
+            .await
+            .map_err(denied)?
+            != [true]
+        {
+            return Err(BlobError::NotFound);
+        }
+    }
+    // Ordinary attach preserves an existing reference's payer. A private
+    // target must be fresh so no prior account can retain claim rights.
+    if !references(tx, hash, source).await? || references(tx, hash, owner).await? {
+        return Err(BlobError::NotFound);
+    }
+    attach(
+        blobs,
+        tx,
+        hash,
+        owner,
+        Some(account),
+        None,
+        unreferenced.ok_or(BlobError::NotFound)?,
+    )
+    .await?;
+    Ok(crate::store::BlobStore::metadata_in(tx, hash).await?.0)
+}
+
 /// Locks the blob row first, so neither GC nor a release can pull it away while the
 /// grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
 /// un-mark the row would otherwise deadlock upgrading their shared locks. `None` when

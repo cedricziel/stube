@@ -49,6 +49,27 @@
 </form>
 </section>
 
+{% if !linked.is_empty() || !linkable.is_empty() %}
+<section aria-labelledby="linked-heading">
+<h2 id="linked-heading">Linked sign-ins</h2>
+<p>Sign in to Stube with an account you have somewhere else.</p>
+<ul class="credentials">
+{% for identity in linked %}
+<li>
+<p><strong>{{ identity.provider }}</strong>{% if let Some(email) = identity.email %} · {{ email }}{% endif %}</p>
+<p class="muted">Linked {{ identity.linked }}</p>
+<form method="post" action="/account/security/identities/{{ identity.id }}/delete">
+<input type="hidden" data-form="identity-delete" name="csrf" value="{{ csrf_identity_delete }}">
+<button type="submit"{% if restricted %} disabled{% endif %}>Unlink {{ identity.provider }}</button>
+</form>
+</li>
+{% endfor %}
+</ul>
+{% if !restricted %}{% for provider in linkable %}<a class="button" href="{{ provider.href }}">Link {{ provider.display_name }}</a>
+{% endfor %}{% endif %}
+</section>
+{% endif %}
+
 <section aria-labelledby="recovery-heading">
 <h2 id="recovery-heading">Recovery codes</h2>
 <p>Recovery codes let you sign in when you lose your passkeys and authenticator. A new set replaces the old one.</p>

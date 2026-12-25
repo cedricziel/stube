@@ -894,6 +894,7 @@ pub(crate) fn core_module(
         )
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
+            authz_http.clone(),
             identity_api.clone(),
             objects.clone(),
             search.clone(),
@@ -1510,7 +1511,8 @@ async fn start_identity_and_modules<'a>(
                     ))),
                     Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
                     Arc::clone(&audit),
-                ),
+                )
+                .layer(axum::Extension(idempotency)),
                 state,
             ),
             limits.clone(),

@@ -123,3 +123,17 @@ export interface RecoveryEntry {
   readonly issued_at: string;
   readonly used_at: string | null;
 }
+
+/** An item of `GET /api/v1/admin/identity-providers`; the client secret is never sent. */
+export interface IdentityProvider {
+  readonly id: string;
+  readonly slug: string;
+  readonly display_name: string;
+  readonly issuer: string;
+  readonly client_id: string;
+  readonly has_client_secret: boolean;
+  readonly scopes: readonly string[];
+  readonly enabled: boolean;
+  readonly allow_account_creation: boolean;
+  readonly trusted_for_auto_join: boolean;
+}

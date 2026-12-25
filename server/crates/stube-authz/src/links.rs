@@ -124,6 +124,9 @@ pub struct LinksPage {
 /// The query of `GET /share-links`.
 #[derive(Debug, Default, Deserialize)]
 pub struct LinkQuery {
+    /// Limit results to links created by the authenticated account.
+    #[serde(default)]
+    pub mine: bool,
     /// The object whose live links to list; needs `share` on it.
     pub object: Option<String>,
     /// The `next_cursor` of the previous page.
@@ -282,26 +285,32 @@ async fn target(
     Ok((object, role, expires_at, summary))
 }
 
-/// `GET /share-links`: the live links of `object`, or with no object the household's
-/// live links for a manager with `core:admin`.
-///
-/// # Errors
-///
-/// `forbidden` for a share-link principal, without `share` on the object, or without
-/// household `manage` and scope `core:admin`; `not-found` for an object the caller
-/// cannot see; `validation` for a malformed object or cursor; and `internal` when the
-/// database fails.
-pub async fn list(
+struct LinkPage {
+    creator: Option<Uuid>,
+    fingerprint: [u8; 32],
+    after: Option<Uuid>,
+}
+
+fn link_page(
     ctx: &ModuleCtx,
-    api: &Api,
     principal: &Principal,
     query: &LinkQuery,
-) -> Result<LinksPage, Problem> {
-    crate::shares::refuse_link(principal)?;
-    let household = principal
-        .household_id()
-        .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
-    let fingerprint = query_fingerprint(&query.object)?;
+) -> Result<LinkPage, Problem> {
+    let creator = if query.mine {
+        Some(
+            principal
+                .account_id()
+                .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?
+                .uuid(),
+        )
+    } else {
+        None
+    };
+    let fingerprint = if let Some(id) = creator {
+        query_fingerprint(&(id, &query.object))?
+    } else {
+        query_fingerprint(&query.object)?
+    };
     let after = query
         .page
         .cursor
@@ -316,6 +325,47 @@ pub async fn list(
                 .ok_or_else(crate::shares::invalid_cursor)
         })
         .transpose()?;
+    Ok(LinkPage {
+        creator,
+        fingerprint,
+        after,
+    })
+}
+
+/// `GET /share-links`: live links of an object, the caller's own links with
+/// `mine=true`, or all household links for a manager with `core:admin`.
+///
+/// # Errors
+///
+/// `forbidden` for a share-link principal, without `share` on the object, or without
+/// household `manage` and scope `core:admin`; `not-found` for an object the caller
+/// cannot see; `validation` for a malformed object or cursor; and `internal` when the
+/// database fails.
+pub async fn list(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    query: &LinkQuery,
+) -> Result<LinksPage, Problem> {
+    list_visible(ctx, api, principal, query, |_| true).await
+}
+
+pub(crate) async fn list_visible(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    query: &LinkQuery,
+    visible: impl Fn(&str) -> bool,
+) -> Result<LinksPage, Problem> {
+    crate::shares::refuse_link(principal)?;
+    let household = principal
+        .household_id()
+        .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+    let LinkPage {
+        creator,
+        fingerprint,
+        after,
+    } = link_page(ctx, principal, query)?;
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
@@ -329,6 +379,8 @@ pub async fn list(
             .await?
             .require()?;
         Some(object)
+    } else if creator.is_some() {
+        None
     } else {
         let household_object = ObjectRef::new("core/household", household.uuid());
         api.engine()
@@ -340,7 +392,8 @@ pub async fn list(
         }
         None
     };
-    let enabled = crate::shares::enabled_modules(ctx, household).await?;
+    let mut enabled = crate::shares::enabled_modules(ctx, household).await?;
+    enabled.retain(|module| visible(module));
     let mut rows: Vec<LinkRow> = sqlx::query_as(
         "SELECT id, object_type, object_id, relation, password_hash IS NOT NULL AS has_password, \
                 expires_at, created_by, created_at \
@@ -351,6 +404,7 @@ pub async fn list(
             AND revoked_at IS NULL AND expires_at > now() \
             AND split_part(object_type, '/', 1) = ANY($4::text[]) \
             AND ($5::uuid IS NULL OR id > $5) \
+            AND ($7::uuid IS NULL OR created_by = $7) \
           ORDER BY id LIMIT $6",
     )
     .bind(household)
@@ -359,12 +413,15 @@ pub async fn list(
     .bind(&enabled)
     .bind(after)
     .bind(i64::try_from(limit).unwrap_or(i64::MAX) + 1)
+    .bind(creator)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     let more = rows.len() > limit;
     rows.truncate(limit);
     tx.commit().await?;
+    // A whole page of objects may no longer resolve. Advance over the scanned rows.
+    let last = rows.last().map(|row| row.id);
     let summaries = resolve_objects(api, principal, &rows).await?;
     let mut items = Vec::new();
     for row in rows {
@@ -373,12 +430,12 @@ pub async fn list(
         }
     }
     let next_cursor = if more {
-        items.last().map(|last| {
+        last.map(|id| {
             ctx.cursors().seal(
                 principal,
                 LINKS_OP,
                 fingerprint,
-                &serde_json::json!({ "after": last_id(&last.id)?.hyphenated().to_string() }),
+                &serde_json::json!({ "after": id.hyphenated().to_string() }),
             )
         })
     } else {
@@ -392,7 +449,7 @@ pub async fn list(
 ///
 /// # Errors
 ///
-/// `forbidden` for a share-link principal or without `share` on the object;
+/// `forbidden` for a share-link principal or a non-creator without `share`;
 /// `not-found` for a link of an object the caller cannot see; and `internal` when the
 /// database fails.
 pub async fn revoke(
@@ -426,10 +483,15 @@ pub async fn revoke(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     crate::shares::guard_object_writes(&mut tx, &object);
-    api.engine()
-        .access(&mut tx, principal, "share", &object)
-        .await?
-        .require()?;
+    let creator = principal
+        .account_id()
+        .is_some_and(|id| Some(id.uuid()) == row.created_by);
+    if !creator {
+        api.engine()
+            .access(&mut tx, principal, "share", &object)
+            .await?
+            .require()?;
+    }
     // Household lock before link row lock, the order a purge takes them in.
     write::lock_household(tx.conn(), household).await?;
     sqlx::query(
@@ -622,14 +684,6 @@ fn parse_link_id(raw: &str) -> Option<Uuid> {
     (id.module() == "core" && id.type_name() == "link").then_some(id.uuid())
 }
 
-/// The uuid at the end of a link id.
-fn last_id(id: &str) -> Result<Uuid, Problem> {
-    id.rsplit(':')
-        .next()
-        .and_then(|id| Uuid::parse_str(id).ok())
-        .ok_or_else(crate::shares::invalid_cursor)
-}
-
 /// `POST /share-links`.
 async fn create_route(
     State(ctx): State<ModuleCtx>,
@@ -676,6 +730,9 @@ pub struct RedeemRequest {
 /// The access token a redeemed link returns.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct RedeemedToken {
+    /// Relative destination for an upload-only link. Absent for viewer and editor links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission_url: Option<String>,
     /// The bearer token, valid for at most ten minutes.
     pub access_token: String,
     /// When it expires, RFC 3339.
@@ -756,7 +813,11 @@ pub async fn redeem(
             _ => return Err(password_required()),
         }
     }
-    let scopes = link_scopes(api, &reservation.object_type, &reservation.relation);
+    let scopes = link_scopes(
+        api.engine().schema(),
+        &reservation.object_type,
+        &reservation.relation,
+    );
     let link_id = GlobalId::from_parts("core", "link", reservation.id)
         .map_err(|error| Problem::internal(&error))?;
     let principal = Principal::mint_link(
@@ -795,20 +856,29 @@ pub async fn redeem(
         .issue(reservation.household_id, &link_id, &scopes)
         .await?;
     tx.commit().await?;
+    let submission_url = reservation
+        .object_type
+        .split_once('/')
+        .and_then(|(module, _)| {
+            scopes
+                .has(&format!("{module}:submit"))
+                .then(|| format!("/api/{module}/v1/submissions/{}", reservation.object_id))
+        });
     Ok(RedeemedToken {
+        submission_url,
         access_token: token.access_token,
         expires_at: crate::shares::format_time(token.expires_at)?,
     })
 }
 
-/// The scopes a link's role grants: `<module>:read`, plus `<module>:write` when the
-/// role implies `edit` (D13).
-fn link_scopes(api: &Api, object_type: &str, relation: &str) -> stube_sdk::principal::Scopes {
+/// Issuance and live verification must agree, including for links without read access.
+fn link_scopes(
+    schema: &crate::CompiledSchema,
+    object_type: &str,
+    relation: &str,
+) -> stube_sdk::principal::Scopes {
     let module = object_type.split_once('/').map_or("", |(module, _)| module);
-    let mut scopes = vec![format!("{module}:read")];
-    let edits = api
-        .engine()
-        .schema()
+    let permission = schema
         .get(object_type)
         .and_then(|ty| {
             ty.def()
@@ -816,11 +886,17 @@ fn link_scopes(api: &Api, object_type: &str, relation: &str) -> stube_sdk::princ
                 .iter()
                 .find(|role| role.relation == relation)
         })
-        .is_some_and(|role| role.implies == "edit");
-    if edits {
-        scopes.push(format!("{module}:write"));
-    }
-    scopes.into_iter().collect()
+        .map(|role| role.implies.as_str());
+    let levels: &[&str] = match permission {
+        Some("submit") => &["submit"],
+        Some("edit") => &["read", "write"],
+        Some(_) => &["read"],
+        None => &[],
+    };
+    levels
+        .iter()
+        .map(|level| format!("{module}:{level}"))
+        .collect()
 }
 
 /// The link-password challenge.
@@ -900,7 +976,7 @@ impl LinkLookup for LinkStore {
                         household_id,
                         revoked_at.is_some(),
                         Some(expires_at),
-                        self.scopes(&object_type, &relation),
+                        link_scopes(&self.schema, &object_type, &relation),
                     )
                 },
             ))
@@ -921,25 +997,6 @@ impl LinkStore {
     pub fn new(db: stube_db::Db, schema: Arc<crate::schema::CompiledSchema>) -> Self {
         Self { db, schema }
     }
-
-    fn scopes(&self, object_type: &str, relation: &str) -> stube_sdk::principal::Scopes {
-        let module = object_type.split_once('/').map_or("", |(module, _)| module);
-        let mut scopes = vec![format!("{module}:read")];
-        let edits = self
-            .schema
-            .get(object_type)
-            .and_then(|ty| {
-                ty.def()
-                    .share_roles
-                    .iter()
-                    .find(|role| role.relation == relation)
-            })
-            .is_some_and(|role| role.implies == "edit");
-        if edits {
-            scopes.push(format!("{module}:write"));
-        }
-        scopes.into_iter().collect()
-    }
 }
 
 /// `POST /share-links/redeem`.
@@ -951,23 +1008,32 @@ async fn redeem_route(
     Ok(Json(redeem(&ctx, api.get()?, &request).await?))
 }
 
-/// The share-link routes of `/api/v1`.
-#[must_use]
-pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
+fn json_body(schema: &str) -> RequestBody {
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
     body.content.insert(
         "application/json".to_owned(),
-        Content::new(Some(reference("LinkRequest"))).into(),
+        Content::new(Some(reference(schema))).into(),
     );
+    body
+}
+
+/// The share-link routes of `/api/v1`.
+#[must_use]
+pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
     let create_op = OperationBuilder::new()
         .operation_id(Some("createShareLink"))
         .tag("shares")
-        .request_body(Some(body))
+        .request_body(Some(json_body("LinkRequest")))
         .response("201", described("The link and its token", "CreatedLink"))
         .build();
     let list_op = OperationBuilder::new()
         .operation_id(Some("listShareLinks"))
+        .parameter(query_parameter(
+            "mine",
+            "Only links created by the caller",
+            Type::Boolean,
+        ))
         .tag("shares")
         .parameter(query_parameter(
             "object",
@@ -982,30 +1048,19 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
         .parameter(query_parameter("limit", "The page size", Type::Integer))
         .response("200", described("The live links", "LinksPage"))
         .build();
-    let mut id = Parameter::new("id");
-    id.parameter_in = ParameterIn::Path;
-    id.required = Required::True;
-    id.description = Some("The link id".to_owned());
-    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
     let revoke_op = OperationBuilder::new()
         .operation_id(Some("revokeShareLink"))
         .tag("shares")
-        .parameter(id)
+        .parameter(crate::http::id_parameter("link"))
         .response(
             "204",
             stube_sdk::openapi::openapi::response::Response::new("The link is revoked"),
         )
         .build();
-    let mut redeem_body = RequestBody::new();
-    redeem_body.required = Some(Required::True);
-    redeem_body.content.insert(
-        "application/json".to_owned(),
-        Content::new(Some(reference("RedeemRequest"))).into(),
-    );
     let redeem_op = OperationBuilder::new()
         .operation_id(Some("redeemShareLink"))
         .tag("shares")
-        .request_body(Some(redeem_body))
+        .request_body(Some(json_body("RedeemRequest")))
         .response("200", described("The link's access token", "RedeemedToken"))
         .build();
     let components = components();
@@ -1473,6 +1528,109 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn creator_can_stop_request_after_losing_share() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let f = folder();
+        let alice = fx.member(h, "member").await;
+        let bob = fx.member(h, "member").await;
+        grant(&fx, h, &alice, &alice, &f, "owner").await;
+        grant(&fx, h, &alice, &bob, &f, "viewer").await;
+        let ctx = context(&fx, &[]);
+        let handle = handle(catalog(&[&f]));
+        let api = handle.get().unwrap();
+        let link = create(&ctx, api, &alice, &link_request(&f, "uploader"))
+            .await
+            .unwrap();
+        grant(&fx, h, &alice, &alice, &f, "viewer").await;
+        let mut tx = fx.tx(h).await;
+        api.engine()
+            .write(
+                &mut tx,
+                &alice,
+                &[],
+                &[TupleKey::new(
+                    f.clone(),
+                    "owner",
+                    SubjectRef::new("core/account", alice.account_id().unwrap().uuid()),
+                )],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            revoke(&ctx, api, &bob, &link.id)
+                .await
+                .unwrap_err()
+                .type_uri(),
+            CoreProblem::Forbidden.type_uri()
+        );
+        revoke(&ctx, api, &alice, &link.id).await.unwrap();
+        assert!(
+            list(
+                &ctx,
+                api,
+                &alice,
+                &LinkQuery {
+                    mine: true,
+                    ..LinkQuery::default()
+                }
+            )
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn creator_lists_only_own_links() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let (f, g) = (folder(), folder());
+        let alice = fx.member(h, "member").await;
+        let bob = fx.member(h, "member").await;
+        let ctx = context(&fx, &[]);
+        let handle = handle(catalog(&[&f, &g]));
+        let api = handle.get().unwrap();
+        let query = LinkQuery {
+            mine: true,
+            ..LinkQuery::default()
+        };
+        for (creator, object) in [(&alice, &f), (&bob, &g)] {
+            grant(&fx, h, creator, creator, object, "owner").await;
+            create(&ctx, api, creator, &link_request(object, "uploader"))
+                .await
+                .unwrap();
+        }
+        let page = list(&ctx, api, &alice, &query).await.unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].object.id, f.to_string());
+        assert_eq!(page.items[0].role, "uploader");
+        let guest = link_principal(
+            page.items[0].id.parse().unwrap(),
+            h,
+            ["files:submit"].into_iter().collect(),
+        );
+        assert_eq!(
+            list(&ctx, api, &guest, &query)
+                .await
+                .unwrap_err()
+                .type_uri(),
+            CoreProblem::Forbidden.type_uri()
+        );
+        revoke(&ctx, api, &alice, &page.items[0].id).await.unwrap();
+        assert!(
+            list(&ctx, api, &alice, &query)
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        assert_eq!(list(&ctx, api, &bob, &query).await.unwrap().items.len(), 1);
+    }
+
+    #[tokio::test]
     async fn admin_lists_all_household_links() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
@@ -1743,6 +1901,69 @@ mod tests {
                 .unwrap()
         );
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn submission_issuer_needs_edit() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let f = folder();
+        let admin = fx.member(h, "admin").await;
+        grant(&fx, h, &admin, &admin, &f, "viewer").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(catalog(&[&f]));
+        let problem = create(
+            &ctx,
+            api.get().unwrap(),
+            &admin,
+            &link_request(&f, "uploader"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(problem.type_uri(), CoreProblem::Forbidden.type_uri());
+    }
+
+    #[tokio::test]
+    async fn submission_link_has_only_submit_scope() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let engine = engine();
+        let api = redeem_handle(&fx, catalog(&[&f]), engine.clone(), issuer.clone());
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "uploader"),
+        )
+        .await
+        .unwrap();
+        redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap();
+        let scopes = issuer.scopes.lock().unwrap()[0].clone();
+        assert_eq!(scopes.iter().collect::<Vec<_>>(), ["files:submit"]);
+        let lookup = LinkStore::new(fx.db().clone(), engine.schema_arc());
+        let live = lookup.lookup(&link_id(&created)).await.unwrap().unwrap();
+        assert_eq!(live.scopes.iter().collect::<Vec<_>>(), ["files:submit"]);
+        let guest = link_principal(link_id(&created), h, scopes);
+        let mut tx = fx.tx(h).await;
+        assert!(engine.check(&mut tx, &guest, "submit", &f).await.unwrap());
+        for permission in ["view", "edit", "delete", "share"] {
+            assert!(
+                !engine.check(&mut tx, &guest, permission, &f).await.unwrap(),
+                "{permission}"
+            );
+        }
+        assert!(
+            !engine
+                .check(&mut tx, &guest, "submit", &folder())
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
