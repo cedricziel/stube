@@ -5312,6 +5312,10 @@ dependencies = [
 name = "stube-calendar"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "http",
+ "serde",
+ "serde_json",
  "sqlx",
  "stube-authz",
  "stube-db",
@@ -5320,6 +5324,8 @@ dependencies = [
  "stube-sdk",
  "stube-testkit",
  "tokio",
+ "tower",
+ "utoipa",
  "uuid",
 ]
 

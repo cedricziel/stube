@@ -22,7 +22,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
             stube_db::core_migrations(),
             stube_identity::migrations(),
             stube_authz::migrations(),
-            MigrationSource::module("calendar", Calendar.migrations()),
+            MigrationSource::module("calendar", Calendar::default().migrations()),
         ],
     )
     .await
@@ -34,7 +34,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
     )
     .unwrap();
     let ctx = ModuleCtxBuilder::new(
-        &Calendar.manifest(),
+        &Calendar::default().manifest(),
         ().into(),
         ModuleMetrics::new("calendar", Arc::new(SharedMetrics::default())),
     )
@@ -45,6 +45,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
         Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
     )
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
@@ -164,4 +165,137 @@ async fn token_scope_cannot_be_upgraded_by_membership() {
             403
         );
     }
+}
+
+use axum::{
+    Extension, Router,
+    body::{Body, to_bytes},
+    response::Response,
+};
+use http::Request;
+use serde_json::{Value, json};
+use stube_sdk::{
+    TxScope,
+    mcp::{ToolCallCtx, ToolReplay},
+};
+use tower::ServiceExt;
+
+struct Call(Principal, TxScope, Option<ToolReplay>);
+impl ToolCallCtx for Call {
+    fn principal(&self) -> &Principal {
+        &self.0
+    }
+    fn scope(&self) -> &TxScope {
+        &self.1
+    }
+    fn replay(&self) -> Option<&ToolReplay> {
+        self.2.as_ref()
+    }
+    fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+fn call(p: Principal) -> Call {
+    let scope = TxScope::from_principal(&p).unwrap();
+    Call(p, scope, None)
+}
+async fn rest(ctx: &ModuleCtx, p: Principal, id: Uuid, input: Option<Value>) -> Response {
+    let mut router = Router::new();
+    for r in super::api::routes() {
+        router = router.route(r.path, r.handler);
+    }
+    router
+        .layer(Extension(p))
+        .with_state(ctx.clone())
+        .oneshot(
+            Request::builder()
+                .uri(format!("/events/{id}"))
+                .method(if input.is_some() { "PUT" } else { "GET" })
+                .header("content-type", "application/json")
+                .body(Body::from(input.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+async fn json_body(r: Response) -> Value {
+    assert_eq!(r.status(), 200);
+    serde_json::from_slice(&to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
+}
+#[tokio::test]
+async fn calendar_import_export_parity() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let p = user(h, Role::Member);
+    let id = Uuid::now_v7();
+    let args = json!({"id":format!("stube:calendar:event:{id}")});
+    let module = Calendar::default();
+    module.start(ctx.clone()).await.unwrap();
+    let saved = json_body(rest(&ctx, p.clone(), id, Some(json!({"ical":PICKUP}))).await).await;
+    let mut edit = args.clone();
+    edit["ical"] = json!(MOVED);
+    edit["if_match"] = saved["etag"].clone();
+    let changed = module
+        .call_tool(&call(p.clone()), "put_event", edit)
+        .await
+        .unwrap();
+    let exported = json_body(rest(&ctx, p.clone(), id, None).await).await;
+    assert_eq!(exported["ical"], MOVED);
+    assert_eq!(exported["etag"], changed["etag"]);
+    assert_eq!(
+        exported,
+        module
+            .call_tool(&call(p), "get_event", args.clone())
+            .await
+            .unwrap()
+    );
+    let guest = user(h, Role::Guest);
+    assert_eq!(rest(&ctx, guest.clone(), id, None).await.status(), 403);
+    assert_eq!(
+        module
+            .call_tool(&call(guest), "get_event", args)
+            .await
+            .unwrap_err()
+            .status(),
+        403
+    );
+}
+#[tokio::test]
+async fn calendar_retry_after_revocation() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let module = Calendar::default();
+    module.start(ctx).await.unwrap();
+    let mut caller = call(user(h, Role::Member));
+    let args = json!({"id":format!("stube:calendar:event:{}",Uuid::now_v7()),"ical":PICKUP});
+    let saved = module
+        .call_tool(&caller, "put_event", args.clone())
+        .await
+        .unwrap();
+    caller.2 = Some(ToolReplay::Stored(saved.clone()));
+    assert_eq!(
+        saved,
+        module
+            .call_tool(&caller, "put_event", args.clone())
+            .await
+            .unwrap()
+    );
+    caller.0 = caller.0.with_membership_role(Role::Guest);
+    assert_eq!(
+        module
+            .call_tool(&caller, "put_event", args)
+            .await
+            .unwrap_err()
+            .status(),
+        403
+    );
 }
