@@ -22,6 +22,7 @@ import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/native_account_cleanup.dart';
 import 'backup/native_uploads.dart';
 import 'backup/overdue_backup.dart';
+import 'backup/restore_attention.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
@@ -3434,6 +3435,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  Future<RestoreAttention?> _readRestoreAttention(
+    AccountSession session,
+  ) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readRestoreAttention(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
+    );
+  }
+
   (AccountSession, SavedPhotosLibrary)? _savedLibrary;
 
   Widget _buildLibraryContent(AccountSession session) {
@@ -4099,6 +4113,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                       ? null
                       : overdue;
                 },
+                restore: () => _readRestoreAttention(session),
                 onOpen: () => _openBackup(session),
               ),
               if (widget.shareImport != null)

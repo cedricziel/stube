@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/overdue_backup.dart';
+import 'package:photos/backup/restore_attention.dart';
 import 'package:photos/overdue_backup_notice.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -31,6 +32,7 @@ void main() {
     VoidCallback? onOpen,
     Stream<Object?>? changes,
     Listenable? choice,
+    Future<RestoreAttention?> Function()? restore,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -41,6 +43,7 @@ void main() {
             onOpen: onOpen,
             changes: changes,
             choice: choice,
+            restore: restore,
           ),
         ),
       ),
@@ -87,6 +90,36 @@ void main() {
 
     expect(
       find.text('Automatic backup has not finished since 8 Mar 2026.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('what_a_restore_lost_is_said_before_anything_else', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      onOpen: () {},
+      restore: () async => const RestoreAttention(gone: 3, heldUp: false),
+    );
+
+    expect(find.text('3 items are gone from the server.'), findsOneWidget);
+    expect(words, findsNothing);
+    expect(find.text('Open Backup'), findsOneWidget);
+  });
+
+  testWidgets('a_held_up_check_is_said', (tester) async {
+    answer = null;
+    await show(
+      tester,
+      restore: () async => const RestoreAttention(gone: 1, heldUp: true),
+    );
+
+    expect(
+      find.text(
+        '1 item is gone from the server. A shared album is holding up the '
+        'check of your photos after the server was restored.',
+      ),
       findsOneWidget,
     );
   });

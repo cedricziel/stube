@@ -5,11 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/overdue_backup.dart';
+import 'backup/restore_attention.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupDay;
 
-/// Says that automatic backup has not succeeded for a day, and takes no space when it has or is
-/// off. It asks [read] when it appears, when its page is in front again, when the app comes back,
+/// Says that automatic backup has not succeeded for a day, or what a restore of the server lost,
+/// and takes no space when there is neither. It asks [read] when it appears, when its page is in front again, when the app comes back,
 /// after each of [changes] and when [choice] is flipped.
 class OverdueBackupNotice extends StatefulWidget {
   /// Creates the notice. With [onOpen] it offers a way to the Backup screen.
@@ -18,11 +19,15 @@ class OverdueBackupNotice extends StatefulWidget {
     this.onOpen,
     this.changes,
     this.choice,
+    this.restore,
     super.key,
   });
 
   /// Whether automatic backup is overdue now.
   final Future<OverdueBackup?> Function() read;
+
+  /// What a restore of the server leaves to say; it is said instead of the overdue backup.
+  final Future<RestoreAttention?> Function()? restore;
 
   /// Opens the Backup screen.
   final VoidCallback? onOpen;
@@ -39,7 +44,7 @@ class OverdueBackupNotice extends StatefulWidget {
 
 class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
     with WidgetsBindingObserver {
-  OverdueBackup? _overdue;
+  String? _message;
   StreamSubscription<Object?>? _changes;
   var _inFront = false;
   var _reads = 0;
@@ -67,9 +72,16 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
 
   Future<void> _read() async {
     final read = ++_reads;
-    final overdue = await widget.read();
+    final restore = await widget.restore?.call();
+    final String? message;
+    if (restore != null) {
+      message = _restoreWords(restore);
+    } else {
+      final overdue = await widget.read();
+      message = overdue == null ? null : _words(overdue);
+    }
     if (!mounted || read != _reads) return;
-    setState(() => _overdue = overdue);
+    setState(() => _message = message);
   }
 
   @override
@@ -82,14 +94,14 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
 
   @override
   Widget build(BuildContext context) {
-    final overdue = _overdue;
-    if (overdue == null) return const SizedBox.shrink();
+    final words = _message;
+    if (words == null) return const SizedBox.shrink();
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final open = widget.onOpen;
     final message = Semantics(
       container: true,
       liveRegion: true,
-      child: StubeMessageBlock.error(message: _words(overdue)),
+      child: StubeMessageBlock.error(message: words),
     );
     if (open == null) {
       return Padding(
@@ -124,6 +136,14 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
       ),
     );
   }
+
+  static String _restoreWords(RestoreAttention restore) => [
+    if (restore.gone == 1) '1 item is gone from the server.',
+    if (restore.gone > 1) '${restore.gone} items are gone from the server.',
+    if (restore.heldUp)
+      'A shared album is holding up the check of your photos after the server '
+          'was restored.',
+  ].join(' ');
 
   static String _words(OverdueBackup overdue) {
     final code = overdue.stopReason;

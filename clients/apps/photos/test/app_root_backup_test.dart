@@ -356,6 +356,20 @@ void main() {
       ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
   }
 
+  /// A finished restore check of [s] that lost one item for good.
+  void loseForGood(AccountSession s) =>
+      File('${ledgerOf(s).parent.path}/restore-check.json').writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'devices': {
+            'dev-1': {
+              'report': true,
+              'notOnPhone': ['IMG_0'],
+            },
+          },
+        }),
+      );
+
   final overdue = find.textContaining('Automatic backup has not finished');
 
   testWidgets('overdue automatic backup shows on the Library and on Backup', (
@@ -405,6 +419,22 @@ void main() {
       );
     });
   }
+
+  testWidgets('what a restore lost for good shows on the Library', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(() => enrol(alex));
+    loseForGood(alex);
+    await start(tester, silentNetwork());
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('1 item is gone from the server.').evaluate().isNotEmpty,
+      what: 'the notice on the Library',
+    );
+    expect(find.text('Open Backup'), findsOneWidget);
+  });
 
   testWidgets('the Library opens no ledger while automatic backup is off', (
     tester,

@@ -38,6 +38,10 @@ final class RestoreMarker {
   final DateTime backupTakenAt;
 }
 
+/// Where the check of the account whose private folder is [durable] is kept.
+File restoreCheckFile(Directory durable) =>
+    File('${durable.path}/restore-check.json');
+
 /// What the server says of one file id.
 enum ServerFile {
   /// It is there, also when it is in the trash.
@@ -150,7 +154,7 @@ final class RestoreCheck {
     required BackupLedger ledger,
     required String deviceId,
   }) : this(
-         file: File('${durable.path}/restore-check.json'),
+         file: restoreCheckFile(durable),
          ledger: ledger,
          deviceId: deviceId,
        );
