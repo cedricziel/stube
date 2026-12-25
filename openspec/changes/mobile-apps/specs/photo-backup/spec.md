@@ -440,7 +440,7 @@ The albums offered on an iPhone SHALL be grouped as "My albums", "Shared" and "A
 
 ### Requirement: A shared item that cannot be read is said so
 
-An item of a shared album that cannot be read from iCloud SHALL be counted and named as "couldn't be read from iCloud", SHALL be tried again later with a growing wait, and SHALL count as not backed up until it is. It SHALL neither stop nor delay the backup of other items.
+An item of a shared album that cannot be read from iCloud SHALL be counted and named as "couldn't be read from iCloud", SHALL be tried again later with a wait that grows to at most one day, and SHALL count as not backed up until it is. "Back up now" SHALL try each waiting item once without waiting. It SHALL neither stop nor delay the backup of other items.
 
 #### Scenario: One item fails
 
@@ -450,7 +450,12 @@ An item of a shared album that cannot be read from iCloud SHALL be counted and n
 #### Scenario: Tried again later
 
 - **WHEN** a run starts before the item's wait has passed
-- **THEN** the run does not try it, and a run after the wait does, waiting longer after each failure
+- **THEN** the run does not try it, and a run after the wait does, waiting longer after each failure and never more than one day
+
+#### Scenario: Back up now
+
+- **WHEN** the person taps "Back up now" while items are waiting
+- **THEN** each is tried once in that run
 
 #### Scenario: A read that does not end
 
@@ -461,6 +466,20 @@ An item of a shared album that cannot be read from iCloud SHALL be counted and n
 
 - **WHEN** the phone offers no file for the items of a ticked shared album
 - **THEN** that album says so in the backup settings
+
+### Requirement: A shared item that is gone stops waiting
+
+A waiting shared item SHALL be dropped from the backup when a complete, successful listing under full access shows that its ticked album no longer holds it, or that the album is gone or was left. A listing that failed, or was made with limited or no access, SHALL drop nothing. An item still listed but not found by its id SHALL keep waiting. Nothing already backed up is touched.
+
+#### Scenario: Removed from the album
+
+- **WHEN** an unread item is removed from a ticked shared album, or the album is removed or left, and the next run lists the albums successfully
+- **THEN** the item no longer counts as "couldn't be read from iCloud"
+
+#### Scenario: The listing fails
+
+- **WHEN** listing a ticked shared album fails, or access is limited or withdrawn
+- **THEN** every waiting item stays
 
 ### Requirement: A new choice applies to what is already under way
 
