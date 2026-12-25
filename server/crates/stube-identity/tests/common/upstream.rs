@@ -236,6 +236,8 @@ pub struct Visitor {
     order: Vec<String>,
     /// The `Sec-Fetch-Mode` it sends; older browsers send none.
     pub fetch_mode: Option<&'static str>,
+    /// The `Sec-Fetch-Dest` it sends; older browsers send none.
+    pub fetch_dest: Option<&'static str>,
 }
 
 /// What a page answered.
@@ -279,6 +281,7 @@ impl Visitor {
             cookies: HashMap::new(),
             order: Vec::new(),
             fetch_mode: None,
+            fetch_dest: None,
         }
     }
 
@@ -290,6 +293,7 @@ impl Visitor {
             cookies: HashMap::new(),
             order: Vec::new(),
             fetch_mode: self.fetch_mode,
+            fetch_dest: self.fetch_dest,
         }
     }
 
@@ -315,6 +319,9 @@ impl Visitor {
         let mut request = Request::builder();
         if let Some(mode) = self.fetch_mode {
             request = request.header("sec-fetch-mode", mode);
+        }
+        if let Some(dest) = self.fetch_dest {
+            request = request.header("sec-fetch-dest", dest);
         }
         let request = request
             .method(method)

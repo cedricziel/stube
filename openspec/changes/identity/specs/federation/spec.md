@@ -75,7 +75,7 @@ The slug and issuer of a provider SHALL NOT change after creation, because the r
 
 ### Requirement: Upstream starts are limited apart from passkeys
 
-Starts SHALL be limited to 60 per client IP in 15 minutes, counted apart from passkey sign-in. A start at an unknown or disabled provider SHALL NOT count and SHALL NOT make an outbound request. A start, to sign in or to link, whose `Sec-Fetch-Mode` is present and not `navigate` SHALL be refused.
+Starts SHALL be limited to 60 per client IP in 15 minutes, counted apart from passkey sign-in. A start at an unknown or disabled provider SHALL NOT count and SHALL NOT make an outbound request. A start, to sign in or to link, whose `Sec-Fetch-Mode` is present and not `navigate`, or whose `Sec-Fetch-Dest` is present and not `document`, SHALL be refused.
 
 #### Scenario: Another website asks for sign-ins
 
@@ -89,7 +89,7 @@ Starts SHALL be limited to 60 per client IP in 15 minutes, counted apart from pa
 
 #### Scenario: Embedded start
 
-- **WHEN** a browser requests `/login/federated/{slug}` with `Sec-Fetch-Mode: no-cors`, as for an image
+- **WHEN** a browser requests `/login/federated/{slug}` with `Sec-Fetch-Mode: no-cors`, as for an image, or with `Sec-Fetch-Dest: iframe`
 - **THEN** the response is 403, nothing is counted and no sign-in is started
 
 ### Requirement: Upstream sign-ins side by side

@@ -411,6 +411,25 @@ async fn only_a_navigation_starts_a_sign_in() {
 }
 
 #[tokio::test]
+async fn frame_starts_no_sign_in() {
+    let mut home = Home::new().await;
+    let fetched = home.upstream.fetched();
+    home.browser.fetch_mode = Some("navigate");
+    for dest in ["iframe", "frame", "object", "embed"] {
+        home.browser.fetch_dest = Some(dest);
+        for uri in [START, LINK] {
+            let refused = home.browser.get(uri).await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{uri} {dest}");
+        }
+        assert!(home.browser.cookies.is_empty(), "{dest}");
+    }
+    assert_eq!(home.upstream.fetched(), fetched);
+    home.browser.fetch_dest = Some("document");
+    let sent = home.browser.get(START).await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
 async fn unreachable_provider_leaves_the_other_ways() {
     let mut home = Home::new().await;
     home.upstream.serve_discovery(

@@ -125,10 +125,12 @@ fn asks_for_new_sign_in(next: &str) -> bool {
 }
 
 /// The refusal of a start that no person is behind: a browser that says it is
-/// loading an image, a script or data for a page. Older browsers say nothing.
+/// loading an image, a script, a frame or data for a page. Older browsers say
+/// nothing.
 fn not_a_navigation(headers: &HeaderMap) -> Option<Response> {
-    let mode = headers.get("sec-fetch-mode")?;
-    (mode != "navigate").then(|| {
+    let differs = |name, expected| headers.get(name).is_some_and(|value| value != expected);
+    let refused = differs("sec-fetch-mode", "navigate") || differs("sec-fetch-dest", "document");
+    refused.then(|| {
         message(
             StatusCode::FORBIDDEN,
             "Request refused",
