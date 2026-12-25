@@ -6,6 +6,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=${STUBE_REHEARSAL_DIR:-$HOME/.stube-rehearsal}
 port=${STUBE_REHEARSAL_PORT:-18123}
+proxy_port=${STUBE_REHEARSAL_PROXY_PORT:-$((port + 1))}
 pictures=/sdcard/Pictures
 
 die() { echo "$*" >&2; exit 1; }
@@ -71,6 +72,68 @@ for name in names:
 PY
 }
 
+stop_proxy() {
+    test -s "$work/proxy.pid" || return 0
+    kill "$(cat "$work/proxy.pid")" 2>/dev/null || true
+    rm "$work/proxy.pid"
+}
+
+# Chrome on Android drops a `__Host-` cookie over plain http, so sign-in would loop: rename it on
+# the way to the emulator and back on the way to the server. Test setup only.
+start_proxy() {
+    stop_proxy
+    cat >"$work/proxy.py" <<'PY'
+import select, socket, sys, threading
+
+SERVER, BROWSER = b"__Host-stube", b"xxHost-stube"
+
+
+def partial(data, token):
+    for size in range(min(len(token) - 1, len(data)), 0, -1):
+        if data.endswith(token[:size]):
+            return size
+    return 0
+
+
+def pipe(source, target, old, new):
+    held = b""
+    try:
+        while True:
+            # A name cut in two is kept for the next read, but not for long.
+            if held and not select.select([source], [], [], 0.1)[0]:
+                target.sendall(held)
+                held = b""
+            data = source.recv(65536)
+            if not data:
+                target.sendall(held)
+                break
+            data = (held + data).replace(old, new)
+            keep = partial(data, old)
+            held = data[len(data) - keep :]
+            target.sendall(data[: len(data) - keep])
+        target.shutdown(socket.SHUT_WR)
+    except OSError:
+        target.close()
+        source.close()
+
+
+listener = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+while True:
+    device = listener.accept()[0]
+    try:
+        server = socket.create_connection(("127.0.0.1", int(sys.argv[2])))
+    except OSError:
+        device.close()
+        continue
+    threading.Thread(target=pipe, args=(device, server, BROWSER, SERVER), daemon=True).start()
+    threading.Thread(target=pipe, args=(server, device, SERVER, BROWSER), daemon=True).start()
+PY
+    nohup python3 -I "$work/proxy.py" "$proxy_port" "$port" >"$work/proxy.log" 2>&1 &
+    echo $! >"$work/proxy.pid"
+    sleep 1
+    kill -0 "$(cat "$work/proxy.pid")" 2>/dev/null || die "the proxy did not start: $(cat "$work/proxy.log")"
+}
+
 # push <picture> <folder under Pictures, or empty>
 push() {
     local folder=$pictures${2:+/$2}
@@ -83,7 +146,8 @@ case ${1:-} in
 up) up ;;
 connect)
     created
-    adb reverse "tcp:$port" "tcp:$port"
+    start_proxy
+    adb reverse "tcp:$port" "tcp:$proxy_port"
     ;;
 before)
     created
@@ -132,6 +196,7 @@ restore)
     ;;
 down)
     load
+    stop_proxy
     compose --profile backup down --volumes --remove-orphans
     cd /
     rm -rf "$work"
