@@ -84,7 +84,7 @@ pub(super) async fn list(path: &std::path::Path) -> Result<()> {
             cmd.env(key, value);
         }
     }
-    execute(cmd, Error::Integrity).await
+    execute(cmd, super::damaged(path)).await
 }
 
 /// The dump's rows of `core.schema_migrations`, as the script that would load them.
@@ -109,12 +109,12 @@ pub(super) async fn migration_records(path: &std::path::Path) -> Result<String> 
     }
     let output = tokio::time::timeout(time::Duration::HOUR.unsigned_abs(), cmd.output())
         .await
-        .map_err(|_| Error::Integrity)?
-        .map_err(|_| Error::Integrity)?;
+        .map_err(|_| super::damaged(path))?
+        .map_err(|_| super::damaged(path))?;
     if !output.status.success() {
-        return Err(Error::Integrity);
+        return Err(super::damaged(path));
     }
-    String::from_utf8(output.stdout).map_err(|_| Error::Integrity)
+    String::from_utf8(output.stdout).map_err(|_| super::damaged(path))
 }
 
 pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {

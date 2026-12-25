@@ -64,7 +64,8 @@ async fn tick(interval: Duration, keep: usize) -> Result<(PathBuf, Duration)> {
     if let Some((created, path)) = sets.last() {
         let age = OffsetDateTime::now_utc() - *created;
         if age.is_negative() {
-            return Err(Error::Integrity);
+            let what = format!("{} is dated in the future", path.display());
+            return Err(Error::Integrity(what));
         }
         if age < interval {
             return Ok((path.clone(), interval.saturating_sub(age.unsigned_abs())));
