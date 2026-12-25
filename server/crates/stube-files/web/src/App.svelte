@@ -20,7 +20,7 @@
     Spinner,
     Toolbar,
   } from "@stube/ui";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import {
     DEFAULT_SETTINGS,
@@ -130,9 +130,20 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
-      completed: refreshFolder,
     });
   });
+
+  const uploadSource = Symbol();
+  onDestroy(
+    uploads.onCompleted(uploadSource, (parent, renamedTo) => {
+      if (ctx.signal.aborted) return false;
+      refreshFolder(parent);
+      if (renamedTo) {
+        ctx.toast(`Saved a separate copy as ${renamedTo}.`, { kind: "success" });
+      }
+      return true;
+    }),
+  );
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
@@ -471,7 +482,7 @@
     }
     try {
       const { requests, folders, unreadable } = await pick(target.folder);
-      uploads.add(requests);
+      uploads.add(requests, uploadSource);
       void uploads.createFolders(target.folder, folders).then((failed) => {
         if (failed.length > 0)
           ctx.toast(`${formats.list(failed)} could not be created.`, {
