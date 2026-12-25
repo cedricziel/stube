@@ -4222,6 +4222,17 @@
     "/api/files/v1/files/{id}/content": {
       "get": {
         "operationId": "downloadFile",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4267,6 +4278,17 @@
       },
       "head": {
         "operationId": "headFile",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4313,6 +4335,15 @@
       "put": {
         "operationId": "replaceFileContent",
         "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -4450,6 +4481,17 @@
     "/api/files/v1/folders/{id}/archive": {
       "get": {
         "operationId": "archiveFolder",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4508,6 +4550,17 @@
     "/api/files/v1/folders/{id}/children": {
       "get": {
         "operationId": "listFolderChildren",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4717,7 +4770,7 @@
         "operationId": "detachMount",
         "parameters": [
           {
-            "description": "The attachment's global ID",
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -4803,6 +4856,17 @@
       },
       "get": {
         "operationId": "getMount",
+        "parameters": [
+          {
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -4851,6 +4915,15 @@
       "post": {
         "operationId": "rescanMount",
         "parameters": [
+          {
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5028,6 +5101,15 @@
         "operationId": "trashNode",
         "parameters": [
           {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -5093,6 +5175,17 @@
       "get": {
         "description": "With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true.",
         "operationId": "statNode",
+        "parameters": [
+          {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5139,6 +5232,15 @@
       "patch": {
         "operationId": "updateNode",
         "parameters": [
+          {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "The node's current ETag",
             "in": "header",
@@ -5241,6 +5343,15 @@
         "operationId": "copyNode",
         "parameters": [
           {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -5338,6 +5449,17 @@
     "/api/files/v1/nodes/{id}/path": {
       "get": {
         "operationId": "nodePath",
+        "parameters": [
+          {
+            "description": "The UUID of the folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5606,6 +5728,15 @@
         "operationId": "deleteSpace",
         "parameters": [
           {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -5671,6 +5802,15 @@
       "patch": {
         "operationId": "renameSpace",
         "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5738,6 +5878,17 @@
     "/api/files/v1/spaces/{id}/changes": {
       "get": {
         "operationId": "listSpaceChanges",
+        "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5786,6 +5937,15 @@
       "delete": {
         "operationId": "emptyTrash",
         "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5861,6 +6021,17 @@
       },
       "get": {
         "operationId": "listTrash",
+        "parameters": [
+          {
+            "description": "The space's UUID, not a full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -5909,6 +6080,15 @@
       "delete": {
         "operationId": "deleteTrashNode",
         "parameters": [
+          {
+            "description": "The UUID of the deleted folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -5990,6 +6170,15 @@
       "post": {
         "operationId": "restoreNode",
         "parameters": [
+          {
+            "description": "The UUID of the deleted folder or file, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -6156,6 +6345,7 @@
         "operationId": "getAlbum",
         "parameters": [
           {
+            "description": "The album's full ID, `stube:music:album:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -6318,6 +6508,7 @@
         "operationId": "getArtist",
         "parameters": [
           {
+            "description": "The artist's full ID, `stube:music:artist:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -6729,6 +6920,7 @@
         "operationId": "getTrack",
         "parameters": [
           {
+            "description": "The track's full ID, `stube:music:track:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -6806,6 +6998,7 @@
         "operationId": "getTrackLyrics",
         "parameters": [
           {
+            "description": "The track's full ID, `stube:music:track:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -9056,6 +9249,15 @@
         "operationId": "deleteHouseholdQuota",
         "parameters": [
           {
+            "description": "The household's full ID, `stube:core:household:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "household_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -9121,6 +9323,15 @@
       "put": {
         "operationId": "setHouseholdQuota",
         "parameters": [
+          {
+            "description": "The household's full ID, `stube:core:household:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "household_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -9314,6 +9525,7 @@
         "operationId": "coreAdminCancelJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -9431,6 +9643,7 @@
         "operationId": "coreAdminRetryJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -9810,6 +10023,17 @@
     "/api/v1/blobs/{blake3}": {
       "get": {
         "operationId": "getBlob",
+        "parameters": [
+          {
+            "description": "The content's BLAKE3 hash in lowercase hex",
+            "in": "path",
+            "name": "blake3",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -9856,6 +10080,17 @@
       },
       "head": {
         "operationId": "headBlob",
+        "parameters": [
+          {
+            "description": "The content's BLAKE3 hash in lowercase hex",
+            "in": "path",
+            "name": "blake3",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -9994,7 +10229,7 @@
         "operationId": "getExport",
         "parameters": [
           {
-            "description": "The export id",
+            "description": "The export's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -10468,6 +10703,15 @@
         "operationId": "revokeInvitation",
         "parameters": [
           {
+            "description": "The invitation's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -10679,6 +10923,7 @@
         "operationId": "deleteJoinRule",
         "parameters": [
           {
+            "description": "The rule's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -10815,6 +11060,15 @@
         "operationId": "removeHouseholdMember",
         "parameters": [
           {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -10880,6 +11134,15 @@
       "patch": {
         "operationId": "updateHouseholdMember",
         "parameters": [
+          {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -11319,6 +11582,7 @@
         "operationId": "deleteServiceAccount",
         "parameters": [
           {
+            "description": "The service account's full ID, `stube:core:account:<uuid>`; the UUID alone is refused",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11398,6 +11662,7 @@
         "operationId": "rotateServiceAccountSecret",
         "parameters": [
           {
+            "description": "The service account's full ID, `stube:core:account:<uuid>`; the UUID alone is refused",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11731,6 +11996,7 @@
         "operationId": "coreGetJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11820,6 +12086,7 @@
         "operationId": "coreCancelJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11938,6 +12205,7 @@
         "operationId": "coreRetryJob",
         "parameters": [
           {
+            "description": "The job's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12346,6 +12614,15 @@
         "operationId": "revokeAppPassword",
         "parameters": [
           {
+            "description": "The app password's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -12699,6 +12976,15 @@
         "operationId": "deleteMyPasskey",
         "parameters": [
           {
+            "description": "The passkey's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -12995,6 +13281,15 @@
         "operationId": "endMySession",
         "parameters": [
           {
+            "description": "The session's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -13175,6 +13470,15 @@
       "delete": {
         "operationId": "revokePersonalAccessToken",
         "parameters": [
+          {
+            "description": "The token's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
@@ -13560,7 +13864,7 @@
         "operationId": "getSearchReindex",
         "parameters": [
           {
-            "description": "The reindex run id",
+            "description": "The reindex run's UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14283,7 +14587,7 @@
         "operationId": "revokeShareLink",
         "parameters": [
           {
-            "description": "The link id",
+            "description": "The link's full ID, `stube:core:link:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14544,7 +14848,7 @@
         "operationId": "revokeShare",
         "parameters": [
           {
-            "description": "The share id",
+            "description": "The share's full ID, `stube:core:share:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14622,7 +14926,7 @@
         "operationId": "updateShare",
         "parameters": [
           {
-            "description": "The share id",
+            "description": "The share's full ID, `stube:core:share:<uuid>`; the UUID alone is not found",
             "in": "path",
             "name": "id",
             "required": true,
@@ -14784,6 +15088,15 @@
         "operationId": "deleteAccountQuota",
         "parameters": [
           {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -14850,6 +15163,15 @@
       "put": {
         "operationId": "setAccountQuota",
         "parameters": [
+          {
+            "description": "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",

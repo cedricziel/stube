@@ -40,6 +40,7 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 ## 7. Photos app: the owner chooses
 
 - [x] 7.1 Choose and change the role in the share screen, and say when the household share gives a person more; prove with widget tests `album_share_view_test.dart::changes_who_may_add` and `says_when_the_household_gives_more`. Update the guide.
+- [x] 7.2 Change a role through `PATCH /shares/{id}` with the share's `etag`, sharing again only on a server that lists none, and say when the share was removed or changed meanwhile (issue #1588); prove with `album_share_view_test.dart::a_role_change_names_the_version_it_read`, `a_role_change_for_a_removed_share_brings_nothing_back`, `a_role_change_over_another_asks_to_choose_again` and `a_role_change_keeps_expiry_and_audience_and_revives_nothing`.
 
 ## 8. Photos app: adding
 
