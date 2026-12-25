@@ -28,6 +28,7 @@ use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::principal::{Jti, Scopes};
 use stube_sdk::{
     AccountId, BoxFuture, ClientId, CoreProblem, HouseholdId, Principal, PrincipalKind, Problem,
+    Role,
 };
 use tower::ServiceExt as _;
 
@@ -119,7 +120,7 @@ impl Approvals for Stored {
 
 fn approval(unattended_writes: bool) -> Approval {
     Approval {
-        tool_snapshot: Vec::new(),
+        tool_snapshot: vec!["demo_delete".to_owned(), "demo_publish".to_owned()],
         scopes: vec!["demo:write".to_owned()],
         unattended_writes,
         version: 1,
@@ -133,6 +134,7 @@ struct Call<'a> {
     client: &'a str,
     household: HouseholdId,
     unattended: bool,
+    role: Option<Role>,
     capabilities: Value,
     answer: Option<(&'a str, Value)>,
 }
@@ -202,6 +204,7 @@ impl Harness {
             client: "agent",
             household: self.household,
             unattended: false,
+            role: Some(Role::Member),
             capabilities: json!({"elicitation": {}}),
             answer: None,
         }
@@ -235,16 +238,18 @@ impl Harness {
                     .to_string(),
             ))
             .unwrap();
-        request.extensions_mut().insert(
-            Principal::mint(
-                PrincipalKind::Agent,
-                Jti::new("t"),
-                Scopes::from_iter(["demo:write"]),
-            )
-            .with_household_id(call.household)
-            .with_account_id(self.account)
-            .with_client_id(ClientId::new(call.client)),
-        );
+        let mut principal = Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("t"),
+            Scopes::from_iter(["demo:write"]),
+        )
+        .with_household_id(call.household)
+        .with_account_id(self.account)
+        .with_client_id(ClientId::new(call.client));
+        if let Some(role) = call.role {
+            principal = principal.with_membership_role(role);
+        }
+        request.extensions_mut().insert(principal);
         request.extensions_mut().insert(Approved(Arc::new(Approval {
             tool_snapshot: vec![call.tool.to_owned()],
             // The opposite of what is stored, as after the choice changed: never used.
@@ -506,6 +511,54 @@ async fn unattended_approval_skips_question() {
     assert_eq!(harness.runs(), 2);
 }
 
+/// The box is not for guests, also when they ticked it before they became one.
+#[tokio::test]
+async fn unattended_approval_does_not_outlive_the_role() {
+    for role in [Some(Role::Guest), None] {
+        let harness = Harness::new().await;
+        let call = |capabilities| Call {
+            unattended: true,
+            role,
+            capabilities,
+            ..harness.delete()
+        };
+
+        state(&harness.send(call(json!({"elicitation": {}}))).await);
+        let refused = harness.send(call(json!({}))).await;
+
+        assert_eq!(
+            problem(&refused)["type"],
+            "urn:stube:problem:mcp:confirmation-required"
+        );
+        assert_eq!(harness.runs(), 0);
+    }
+}
+
+/// The request was let in on an older approval; the one stored now lists other tools.
+#[tokio::test]
+async fn tool_missing_from_the_stored_approval_does_not_run() {
+    let harness = Harness::new().await;
+    harness
+        .stored
+        .0
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .tool_snapshot = vec!["demo_publish".to_owned()];
+
+    for unattended in [true, false] {
+        let result = harness
+            .send(Call {
+                unattended,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(result["code"], -32602, "{result}");
+    }
+    assert_eq!(harness.runs(), 0);
+}
+
 #[tokio::test]
 async fn revoked_approval_runs_nothing_destructive() {
     let harness = Harness::new().await;
@@ -585,8 +638,8 @@ fn a_guest_is_not_sent_to_a_choice_they_cannot_make() {
         let problem = stube_mcp::confirm::required(&tool, Some(role));
         problem.detail().unwrap().to_owned()
     };
-    assert!(detail(stube_sdk::Role::Member).contains("tick"));
-    assert!(detail(stube_sdk::Role::Guest).ends_with("It needs an app that can ask."));
+    assert!(detail(Role::Member).contains("tick"));
+    assert!(detail(Role::Guest).ends_with("It needs an app that can ask."));
 }
 
 #[tokio::test]
