@@ -412,6 +412,8 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
             "notes:read".to_owned(),
+            "files:read".to_owned(),
+            "files:write".to_owned(),
             "photos:read".to_owned(),
             "photos:write".to_owned(),
         ])
@@ -419,6 +421,9 @@ impl Fixture {
             tool_names()
                 .into_iter()
                 .chain([
+                    "files_list".to_owned(),
+                    "files_create_folder".to_owned(),
+                    "files_write".to_owned(),
                     "photos_create_album".to_owned(),
                     "photos_get_album".to_owned(),
                     "photos_update_album".to_owned(),

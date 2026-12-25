@@ -1510,7 +1510,8 @@ async fn start_identity_and_modules<'a>(
                     ))),
                     Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
                     Arc::clone(&audit),
-                ),
+                )
+                .layer(axum::Extension(idempotency)),
                 state,
             ),
             limits.clone(),
