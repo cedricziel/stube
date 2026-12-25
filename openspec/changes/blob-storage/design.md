@@ -160,6 +160,7 @@ max_upload_size = "64GiB"
 upload_expiry = "24h"
 claim_ttl = "24h"
 gc_grace = "7d"
+gc_delete = false                 # false: collection only reports what it would free
 scrub_interval = "30d"            # "0" disables, with a warning
 scrub_rate = "50MiB/s"
 default_household_quota = "unlimited"
@@ -292,7 +293,7 @@ Counters change in the same transaction as the rows they summarize. Every decrem
 
 Instance scope may select, update and delete these rows but not insert them. Instance jobs that create rows (`expire-uploads` resuming a `committing` upload, scrub recreating a missing usage row) do those writes in a `HouseholdTx` for the row's household, as the commit path does.
 
-Rollback follows R23: restore the pre-upgrade backup and run the previous binary. Blob objects are never rewritten in place, so a restored database finds its objects. Objects written after the backup become orphans, and scrub removes them (decision 6).
+Rollback follows R23: restore the pre-upgrade backup and run the previous binary. Blob objects are never rewritten in place, so a restored database finds its objects. Objects written after the backup become orphans, and orphan cleanup removes them (decision 6).
 
 ### 5. Write path: publish outside the lock
 
@@ -380,28 +381,41 @@ Blob rows, references and objects are not touched: GC decides about them. The jo
 
 A client that uploaded content but attaches it only after its claim has gone gets `NotFound`, and check reports the hash as absent, so it sends the bytes again.
 
-**GC** (`core.blobs.gc`, hourly instance job, `InstanceTx`):
+**GC** (`core.blobs.gc`, hourly job on the server's upload queue). Unless `gc_delete` is set it only counts what the condition below matches, logs it and sets the gauges `stube_blobs_gc_reclaimable_objects` and `_bytes`. With it, one run takes at most 500 candidates and stops after two minutes, on cancellation or at the first object it cannot delete:
 
 ```
-for hash in SELECT … WHERE unreferenced_since < now() - gc_grace AND state <> 'pending' LIMIT 500:
-  pg_advisory_lock(k)
-  BEGIN
-    SELECT … FOR UPDATE SKIP LOCKED                      -- skip rows a reference holds locked
-    if state = 'pending' or EXISTS refs: (clear hint if refs) COMMIT; continue
-    if EXISTS claims WHERE expires_at > now(): COMMIT; continue
-    DELETE claims, charges (subtract account usage), blob row (subtract household usage)
-  COMMIT
-  object_store.delete(key)                               -- still under the advisory lock
-  pg_advisory_unlock(k)
+for hash in SELECT … WHERE collectable ORDER BY unreferenced_since LIMIT 500:
+  BEGIN guard                                            -- instance transaction
+    pg_try_advisory_xact_lock(k)                         -- busy: keep
+    BEGIN                                                -- household transaction
+      SELECT … FOR UPDATE SKIP LOCKED                    -- skip rows a reference holds locked
+      SELECT … WHERE collectable                         -- again, under both locks; else keep
+      DELETE claims, charges (subtract account usage), blob row (subtract household usage)
+    COMMIT
+    object_store.delete(key)                             -- still under the advisory lock
+  END guard
+
+collectable = state <> 'pending' AND unreferenced_since < now() - gc_grace AND no reference
+              AND no unexpired claim AND no committing upload of this hash
 ```
+
+The advisory lock is held by a second transaction rather than the session, so a crash, an error or a dropped request releases it and no pooled connection keeps it. A commit starts an unreferenced blob's grace again, also when the content was already stored, so that it cannot be collected between the upload and the reference to it.
+
+A database backup older than `gc_grace` can refer to objects that are gone.
 
 A blob is therefore collected only when it has had no reference for `gc_grace` and has no unexpired claim. That matches the spec (review finding 6). Claims are never extended on an unreferenced blob: check (decision 10) grants or extends a claim only for a blob the account already references, and only an upload completion creates a claim on an unreferenced blob. A client therefore cannot keep a blob alive by calling check repeatedly.
 
 **Scrub** (`core.blobs.scrub`, continuous instance job):
 
 - **Re-hash.** Read the object and hash it without holding a lock, remembering the `last_verified_at` value seen at the start. Then `UPDATE … SET state='corrupt' WHERE state='present' AND last_verified_at IS NOT DISTINCT FROM $seen`. A heal that finished during the read has set `last_verified_at = now()`, so the stale update matches nothing (review finding 10).
-- **Orphan objects** (review finding 2). List the household prefix. For each key with no row, take the advisory lock, re-check that there is still no row, `head` the object, and delete it only if its `last_modified` is older than `gc_grace`. A concurrent upload inserts its `pending` row (under the same lock) before it publishes, so scrub either sees the row or deletes before the upload's publish rewrites the object.
 - **Counters.** Reconcile usage counters and `unreferenced_since`.
+
+**Orphan cleanup** (`core.blobs.gc-orphans`, hourly instance job; a finished pass is followed by the next a day later). It shares `gc_delete` (report only by default) and `gc_grace` with GC, and does not wait for the re-hash scrub.
+
+- **Objects** (review finding 2). List `v1/`, continuing after the last key a bounded run handled. For each `v1/<household>/<aa>/<bb>/<hash>` of a known household with no row: try the advisory lock (busy keeps it), re-check that there is no row and no `committing` upload, and delete only if its `last_modified` is older than `gc_grace`. A concurrent upload inserts its `pending` row under the same lock before it publishes, so cleanup either sees the row or deletes before the publish writes the object.
+- **Count first, and a limit.** Removal needs a finished whole pass since the server started (the count is in memory), and that pass and the current one must each have seen at most 100 objects without a row. Objects of every age count, because the uploads a restored database lost would otherwise pass the grace a few at a time. A batch is counted before any of it is removed. Over the limit nothing is removed, a warning names a restored or copied database, and `stube_blobs_gc_orphan_removal_blocked` is 1. No setting overrides it.
+- **Staging files.** `<staging_dir>/<household>/<upload>.part` of a known household, older than `gc_grace`, with no upload in state `open` or `committing`. A module put has no upload row. It locks its staging file before polling the stream and through publication. Cleanup tries a conflicting file lock without waiting and holds it through removal. A process exit releases the lock so abandoned files remain collectible.
+- **Containment.** The local backend and the staging directory are walked without following links (the `object_store` local listing follows them). Anything that does not parse, or belongs to an unknown household, is counted and kept, so an empty or unrelated database removes nothing.
 
 The race cases:
 
@@ -410,7 +424,7 @@ The race cases:
 - **Upload against orphan cleanup.** Covered above.
 - **Release against release.** Serialized by `FOR UPDATE`.
 - **Scrub against heal.** Guarded by `last_verified_at`.
-- **Crash between GC's commit and its object delete.** Leaves an orphan, which scrub removes.
+- **Crash between GC's commit and its object delete.** Leaves an orphan, which orphan cleanup removes.
 
 ### 7. Upload state machine
 
@@ -510,6 +524,7 @@ Jobs (`RecurringJob`, instance scope):
 | Job                         | Schedule                                                                                                                                          |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core.blobs.gc`             | hourly                                                                                                                                            |
+| `core.blobs.gc-orphans`     | hourly; a new pass at most daily                                                                                                                  |
 | `core.blobs.expire-uploads` | every 15 min. Also resumes or fails `committing` uploads, purges terminal uploads older than 24 h, and deletes expired claims (adjusting charges) |
 | `core.blobs.scrub`          | continuous, token bucket `scrub_rate`                                                                                                             |
 | `core.blobs.manifest`       | daily, plus a debounced enqueue (dedup key per household, 10 min delay) after reference changes                                                   |

@@ -398,6 +398,7 @@ void main() {
         role: 'viewer',
         expiresAt: null,
         audience: null,
+        etag: null,
       ),
       (
         id: 'share-of-stube:core:account:b',
@@ -405,9 +406,38 @@ void main() {
         role: 'viewer',
         expiresAt: null,
         audience: null,
+        etag: null,
       ),
     ]);
     expect(seen.single.url.queryParameters['object'], _folder);
+  });
+
+  test('a_role_change_names_the_share_and_the_version_read', () async {
+    answers['/api/v1/shares/s'] = (
+      200,
+      {
+        'id': 's',
+        'object': {
+          'id': _folder,
+          'type': 'files/folder',
+          'title': 'Folder',
+          'icon': 'folder',
+          'updated_at': '2026-01-01T00:00:00Z',
+          'deep_link': '/files/x',
+        },
+        'subject': 'stube:core:account:a',
+        'role': 'contributor',
+        'etag': '"v2"',
+        'created_at': '2026-01-01T00:00:00Z',
+      },
+    );
+
+    await client().changeRole('s', etag: '"v1"', role: 'contributor');
+
+    final request = seen.single;
+    expect((request.method, request.url.path), ('PATCH', '/api/v1/shares/s'));
+    expect(request.headers['if-match'], '"v1"');
+    expect(jsonDecode(request.body), {'role': 'contributor'});
   });
 
   test('a_household_share_leaves_guests_out', () async {

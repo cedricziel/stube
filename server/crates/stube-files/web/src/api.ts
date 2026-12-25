@@ -344,8 +344,8 @@ export async function createFile(
   },
   signal: AbortSignal,
   key?: string,
-): Promise<void> {
-  await post(
+): Promise<string> {
+  const response = await post(
     api,
     `${BASE}/files`,
     body,
@@ -353,6 +353,8 @@ export async function createFile(
     "POST",
     key ? { "Idempotency-Key": key } : {},
   );
+  const item = (await response.json()) as FileNode;
+  return item.name;
 }
 
 const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";
@@ -596,4 +598,40 @@ export function folderArchive(
     headers: { accept: "application/zip" },
     signal,
   });
+}
+
+export interface FileVersions {
+  readonly content_etag: string;
+  readonly previous: {
+    readonly version: number;
+    readonly replaced_at: string;
+    readonly size: number;
+  } | null;
+}
+
+export function versions(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<FileVersions> {
+  return get(api, `${BASE}/files/${pathId(id)}/versions`, signal);
+}
+
+export async function restoreVersion(
+  api: ApiAccess,
+  id: string,
+  version: number,
+  tag: string,
+  key: string,
+  signal: AbortSignal,
+): Promise<FileVersions> {
+  const response = await post(
+    api,
+    `${BASE}/files/${pathId(id)}/versions/${String(version)}/restore`,
+    {},
+    signal,
+    "POST",
+    { "If-Match": tag, "Idempotency-Key": key },
+  );
+  return (await response.json()) as FileVersions;
 }

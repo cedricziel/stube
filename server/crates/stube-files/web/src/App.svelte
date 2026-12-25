@@ -20,7 +20,7 @@
     Spinner,
     Toolbar,
   } from "@stube/ui";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import {
     DEFAULT_SETTINGS,
@@ -42,7 +42,9 @@
     toProblem,
   } from "./api.ts";
   import ActionSheet from "./ActionSheet.svelte";
+  import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
+  import PreviousSave from "./PreviousSave.svelte";
   import {
     Formats,
     type SortKey,
@@ -65,6 +67,7 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
@@ -79,6 +82,7 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
+  import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
@@ -127,9 +131,20 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
-      completed: refreshFolder,
     });
   });
+
+  const uploadSource = Symbol();
+  onDestroy(
+    uploads.onCompleted(uploadSource, (parent, renamedTo) => {
+      if (ctx.signal.aborted) return false;
+      refreshFolder(parent);
+      if (renamedTo) {
+        ctx.toast(`Saved a separate copy as ${renamedTo}.`, { kind: "success" });
+      }
+      return true;
+    }),
+  );
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
@@ -468,7 +483,7 @@
     }
     try {
       const { requests, folders, unreadable } = await pick(target.folder);
-      uploads.add(requests);
+      uploads.add(requests, uploadSource);
       void uploads.createFolders(target.folder, folders).then((failed) => {
         if (failed.length > 0)
           ctx.toast(`${formats.list(failed)} could not be created.`, {
@@ -582,6 +597,7 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
+  let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
   async function newFolder(name: string): Promise<void> {
@@ -996,6 +1012,13 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  // A live refresh can change the selection while the copy is running.
+  let exporting = $state<{
+    folder: string;
+    label: string;
+    space: string | null;
+  } | null>(null);
+
   /** The item whose actions the phone's action sheet is for; the sheet is open while set. */
   let acting = $state<FileNode | null>(null);
   let sheetOpen = $state(false);
@@ -1177,6 +1200,12 @@
                 pick(folderPicker);
               },
             },
+            {
+              id: "requests",
+              label: "File requests",
+              icon: "upload",
+              onselect: () => { requests = true; },
+            },
           ]}
         />
         {#if movable.length > 0}
@@ -1324,10 +1353,42 @@
         details = false;
       }}
     >
+      {#snippet history(item: FileNode)}
+        {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+          {#key item.id}
+            <PreviousSave
+              {ctx}
+              {formats}
+              id={item.id}
+              name={item.name}
+              refresh={() => {
+                if (shownFolder) refreshFolder(shownFolder);
+              }}
+            />
+          {/key}
+        {/if}
+      {/snippet}
       {#snippet link(item: FileNode)}
         {#key item.id}
+          {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
+            <Button
+              variant="secondary"
+              onclick={() => {
+                exporting = { folder: item.id, label: labelOf(item), space: currentSpace };
+              }}
+            >
+              Export folder…
+            </Button>
+          {/if}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
+      {/snippet}
+      {#snippet archive(item: FileNode)}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") !== "function"}
+          {#key item.id}
+            <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
+          {/key}
+        {/if}
       {/snippet}
       {#snippet sharing(object: string)}
         {#key object}
@@ -1337,6 +1398,25 @@
     </Details>
   {/if}
 </div>
+{#if requests}
+  <Requests
+    {ctx}
+    folder={canCreate ? shownFolder : null}
+    label={dropLabel}
+    {formats}
+    onclose={() => { requests = false; }}
+  />
+{/if}
+{#if exporting}
+  <FolderExport
+    {ctx}
+    {...exporting}
+    onclose={() => {
+      exporting = null;
+      movedFocus();
+    }}
+  />
+{/if}
 {#if previewing}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <section

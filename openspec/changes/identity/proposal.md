@@ -63,5 +63,5 @@ None.
 
 - New crate `server/crates/stube-identity`; the `stube` binary mounts its router and runs its bootstrap at startup.
 - New tables in schema `core` (see design.md); new `[identity]` configuration section and master key secret.
-- New dependencies: `webauthn-rs`, `argon2`, `totp-rs`, `jsonwebtoken`, `ed25519-dalek`, `openidconnect`, `reqwest` (rustls), `askama`, `chacha20poly1305`.
+- New dependencies: `webauthn-rs`, `argon2`, `totp-rs`, `jsonwebtoken`, `ed25519-dalek`, `p256`, `reqwest` (rustls), `askama`, `chacha20poly1305`.
 - `api-gateway` and `mcp-host` verify bearer tokens through this crate's `TokenVerifier`; `authorization` reads `core.memberships` live for household roles; the Dart client gains the `/api/v1` identity endpoints.

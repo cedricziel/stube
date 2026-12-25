@@ -11,6 +11,7 @@ pub mod config;
 pub mod crypto;
 pub mod egress;
 pub mod events;
+pub mod federation;
 pub mod household;
 pub mod invitations;
 pub mod join_rules;
@@ -26,7 +27,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 13] = [
+const MIGRATIONS: [Migration; 15] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -91,6 +92,16 @@ const MIGRATIONS: [Migration; 13] = [
         version: 13,
         name: "refresh_family_parent",
         sql: include_str!("../migrations/0013_refresh_family_parent.sql"),
+    },
+    Migration {
+        version: 14,
+        name: "federated_identities",
+        sql: include_str!("../migrations/0014_federated_identities.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "federated_flows",
+        sql: include_str!("../migrations/0015_federated_flows.sql"),
     },
 ];
 
@@ -191,6 +202,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/invite/{*rest}",
     "/account/security",
     "/account/security/{*rest}",
+    "/account/link/{*rest}",
     "/static/{*rest}",
     "/oauth/jwks.json",
     "/oauth/register",
@@ -279,14 +291,14 @@ impl Drop for Background {
 fn authorizer_parts(
     db: &stube_db::Db,
     clients: &oauth::clients::Clients,
-    config: &IdentityConfig,
+    egress: std::sync::Arc<egress::Egress>,
     server: &ServerSettings,
     sealer: &std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
     clock: &std::sync::Arc<dyn clock::Clock>,
 ) -> Result<oauth::authorize::AuthorizerParts, StartError> {
     let cimd = oauth::cimd::Cimd::new(
         clients.clone(),
-        std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?),
+        egress,
         authn::throttle::Throttle::new(db.clone()),
         clock.clone(),
     );
@@ -330,6 +342,14 @@ impl Identity {
         let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
         let passkeys =
             authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
+        let egress = std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?);
+        let federation = federation::flow::Federation::new(
+            db.clone(),
+            sealer.clone(),
+            egress.clone(),
+            server.public_url.clone(),
+            clock.clone(),
+        );
         let api = api::ApiServices::with_passkeys(
             db.clone(),
             sealer.clone(),
@@ -337,7 +357,8 @@ impl Identity {
             &server.public_url,
             clock.clone(),
         )
-        .with_household_creation(config.household_creation);
+        .with_household_creation(config.household_creation)
+        .with_federation(federation.clone());
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
         let bootstrap = bootstrap::Bootstrap::new(
             db.clone(),
@@ -357,9 +378,8 @@ impl Identity {
             clock.clone(),
             client_ip.clone(),
         );
-        let consent = oauth::consent::ConsentExtensions::default();
-        let mut authorizer = authorizer_parts(&db, &clients, config, &server, &sealer, &clock)?;
-        authorizer.consent = consent.clone();
+        let authorizer = authorizer_parts(&db, &clients, egress, &server, &sealer, &clock)?;
+        let consent = authorizer.consent.clone();
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.client_ip = client_ip;
@@ -375,7 +395,8 @@ impl Identity {
                 clock.clone(),
             )
             .with_authorizer(oauth::authorize::Authorizer::new(authorizer))
-            .with_invitations(api.invitations()),
+            .with_invitations(api.invitations())
+            .with_federation(federation),
         );
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.

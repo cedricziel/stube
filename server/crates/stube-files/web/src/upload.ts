@@ -58,7 +58,6 @@ export interface UploadItem {
 export interface UploadHost {
   readonly api: ApiAccess;
   progress(taskId: string, state: ProgressState | null): void;
-  completed?(parent: string): void;
 }
 
 export interface UploadOptions {
@@ -76,7 +75,11 @@ export interface UploadOptions {
   readonly now?: () => number;
 }
 
+type UploadCompletion = (parent: string, renamedTo?: string) => boolean;
+
 interface Item {
+  /** The window that picked the files can differ from the current upload host. */
+  readonly source: symbol | undefined;
   readonly id: string;
   readonly request: UploadRequest | ClaimRequest;
   sent: number;
@@ -168,6 +171,7 @@ export class UploadQueue {
   /** Folders created for the current batch, by `<parent>/<name>`. */
   #folders = new Map<string, Promise<string>>();
   #view: readonly UploadItem[] | null = null;
+  readonly #windows = new Map<symbol, UploadCompletion>();
   readonly #listeners = new Set<() => void>();
   #idle: (() => void)[] = [];
 
@@ -202,14 +206,24 @@ export class UploadQueue {
     return () => this.#listeners.delete(cb);
   }
 
+  /** A closed window leaves its pending uploads to another open Files window. */
+  onCompleted(source: symbol, notify: UploadCompletion): () => void {
+    this.#windows.set(source, notify);
+    return () => this.#windows.delete(source);
+  }
+
   /** Queues `requests`; answers the id of each item, in order. */
-  add(requests: readonly (UploadRequest | ClaimRequest)[]): string[] {
+  add(
+    requests: readonly (UploadRequest | ClaimRequest)[],
+    source?: symbol,
+  ): string[] {
     const ids: string[] = [];
     for (const request of requests) {
       this.#next += 1;
       const item: Item = {
         id: `upload-${String(this.#next)}`,
         request,
+        source,
         sent: 0,
         state: "queued",
         error: null,
@@ -391,7 +405,7 @@ export class UploadQueue {
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
       const blob = await this.#append(api, item, file, item.location, signal);
       signal.throwIfAborted();
-      await createFile(
+      const saved = await createFile(
         api,
         {
           parent,
@@ -404,7 +418,7 @@ export class UploadQueue {
         signal,
         item.key,
       );
-      this.#done(item, parent);
+      this.#done(item, parent, saved);
     } catch (error) {
       if (item.state === "cancelled") {
         this.#discard(item);
@@ -428,10 +442,14 @@ export class UploadQueue {
   }
 
   /** A cancel that came too late to stop the creation stays a cancel. */
-  #done(item: Item, parent: string): void {
+  #done(item: Item, parent: string, saved?: string): void {
     if (item.state !== "uploading") return;
     item.state = "done";
-    this.#host?.completed?.(parent);
+    const renamedTo = saved === nameOf(item.request) ? undefined : saved;
+    if (item.source && this.#windows.get(item.source)?.(parent, renamedTo)) return;
+    for (const [source, notify] of this.#windows) {
+      if (source !== item.source && notify(parent, renamedTo)) break;
+    }
   }
 
   /**

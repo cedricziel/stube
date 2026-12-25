@@ -19,6 +19,8 @@ fn modules() -> Vec<Box<dyn Module>> {
         Box::new(stube_music::Music),
         #[cfg(feature = "photos")]
         Box::new(stube_photos::Photos::default()),
+        #[cfg(feature = "tasks")]
+        Box::new(stube_tasks::Tasks),
     ]
 }
 
@@ -27,6 +29,7 @@ async fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|arg| arg.to_str()) {
         Some("openapi") => return openapi(),
+        Some("backup") => return stube_ops::run(&args).await,
         Some("worker") => return stube::worker::main(args[1..].to_vec(), modules()).await,
         _ => {}
     }

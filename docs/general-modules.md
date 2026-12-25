@@ -20,6 +20,12 @@ On the sign-in screen, tap **Use a different address** and then **Saved servers*
 
 ## Use Files in Hub
 
+Files keeps one previous distinct save for files in your Home. It counts toward storage. Another change replaces that save, even if an editor or an autosave made it. Copies start without history. Moving a file out of Home or permanently deleting it removes its history. Keep a separate backup for older versions.
+
+To recover a file such as a household budget, select it in **Home** and open **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
+
+If someone saved another change while you were deciding, choose **Refresh history** and check the new details. After a restore, **Undo restore** lets you bring back the contents you just replaced until someone saves another change.
+
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
 
 On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
@@ -119,6 +125,17 @@ The link looks like `https://<your server>/app/files/folder/<id>` or `…/file/<
 Files writes to the clipboard only when you choose **Copy link**, and it never reads what is on the clipboard. If your phone refuses the copy, Files says "The link could not be copied" and shows the link in a field. Touch and hold the field to select it and copy it yourself. Choosing another item hides the link again.
 
 The public page of a sharing link offers no **Copy link**.
+
+## Share a private folder with one editor
+
+Finish and verify your copy in **Home** before sharing it. Use a folder with no other grants or sharing links, including on its parents. For a trial, put a disposable document in it.
+
+1. Open the copied folder and choose **Details** with nothing selected. Under **Sharing**, select the household member under **Person**, set **Access** to **Can edit** and choose **Share**. Check the name beside the grant.
+2. Have the member open **Shared with me**, open the folder and rename the test document. Refresh your folder to check the new name. The original should still have its old name.
+3. To check privacy, use **Copy link** under **Link** in the folder details. A third member opening that signed-in address should see that the folder is unavailable. A public sharing link would grant access to anyone who has it.
+4. Under **Sharing**, choose **Remove access** beside the editor. Have them refresh **Shared with me** and try the saved address again. The folder should disappear and further downloads and edits should fail. You keep their last saved edit.
+
+Removing one grant leaves any other access in place. It cannot erase copies someone already downloaded.
 
 ## Move and copy items in Files
 

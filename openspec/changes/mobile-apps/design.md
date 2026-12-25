@@ -162,6 +162,8 @@ Retries: network errors and 5xx retry with exponential backoff (1 s base, factor
 
 A Continue stays `pending` until one clean run, because only a pending run reads the folder's hashes and adopts what is there. The record keeps what the app could read at confirmation; from then on the phone counts as set up (`BackupSetup.isConfirmed`), which is what automatic backup, settings and turning backup off must ask, and "Back up now" runs the continuing run.
 
+The in-app overdue check (18.2a) uses the same completion rule as the Backup screen. A run needs an end time and no stop reason. A full system queue leaves work outstanding. Read only outcomes ending since the account's automatic switch was enabled, so a wait from an earlier period cannot suppress the Library warning. This uses the existing switch timestamp and run ledger without a migration.
+
 ### D7. Policies and scheduling: Android
 
 Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-Fi and cellular for photos / Wi-Fi and cellular for photos and videos; **pause on battery saver**; only while charging (off); include videos (**on**); back up from (**all photos and videos** / from setup date, chosen at onboarding with the count shown). A metered Wi-Fi network counts as cellular; roaming never uploads.
@@ -184,6 +186,8 @@ Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-F
 - Permissions: full or limited PhotoKit access. Limited access backs up only the selected items and shows the same message as Android. `NSPhotoLibraryUsageDescription` explains backup.
 - Automatic backup is a visible choice, not a hidden mode (amendment A34): "Keep backing up automatically" is preselected in the backup setup, with Wi-Fi only, and the button that starts the first backup confirms it; a person whose backup is already set up is asked once and it stays off until they say yes; it can be turned off on the Backup screen. The words say "Your iPhone decides when; it can take hours" and promise nothing more.
 - No silent push, no background location, no audio session tricks: the app uses only the background APIs designed for this (App Store guideline 2.5.4).
+
+When a person changes automatic backup (16.4a), the account's control retains a refused schedule for the Backup switch during the session. Saving the choice and applying the schedule are separate outcomes. On iPhone try both requests even if refresh fails. Return a channel error without native error details only if neither request was accepted. The next app start retries from the saved choice. No change to the ledger, background retry policy or notification permissions.
 
 ### D9. Module hosting in the General app
 

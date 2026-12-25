@@ -1,0 +1,17 @@
+# Take a checked copy of your files and phone photos
+
+Use your own account in Files on a desktop browser with folder write access, such as Chrome or Edge over HTTPS. Each household member should do this for their own private files.
+
+1. Finish uploading on each device. In Photos, check for skipped or pending items and confirm the originals appear in Files under **Home → Photos**. Keep the phone originals.
+2. Open the trial folder in Files. With no file selected, open **Details → Export folder…**. Check the folder name. If the action is missing, check your browser and connection and make sure you're in a managed folder.
+3. Select **Choose destination** and grant access to a private local folder with enough space, outside Nextcloud and other synced locations. Leave both folders alone until the check finishes.
+4. Read the verified count and review every warning before closing. Find the new **Stube-…** folder named in the result. Repeat for **Home → Photos** and any other trial folders you haven't covered. Exporting Home itself includes the device folders under Photos.
+5. Disconnect from Stube. Open an edited document, a new file and a phone photo with your usual apps. Compare the edited text and photo with the originals you expect. Keep the old library and both copies of any changed file.
+
+Each run copies the current visible tree, including unchanged files. Files reopens each local file and compares its BLAKE3 checksum with the one listed by Stube. Existing copies stay separate. If two names collide on disk, look for the replacement name in the report.
+
+## If something is missing
+
+A folder warning can cover an entire subtree. Check access, free space and local filename restrictions. A checksum mismatch means the saved copy is unreliable. If the space changed during export, let edits finish and repeat. If Files couldn't check for changes, compare against the folder listing and repeat while the folder is idle. Stopping or closing can leave partial files. Retry into a fresh copy and keep the originals.
+
+The copy includes everything you can read in the folder, even files and folders hidden by the display settings. Files you're not authorized to list aren't named. External mounts, trash, earlier versions, pending uploads, album membership and sharing permissions aren't included. This action never connects to Nextcloud.
