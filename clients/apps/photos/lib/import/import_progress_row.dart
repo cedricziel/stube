@@ -536,6 +536,15 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+          // A share that waits for the person does not go on by being opened.
+          if (!over && (p.phase != ImportPhase.paused || p.goesOnByItself))
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+              child: Text(
+                'If you leave Photos, this continues when you open it again.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           if (_cancelFailed && !over)
             Semantics(
               liveRegion: true,
