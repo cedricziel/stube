@@ -62,6 +62,22 @@ impl Book {
     /// # Errors
     /// Fails the create condition for an occupied path, or conflicts on a duplicate UID.
     pub async fn create(&mut self, href: &str, card: &Card<'_>) -> Result<Uuid, Problem> {
+        // A new phone must always be able to enumerate the entire book.
+        // Serialize only creates in this household across the count and insert.
+        let household = self.0.household().uuid();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("contacts:book:{household}"))
+            .execute(self.0.conn())
+            .await
+            .map_err(database_error)?;
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cards WHERE household_id=$1")
+            .bind(household)
+            .fetch_one(self.0.conn())
+            .await
+            .map_err(database_error)?;
+        if count >= 2000 {
+            return Err(Problem::core(CoreProblem::InsufficientStorage));
+        }
         let etag = Uuid::now_v7();
         let result=sqlx::query("INSERT INTO cards (household_id,href,uid,etag,payload) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
             .bind(self.0.household().uuid()).bind(href).bind(card.uid()).bind(etag).bind(card.source())
@@ -126,5 +142,24 @@ impl Book {
     /// Propagates commit failures, including a disabled module.
     pub async fn commit(self) -> Result<(), Problem> {
         self.0.commit().await
+    }
+}
+
+impl Book {
+    pub(crate) async fn href_for_uid(&mut self, uid: &str) -> Result<Option<String>, Problem> {
+        sqlx::query_scalar("SELECT href FROM cards WHERE household_id=$1 AND uid=$2")
+            .bind(self.0.household().uuid())
+            .bind(uid)
+            .fetch_optional(self.0.conn())
+            .await
+            .map_err(database_error)
+    }
+
+    pub(crate) async fn listing(&mut self) -> Result<Vec<(String, Uuid)>, Problem> {
+        sqlx::query_as("SELECT href,etag FROM cards WHERE household_id=$1 ORDER BY href LIMIT 2001")
+            .bind(self.0.household().uuid())
+            .fetch_all(self.0.conn())
+            .await
+            .map_err(database_error)
     }
 }

@@ -9744,6 +9744,7 @@
         "operationId": "setShoppingChecked",
         "parameters": [
           {
+            "description": "Module-local shopping item UUID.",
             "in": "path",
             "name": "id",
             "required": true,

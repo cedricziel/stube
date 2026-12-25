@@ -285,6 +285,75 @@ async fn step_up_needs_a_new_upstream_authentication() {
     assert_eq!(session.auth_time, home.f.now());
 }
 
+/// Any website can make a browser request these addresses, so a start nobody
+/// can finish costs its visitors nothing.
+#[tokio::test]
+async fn start_at_no_provider_counts_nothing() {
+    let mut home = Home::new().await;
+    let off = ProviderChange {
+        enabled: Some(false),
+        ..ProviderChange::default()
+    };
+    let providers = home.f.providers(&home.upstream);
+    providers.update(home.provider.id, off).await.unwrap();
+    let fetched = home.upstream.fetched();
+    for n in 0..=60 {
+        for uri in ["/login/federated/unknown", START] {
+            let page = home.browser.get(uri).await;
+            assert_eq!(page.status, StatusCode::NOT_FOUND, "{uri} {n}");
+        }
+    }
+    assert_eq!(home.upstream.fetched(), fetched);
+
+    let passkey = home.browser.post("/login/passkey/start", &[]).await;
+    assert_eq!(passkey.status, StatusCode::OK, "{}", passkey.body);
+    let on = ProviderChange {
+        enabled: Some(true),
+        ..ProviderChange::default()
+    };
+    providers.update(home.provider.id, on).await.unwrap();
+    let sent = home.browser.get(START).await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+}
+
+#[tokio::test]
+async fn upstream_starts_are_limited_apart_from_passkeys() {
+    let mut home = Home::new().await;
+    for n in 0..60 {
+        let sent = home.browser.get(START).await;
+        assert_eq!(sent.status, StatusCode::SEE_OTHER, "{n}: {}", sent.body);
+    }
+    let fetched = home.upstream.fetched();
+    let limited = home.browser.get(START).await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(home.upstream.fetched(), fetched);
+
+    let passkey = home.browser.post("/login/passkey/start", &[]).await;
+    assert_eq!(passkey.status, StatusCode::OK, "{}", passkey.body);
+}
+
+/// An image or a script on another website cannot start a sign-in; following
+/// a link can, and so can a browser that does not say what it is doing.
+#[tokio::test]
+async fn only_a_navigation_starts_a_sign_in() {
+    let mut home = Home::new().await;
+    let fetched = home.upstream.fetched();
+    for mode in ["no-cors", "cors", "same-origin", "websocket"] {
+        home.browser.fetch_mode = Some(mode);
+        for uri in [START, LINK] {
+            let refused = home.browser.get(uri).await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{uri} {mode}");
+        }
+        assert!(home.browser.cookies.is_empty(), "{mode}");
+    }
+    assert_eq!(home.upstream.fetched(), fetched);
+    for mode in [Some("navigate"), None] {
+        home.browser.fetch_mode = mode;
+        let sent = home.browser.get(START).await;
+        assert_eq!(sent.status, StatusCode::SEE_OTHER, "{mode:?}");
+    }
+}
+
 #[tokio::test]
 async fn unreachable_provider_leaves_the_other_ways() {
     let mut home = Home::new().await;

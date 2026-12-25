@@ -229,7 +229,7 @@ fn checked_routes(out: &mut Contributions, item: &Value) -> Result<(), ModuleErr
         serde_json::from_value(json!({"schemas":{"SetShoppingChecked":input}}))
             .map_err(|e| ModuleError(e.to_string()))?;
     let op = operation(json!({"operationId":"setShoppingChecked","tags":["tasks"],
-        "parameters":[{"in":"path","name":"id","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "parameters":[{"in":"path","name":"id","description":"Module-local shopping item UUID.","required":true,"schema":{"type":"string","format":"uuid"}}],
         "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SetShoppingChecked"}}}},
         "responses":{"200":{"description":"Confirmed item","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShoppingItem"}}}},
         "404":{"description":"Unknown item"},"409":{"description":"Refresh the list before correcting the item"}}}))?;
