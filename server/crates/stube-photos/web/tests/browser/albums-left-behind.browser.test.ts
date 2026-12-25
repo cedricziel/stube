@@ -33,10 +33,9 @@ async function openAsOwner(width: number, height = 700): Promise<void> {
       householdId: "0190aa00-0000-7000-8000-0000000000c1",
       role: "owner",
       locale: "en-US",
-      timezone: "UTC",
     },
   });
-  ctx.api.fetch = async (target) => {
+  const answer = (target: string): Response => {
     const url = new URL(target, location.origin);
     if (url.pathname === LIST)
       return json({
@@ -69,6 +68,7 @@ async function openAsOwner(width: number, height = 700): Promise<void> {
       });
     return json({ items: [], next_cursor: null });
   };
+  ctx.api.fetch = (target) => Promise.resolve(answer(target));
   const handle = mount(element, ctx);
   mounted.push(() => void handle.unmount());
 }
