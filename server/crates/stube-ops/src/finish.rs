@@ -214,7 +214,8 @@ mod tests {
 
         // A second restore moves on again.
         mark(&admin).await.map_err(|_| "mark")?;
-        // The same backup again is another restore.
+        // A database that already holds a record, as one restored from a later backup does,
+        // gains a second entry under a new id.
         finish(&admin, "2026-01-02T03:04:05Z")
             .await
             .map_err(|_| "finish")?;

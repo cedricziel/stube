@@ -227,8 +227,14 @@ Each restore SHALL add an entry with a new id and the time the restored backup w
 
 #### Scenario: The same backup restored twice
 
-- **WHEN** a backup is restored, and later restored again
-- **THEN** `restores` holds two entries with different ids and the same `backup_taken_at`
+- **WHEN** a backup is restored, and later the same backup is restored again into empty volumes
+- **THEN** `restores` holds one entry, with an id the first restore did not give
+- **AND** a client therefore acts on an id it has not seen, never on the number of entries, and accepts that an id it saw is gone
+
+#### Scenario: A backup taken after a restore
+
+- **WHEN** a backup taken on a restored instance is restored
+- **THEN** `restores` holds the earlier entry and, after it, a new one with a different id
 
 #### Scenario: A household session
 
