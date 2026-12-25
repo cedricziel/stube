@@ -5,6 +5,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=${STUBE_REHEARSAL_DIR:-$HOME/.stube-rehearsal}
+# Absolute, because the commands change directory and `down` removes it.
+case $work in /*) ;; *) work=$PWD/$work ;; esac
 port=${STUBE_REHEARSAL_PORT:-18123}
 proxy_port=${STUBE_REHEARSAL_PROXY_PORT:-$((port + 1))}
 pictures=/sdcard/Pictures
@@ -84,38 +86,55 @@ stop_proxy() {
 start_proxy() {
     stop_proxy
     cat >"$work/proxy.py" <<'PY'
-import select, socket, sys, threading
+import socket, sys, threading
 
 SERVER, BROWSER = b"__Host-stube", b"xxHost-stube"
 
 
-def partial(data, token):
-    for size in range(min(len(token) - 1, len(data)), 0, -1):
-        if data.endswith(token[:size]):
-            return size
-    return 0
+# The cookie's name is only in the headers, so they are read whole before they are rewritten.
+# One request per connection, so that every header block is the first on its connection.
+def headers(source, data):
+    while b"\r\n\r\n" not in data:
+        more = source.recv(65536)
+        if not more:
+            raise OSError("closed within the headers")
+        data += more
+    head, _, rest = data.partition(b"\r\n\r\n")
+    return head, rest
 
 
-def pipe(source, target, old, new):
-    held = b""
+def forward(source, target, rest):
+    target.sendall(rest)
+    while data := source.recv(65536):
+        target.sendall(data)
+    target.shutdown(socket.SHUT_WR)
+
+
+def request(device, server):
     try:
-        while True:
-            # A name cut in two is kept for the next read, but not for long.
-            if held and not select.select([source], [], [], 2)[0]:
-                target.sendall(held)
-                held = b""
-            data = source.recv(65536)
-            if not data:
-                target.sendall(held)
-                break
-            data = (held + data).replace(old, new)
-            keep = partial(data, old)
-            held = data[len(data) - keep :]
-            target.sendall(data[: len(data) - keep])
-        target.shutdown(socket.SHUT_WR)
+        head, rest = headers(device, b"")
+        lines = [line for line in head.split(b"\r\n") if not line.lower().startswith(b"connection:")]
+        lines.append(b"Connection: close")
+        server.sendall(b"\r\n".join(lines).replace(BROWSER, SERVER) + b"\r\n\r\n")
+        forward(device, server, rest)
     except OSError:
-        target.close()
-        source.close()
+        pass
+
+
+def response(server, device):
+    try:
+        rest = b""
+        while True:
+            head, rest = headers(server, rest)
+            device.sendall(head.replace(SERVER, BROWSER) + b"\r\n\r\n")
+            # An interim answer such as 100 Continue has another header block after it.
+            if not head.split(b" ")[1].startswith(b"1"):
+                break
+        forward(server, device, rest)
+    except OSError:
+        pass
+    device.close()
+    server.close()
 
 
 listener = socket.create_server(("127.0.0.1", int(sys.argv[1])))
@@ -126,8 +145,8 @@ while True:
     except OSError:
         device.close()
         continue
-    threading.Thread(target=pipe, args=(device, server, BROWSER, SERVER), daemon=True).start()
-    threading.Thread(target=pipe, args=(server, device, SERVER, BROWSER), daemon=True).start()
+    threading.Thread(target=request, args=(device, server), daemon=True).start()
+    threading.Thread(target=response, args=(server, device), daemon=True).start()
 PY
     nohup python3 -I "$work/proxy.py" "$proxy_port" "$port" >"$work/proxy.log" 2>&1 &
     echo $! >"$work/proxy.pid"
