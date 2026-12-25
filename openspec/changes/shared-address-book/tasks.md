@@ -6,8 +6,8 @@
 
 ## 2. Isolate household storage
 
-- [ ] 2.1 Start with `household_card_isolation` and `guest_cannot_open_book`. Add the schema, migration and authorized transaction used by phone reads and writes.
-- [ ] 2.2 Start with `stale_phone_cannot_overwrite`. Protect creation, replacement and deletion against retries, missing or wildcard edit validators, UID changes, collisions and concurrent edits.
+- [x] 2.1 Start with `household_card_isolation` and `guest_cannot_open_book`. Add the schema, migration and authorized transaction used by phone reads and writes.
+- [x] 2.2 Start with `stale_phone_cannot_overwrite`. Protect creation, replacement and deletion against retries, missing or wildcard edit validators, UID changes, collisions and concurrent edits.
 
 ## 3. Transfer individual cards
 

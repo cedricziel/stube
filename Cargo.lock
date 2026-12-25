@@ -5309,6 +5309,16 @@ dependencies = [
 [[package]]
 name = "stube-contacts"
 version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "stube-authz",
+ "stube-db",
+ "stube-identity",
+ "stube-sdk",
+ "stube-testkit",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "stube-dav"

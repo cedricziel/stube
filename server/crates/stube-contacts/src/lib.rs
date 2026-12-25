@@ -87,3 +87,28 @@ impl<'a> Card<'a> {
         self.source
     }
 }
+
+mod storage;
+pub use storage::Book;
+
+use stube_sdk::{Capability, Manifest, Migration, Module};
+
+/// One shared address book in each enabled household.
+#[derive(Debug, Default)]
+pub struct Contacts;
+
+impl Module for Contacts {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
+            .contract("^1.14")
+            .capabilities(&[Capability::Db, Capability::Authz])
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        &[Migration {
+            version: 1,
+            name: "shared address book",
+            sql: include_str!("../migrations/0001_cards.sql"),
+        }]
+    }
+}
