@@ -17,6 +17,9 @@ class PhotosLibraryTileReturn {
   /// is true. Returns whether the tile was already fully visible.
   bool Function(String key, {required bool jump})? scrollTo;
 
+  /// Whether no finger is on the list and it is not moving.
+  bool Function()? isResting;
+
   /// Scrolls the list to its newest end.
   VoidCallback? backToTop;
 

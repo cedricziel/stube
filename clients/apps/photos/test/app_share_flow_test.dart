@@ -16,7 +16,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/app_root.dart' show AppRoot, AppRootState;
 import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_news.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/run_progress.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
@@ -102,6 +104,22 @@ class _Sessions extends AccountSessions {
 }
 
 const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
+
+const _oneDone = RunProgress(
+  runId: 1,
+  phase: RunPhase.transferring,
+  itemsFound: 1,
+  itemsTotal: null,
+  itemsDone: 1,
+  itemsSkipped: 0,
+  itemsFailed: 0,
+  itemsWaiting: 0,
+  itemsActive: 0,
+  alreadyBackedUp: 0,
+  bytesDone: 0,
+  bytesTotal: null,
+  stopReason: null,
+);
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -3472,6 +3490,40 @@ void main() {
     });
   });
 
+  group('the Library is told of what a backup added', () {
+    AppRootState root(WidgetTester tester) =>
+        tester.state<AppRootState>(find.byType(AppRoot));
+
+    testWidgets('after a run of the account on screen told of it', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+      final account = alex.record.accountKey;
+
+      await tester.runAsync(() async {
+        tellingBackupNews(null, account)(_oneDone);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump(NewPhotosPacer.settle);
+
+      expect(root(tester).newPhotosRequests, 1);
+    });
+
+    testWidgets('not after a run of another account', (tester) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      await tester.runAsync(() async {
+        tellingBackupNews(null, 'another')(_oneDone);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump(NewPhotosPacer.late);
+
+      expect(root(tester).newPhotosRequests, 0);
+    });
+  });
+
   group('the Library looks again when a share has changed it (4.14)', () {
     AppRootState root(WidgetTester tester) =>
         tester.state<AppRootState>(find.byType(AppRoot));
@@ -3486,15 +3538,15 @@ void main() {
         await addAndWait(tester);
         final engine = root(tester).shareEngine;
         expect(engine, isNotNull, reason: 'the share made the import');
-        final before = root(tester).libraryRefreshRequests;
+        final before = root(tester).newPhotosRequests;
 
         engine!.tellLibraryForTest('b1');
         await tester.pump();
 
-        expect(root(tester).libraryRefreshRequests, before + 1);
+        expect(root(tester).newPhotosRequests, before + 1);
         engine.tellLibraryForTest('b1');
         await tester.pump();
-        expect(root(tester).libraryRefreshRequests, before + 2);
+        expect(root(tester).newPhotosRequests, before + 2);
       },
     );
 
@@ -3503,7 +3555,7 @@ void main() {
       await start(tester, armed: setup());
 
       expect(root(tester).shareEngine, isNull);
-      expect(root(tester).libraryRefreshRequests, 0);
+      expect(root(tester).newPhotosRequests, 0);
     });
 
     testWidgets('after the import ended, a late telling changes nothing', (
@@ -3515,7 +3567,7 @@ void main() {
       wire.upload.holdForTheTest((s) => s.method == 'PATCH');
       await addAndWait(tester);
       final engine = root(tester).shareEngine!;
-      final before = root(tester).libraryRefreshRequests;
+      final before = root(tester).newPhotosRequests;
 
       bindingGone = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -3524,7 +3576,7 @@ void main() {
       engine.tellLibraryForTest('b1');
       await tester.pump();
 
-      expect(root(tester).libraryRefreshRequests, before);
+      expect(root(tester).newPhotosRequests, before);
       expect(tester.takeException(), isNull);
     });
   });
