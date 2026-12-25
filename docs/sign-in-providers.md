@@ -56,6 +56,13 @@ To unlink, choose **Unlink Kanidm** on the same **Account security** page. Stube
 
 To stop everyone signing in through a provider, turn off its switch under **Sign-in providers**. The links are kept. A provider that somebody has linked cannot be removed.
 
+### End sessions that are already open
+
+Unlinking or turning off a provider only stops new sign-ins. Browsers and apps that are already signed in stay signed in, for up to 90 days while they are in use. Disabling the person's account at the provider does not end them either.
+
+- **Your own sessions:** open **Settings → Sessions and devices** in the web app and choose **Sign out** next to each entry you want to end. To end the one marked **This device**, use **Sign out** in the account menu. App passwords and access tokens are separate: revoke them under **Settings → App passwords and tokens**.
+- **Somebody else's sessions:** an administrator cannot sign another person out. Ask them to do the steps above. If they should no longer have access, remove them from the household under **Admin → Members**. This ends their access to that household at once, on every device. Their Stube account and any other households they belong to stay.
+
 ## Troubleshooting
 
 | What you see | What to do |
