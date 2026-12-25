@@ -102,3 +102,4 @@ The importer SHALL stop before continuing into a shared destination, even when t
 
 - **WHEN** a subtree update bumps the row version before a guarded creation finishes
 - **THEN** the original retry SHALL still publish metadata once and an ordinary request SHALL NOT settle the unfinished file
+- **AND** ordinary create-with-replacement, content PUT and WebDAV PUT SHALL refuse replacement until the guarded retry publishes the file

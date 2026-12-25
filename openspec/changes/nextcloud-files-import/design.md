@@ -69,3 +69,4 @@ publication. A later change must conflict instead of returning new metadata. Sub
 the row version, so only this state establishes that publication is pending.
 The stored global ID and content version also match existing full replies.
 Reject a mismatched parent type before mutation and a replacement on retry.
+The locked content-write check excludes unpublished guarded rows for REST and WebDAV. Only the original private publication transaction records the settled version.
