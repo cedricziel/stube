@@ -14,15 +14,22 @@ standard local blob store. It does not back up an S3 backend.
    household and finish enrolling a sign-in method.
 3. Save the master key separately on encrypted offline storage. The example
    refuses to overwrite an existing file. Check the command succeeded and
-   the file is nonempty. Refresh the copy after key rotation. Keep the image
-   reference, Compose files and configuration with your recovery notes.
+   the file is nonempty. Refresh the copy after key rotation. Never store it
+   with the backup sets: the key unlocks the sealed values in them, so one
+   lost or stolen drive would hand over both.
+
+   A backup set does not contain your settings. Keep `.env` (public URL, image
+   and backup path), the Compose files and any configuration of your own with
+   your recovery notes.
 
    ```sh
    (umask 077; set -C; docker compose exec -T stube cat /keys/master.key > /media/safe/master.key)
    test -s /media/safe/master.key
    ```
 
-4. Mount encrypted storage on a different device. Confirm the device with
+4. Mount encrypted storage on a different device. Stube does not encrypt a
+   backup set; it only restricts file permissions (0600 and 0700). Anyone who
+   can read a set can read your household's files and database. Confirm the device with
    `findmnt -T /mnt/offsite` before creating anything. Create a dedicated
    private directory owned by the container user (default UID/GID 10001).
    The marker helps detect a missing mount. It cannot prove where a path lives.
@@ -77,6 +84,16 @@ Use a **new host** and empty volumes. Keep the old host offline. Use only a
 trusted backup because a dump contains executable SQL. Checksums cannot
 authenticate a set whose manifest was also replaced.
 
+Restore with the server image that made the backup, or a newer one. If a newer
+server wrote the database in the set, an older server refuses it before writing
+anything and tells you to update.
+
+A restore takes the server back to the moment of the backup. Everything done
+later is lost on the server, and things deleted later come back. Security
+changes are undone too: removed members, ended shares, signed-out sessions,
+deleted app passwords and changed sign-in methods are as they were then. Review
+and redo those changes before you let others in.
+
 1. Copy the Compose files to the replacement, run `./init.sh`, set the same
    public origin, tested image and backup path, and mount the saved sets.
    Leave optional profiles off. Set `STUBE_DB_VOLUME_NAME` to a new unused
@@ -95,12 +112,72 @@ authenticate a set whose manifest was also replaced.
    Deep verification restores to a temporary database and checks isolation,
    row counts, key fingerprints and the object inventory. Restore refuses an
    occupied database, active application sessions or existing blob tree. On
-   any failure keep the replacement offline. If the dump was committed before
-   a later check failed, start again with new empty volumes.
+   any failure keep the replacement offline.
+
+   If a restore fails after it has loaded the database, placed files or written
+   the key, you cannot simply run it again. The next try stops with `restore
+   requires an empty database and a fresh data volume`, or with
+   `server.master_key_file missing or mismatched; ...` because the first try
+   already wrote the key into the `keys` volume. The second message does not
+   mean your saved key is wrong. The backup set is untouched: restore only
+   reads it, through a read-only mount.
+
+   To start over with empty volumes, run this in `deploy/compose` **on the
+   replacement host only, never on the host that holds your live data**:
+
+   ```sh
+   docker compose down --volumes
+   ```
+
+   It deletes every named volume of this Compose project, including the
+   database (also under the name in `STUBE_DB_VOLUME_NAME`), data and keys. The
+   backup directory is a host directory, not a volume, so it stays. Then repeat
+   the commands above from `docker compose up -d --wait db`. Do not delete
+   anything in the backup directory, and keep your offline master key.
 3. Only after successful restore, run `docker compose up -d --wait`. Sign in as
    each person. Compare downloaded bytes with your originals, check the album
    contents and shared file, and confirm the private document remains hidden.
    Record the date and set you restored separately from the last backup time.
+
+## After a restore: phones and computers
+
+Phones and computers may have to sign in again.
+
+### Photos on a phone
+
+**Do not delete photos or videos added after the backup from the phone until
+Photos has checked them with the restored server.** The phone may hold the only
+copy.
+
+Open Photos, choose **Account**, then **Backup**, and let the check finish. The
+screen says that the server was restored, and Photos sends the missing items
+again. Until the check is finished, the screen does not say that anything is
+backed up. If it says nothing about a restore, update both the server and
+Photos before you delete anything.
+
+Photos cannot resend items that are no longer on the phone or no longer part of
+what you back up. It also cannot resend what you shared to Stube from another
+app, so share those items again. [Photos getting
+started](../photos-getting-started.md) describes
+the check.
+
+### Linux desktop command
+
+The [Linux command](../linux-folder-sync.md) has no restore check. Stop it
+before you restore. Before you run it again, copy the whole `~/.stube-linux`
+folder somewhere else. Your documents are in `~/.stube-linux/Documents-*/`.
+
+On the next run:
+
+- A document that had synced, and was changed after the backup, is **replaced**
+  in that folder by the older server version. The command moves the newer copy
+  to a `~/.stube-linux/Previous-*/` folder and prints the path.
+- A document that the restored server no longer has stays on the computer. The
+  command reports `Missing or moved in Files`. If you chose `tree` or `both`, it
+  reports `Rename or deletion unsupported` instead and stops the whole check.
+
+Copy back what you need, then
+[disconnect and pair again](../linux-folder-sync.md#stop-or-recover).
 
 ## Coverage
 
