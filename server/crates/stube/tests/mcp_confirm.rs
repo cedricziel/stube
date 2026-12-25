@@ -15,6 +15,8 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use parity::Fixture;
 use serde_json::{Value, json};
 use stube_db::ModuleTxSource;
@@ -25,12 +27,17 @@ const SCOPES: &str = "core:read core:write files:read files:write";
 const OLD: &str = "2025-11-25";
 const NEW: &str = "2026-07-28";
 const REQUIRED: &str = "urn:stube:problem:mcp:confirmation-required";
+const CONFLICT: &str = "urn:stube:problem:conflict";
+const UNAUTHENTICATED: &str = "urn:stube:problem:unauthenticated";
 const DECLINED: &str = "urn:stube:problem:mcp:confirmation-declined";
 
 /// The messages of one response, read as they arrive.
 struct Incoming {
+    status: u16,
     session: Option<String>,
     lines: BufReader<TcpStream>,
+    /// The comments the server sent to keep the connection open.
+    keep_alives: usize,
 }
 
 impl Incoming {
@@ -39,6 +46,9 @@ impl Incoming {
         loop {
             let mut line = String::new();
             assert_ne!(self.lines.read_line(&mut line).unwrap(), 0, "no message");
+            if line.starts_with(':') {
+                self.keep_alives += 1;
+            }
             let text = line.strip_prefix("data:").unwrap_or(&line).trim();
             if let Ok(message @ Value::Object(_)) = serde_json::from_str(text) {
                 return message;
@@ -59,7 +69,7 @@ enum Person {
 impl Person {
     fn answer(self) -> Option<Value> {
         match self {
-            Self::Accepts => Some(json!({"action": "accept", "content": {"confirm": true}})),
+            Self::Accepts => Some(yes()),
             Self::Declines => Some(json!({"action": "decline"})),
             Self::Silent => None,
         }
@@ -142,6 +152,19 @@ impl Home {
     }
 
     fn post(&self, version: &str, session: Option<&str>, message: &Value) -> Incoming {
+        let reply = self.post_as(&self.agent, version, session, message);
+        assert!(matches!(reply.status, 200 | 202), "{}", reply.status);
+        reply
+    }
+
+    /// Sends `message` with the access token `agent`.
+    fn post_as(
+        &self,
+        agent: &str,
+        version: &str,
+        session: Option<&str>,
+        message: &Value,
+    ) -> Incoming {
         let body = message.to_string();
         let mut stream = TcpStream::connect(&self.server.addr).unwrap();
         // Longer than the five minutes a question stays open.
@@ -154,7 +177,7 @@ impl Home {
              Accept: application/json, text/event-stream\r\n\
              MCP-Protocol-Version: {version}\r\nContent-Length: {}\r\n",
             self.server.addr,
-            self.agent,
+            agent,
             body.len()
         );
         if version == NEW {
@@ -168,12 +191,17 @@ impl Home {
         let mut session = None;
         let mut line = String::new();
         lines.read_line(&mut line).unwrap();
-        assert!(line.contains(" 200 ") || line.contains(" 202 "), "{line}");
+        let status = line.split(' ').nth(1).unwrap().parse().unwrap();
         loop {
             line.clear();
             lines.read_line(&mut line).unwrap();
             let Some((name, value)) = line.split_once(':') else {
-                return Incoming { session, lines };
+                return Incoming {
+                    status,
+                    session,
+                    lines,
+                    keep_alives: 0,
+                };
             };
             if name.eq_ignore_ascii_case("mcp-session-id") {
                 session = Some(value.trim().to_owned());
@@ -181,19 +209,36 @@ impl Home {
         }
     }
 
+    /// A call that restores the previous save, under a new key.
+    fn restore_params(&self) -> Value {
+        let saves = self.state().1;
+        json!({"name": "files_restore_version", "arguments": {
+            "id": self.file, "version": saves["previous"]["version"],
+            "if_match": saves["content_etag"], "idempotency_key": uuid::Uuid::now_v7(),
+        }})
+    }
+
+    /// A new sign-in of the same app.
+    fn sign_in(&self) -> String {
+        self.server.token("agent", SCOPES, "/mcp", self.server.home)
+    }
+
+    /// Runs `sql` on the server's database.
+    async fn change(&self, sql: &'static str) {
+        let mut tx = self.server.db().instance_tx().await.unwrap();
+        sqlx::query(sql).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Asks for the restore as an app that `can_ask` or not, in front of `person`. Returns
     /// the call's result; `None` when the app is still waiting for the person.
     fn restore(&self, version: &str, can_ask: bool, person: Person) -> Option<Value> {
-        let saves = self.state().1;
         let capabilities = if can_ask {
             json!({"elicitation": {"form": {}}})
         } else {
             json!({})
         };
-        let params = json!({"name": "files_restore_version", "arguments": {
-            "id": self.file, "version": saves["previous"]["version"],
-            "if_match": saves["content_etag"], "idempotency_key": uuid::Uuid::now_v7(),
-        }});
+        let params = self.restore_params();
         if version == OLD {
             Some(self.restore_in_session(&capabilities, &params, can_ask, person))
         } else {
@@ -201,7 +246,35 @@ impl Home {
         }
     }
 
-    /// 2025-11-25: the question comes while the call waits.
+    /// 2025-11-25: calls in a new session. Returns its ID and what the call answers with.
+    fn call_in_session(&self, capabilities: &Value, params: &Value) -> (String, Incoming) {
+        let start = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": OLD, "capabilities": capabilities,
+            "clientInfo": {"name": "scripted", "version": "1"},
+        }});
+        let session = self.post(OLD, None, &start).session.unwrap();
+        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        self.post(OLD, Some(&session), &ready);
+        let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params});
+        let stream = self.post(OLD, Some(&session), &call);
+        (session, stream)
+    }
+
+    /// [`Self::call_in_session`] up to the question that comes while the call waits.
+    fn waiting(&self, params: &Value) -> Waiting<'_> {
+        let (session, mut stream) =
+            self.call_in_session(&json!({"elicitation": {"form": {}}}), params);
+        let question = stream.message();
+        assert_eq!(question["method"], "elicitation/create", "{question}");
+        self.check_question(&question["params"]);
+        Waiting {
+            home: self,
+            session,
+            question: question["id"].clone(),
+            stream,
+        }
+    }
+
     fn restore_in_session(
         &self,
         capabilities: &Value,
@@ -209,26 +282,15 @@ impl Home {
         can_ask: bool,
         person: Person,
     ) -> Value {
-        let start = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": OLD, "capabilities": capabilities,
-            "clientInfo": {"name": "scripted", "version": "1"},
-        }});
-        let session = self.post(OLD, None, &start).session.unwrap();
-        let session = Some(session.as_str());
-        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-        self.post(OLD, session, &ready);
-        let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params});
-        let mut stream = self.post(OLD, session, &call);
-        if can_ask {
-            let question = stream.message();
-            assert_eq!(question["method"], "elicitation/create", "{question}");
-            self.check_question(&question["params"]);
-            if let Some(answer) = person.answer() {
-                let reply = json!({"jsonrpc": "2.0", "id": question["id"], "result": answer});
-                self.post(OLD, session, &reply);
-            }
+        if !can_ask {
+            let (_, mut stream) = self.call_in_session(capabilities, params);
+            return stream.message()["result"].clone();
         }
-        stream.message()["result"].clone()
+        let waiting = self.waiting(params);
+        match person.answer() {
+            Some(answer) => waiting.answered(&answer),
+            None => waiting.result().0,
+        }
     }
 
     /// 2026-07-28: the question is the result, and the call is sent again with the answer.
@@ -270,6 +332,42 @@ impl Home {
             format!("Restore previous save: 1 object: {}", self.file)
         );
     }
+}
+
+/// A call that waits for its question to be answered.
+struct Waiting<'a> {
+    home: &'a Home,
+    session: String,
+    question: Value,
+    stream: Incoming,
+}
+
+impl Waiting<'_> {
+    /// Sends `answer` with the access token `agent`; returns the status it got.
+    fn answer_as(&self, agent: &str, answer: &Value) -> u16 {
+        let reply = json!({"jsonrpc": "2.0", "id": self.question, "result": answer});
+        self.home
+            .post_as(agent, OLD, Some(&self.session), &reply)
+            .status
+    }
+
+    /// The call's result after `answer`.
+    fn answered(self, answer: &Value) -> Value {
+        let agent = self.home.agent.clone();
+        assert_eq!(self.answer_as(&agent, answer), 202);
+        self.result().0
+    }
+
+    /// The call's result without sending an answer, and how often the server kept the
+    /// connection open meanwhile.
+    fn result(mut self) -> (Value, usize) {
+        let result = self.stream.message()["result"].clone();
+        (result, self.stream.keep_alives)
+    }
+}
+
+fn yes() -> Value {
+    json!({"action": "accept", "content": {"confirm": true}})
 }
 
 fn problem(result: &Value) -> &str {
@@ -315,6 +413,103 @@ async fn an_unanswered_question_changes_nothing() {
     home.server.stop().await;
 }
 
+/// A sign-in that ends while the question is open takes the call with it: its own yes is
+/// refused, and one from a newer sign-in of the same app does not run the call either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_after_signing_out_changes_nothing() {
+    let home = Home::new().await;
+    let before = home.state();
+    let params = home.restore_params();
+
+    let waiting = home.waiting(&params);
+    // What "Sign out everywhere" records for each of the person's sign-ins.
+    let claims = home.agent.split('.').nth(1).unwrap();
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).unwrap()).unwrap();
+    let mut tx = home.server.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+         VALUES ($1::text::uuid, now(), now() + interval '1 hour')",
+    )
+    .bind(claims["sid"].as_str().unwrap())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(waiting.answer_as(&home.agent, &yes()), 401);
+    assert_eq!(waiting.answer_as(&home.sign_in(), &yes()), 202);
+    assert_eq!(problem(&waiting.result().0), UNAUTHENTICATED);
+    assert_eq!(home.state(), before);
+    home.server.stop().await;
+}
+
+/// Neither a disabled account nor a removed member can say yes any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_without_access_is_refused() {
+    let home = Home::new().await;
+    let before = home.state();
+    let mut params = home.restore_params();
+
+    let waiting = home.waiting(&params);
+    home.change("UPDATE core.accounts SET status = 'disabled'")
+        .await;
+    assert_eq!(waiting.answer_as(&home.agent, &yes()), 401);
+    home.change("UPDATE core.accounts SET status = 'active'")
+        .await;
+    drop(waiting);
+    assert_eq!(home.state(), before, "account disabled");
+
+    params["arguments"]["idempotency_key"] = json!("removed");
+    let waiting = home.waiting(&params);
+    home.change("DELETE FROM core.memberships").await;
+    assert_eq!(waiting.answer_as(&home.agent, &yes()), 401);
+    // The server would wait for the open call before it stops.
+    drop(waiting);
+    home.server.stop().await;
+}
+
+/// The key of a waiting call is reserved for a minute. A retry within it is refused, and
+/// a later one asks again and takes the key over, so the first call can no longer run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_during_the_question_runs_the_call_once() {
+    let home = Home::new().await;
+    let before = home.state();
+    let params = home.restore_params();
+    let forms = json!({"elicitation": {"form": {}}});
+
+    let first = home.waiting(&params);
+    let early = home.call_in_session(&forms, &params).1.message()["result"].clone();
+    assert_eq!(problem(&early), CONFLICT);
+
+    // As if a minute had passed.
+    let scope = TxScope::for_job(home.server.home, "test.key");
+    let mut tx = ModuleTxSource::core(home.server.db().clone())
+        .begin(&scope)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core.idempotency_keys SET locked_until = now() - interval '1 second' \
+         WHERE state = 'in_flight'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let second = home.waiting(&params);
+    assert_eq!(problem(&first.answered(&yes())), CONFLICT);
+    assert_eq!(home.state(), before, "the first call lost its key");
+
+    let ran = second.answered(&yes());
+    assert_ne!(ran["isError"], true, "{ran}");
+    let after = home.state();
+    assert_ne!(after, before);
+
+    // The stored answer comes back without a question or a second run.
+    let again = home.call_in_session(&forms, &params).1.message()["result"].clone();
+    assert_eq!(again["structuredContent"], ran["structuredContent"]);
+    assert_eq!(home.state(), after);
+    home.server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "waits the five minutes a question stays open"]
 async fn an_unanswered_question_in_an_older_session_ends_as_a_no() {
@@ -322,10 +517,12 @@ async fn an_unanswered_question_in_an_older_session_ends_as_a_no() {
     let before = home.state();
     let asked = Instant::now();
 
-    let result = home.restore(OLD, true, Person::Silent).unwrap();
+    let (result, keep_alives) = home.waiting(&home.restore_params()).result();
 
     assert_eq!(problem(&result), DECLINED);
     assert!(asked.elapsed() >= Duration::from_secs(300));
+    // One every 15 seconds: a proxy that cuts idle connections after a minute never does.
+    assert!(keep_alives >= 15, "{keep_alives}");
     assert_eq!(home.state(), before);
     home.server.stop().await;
 }
