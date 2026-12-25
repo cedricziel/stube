@@ -68,6 +68,7 @@ A new file's media type SHALL be the request's `media_type`, else the upload's m
 
 - **WHEN** a member replaces a file's content with `If-Match` equal to its ETag
 - **THEN** the response is 200 with a higher `version` and `content_version`, and the old blob is no longer referenced by the file
+- **AND** a distinct overwrite in Home retains the old blob separately for the Home owner
 
 #### Scenario: Replace without edit
 
