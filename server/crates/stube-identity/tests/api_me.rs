@@ -643,3 +643,34 @@ async fn unlinking_only_sign_in_conflicts() {
     assert_eq!(unlink(&me).await.status, StatusCode::NO_CONTENT);
     assert_eq!(unlink(&me).await.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn only_a_stube_app_ends_a_session() {
+    let f = Fixture::new().await;
+    common::oauth::app_client(&f).await;
+    common::oauth::dynamic_client(&f).await;
+    let api = f.api().await;
+    let home = f.household("Home").await;
+    let alice = f.account("alice").await;
+    f.member(home, alice, "member").await;
+    let mut browser = common::oauth::Browser::new(&f);
+    browser.sign_in(&f, alice).await;
+    let me = f.principal(
+        alice,
+        Some((home, Role::Member)),
+        &["openid", "core:read", "core:write"],
+    );
+    let listed = api.get(&me, "/me/sessions").await;
+    let id = listed.body["items"][0]["id"].as_str().unwrap().to_owned();
+    let path = format!("/me/sessions/{id}");
+    // Another OAuth client, and a personal access token as the gateway names it.
+    let token = format!("pat:{}", uuid::Uuid::now_v7());
+    for client in [common::oauth::TOOL, token.as_str()] {
+        let other = me.clone().with_client_id(ClientId::new(client));
+        let refused = api.send(&other, Method::DELETE, &path, None, &[]).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{client}");
+        assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    }
+    let ended = api.send(&me, Method::DELETE, &path, None, &[]).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.text);
+}

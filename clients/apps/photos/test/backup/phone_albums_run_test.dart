@@ -15,7 +15,7 @@ import 'package:photos/backup/phone_albums_run.dart';
 
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
 
-final class _Library implements LibraryAlbumSource {
+final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   final contents = <String, Set<String>>{
     'camera': {'l1'},
     'trips': {'l2'},
@@ -40,6 +40,27 @@ final class _Library implements LibraryAlbumSource {
   Future<Set<String>> assetsInAlbums(Set<String> albumIds) async => {
     for (final id in albumIds) ...?contents[id],
   };
+
+  @override
+  Future<LibraryAccess> access() async => LibraryAccess.full;
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async => const [
+    LibraryAlbum(id: 'party', name: 'party', count: 1),
+    LibraryAlbum(id: 'other', name: 'other', count: 1),
+  ];
+
+  @override
+  Stream<LibraryListing> sharedListing(Set<String> albumIds) =>
+      Stream.fromIterable([
+        if (albumIds.contains('party'))
+          LibraryListing(
+            localId: 's1',
+            kind: LibraryKind.photo,
+            modifiedAt: DateTime.utc(2026),
+            resources: const ['photo'],
+          ),
+      ]);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -95,7 +116,7 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  void chosen(List<String>? albums, {bool off = false}) =>
+  void chosen(List<String>? albums, {bool off = false, List<String>? shared}) =>
       File('${dir.path}/backup-setup.json').writeAsStringSync(
         jsonEncode({
           'version': off ? 4 : (albums == null ? 1 : 3),
@@ -114,6 +135,7 @@ void main() {
           'since': null,
           'confirmedAt': 0,
           'albums': ?albums,
+          'sharedAlbums': ?shared,
           if (off) 'off': true,
           if (off) 'resumeAutomatic': false,
         }),
@@ -153,6 +175,24 @@ void main() {
     await appear();
 
     expect(stube.albums.keys, ['camera', 'trips']);
+  });
+
+  test('a ticked shared album appears like a selected one', () async {
+    chosen([], shared: ['party']);
+
+    await appearPhoneAlbums(
+      durable: dir,
+      scope: _scope,
+      source: library,
+      uploaded: () async => {'s1': 'h3'},
+      deviceName: 'Pixel',
+      remote: stube,
+      stopped: () => false,
+    );
+
+    expect(stube.albums, {
+      'party': {'asset-h3'},
+    });
   });
 
   test('an automatic group never becomes an album', () async {

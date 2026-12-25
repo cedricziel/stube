@@ -9,7 +9,11 @@ import { type Account, createAccount } from "./account.ts";
 import { createApi } from "./api.ts";
 import { createModuleContext, type ModuleServices } from "./context.ts";
 import { createObjects } from "./objects.ts";
-import { createReauth, type ReauthRequest } from "./reauth.ts";
+import {
+  createReauth,
+  type ReauthPurpose,
+  type ReauthRequest,
+} from "./reauth.ts";
 import { Progress } from "./progress.ts";
 import { createServices, type ShellTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
@@ -86,6 +90,12 @@ export interface Shell {
   openLocation(href: string): Promise<void>;
 }
 
+interface AskedFor {
+  readonly purpose: ReauthPurpose;
+  readonly module: string | undefined;
+  readonly waiting?: boolean;
+}
+
 export function createShell(booted: Booted, env: ShellEnv): Shell {
   const toasts = new Toasts();
   const progress = new Progress();
@@ -111,24 +121,37 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     for (const cb of listeners) cb();
   };
 
+  /** Puts a question in line; returns what takes it back unanswered. */
+  const ask = (
+    { purpose, module, waiting }: AskedFor,
+    answered: (ok: boolean) => void,
+  ): (() => void) => {
+    const app = modules().find((m) => m.id === module)?.surface.nav?.name;
+    const withdraw = (): boolean => {
+      const at = questions.indexOf(question);
+      if (at < 0) return false;
+      questions.splice(at, 1);
+      changed();
+      return true;
+    };
+    const question: ReauthRequest = {
+      purpose,
+      app: app ?? module,
+      waiting,
+      answer: (ok) => {
+        if (withdraw()) answered(ok);
+      },
+    };
+    questions.push(question);
+    changed();
+    return withdraw;
+  };
+
   const askAgain = createReauth({
     confirm: (purpose, module) =>
-      new Promise((resolve) => {
-        const app = modules().find((m) => m.id === module)?.surface.nav?.name;
-        const question: ReauthRequest = {
-          purpose,
-          app: app ?? module,
-          answer: (ok) => {
-            const at = questions.indexOf(question);
-            if (at < 0) return;
-            questions.splice(at, 1);
-            changed();
-            resolve(ok);
-          },
-        };
-        questions.push(question);
-        changed();
-      }),
+      new Promise((resolve) => ask({ purpose, module }, resolve)),
+    waiting: (purpose, module, cancel) =>
+      ask({ purpose, module, waiting: true }, cancel),
     openPopup: env.openPopup,
     onFocus: env.onFocus,
     channel: env.channel,

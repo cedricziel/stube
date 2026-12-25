@@ -183,6 +183,7 @@ final class ForegroundRun {
     required this.policy,
     this.since,
     this.albums,
+    this.sharedAlbums,
     this.stillChosen = _yes,
     this.savedPolicy,
     required this.conditions,
@@ -248,6 +249,9 @@ final class ForegroundRun {
 
   /// The ids of the albums this backup covers, or `null` for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums this backup covers, or `null` for none.
+  final Set<String>? sharedAlbums;
 
   /// Whether what is saved still asks for [albums]; asked before anything new starts.
   final Future<bool> Function() stillChosen;
@@ -726,7 +730,11 @@ final class _Session {
     try {
       picked = run.albums == null || rows.isEmpty
           ? null
-          : await assetsOfAlbums(run.source, run.albums!);
+          : await assetsOfAlbums(
+              run.source,
+              run.albums!,
+              sharedAlbums: run.sharedAlbums,
+            );
     } on LibraryPlatformFailed {
       return _stopWith('library-scan-failed');
     }
@@ -901,6 +909,7 @@ final class _Session {
         run.source,
         since: run.since,
         albums: run.albums,
+        sharedAlbums: run.sharedAlbums,
       );
       final outcome = await stageBackup(
         source: _CheckedBeforeOpen(

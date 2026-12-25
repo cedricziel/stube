@@ -127,7 +127,7 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 
 ### Requirement: Redirect URI rules
 
-Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in reverse-domain form, or `http` loopback URIs on `127.0.0.1` or `[::1]`, without fragments. At authorization the `redirect_uri` SHALL match a registered value by exact string comparison, except that the port of a loopback URI MAY differ (RFC 8252 §7.3).
+Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in reverse-domain form, or `http` loopback URIs on `127.0.0.1`, `[::1]` or `localhost`, without fragments. At authorization the `redirect_uri` SHALL match a registered value by exact string comparison, except that the port of a loopback URI MAY differ (RFC 8252 §7.3).
 
 #### Scenario: Exact match required
 
@@ -136,7 +136,7 @@ Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in rever
 
 #### Scenario: Loopback port differs
 
-- **WHEN** a client registered `http://127.0.0.1/cb` sends `http://127.0.0.1:51234/cb`
+- **WHEN** a client registered `http://127.0.0.1/cb` sends `http://127.0.0.1:51234/cb`, or registered `http://localhost/cb` and sends `http://localhost:51234/cb`
 - **THEN** the request proceeds
 
 #### Scenario: Plain http rejected at registration
@@ -162,6 +162,15 @@ When `client_id` is an `https` URL, the server SHALL fetch it as a Client ID Met
 
 - **WHEN** the fetched document's `client_id` differs from the URL
 - **THEN** the request fails with `invalid_client`
+
+### Requirement: Grants in a metadata document
+
+Grants in a Client ID Metadata Document that the server does not offer SHALL be left out of the stored client.
+
+#### Scenario: Document lists a grant Stube does not offer
+
+- **WHEN** a document lists `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`
+- **THEN** the authorization request proceeds and the client is stored with `authorization_code` and `refresh_token` only
 
 ### Requirement: Authorization code flow with PKCE
 

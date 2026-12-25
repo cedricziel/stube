@@ -139,6 +139,7 @@ Requires: client-architecture group 10 ("UI manifest endpoint"); client-architec
 - [x] 17.1 `ctx.api.fetch` (same-origin, CSRF header, `Idempotency-Key` on unsafe methods, two retries with the same key) and step-up, admin and scope handling with the popup and `BroadcastChannel("stube-bff")`; prove with failing tests `api.test.ts::same_key_on_retry`, `csrf_header_only_on_unsafe_methods`, `step_up_problem_opens_dialog_then_retries_once`, `popup_blocked_falls_back_to_redirect_after_save`.
 - [x] 17.2 Route, `navigate`, `onRouteChange`, window handle wiring (title, badge, close guard), `toast`, `signal`; prove with failing tests `context.test.ts::navigate_updates_route_and_deep_link`, `route_is_module_relative`, `close_guard_false_keeps_window`, `signal_aborts_after_unmount`.
 - [x] 17.3 `ctx.objects.open` (resolve, deep link, `open_with` by MIME specificity, not-found toast) and `openModule`; prove with failing tests `objects.test.ts::open_with_prefers_specific_mime`, `invisible_object_toasts_not_found`, `single_window_module_is_focused`.
+- [x] 17.4 A sign-in popup that looks closed no longer ends the wait: the shell keeps listening and offers Cancel; prove with failing tests `api.test.ts::popup_cut_off_by_an_opener_policy_still_answers_after_a_look_back`, `closed_popup_asks_the_person_who_is_back_whether_to_cancel` and `browser/reauth.test.ts::waiting_for_the_sign_in_window_only_offers_to_cancel`.
 
 ## 18. End-to-end harness and fixture modules
 
