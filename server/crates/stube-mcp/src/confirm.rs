@@ -2,6 +2,7 @@
 //! the person first, or is refused, and the sealed single-use state that ties an answer to
 //! the call it was given for.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -263,48 +264,94 @@ fn declined(tool: &ToolSpec) -> Problem {
     ))
 }
 
-/// Every global ID among the strings of `value`, once each, in order.
-fn global_ids(value: &Value, found: &mut Vec<String>) {
-    match value {
-        Value::String(text) => {
-            if let Ok(id) = text.parse::<GlobalId>() {
-                let id = id.to_string();
-                if !found.contains(&id) {
+/// The objects a call names, told apart by where its arguments name them.
+#[derive(Default)]
+struct Targets {
+    /// Named on their own, such as the album of a call.
+    single: Vec<GlobalId>,
+    /// Named in a list: the argument it belongs to and its objects.
+    lists: Vec<(String, Vec<GlobalId>)>,
+}
+
+impl Targets {
+    fn of(args: &Value) -> Self {
+        let mut targets = Self::default();
+        for (field, value) in args.as_object().into_iter().flatten() {
+            let mut listed = Vec::new();
+            targets.collect(value, false, &mut listed);
+            once(&mut listed);
+            if !listed.is_empty() {
+                targets.lists.push((field.clone(), listed));
+            }
+        }
+        once(&mut targets.single);
+        targets
+    }
+
+    /// Finds every global ID in `value`; `listed` takes those within an array.
+    fn collect(&mut self, value: &Value, in_list: bool, listed: &mut Vec<GlobalId>) {
+        match value {
+            Value::String(text) => {
+                if let Ok(id) = text.parse::<GlobalId>() {
+                    let found = if in_list { listed } else { &mut self.single };
                     found.push(id);
                 }
             }
+            Value::Array(items) => {
+                for item in items {
+                    self.collect(item, true, listed);
+                }
+            }
+            Value::Object(map) => {
+                for item in map.values() {
+                    self.collect(item, in_list, listed);
+                }
+            }
+            _ => {}
         }
-        Value::Array(items) => items.iter().for_each(|item| global_ids(item, found)),
-        Value::Object(map) => map.values().for_each(|item| global_ids(item, found)),
-        _ => {}
     }
 }
 
-/// The question: the tool's title, how many objects and their IDs. Never a name, a title
-/// or other text a person or an outside party wrote, which could talk them into agreeing.
+/// Drops the repeats in `ids`.
+fn once(ids: &mut Vec<GlobalId>) {
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+}
+
+/// What the objects `ids` of the list argument `field` are called: the `title` the tool
+/// gives the argument in its input schema, else their type.
+fn plural(tool: &ToolSpec, field: &str, ids: &[GlobalId]) -> String {
+    let title = tool.input_schema["properties"][field]["title"].as_str();
+    let kind = ids[0].type_name();
+    match title {
+        Some(title) => title.to_owned(),
+        None if ids.iter().all(|id| id.type_name() == kind) => format!("{kind}s"),
+        None => "objects".to_owned(),
+    }
+}
+
+/// The question: the tool's title, every object named on its own, then how many each list
+/// holds and its first [`MAX_IDS`]. Never a name, a title or other text a person or an
+/// outside party wrote, which could talk them into agreeing.
 fn message(tool: &ToolSpec, args: &Value) -> String {
-    let mut ids = Vec::new();
-    global_ids(args, &mut ids);
-    if ids.is_empty() {
+    let targets = Targets::of(args);
+    let mut parts: Vec<String> = targets
+        .single
+        .iter()
+        .map(|id| format!("{} {id}", id.type_name()))
+        .collect();
+    parts.extend(targets.lists.iter().map(|(field, ids)| {
+        let mut shown: Vec<String> = ids.iter().take(MAX_IDS).map(ToString::to_string).collect();
+        if let Some(more) = ids.len().checked_sub(MAX_IDS).filter(|more| *more > 0) {
+            shown.push(format!("and {more} more"));
+        }
+        let what = plural(tool, field, ids);
+        format!("{what} ({}): {}", ids.len(), shown.join(", "))
+    }));
+    if parts.is_empty() {
         return format!("{}?", tool.title);
     }
-    let noun = if ids.len() == 1 { "object" } else { "objects" };
-    let more = ids.len().saturating_sub(MAX_IDS);
-    let rest = if more == 0 {
-        String::new()
-    } else {
-        format!(" and {more} more")
-    };
-    format!(
-        "{}: {} {noun}: {}{rest}",
-        tool.title,
-        ids.len(),
-        ids.iter()
-            .take(MAX_IDS)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
+    format!("{}: {}", tool.title, parts.join("; "))
 }
 
 /// The form that asks for a call of `tool` with `args`.
