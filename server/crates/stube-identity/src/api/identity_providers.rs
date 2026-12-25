@@ -162,11 +162,7 @@ async fn admin<'a>(
     if !account.is_some_and(|account| account.instance_admin) {
         return Err(forbidden());
     }
-    services
-        .federation
-        .as_ref()
-        .map(Federation::providers)
-        .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    services.federation().map(Federation::providers)
 }
 
 /// [`admin`] for a change, which also needs step-up.

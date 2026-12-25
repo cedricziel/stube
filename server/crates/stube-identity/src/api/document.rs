@@ -486,6 +486,7 @@ fn path_id(path: &str) -> Option<&'static str> {
         "/household/join-rules" => "The rule's UUID",
         "/identity-providers" => "The provider's UUID",
         "/me/app-passwords" => "The app password's UUID",
+        "/me/federated-identities" => "The linked identity's UUID",
         "/me/passkeys" => "The passkey's UUID",
         "/me/sessions" => "The session's UUID",
         "/me/tokens" => "The token's UUID",

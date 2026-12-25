@@ -16,7 +16,9 @@ use http::StatusCode;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-use stube_identity::authn::session::{Amr, SESSION_COOKIE, Session};
+use stube_identity::authn::session::{Amr, NewSession, SESSION_COOKIE, Session};
+use stube_identity::authn::totp::TotpSecret;
+use stube_identity::clock::Clock;
 use stube_identity::federation::providers::{Provider, ProviderChange};
 use stube_sdk::AccountId;
 
@@ -293,4 +295,232 @@ async fn unreachable_provider_leaves_the_other_ways() {
     let page = home.browser.get(START).await;
     assert_eq!(page.status, StatusCode::BAD_GATEWAY);
     assert!(page.body.contains("Continue with password"));
+}
+
+/// A form of `page`, posted by `browser` with the fields in `names`.
+async fn submit(browser: &mut Visitor, uri: &str, page: &Page, names: &[&str]) -> Page {
+    let fields: Vec<(&str, String)> = names.iter().map(|name| (*name, page.field(name))).collect();
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    browser.post(uri, &fields).await
+}
+
+/// A full session of `account`.
+fn signed_in(account: AccountId, auth_time: time::OffsetDateTime) -> NewSession {
+    NewSession {
+        account,
+        restricted: false,
+        amr: vec![Amr::Hwk],
+        auth_time,
+        ip: None,
+        user_agent: None,
+    }
+}
+
+const LINK: &str = "/account/link/kanidm";
+const SECURITY: &str = "/account/security";
+
+impl Home {
+    /// The accounts linked to an identity, by subject.
+    async fn links(&self) -> Vec<(String, AccountId)> {
+        let mut tx = self.f.db().instance_tx().await.unwrap();
+        let links =
+            sqlx::query_as("SELECT sub, account_id FROM core.federated_identities ORDER BY sub")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        links
+    }
+
+    /// Bob, signed in to a browser of his own at `auth_time`.
+    async fn bob(&mut self, auth_time: time::OffsetDateTime) -> AccountId {
+        let bob = self.f.account("bob").await;
+        self.browser = self.sign_in(bob, auth_time).await;
+        bob
+    }
+
+    async fn sign_in(&self, account: AccountId, auth_time: time::OffsetDateTime) -> Visitor {
+        let new = signed_in(account, auth_time);
+        let (cookie, _) = self.f.sessions().create(new).await.unwrap();
+        let mut browser = self.browser.elsewhere();
+        browser
+            .cookies
+            .insert(SESSION_COOKIE.to_owned(), cookie.expose().to_owned());
+        browser
+    }
+}
+
+#[tokio::test]
+async fn confirmed_identity_is_linked_and_signs_in() {
+    let mut home = Home::new().await;
+    let bob = home.bob(home.f.now()).await;
+    let page = home.browser.get(SECURITY).await;
+    assert!(page.body.contains(LINK), "{}", page.body);
+
+    let ask = home
+        .round_trip(LINK, "bob", &json!({ "preferred_username": "bob@idm" }))
+        .await;
+    assert_eq!(ask.status, StatusCode::OK, "{}", ask.body);
+    for shown in ["Link Kanidm?", "bob@idm", "(alice@idm.example)"] {
+        assert!(ask.body.contains(shown), "{}", ask.body);
+    }
+    // Nothing is stored before the person confirms.
+    assert_eq!(home.links().await.len(), 1);
+
+    let linked = submit(&mut home.browser, LINK, &ask, &["csrf", "identity"]).await;
+    assert_eq!(
+        linked.location.as_deref(),
+        Some(SECURITY),
+        "{}",
+        linked.body
+    );
+    assert_eq!(home.links().await[1], ("bob".to_owned(), bob));
+    let page = home.browser.get(SECURITY).await;
+    assert!(page.body.contains("Unlink Kanidm"), "{}", page.body);
+
+    home.browser = home.browser.elsewhere();
+    home.round_trip(START, "bob", &json!({})).await;
+    assert_eq!(home.session().await.unwrap().account, bob);
+}
+
+#[tokio::test]
+async fn link_requires_recent_auth() {
+    let mut home = Home::new().await;
+    let signed_out = home.browser.get(LINK).await;
+    assert_eq!(signed_out.location.as_deref(), Some("/login"));
+
+    home.bob(home.f.now() - time::Duration::minutes(11)).await;
+    let stale = home.browser.get(LINK).await;
+    assert_eq!(
+        stale.location.as_deref(),
+        Some("/login?next=%2Faccount%2Fsecurity")
+    );
+
+    // It may also go stale at the provider or on the confirmation page.
+    let bob = home.session().await.unwrap().account;
+    home.browser = home.sign_in(bob, home.f.now()).await;
+    let ask = home.round_trip(LINK, "bob", &json!({})).await;
+    home.f.clock.advance(time::Duration::minutes(11));
+    let late = submit(&mut home.browser, LINK, &ask, &["csrf", "identity"]).await;
+    assert_eq!(late.location.as_deref(), Some("/login"));
+    let bob = home.session().await.unwrap().account;
+    let session = home.session().await.unwrap().id;
+    let mut tx = home.f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.sessions SET auth_time = $2 WHERE id = $1")
+        .bind(session)
+        .bind(home.f.now())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let old = submit(&mut home.browser, LINK, &ask, &["csrf", "identity"]).await;
+    assert_eq!(old.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A recovery code opens no way to link.
+    let new = NewSession {
+        restricted: true,
+        ..signed_in(bob, home.f.now())
+    };
+    let (cookie, _) = home.f.sessions().create(new).await.unwrap();
+    home.browser
+        .cookies
+        .insert(SESSION_COOKIE.to_owned(), cookie.expose().to_owned());
+    let gated = home.browser.get(LINK).await;
+    assert_eq!(gated.location.as_deref(), Some(SECURITY));
+    assert_eq!(home.links().await.len(), 1);
+}
+
+#[tokio::test]
+async fn link_csrf_creates_nothing() {
+    let mut home = Home::new().await;
+    let mallory = home.f.account("mallory").await;
+    let mut attacker = home.sign_in(mallory, home.f.now()).await;
+    let bob = home.bob(home.f.now()).await;
+
+    // The victim's browser opens the attacker's callback.
+    let sent = attacker.get(LINK).await;
+    let callback = answer(&home.f, &home.upstream, &sent, "mallory", &json!({}));
+    let refused = home.browser.get(&callback).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+
+    // The attacker's own form does not work in the victim's session, not
+    // even with the victim's CSRF token.
+    let theirs = attacker.get(&callback).await;
+    let mine = home.round_trip(LINK, "bob", &json!({})).await;
+    let forged = home
+        .browser
+        .post(
+            LINK,
+            &[
+                ("csrf", &theirs.field("csrf")),
+                ("identity", &mine.field("identity")),
+            ],
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let forged = home
+        .browser
+        .post(
+            LINK,
+            &[
+                ("csrf", &mine.field("csrf")),
+                ("identity", &theirs.field("identity")),
+            ],
+        )
+        .await;
+    assert_eq!(forged.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Somebody else signing in to the browser on the way ends the link.
+    let sent = home.browser.get(LINK).await;
+    let callback = answer(&home.f, &home.upstream, &sent, "bob", &json!({}));
+    let other = home.sign_in(mallory, home.f.now()).await;
+    home.browser.cookies.extend(other.cookies);
+    let refused = home.browser.get(&callback).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert!(
+        home.links()
+            .await
+            .iter()
+            .all(|(_, owner)| *owner != bob && *owner != mallory)
+    );
+}
+
+#[tokio::test]
+async fn identity_linked_elsewhere_conflicts() {
+    let mut home = Home::new().await;
+    home.bob(home.f.now()).await;
+    let ask = home.round_trip(LINK, "alice", &json!({})).await;
+    let refused = submit(&mut home.browser, LINK, &ask, &["csrf", "identity"]).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert!(refused.body.contains("already linked to somebody else"));
+    assert_eq!(home.links().await, [("alice".to_owned(), home.alice)]);
+}
+
+#[tokio::test]
+async fn only_sign_in_cannot_be_unlinked() {
+    let mut home = Home::new().await;
+    home.browser = home.sign_in(home.alice, home.f.now()).await;
+    let unlink = async |home: &mut Home| {
+        let page = home.browser.get(SECURITY).await;
+        let start = page.body.find("/account/security/identities/").unwrap();
+        let action = page.body[start..].split('"').next().unwrap().to_owned();
+        let form = page.body.find("data-form=\"identity-delete\"").unwrap();
+        let csrf = page.body[form..].split("value=\"").nth(1).unwrap();
+        let csrf = csrf.split('"').next().unwrap().to_owned();
+        home.browser.post(&action, &[("csrf", &csrf)]).await
+    };
+    let refused = unlink(&mut home).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert!(refused.body.contains("only way to sign in"));
+
+    let secret = TotpSecret::generate().unwrap();
+    let code = secret.code_at(home.f.clock.now_unix());
+    home.f
+        .passwords()
+        .set(home.alice, "correct horse battery", &secret, &code)
+        .await
+        .unwrap();
+    let gone = unlink(&mut home).await;
+    assert_eq!(gone.location.as_deref(), Some(SECURITY), "{}", gone.body);
+    assert_eq!(home.links().await.len(), 0);
 }

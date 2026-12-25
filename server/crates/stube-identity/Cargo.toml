@@ -40,7 +40,7 @@ stube-jobs.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 subtle = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true, features = ["formatting", "macros"] }
+time = { workspace = true, features = ["formatting", "macros", "serde"] }
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 totp-rs = { workspace = true, default-features = false, features = ["otpauth", "zeroize"] }
 tower-http = { workspace = true, default-features = false, features = ["cors"] }

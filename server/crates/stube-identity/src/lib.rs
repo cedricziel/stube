@@ -202,6 +202,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/invite/{*rest}",
     "/account/security",
     "/account/security/{*rest}",
+    "/account/link/{*rest}",
     "/static/{*rest}",
     "/oauth/jwks.json",
     "/oauth/register",

@@ -1,25 +1,42 @@
 //! Signing in through an upstream provider: `/login/federated/{slug}` sends
-//! the browser there and `…/callback` takes it back.
+//! the browser there and `…/callback` takes it back. `/account/link/{slug}`
+//! makes the same trip to link the identity to the signed-in account.
 
 use std::net::IpAddr;
 
+use askama::Template;
+use axum::Form;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
+use stube_sdk::AccountId;
+use uuid::Uuid;
 
 use super::{
-    NextQuery, Pages, cookie, login_link, login_page_with, next_or_home, page_not_found,
-    query_next, rate_limited, unavailable,
+    Change, CsrfForm, FRESH_AUTH, NextQuery, Pages, Reply, change_session, cookie, csrf,
+    format_time, login_link, login_page_with, message, next_or_home, page_not_found, query_next,
+    rate_limited, render, require_session, security_page, unavailable,
 };
 use crate::authn::login::LoginError;
+use crate::authn::session::Session;
 use crate::federation::flow::{Callback, FLOW_LIFETIME, Federation, FlowError, Identity, Purpose};
+use crate::federation::links::{LinkError, NewLink};
 
 /// The cookie binding an upstream sign-in to the browser that started it.
 const FLOW_COOKIE: &str = "__Host-stube_fed";
 
-/// A provider's sign-in button.
+/// `Sealer` purpose of the identity waiting for confirmation; the context is
+/// the session ID.
+const LINK_SEAL_PURPOSE: &str = "identity/federated-link/v1";
+/// The CSRF form IDs of linking and unlinking.
+const LINK_FORM: &str = "link-identity";
+pub(super) const UNLINK_FORM: &str = "identity-delete";
+
+/// A provider's button, to sign in or to link.
 pub(super) struct ProviderLink {
     pub(super) display_name: String,
     pub(super) href: String,
@@ -29,6 +46,12 @@ pub(super) struct ProviderLink {
 #[derive(Deserialize)]
 pub(super) struct ProviderPath {
     slug: String,
+}
+
+/// The link's path parameter.
+#[derive(Deserialize)]
+pub(super) struct IdentityPath {
+    id: Uuid,
 }
 
 /// `Set-Cookie` for the flow cookie; an empty `value` removes it. `Lax`,
@@ -159,6 +182,9 @@ pub(super) async fn callback(
         .finish(&slug, browser.as_deref(), &callback)
         .await
     {
+        Ok(identity) if identity.purpose.link.is_some() => {
+            ask_to_link(&pages, &identity, &headers).await
+        }
         Ok(identity) => signed_in(&pages, &federation, identity, ip, &headers).await,
         Err(refusal) => failed(&pages, &slug, &refusal.error, refusal.next).await,
     };
@@ -210,6 +236,270 @@ async fn signed_in(
             unavailable()
         }
     }
+}
+
+/// A linked identity on `/account/security`.
+pub(super) struct LinkedRow {
+    pub(super) id: String,
+    pub(super) provider: String,
+    pub(super) email: Option<String>,
+    pub(super) linked: String,
+}
+
+/// The identities linked to `account` and the providers it can still link;
+/// `None` (logged) when they cannot be read.
+pub(super) async fn linked_section(
+    pages: &Pages,
+    account: AccountId,
+) -> Option<(Vec<LinkedRow>, Vec<ProviderLink>)> {
+    let Some(federation) = &pages.0.federation else {
+        return Some((Vec::new(), Vec::new()));
+    };
+    let linked = federation
+        .linked(account)
+        .await
+        .map_err(|error| tracing::error!(%error, "could not read the linked identities"))
+        .ok()?;
+    let enabled = federation
+        .enabled()
+        .await
+        .map_err(|error| tracing::error!(%error, "could not read the sign-in providers"))
+        .ok()?;
+    let linkable = enabled
+        .into_iter()
+        .filter(|provider| !linked.iter().any(|l| l.provider_slug == provider.slug))
+        .map(|provider| ProviderLink {
+            href: format!("/account/link/{}", provider.slug),
+            display_name: provider.display_name,
+        })
+        .collect();
+    let linked = linked
+        .into_iter()
+        .map(|identity| LinkedRow {
+            id: identity.id.to_string(),
+            provider: identity.provider_name,
+            email: identity.email,
+            linked: format_time(identity.linked_at),
+        })
+        .collect();
+    Some((linked, linkable))
+}
+
+/// `GET /account/link/{slug}`: sends a recently signed-in person to the
+/// provider to prove which identity is theirs.
+pub(super) async fn link(
+    State(pages): State<Pages>,
+    Path(ProviderPath { slug }): Path<ProviderPath>,
+    request: Request,
+) -> Response {
+    let Some(federation) = pages.0.federation.clone() else {
+        return page_not_found().await;
+    };
+    let Some(ip) = pages.request_ip(&request) else {
+        return unavailable();
+    };
+    let headers = request.into_parts().0.headers;
+    let session = match require_session(&pages, &headers).await {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    if pages.0.clock.now() - session.auth_time > FRESH_AUTH {
+        return Redirect::to(&login_link("/account/security")).into_response();
+    }
+    let purpose = Purpose {
+        link: Some(session.id),
+        next: "/account/security".to_owned(),
+        fresh: false,
+    };
+    begin(&pages, &federation, &slug, purpose, ip).await
+}
+
+#[derive(Template)]
+#[template(path = "link_identity.html")]
+struct LinkPage {
+    provider: String,
+    slug: String,
+    label: String,
+    email: Option<String>,
+    display_name: String,
+    username: String,
+    identity: String,
+    csrf: String,
+}
+
+/// Asks whether to link `identity`, which waits sealed to the session in the
+/// form: nothing is stored before the person confirms.
+async fn ask_to_link(pages: &Pages, identity: &Identity, headers: &HeaderMap) -> Response {
+    let session = match require_session(pages, headers).await {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    // Somebody else signed in to this browser meanwhile.
+    if identity.purpose.link != Some(session.id) {
+        let next = identity.purpose.next.clone();
+        return failed(
+            pages,
+            &identity.provider.slug,
+            &FlowError::UnknownFlow,
+            next,
+        )
+        .await;
+    }
+    let account = match pages.0.accounts.get(session.account).await {
+        Ok(Some(account)) => account,
+        Ok(None) => return Redirect::to("/login").into_response(),
+        Err(error) => {
+            tracing::error!(%error, "could not read the account");
+            return unavailable();
+        }
+    };
+    let new = NewLink {
+        provider: identity.provider.id,
+        sub: identity.sub.clone(),
+        email: identity.email.clone(),
+        at: pages.0.clock.now(),
+    };
+    let Some(sealed) = seal_link(pages, &session, &new) else {
+        return unavailable();
+    };
+    render(
+        &LinkPage {
+            provider: identity.provider.display_name.clone(),
+            slug: identity.provider.slug.clone(),
+            label: identity.label.clone(),
+            // A username need not be unique there; the address says more.
+            email: identity
+                .email
+                .clone()
+                .filter(|email| *email != identity.label),
+            display_name: account.display_name,
+            username: account.username,
+            identity: sealed,
+            csrf: csrf::token(session.csrf_secret(), LINK_FORM),
+        },
+        StatusCode::OK,
+    )
+}
+
+/// The form field carrying `new`, sealed to `session`.
+fn seal_link(pages: &Pages, session: &Session, new: &NewLink) -> Option<String> {
+    let plain = serde_json::to_vec(new).ok()?;
+    let sealed = pages
+        .0
+        .sealer
+        .seal(LINK_SEAL_PURPOSE, session.id.uuid().as_bytes(), &plain)
+        .ok()?;
+    Some(URL_SAFE_NO_PAD.encode(sealed))
+}
+
+/// The identity a form field sealed to `session` carries, for as long as the
+/// sign-in there counts as recent: an old page cannot link again what was
+/// unlinked since.
+fn open_link(pages: &Pages, session: &Session, field: &str) -> Option<NewLink> {
+    let sealed = URL_SAFE_NO_PAD.decode(field).ok()?;
+    let plain = pages
+        .0
+        .sealer
+        .open(LINK_SEAL_PURPOSE, session.id.uuid().as_bytes(), &sealed)
+        .ok()?;
+    let new: NewLink = serde_json::from_slice(&plain).ok()?;
+    (pages.0.clock.now() - new.at <= FRESH_AUTH).then_some(new)
+}
+
+#[derive(Deserialize)]
+pub(super) struct LinkForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    identity: String,
+}
+
+/// `POST /account/link/{slug}`: stores the link the person confirmed.
+pub(super) async fn confirm_link(
+    State(pages): State<Pages>,
+    headers: HeaderMap,
+    Form(form): Form<LinkForm>,
+) -> Response {
+    let Some(federation) = pages.0.federation.clone() else {
+        return page_not_found().await;
+    };
+    let session = match change_session(
+        &pages,
+        &headers,
+        LINK_FORM,
+        &form.csrf,
+        Change::Other,
+        Reply::Page,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    let Some(new) = open_link(&pages, &session, &form.identity) else {
+        return message(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Request refused",
+            "This form has expired. Start linking again under Account security.",
+        );
+    };
+    let refused = federation.link(session.account, &new).await;
+    link_outcome(&pages, &session, refused).await
+}
+
+/// `POST /account/security/identities/{id}/delete`.
+pub(super) async fn unlink(
+    State(pages): State<Pages>,
+    Path(IdentityPath { id }): Path<IdentityPath>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let Some(federation) = pages.0.federation.clone() else {
+        return page_not_found().await;
+    };
+    let session = match change_session(
+        &pages,
+        &headers,
+        UNLINK_FORM,
+        &form.csrf,
+        Change::Other,
+        Reply::Page,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    let refused = federation.unlink(session.account, id).await;
+    link_outcome(&pages, &session, refused).await
+}
+
+/// Back to `/account/security`, with a note when the change was refused.
+async fn link_outcome(
+    pages: &Pages,
+    session: &Session,
+    outcome: Result<(), LinkError>,
+) -> Response {
+    let (status, note) = match outcome {
+        Ok(()) => return Redirect::to("/account/security").into_response(),
+        Err(LinkError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            "That sign-in does not exist or was already removed.",
+        ),
+        Err(LinkError::LinkedElsewhere) => (
+            StatusCode::CONFLICT,
+            "That account is already linked to somebody else in this Stube.",
+        ),
+        Err(LinkError::OnlySignIn) => (
+            StatusCode::CONFLICT,
+            "This is your only way to sign in. Add a passkey or a password first.",
+        ),
+        Err(LinkError::Db(error)) => {
+            tracing::error!(%error, "could not change a linked identity");
+            return unavailable();
+        }
+    };
+    security_page(pages, session, Some(note), status).await
 }
 
 /// The page for a sign-in that did not work: not found for no such provider,

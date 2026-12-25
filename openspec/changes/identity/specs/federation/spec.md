@@ -118,7 +118,7 @@ Upstream identities SHALL be linked to accounts only by the pair (`iss`, `sub`),
 
 ### Requirement: Unlinking upstream identities
 
-An account SHALL be able to unlink an upstream identity through `DELETE /api/v1/me/federated-identities/{id}`, unless it is the account's only way to sign in.
+An account SHALL be able to unlink an upstream identity through `DELETE /api/v1/me/federated-identities/{id}`, or on `/account/security`, unless it is the account's only way to sign in: another way is an intact passkey, a password or an identity at an enabled provider. A linked identity is not another way when the last passkey is removed, because an instance admin can disable its provider.
 
 #### Scenario: Unlink the only sign-in method
 
