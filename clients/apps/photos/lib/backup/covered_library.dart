@@ -77,27 +77,6 @@ Future<Set<String>> _sharedAssets(
   await for (final listed in source.sharedListing(albumIds)) listed.localId,
 };
 
-/// How many of [waiting] each of the shared albums [albumIds] holds. An album without any, or
-/// that cannot be listed, is left out.
-Future<Map<String, int>> countByAlbum(
-  LibrarySource source,
-  Set<String> albumIds,
-  Set<String> waiting,
-) async {
-  if (waiting.isEmpty) return const {};
-  final counts = <String, int>{};
-  for (final id in albumIds) {
-    try {
-      final listed = await assetsOfSharedAlbums(source, {id});
-      final held = listed.intersection(waiting).length;
-      if (held > 0) counts[id] = held;
-    } on Object {
-      // The others are still counted.
-    }
-  }
-  return counts;
-}
-
 LibraryAlbumSource _albumSource(LibrarySource source) =>
     source is LibraryAlbumSource
     ? source

@@ -49,7 +49,7 @@ void main() {
     bool hasShared = true,
     Map<String, int> unread = const {},
   }) => BackupSetupAlbums(
-    unread: (ids) async => unread,
+    unread: () async => unread,
     list: () async => own,
     cover: (_) async => null,
     shared: hasShared ? () async => shared : null,

@@ -200,9 +200,7 @@ void main() {
     final status = await ledger.readStatus('dev-1', listLimit: 10);
     expect(status.unreadShared, 1);
 
-    expect(await countByAlbum(library, {'trip', 'other'}, {'bad'}), {
-      'trip': 1,
-    });
+    expect(await ledger.unreadSharedByAlbum('dev-1'), {'trip': 1});
 
     library.openFails.clear();
     await run(backUpNow: true);

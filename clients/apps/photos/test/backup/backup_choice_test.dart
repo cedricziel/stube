@@ -236,6 +236,8 @@ void main() {
       for (final id in ['unread', 'staged', 'uploading', 'linking']) {
         expect(await ledger.asset(key(id)), isNull, reason: '$name: $id');
       }
+      // Nothing of it is left to be counted as unread.
+      expect(await ledger.unreadSharedByAlbum('dev-1'), isEmpty, reason: name);
       expect(await ledger.asset(key('both')), isNotNull, reason: name);
       expect(await ledger.asset(key('other')), isNotNull, reason: name);
       expect(discarded.toSet(), {'unread', 'staged', 'uploading', 'linking'});

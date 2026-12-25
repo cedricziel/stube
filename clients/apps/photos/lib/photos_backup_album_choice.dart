@@ -30,20 +30,19 @@ final class BackupSetupAlbums {
   /// list them. Null itself on a phone that has none, which is every Android phone.
   final Future<List<LibraryAlbum>?> Function()? shared;
 
-  /// How many items of each of these shared albums could not be read from iCloud and are still
-  /// waiting; albums with none may be left out. Null where there is no record to ask.
-  final Future<Map<String, int>> Function(Set<String> albumIds)? unread;
+  /// How many items of each shared album could not be read from iCloud and are still waiting, by
+  /// album id; albums with none are left out. Null where there is no record to ask.
+  final Future<Map<String, int>> Function()? unread;
 
   /// These albums with [unread] to say what could not be read.
-  BackupSetupAlbums withUnread(
-    Future<Map<String, int>> Function(Set<String> albumIds) unread,
-  ) => BackupSetupAlbums(
-    list: list,
-    cover: cover,
-    knowsEmpty: knowsEmpty,
-    shared: shared,
-    unread: unread,
-  );
+  BackupSetupAlbums withUnread(Future<Map<String, int>> Function() unread) =>
+      BackupSetupAlbums(
+        list: list,
+        cover: cover,
+        knowsEmpty: knowsEmpty,
+        shared: shared,
+        unread: unread,
+      );
 }
 
 /// The kinds of album the choice keeps apart.
@@ -129,7 +128,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     final unread = widget.albums.unread;
     if (unread == null || widget.sharedPicked.isEmpty) return;
     try {
-      final counts = await unread(widget.sharedPicked);
+      final counts = await unread();
       if (mounted) setState(() => _unread = counts);
     } on Object {
       // The albums are still listed, without the note.
