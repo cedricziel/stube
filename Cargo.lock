@@ -5748,7 +5748,9 @@ dependencies = [
 name = "stube-tasks"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "futures-util",
+ "http",
  "serde",
  "serde_json",
  "stube-authz",
