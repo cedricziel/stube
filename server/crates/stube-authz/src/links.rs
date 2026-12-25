@@ -425,7 +425,9 @@ pub(crate) async fn list_visible(
     let summaries = resolve_objects(api, principal, &rows).await?;
     let mut items = Vec::new();
     for row in rows {
-        if let Some(item) = link_item(row, &summaries) {
+        // Its creator must still find an upload request that takes files, to stop it.
+        let keep_unseen = query.mine && row.relation == "uploader";
+        if let Some(item) = link_item(row, &summaries, keep_unseen) {
             items.push(item?);
         }
     }
@@ -570,18 +572,42 @@ struct LinkRow {
     created_at: OffsetDateTime,
 }
 
-/// Turns a row into its listing item, if its object still resolves.
+/// Turns a row into its listing item, if its object still resolves, or `keep_unseen`
+/// asks for one that says nothing about an object that does not.
 fn link_item(
     row: LinkRow,
     summaries: &std::collections::BTreeMap<GlobalId, stube_sdk::ObjectSummary>,
+    keep_unseen: bool,
 ) -> Option<Result<LinkItem, Problem>> {
     let (module, ty) = row.object_type.split_once('/')?;
     let global = GlobalId::from_parts(module, ty, row.object_id).ok()?;
-    let summary = summaries.get(&global)?;
+    let summary = summaries.get(&global);
+    if summary.is_none() && !keep_unseen {
+        return None;
+    }
     Some((|| {
+        let object = match summary {
+            Some(summary) => ObjectDto::from(summary.clone()),
+            None => ObjectDto {
+                id: global.to_string(),
+                type_name: row.object_type.clone(),
+                title: if ty == "folder" {
+                    "Unavailable folder"
+                } else {
+                    "Unavailable item"
+                }
+                .to_owned(),
+                subtitle: None,
+                icon: ty.to_owned(),
+                mime: None,
+                updated_at: crate::shares::format_time(row.created_at)?,
+                deep_link: String::new(),
+                web_url: None,
+            },
+        };
         Ok(LinkItem {
             id: ObjectRef::new("core/link", row.id).to_string(),
-            object: ObjectDto::from(summary.clone()),
+            object,
             role: row.relation,
             expires_at: crate::shares::format_time(row.expires_at)?,
             has_password: row.has_password,
@@ -758,6 +784,50 @@ struct Reservation {
     window_started_at: Option<OffsetDateTime>,
 }
 
+/// Counts a redemption of the live link with `hash` and returns what it needs.
+async fn reserve_attempt(
+    db: &stube_db::Db,
+    hash: &[u8; 32],
+    without_password: bool,
+) -> Result<Reservation, Problem> {
+    // Reserve the attempt before any verification, so concurrent guesses cannot
+    // exceed the window's limit (D13). A missing password is no guess: the page asks
+    // for one after its first try.
+    let mut tx = db
+        .instance_tx()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let reservation: Option<Reservation> = sqlx::query_as(
+        "UPDATE core.share_links \
+            SET failed_attempts = CASE WHEN $3 AND password_hash IS NOT NULL \
+                   THEN failed_attempts \
+                   WHEN window_started_at IS NULL \
+                     OR window_started_at < now() - make_interval(secs => $2) \
+                   THEN 1 ELSE failed_attempts + 1 END, \
+                window_started_at = CASE WHEN $3 AND password_hash IS NOT NULL \
+                   THEN window_started_at \
+                   WHEN window_started_at IS NULL \
+                     OR window_started_at < now() - make_interval(secs => $2) \
+                   THEN now() ELSE window_started_at END \
+          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() \
+         RETURNING id, household_id, object_type, object_id, relation, expires_at, \
+                   password_hash, failed_attempts, window_started_at",
+    )
+    .bind(&hash[..])
+    .bind(ATTEMPT_WINDOW.as_seconds_f64())
+    .bind(without_password)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let Some(reservation) = reservation else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    tx.commit()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    Ok(reservation)
+}
+
 /// `POST /share-links/redeem`: reserves an attempt and, with the right password,
 /// returns a scoped access token for the link.
 ///
@@ -775,35 +845,7 @@ pub async fn redeem(
     let issuer = Arc::clone(api.link_issuer()?);
     let db = api.db()?;
     let hash: [u8; 32] = Sha256::digest(request.token.as_bytes()).into();
-    // Reserve the attempt before any verification, so concurrent guesses cannot
-    // exceed the window's limit (D13).
-    let mut tx = db
-        .instance_tx()
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    let reservation: Option<Reservation> = sqlx::query_as(
-        "UPDATE core.share_links \
-            SET failed_attempts = CASE WHEN window_started_at IS NULL \
-                     OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN 1 ELSE failed_attempts + 1 END, \
-                window_started_at = CASE WHEN window_started_at IS NULL \
-                     OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN now() ELSE window_started_at END \
-          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() \
-         RETURNING id, household_id, object_type, object_id, relation, expires_at, \
-                   password_hash, failed_attempts, window_started_at",
-    )
-    .bind(&hash[..])
-    .bind(ATTEMPT_WINDOW.as_seconds_f64())
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let Some(reservation) = reservation else {
-        return Err(Problem::core(CoreProblem::NotFound));
-    };
-    tx.commit()
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    let reservation = reserve_attempt(db, &hash, request.password.is_none()).await?;
     if reservation.failed_attempts > MAX_ATTEMPTS {
         return Err(too_many_attempts(reservation.window_started_at));
     }
@@ -2154,9 +2196,8 @@ mod tests {
         let created = create(&ctx, api.get().unwrap(), &owner, &request)
             .await
             .unwrap();
-        // A missing password refuses before hashing, so the attempt counter is the
-        // only thing under test and the shared hash queue cannot interfere.
-        let wrong = redeem_request(&created.token);
+        let mut wrong = redeem_request(&created.token);
+        wrong.password = Some("wrong password!!".to_owned());
         for _ in 0..super::MAX_ATTEMPTS {
             let refused = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
             assert_eq!(refused.type_uri(), CoreProblem::Unauthenticated.type_uri());
@@ -2164,6 +2205,86 @@ mod tests {
 
         let limited = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
         assert_eq!(limited.type_uri(), CoreProblem::RateLimited.type_uri());
+    }
+
+    #[tokio::test]
+    async fn opening_without_a_password_is_not_a_failed_attempt() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let mut request = link_request(&f, "viewer");
+        request.password = Some("correct horse battery".to_owned());
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+        let mut opening = redeem_request(&created.token);
+
+        for _ in 0..=super::MAX_ATTEMPTS {
+            let asked = redeem(&ctx, api.get().unwrap(), &opening)
+                .await
+                .unwrap_err();
+            assert_eq!(asked.type_uri(), CoreProblem::Unauthenticated.type_uri());
+        }
+
+        opening.password = Some("correct horse battery".to_owned());
+        redeem(&ctx, api.get().unwrap(), &opening).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_request_on_an_unseen_folder_stays_listed_and_revocable() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let f = folder();
+        let alice = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let seeing = handle(catalog(&[&f]));
+        let upload = create(
+            &ctx,
+            seeing.get().unwrap(),
+            &alice,
+            &link_request(&f, "uploader"),
+        )
+        .await
+        .unwrap();
+        create(
+            &ctx,
+            seeing.get().unwrap(),
+            &alice,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        // As in the trash, or out of its creator's sight: nothing resolves.
+        let blind = handle(catalog(&[]));
+        let mine = LinkQuery {
+            mine: true,
+            ..LinkQuery::default()
+        };
+
+        let page = list(&ctx, blind.get().unwrap(), &alice, &mine)
+            .await
+            .unwrap();
+
+        assert_eq!(page.items.len(), 1, "only the request: {page:?}");
+        assert_eq!(page.items[0].id, upload.id);
+        assert_eq!(page.items[0].object.id, global(&f).to_string());
+        assert_eq!(page.items[0].object.type_name, f.type_name);
+        assert_eq!(page.items[0].object.title, "Unavailable folder");
+        revoke(&ctx, blind.get().unwrap(), &alice, &upload.id)
+            .await
+            .unwrap();
+        assert!(
+            list(&ctx, blind.get().unwrap(), &alice, &mine)
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 
     #[tokio::test]
