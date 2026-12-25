@@ -6,8 +6,8 @@ Start each task with the named failing test. Land groups in order, one PR each.
 
 ## 1. Keep assignments in the household
 
-- [ ] 1.1 `chores_isolated_and_purged`, `mixed_chore_resolution_hides_denials`, `account_exports_omit_chores` and `chore_export_hides_ineligible_assignee` cover schema, authorization, resolution and export. Update stube-module.
-- [ ] 1.2 `assign_current_editor_only` and `guest_cannot_read_or_assign` prove the shared service checks before exposing assignments.
+- [x] 1.1 `chores_isolated_and_purged`, `mixed_chore_resolution_hides_denials`, `account_exports_omit_chores` and `chore_export_hides_ineligible_assignee` cover schema, authorization, resolution and export. Update stube-module.
+- [x] 1.2 `assign_current_editor_only` and `guest_cannot_read_or_assign` prove the shared service checks before exposing assignments.
 
 ## 2. Assign a weekly chore
 
