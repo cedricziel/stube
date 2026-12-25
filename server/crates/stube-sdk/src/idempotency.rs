@@ -313,7 +313,7 @@ impl IdempotencyCompletion {
     #[doc(hidden)]
     #[must_use]
     #[cfg(any(test, feature = "core-mint"))]
-    fn is_completed(&self) -> bool {
+    pub fn is_completed(&self) -> bool {
         self.completed.load(Ordering::Acquire)
     }
 }
