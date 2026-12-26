@@ -187,18 +187,11 @@ async fn open(
     Ok((read.meta.etag == etag).then_some(read))
 }
 
-/// The extension for a clip's name: the owner's own for someone who holds the photo, otherwise
-/// only a plain one in lower case, as `download_name` keeps it, so nothing of the owner's file
-/// name gets through.
-fn clip_extension(library: bool, file_name: &str) -> String {
-    if library {
-        file_name
-            .rsplit_once('.')
-            .map_or("", |(_, extension)| extension)
-            .to_owned()
-    } else {
-        assets::plain_extension(file_name).map_or_else(String::new, str::to_ascii_lowercase)
-    }
+/// The extension for a clip's name, for everyone: only a plain one, in lower case, as
+/// `download_name` keeps it. The suffix of a clip's file name is the clip's own, which a person
+/// who holds the still may not hold, so nothing of it gets through but a plain extension.
+fn clip_extension(file_name: &str) -> String {
+    assets::plain_extension(file_name).map_or_else(String::new, str::to_ascii_lowercase)
 }
 
 /// Writes the ZIP: each item of `plan` in order, then the report of what was left out.
@@ -278,10 +271,7 @@ async fn write_item(
     };
     let (still_name, clip_name) = match &clip {
         Some(clip) => {
-            let (still, clip) = names.claim_pair(
-                &source.name,
-                &clip_extension(source.library, &clip.file_name),
-            );
+            let (still, clip) = names.claim_pair(&source.name, &clip_extension(&clip.file_name));
             (still, Some(clip))
         }
         None => (names.claim(&source.name), None),
@@ -957,8 +947,47 @@ mod tests {
         assert_eq!(still_name.rsplit_once('.').map(|(_, e)| e), Some("heic"));
         assert_eq!(clip_name, still_name.strip_suffix(".heic").unwrap());
         assert!(seen.iter().all(|(name, _)| !name.contains("private")));
-        // What the owner holds keeps its own name.
-        assert_eq!(names(&own), ["IMG_1.heic", "IMG_1.private note"]);
+        // The owner's clip goes by the same rule: it is a .mov or .mp4 anyway.
+        assert_eq!(names(&own), ["IMG_1.heic", "IMG_1"]);
+    }
+
+    #[tokio::test]
+    async fn a_clip_keeps_no_suffix_for_someone_who_holds_only_the_still() {
+        let w = world("Stream clip holder").await;
+        let owner = w.member().await;
+        let friend = w.member().await;
+        let (still, clip, still_file, _) =
+            live(&w, &owner, "IMG_2.heic", "IMG_2.private note").await;
+        let mut tx = w.tx().await;
+        let album = album_of(&w.h, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, still, &owner).await;
+        item(&mut tx, album, clip, &owner).await;
+        share_album(&mut tx, &owner, album, &friend, &[still, clip]).await;
+        // The friend holds the still's file, and so the still, but not the clip's file.
+        engine()
+            .write(
+                &mut tx,
+                &owner,
+                &[TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("files/file", still_file),
+                    "viewer",
+                    account(&friend),
+                ))],
+                &[],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let got = download(
+            &w.app(&friend),
+            serde_json::json!({"album": album_global(album)}),
+        )
+        .await;
+
+        // The still goes by its own name, as the friend holds it; the clip's raw suffix is not
+        // the friend's to read.
+        assert_eq!(names(&got), ["IMG_2.heic", "IMG_2"]);
     }
 
     #[tokio::test]
