@@ -122,6 +122,16 @@ A `PROPFIND` that asks for `DAV:quota-available-bytes` or `DAV:quota-used-bytes`
 - **WHEN** a client asks for them on a folder of an external mount
 - **THEN** that folder has neither property
 
+#### Scenario: Figures unavailable
+
+- **WHEN** the storage figures cannot be read
+- **THEN** the listing is answered without the two properties
+
+#### Scenario: Value stored earlier
+
+- **WHEN** a dead property with one of the two names is stored for a folder
+- **THEN** it is ignored
+
 #### Scenario: Folder the caller cannot see
 
 - **WHEN** a client asks for them on a space the caller cannot view

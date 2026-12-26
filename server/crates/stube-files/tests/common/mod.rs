@@ -721,12 +721,25 @@ impl Jobs for FakeJobs {
 pub struct FakeBlobs {
     files: std::sync::Mutex<Stored>,
     space: OnceLock<StorageSpace>,
+    space_broken: std::sync::atomic::AtomicBool,
+    space_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeBlobs {
     /// The space the store reports from now on; it reports none before.
     pub fn set_space(&self, space: StorageSpace) {
         let _ = self.space.set(space);
+    }
+
+    /// Makes every later space lookup fail.
+    pub fn break_space(&self) {
+        self.space_broken
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How often the space was looked up.
+    pub fn space_reads(&self) -> usize {
+        self.space_reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Stores `bytes` under the arbitrary `hash` and returns the `bytea` a node row keeps.
@@ -749,7 +762,14 @@ impl Blobs for FakeBlobs {
         &'a self,
         _: &'a TxScope,
     ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
-        Box::pin(async { Ok(self.space.get().copied()) })
+        Box::pin(async {
+            self.space_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.space_broken.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(BlobError::Backend("the usage rows are unreadable".into()));
+            }
+            Ok(self.space.get().copied())
+        })
     }
 
     fn put<'a>(

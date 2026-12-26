@@ -38,8 +38,8 @@ impl DefaultQuotas {
     }
 }
 
-/// The bytes held by `account` (the household without one) and what the quotas still
-/// allow it, `None` when no level read has one. The household's figures move with what
+/// The bytes held by `account` (without one, the household's for a manager and else 0)
+/// and what the quotas still allow it, `None` when no level read has one. The household's figures move with what
 /// other members hold, so they are read only for a caller who `manages` it.
 pub(crate) async fn space(
     conn: &mut PgConnection,

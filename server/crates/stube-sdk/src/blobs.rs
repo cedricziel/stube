@@ -259,7 +259,7 @@ pub enum Grant<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StorageSpace {
-    /// The bytes the caller's account holds, or the household's for a job.
+    /// The bytes the caller's account holds.
     pub used: u64,
     /// The bytes that can still be written: what the disk has free after the reserve,
     /// or what is left of a quota where that is less. A caller who does not manage the

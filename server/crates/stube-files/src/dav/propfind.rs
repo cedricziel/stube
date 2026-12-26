@@ -71,9 +71,15 @@ pub(super) async fn handle(
     if tx.commit().await.is_err() {
         return raw(StatusCode::INTERNAL_SERVER_ERROR);
     }
-    let space = match storage_space(ctx, &scope, &find.mode).await {
-        Ok(space) => space,
-        Err(problem) => return raw(status_of(&problem)),
+    let managed = (resource.is_collection() && is_managed(resource.node.as_ref()))
+        || resource
+            .children
+            .iter()
+            .any(|child| child.collection && is_managed(child.node.as_ref()));
+    let space = if managed {
+        storage_space(ctx, &scope, &find.mode).await
+    } else {
+        None
     };
     let mut document = Multistatus::new();
     document.push(response_of(&resource, &find.mode, &dead, &locks, space));
@@ -84,12 +90,13 @@ pub(super) async fn handle(
 }
 
 /// The storage behind the collections, read only when `mode` names it: RFC 4331 §3
-/// keeps the quota properties out of `allprop`.
+/// keeps the quota properties out of `allprop`. A failed lookup costs the two
+/// properties, never the listing.
 async fn storage_space(
     ctx: &ModuleCtx,
     scope: &TxScope,
     mode: &PropFindMode,
-) -> Result<Option<StorageSpace>, Problem> {
+) -> Option<StorageSpace> {
     let asked = match mode {
         PropFindMode::AllProp => false,
         PropFindMode::PropName => true,
@@ -98,13 +105,22 @@ async fn storage_space(
             .any(|name| name.namespace == super::DAV && name.name.starts_with("quota-")),
     };
     if !asked {
-        return Ok(None);
+        return None;
     }
-    Ok(ctx
-        .blobs()
-        .map_err(|e| Problem::internal(&e))?
-        .space(scope)
-        .await?)
+    let found = match ctx.blobs() {
+        Ok(blobs) => blobs.space(scope).await.map_err(|e| e.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    found.unwrap_or_else(|error| {
+        tracing::warn!(%error, "the storage figures are unavailable");
+        None
+    })
+}
+
+/// Whether the blob store holds what is below `node`: a mount's room is its own disk's,
+/// which the store's figures say nothing about.
+fn is_managed(node: Option<&crate::items::NodeItem>) -> bool {
+    node.is_none_or(|node| node.origin != "external")
 }
 
 /// The `403` for an infinite-depth `PROPFIND` (RFC 4918 §9.1).
@@ -231,9 +247,7 @@ fn propstats(
         .cloned()
         .unwrap_or_else(|| super::locks::empty_properties(node.is_some()));
     let mut properties = properties(name, node, collection, dead, &lock_properties);
-    // A mount's room is its own disk's, which the blob store's figures say nothing about.
-    let managed = node.is_none_or(|node| node.origin != "external");
-    if let Some(space) = space.filter(|_| collection && managed) {
+    if let Some(space) = space.filter(|_| collection && is_managed(node)) {
         for (property, bytes) in [
             ("quota-available-bytes", space.available),
             ("quota-used-bytes", space.used),
@@ -293,11 +307,21 @@ fn properties(
         && let Some(id) = uuid_of(&node.id)
         && let Some(stored) = dead.get(&id)
     {
-        for (name, value) in stored {
+        // A value stored before these names became live must not stand in for the figure.
+        for (name, value) in stored.iter().filter(|(name, _)| !is_quota_property(name)) {
             properties.push((name.clone(), Property::text(name.clone(), value.as_str())));
         }
     }
     properties
+}
+
+/// Whether `name` is one of the two RFC 4331 properties.
+fn is_quota_property(name: &PropName) -> bool {
+    name.namespace == super::DAV
+        && matches!(
+            name.name.as_str(),
+            "quota-available-bytes" | "quota-used-bytes"
+        )
 }
 
 /// The live properties of the resource, in a stable order.
