@@ -146,15 +146,15 @@
   /** A failure keeps what is there; with nothing there, the list says so. */
   async function readShared(): Promise<boolean> {
     const sentAt = stamp();
-    sharedProblem = null;
     try {
       const items = await listShared(api, controller.signal);
       if (sentAt > shared.sentAt) shared = { items, sentAt };
+      sharedProblem = null;
       return true;
     } catch (error) {
       if (controller.signal.aborted) return true;
       if (shared.items === null)
-        sharedProblem = readProblem(error, "The albums could not be loaded");
+        sharedProblem ??= readProblem(error, "The albums could not be loaded");
       return false;
     }
   }
@@ -613,7 +613,10 @@
       signal={controller.signal}
       items={shared.items}
       problem={sharedProblem}
-      onretry={refreshShared}
+      onretry={() => {
+        sharedProblem = null;
+        refreshShared();
+      }}
       marker={sharedMarker}
       onopen={(id: string) => {
         onnavigate(albumPath(id));

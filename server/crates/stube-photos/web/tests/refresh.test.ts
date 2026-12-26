@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/svelte";
+import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { album, json, open, pageOf, photo } from "./albums-helpers.ts";
 
 const BUCKETS = "/api/photos/v1/timeline/buckets";
@@ -100,5 +100,28 @@ describe("An open Photos window", () => {
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(await screen.findByRole("button", { name: /Album 3/ })).not.toBeNull();
+  });
+});
+
+describe("Shared with me while the server is failing", () => {
+  it("keeps_the_problem_and_its_focused_retry_through_a_timed_check", async () => {
+    let reads = 0;
+    open("/albums", {
+      albums: (url) => {
+        if (url.searchParams.get("filter") !== "shared") return pageOf([]);
+        reads += 1;
+        return reads === 1
+          ? json({ title: "Down", status: 503 }, { status: 503 })
+          : new Promise<Response>(() => undefined);
+      },
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: /^Shared with me/ }));
+    const retry = await screen.findByRole("button", { name: /try again|retry/i });
+    retry.focus();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(retry.isConnected).toBe(true);
+    expect(document.activeElement).toBe(retry);
   });
 });
