@@ -123,6 +123,11 @@ fn contributions_pass_startup_validation() {
 
     assert_music_jobs(&collected);
 
+    assert_music_events(&collected);
+    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
+}
+
+fn assert_music_events(collected: &Collected) {
     let event_types: Vec<_> = collected
         .contributions
         .get::<stube_sdk::events::EventType>()
@@ -164,7 +169,6 @@ fn contributions_pass_startup_validation() {
             .iter()
             .any(|subscriber| { subscriber.name == "music.folders" && !subscriber.backfill })
     );
-    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
 }
 
 fn assert_music_jobs(collected: &Collected) {
