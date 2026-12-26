@@ -168,21 +168,77 @@ cannot know what the newer one changed, so it does not guess. Do not edit the
 database to make it start.
 
 The way back is a copy made **before** the update, together with the older
-image. Starting the new image does not make that copy for you, so take it first.
+image. With a backup destination, the update makes that copy for you.
 
-1. Before you change `STUBE_IMAGE`, run `copies exec -T backup stube backup
-   create --with-blobs` and check the set with `backup verify`. Write down the
-   set name and the image you ran. The date in the set name tells you which
-   sets predate the update. A set made after the update was written by the
-   newer server, and an older one refuses it.
-2. Update as usual. If it goes wrong, stop the newer stack.
-3. Restore that set with the older image: follow
-   [Recover on an empty replacement](#recover-on-an-empty-replacement) with
-   `STUBE_IMAGE` set to the older image and your separate master key. On the
-   same machine, use a second copy of the Compose folder with its own
-   `COMPOSE_PROJECT_NAME`, a new `STUBE_DB_VOLUME_NAME` and the same public
-   origin, and keep the newer stack stopped, not deleted, until you have
-   checked the result.
+### What an update does
+
+When you update with the Compose files of the new version, the `upgrade` step
+looks at the database before the new server starts. If the new version changes
+the database, it writes a copy of the database only (no files) to
+`pre-upgrade/` in the backup destination, reads it back to check it, and then
+lets the server start. A new install, or an update that changes nothing in the
+database, makes no copy. It keeps the newest copy of each state of the database
+and only the two newest states, so a retry after a failed update never costs the
+copy made before it. **Admin → Backups** says whether the last update had a copy.
+
+- **The destination must be applied to the update too.** Put the backup
+  overlay in `.env`, so that `docker compose pull && docker compose up -d` sees
+  it as well: set `STUBE_BACKUP_PATH` and
+  `COMPOSE_FILE=compose.yaml:compose.backup.yaml` (and `COMPOSE_PROFILES=backup` if
+  you also run the scheduled backups).
+- **No destination:** the update goes on without a copy and says so in the log of
+  the `upgrade` service. **Admin → Backups** says that the last update ran without
+  one.
+- **A destination that cannot take the copy** (the marker file is missing, the
+  disk is full or not mounted): the update stops before the database or the files
+  are changed. The new server does not start, and the old one may be stopped too:
+  Compose replaces its container when the image changes, before it knows that the
+  step failed. Fix the destination and run `docker compose up -d` again, or put
+  the old image back to start the old version. To update anyway, without a copy, set
+  `STUBE_UPGRADE__WITHOUT_COPY=true` in `.env`; **Admin → Backups** then shows a
+  warning.
+- **You need the new Compose files.** Take the `deploy/compose` folder of the
+  version you update to, not only its image. If you change `STUBE_IMAGE` and keep
+  your old `compose.yaml`, the update goes on as before and makes no copy.
+
+The copy holds the database, not the files. An update does not touch your
+files, and blob clean-up deletes nothing unless you set `blobs.gc_delete`. If
+you set it, a file deleted after the copy may be gone from the file store when
+you go back; the restore lists such files.
+
+The old server keeps running while the copy is made. What people add between
+the copy and the switch to the new version is not in the copy.
+
+### Go back
+
+You need the set name (see `pre-upgrade/` in the destination; the newest one of
+the state you want), the older image **and the Compose files of that older
+version**. Compose files of a newer version run `stube upgrade`, which an older
+image does not have: the `upgrade` step then fails with `unknown argument
+`upgrade``, and the server does not start (one that already runs keeps running).
+
+1. Stop the newer stack: `docker compose down` (without `--volumes`).
+2. Restore with the **newer** image, because only it can read a copy made before
+   an update. Leave the files and keys in place and restore into a new, empty
+   database volume: set `STUBE_DB_VOLUME_NAME` in `.env` to a new unused name,
+   keep `STUBE_IMAGE` on the newer image, and run:
+
+   ```sh
+   docker compose up -d --wait db
+   docker compose run --rm --no-deps upgrade
+   recover() { docker compose -f compose.yaml -f compose.recovery.yaml run --rm -T --no-deps --entrypoint stube upgrade "$@"; }
+   recover backup verify /recovery/pre-upgrade/SET --deep
+   recover restore --from /recovery/pre-upgrade/SET --keep-files
+   ```
+
+   `--keep-files` restores the database and leaves the file store alone. If the
+   content of a file in the restored database is missing from the store, the
+   restore lists the first ten by household and hash and exits with status 3.
+   The database is restored in that case; the message says so.
+3. Switch to the older version: put the Compose files of that version in place,
+   set `STUBE_IMAGE` to the older image, and run `docker compose up -d --wait`.
+   Compose warns that the previous database volume does not match the file;
+   that is expected. Keep that volume until you have checked the result.
 
 What you get is the server as it was at the moment of the copy, with the same
 sign-in methods, files, photos and albums. Everything added after the copy is

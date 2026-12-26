@@ -26,7 +26,7 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "They are not counted in your household's storage figure.",
         "the server's log never holds a document's text or name",
         "An older version of Stube does not read the words of a PDF, and it refuses to start on a database that a newer version has already changed.",
-        "restored with the older image",
+        "followed by the older image",
     ] {
         assert!(text.contains(sentence), "the guide lost: {sentence}");
     }
@@ -42,7 +42,11 @@ fn the_backup_guide_says_the_way_back_is_the_copy_from_before_the_update() -> st
         "## Going back to an older version",
         "An older server refuses to start on a database that a newer one has already changed.",
         "Do not edit the database to make it start.",
-        "Starting the new image does not make that copy for you, so take it first.",
+        "With a backup destination, the update makes that copy for you.",
+        "If you change `STUBE_IMAGE` and keep your old `compose.yaml`, the update goes on as before and makes no copy.",
+        "The old server keeps running while the copy is made.",
+        "Compose files of a newer version run `stube upgrade`, which an older image does not have",
+        "Restore with the **newer** image",
         "Everything added after the copy is gone with it",
     ] {
         assert!(text.contains(sentence), "the backup guide lost: {sentence}");
