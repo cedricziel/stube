@@ -179,6 +179,10 @@ documented keyboard, focus and accessibility behavior.
 
 Run the focused local checks for what changed. Dart analysis is strict and `--fatal-infos`, and CI does not select `make check-dart-visuals`, so run it after Dart visual changes. Run the `verify` skill before opening the PR, then make every applicable required CI check pass.
 
+## Linux Files
+
+The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage` and the same locked `Pair` as the terminal. Keep consent, progress and disconnect in the window. Only system-browser PKCE leaves the app. Run `flutter test test/window_test.dart` from that package.
+
 ## Household shopping
 
 The Tasks web window uses the shell session. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
@@ -190,3 +194,7 @@ Hub mounts Tasks through `hubNativeModules` and the household client in `NativeM
 ## Hub account sessions
 
 Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the current phone on the existing local sign-out and cleanup path. Confirm another sign-in by client and time, then reload because ending a grant can also end its linked web sessions.
+
+### Photos phone reports
+
+In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.

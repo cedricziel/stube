@@ -74,3 +74,57 @@ The Linux app SHALL let a member connect over HTTPS using the existing system br
 #### Scenario: Another Home
 - **WHEN** a different Home or server is connected
 - **THEN** the app neither reveals the previous journal nor transfers its contents
+
+### Requirement: Retain queued copies when transfers end
+
+The client SHALL stop the current pass on upload denial and preserve queued document bytes outside the pairing before disconnecting.
+
+#### Scenario: An upload is denied
+- **WHEN** an upload returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden`
+- **THEN** no further items transfer and the client keeps the pending snapshot
+
+#### Scenario: Disconnect after another edit
+- **WHEN** the local document has been edited again since an upload was queued
+- **THEN** disconnect leaves the newer local file in place and retains the queued version as a private ordinary file without contacting Files
+
+### Requirement: Choose a visible private Linux destination
+
+A member SHALL be able to name a new folder directly inside their Linux home before pairing. The client SHALL refuse links, occupied names, ambiguous paths and replacements of the selected folder. It SHALL open the folder in the file manager only on a local user action.
+
+#### Scenario: Name the local copy
+- **WHEN** a member types a free local name and confirms
+- **THEN** the app creates a private folder there and makes verified files accessible in the file manager
+
+#### Scenario: Destination already exists or was replaced
+- **WHEN** the chosen name is occupied, linked or points at a different directory on return
+- **THEN** the app stops without adopting or sending any of its contents
+
+#### Scenario: Access denied before creation
+- **WHEN** Files refuses the listing with HTTP 404 and RFC 9457 type `urn:stube:problem:not-found`
+- **THEN** neither the requested directory nor a pairing journal is created
+
+### Requirement: Review both drafts without the terminal
+
+The Linux window SHALL let the member save the current Files draft separately and publish the chosen local contents only after explicit confirmation against the reviewed version.
+
+#### Scenario: Another edit during review
+- **WHEN** a member saves a comparison copy and Files changes before confirmation
+- **THEN** the window requires a new comparison and preserves the local file and earlier comparison
+
+#### Scenario: Access revoked during review
+- **WHEN** comparison returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden`
+- **THEN** the window clears the comparison action and stops checks without downloading another copy
+
+### Requirement: Expand a pairing only after local consent
+
+The window SHALL leave new files and folders outside a new pairing until the member confirms that eligible existing local documents and future additions will be sent. It SHALL show when this mode persists and explain how to stop it.
+
+#### Scenario: Approve additions
+- **WHEN** a member opens the choice and cancels
+- **THEN** the pairing remains unchanged
+- **WHEN** the member confirms on the laptop
+- **THEN** new eligible documents and folders sync in both directions after a fresh authorized listing
+
+#### Scenario: Denied while confirming
+- **WHEN** Files refuses the check with HTTP 403 and RFC 9457 type `urn:stube:problem:forbidden`
+- **THEN** the window stops without sending local additions

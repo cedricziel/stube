@@ -22,13 +22,13 @@ http.Response _page(List<Object> items) => http.Response(
 );
 
 /// A server with one album of [_photos] photos that have no thumbnails yet.
-http.Client _server() => MockClient((request) async {
+http.Client _server({String description = ''}) => MockClient((request) async {
   final path = request.url.path;
   if (path == '/api/photos/v1/albums') {
     return _page([
       {
         'count': _photos,
-        'description': '',
+        'description': description,
         'id': _album,
         'role': 'owner',
         'shared': false,
@@ -225,10 +225,13 @@ void main() {
     expect(find.byTooltip('Account'), findsNothing);
   });
 
-  testWidgets('album_photos_fill_the_page_with_the_library_margins', (
+  testWidgets('album_photos_run_edge_to_edge_and_the_header_keeps_its_margin', (
     tester,
   ) async {
+    client = _server(description: 'A long walk');
     await openAlbum(tester);
+    await tester.tap(find.text('Show description'));
+    await tester.pump();
     final tokens = StubeTheme.light().extension<StubeTokens>()!;
     final grid = tester.getRect(find.byType(StubeMediaGrid));
     expect(grid.top, tester.getRect(find.byType(StubePageBar)).bottom);
@@ -237,14 +240,12 @@ void main() {
       for (final tile in find.byType(StubeMediaTile).evaluate())
         tester.getRect(find.byWidget(tile.widget)),
     ];
-    expect(
-      tiles.map((tile) => tile.left).reduce((a, b) => a < b ? a : b),
-      tokens.space5,
-    );
+    expect(tiles.map((tile) => tile.left).reduce((a, b) => a < b ? a : b), 0);
     expect(
       tiles.map((tile) => tile.right).reduce((a, b) => a > b ? a : b),
-      moreOrLessEquals(390 - tokens.space5, epsilon: 0.1),
+      moreOrLessEquals(390, epsilon: 0.1),
     );
+    expect(tester.getRect(find.text('A long walk')).left, tokens.space5);
   });
 
   for (final (name, size, textScale) in const [

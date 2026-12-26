@@ -1214,7 +1214,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final awaitingThumbnail = matching.any(
       (asset) => _awaitingThumbnailAuthorization.contains(asset.id),
     );
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final inset = AlbumPage.inset(context);
     final onLeft = !_owned && _hasLoadedContents && !_accessLost
         ? widget.onLeft
@@ -1407,7 +1406,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _gridSpace = constraints;
           return StubeMediaGrid(
             columns: StubeMediaGridDensity.columnsFor(constraints.maxWidth),
-            margin: tokens.space5,
             header: header,
             footer: footer,
             focusableTiles: true,

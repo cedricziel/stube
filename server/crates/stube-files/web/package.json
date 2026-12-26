@@ -11,8 +11,10 @@
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
     "@stube/upload": "workspace:*",
+    "@tesseract.js-data/eng": "1.0.0",
     "age-encryption": "0.4.0",
     "svelte": "catalog:",
+    "tesseract.js-core": "6.1.2",
     "unicode-case-folding": "2.1.0"
   },
   "devDependencies": {

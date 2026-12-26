@@ -16,13 +16,13 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
 
-A tile can carry small marks on a contrasting background, so they read on any picture:
+A tile can carry small white marks. The heart and the motion badge have a dark outline, and a video’s play glyph and length sit on a small dark pill, so each reads on any picture:
 
-- A **heart** at the top left means the server has that photo or video marked as a favourite.
+- A **heart** at the top right means the server has that photo or video marked as a favourite.
 - A **motion photo** has a circular badge at the bottom left. The second photo in the first row shows this badge and a favourite heart. Opening it shows the still image; choose **Play motion** to play its short clip.
-- A video shows a play glyph at the bottom left. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
+- A video shows a play glyph at the bottom right. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
 - The marks are not buttons and do not take keyboard focus. Tapping a tile does what it always did: a photo opens its still preview, and a video plays.
-- A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
+- A larger text setting makes the length larger up to 1.5 times, then the glyph and length shrink to fit the tile. The tile keeps its size.
 - A screen reader reads each tile once, as its date, then "motion photo" for a photo with a paired clip or "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.
 
 In Photos and Hub, pinch two fingers together on the Library to fit more photos in each row. Spread them apart for larger thumbnails. Each gesture moves one step between three, five and seven columns. Narrow windows also offer two columns. On small tiles, tap the circular arrow to retry a failed thumbnail.
@@ -31,7 +31,7 @@ With a photo focused in the grid, press **−** for smaller thumbnails or **+** 
 
 Resizing into another width range restores the default column count for that width. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. If you resize partway through a day, the first photo in the top row stays in that row where space allows. If a date is at the top, the first row beneath it stays in place. Near the end of the month, the grid stops at the last row.
 
-On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
+On a 390 dp wide screen the grid has three square columns, edge to edge, with 2 dp gaps:
 
 ![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
 

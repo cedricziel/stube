@@ -122,6 +122,16 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
+## Check a phone backup
+
+In Stube Photos choose **Account → Backup → Phone backups**. Match the six characters next to **This phone** with the phone in the list. Only your account in the same household sees these reports. The first time, choose **Back up now** on the source phone and then **Refresh** on the other client.
+
+The report shows when the phone last checked in and when a scan last finished. A scan can finish with failed or skipped items. Counts cover only media the phone could access and you selected. A Live Photo can count as two resources. Reports contain no filenames, photos or permission settings.
+
+If no report arrived, a scan was interrupted or the last completed scan is 24 hours old, open **Backup** on that phone. Check photo access, the selected albums, network and charging requirements. Review **Not backed up**, use **Retry failed** for failed items, then choose **Back up now**. An offline phone cannot update its report. An older report does not verify what is on the server today.
+
+## Set up backup
+
 On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: on an iPhone **My albums**, **Shared** (your iCloud Shared Albums) and **Automatic** (groups the phone puts together, such as Videos or Favourites), where each appears only if it has albums; on Android the folders of your photos. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
 iCloud Shared Albums are backed up only if you tick them. They are never part of **All photos**, which means your own library; you can tick them under **All photos** too. iCloud may keep smaller copies there, and albums can contain other people’s photos. With access to selected photos only, shared albums aren’t listed. A shared photo that can’t be read from iCloud is tried again later. The Backup screen says how many couldn’t be read, and so does each shared album in the backup settings. This is not about the iCloud Shared Photo Library: the app reads your library as the iPhone gives it, without leaving those photos out.
