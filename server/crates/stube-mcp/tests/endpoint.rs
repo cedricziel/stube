@@ -479,6 +479,21 @@ fn tool_call(tool: &str) -> Request<Body> {
 struct ItemDispatch;
 
 impl stube_mcp::pipeline::Dispatch for ItemDispatch {
+    fn read_resource<'a>(
+        &'a self,
+        _: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        id: stube_sdk::GlobalId,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, stube_sdk::Problem>>
+    {
+        Box::pin(async move {
+            Ok(stube_sdk::mcp::ResourceContents::text(
+                id.to_string(),
+                "text/plain",
+                "Box",
+            ))
+        })
+    }
+
     fn call<'a>(
         &'a self,
         owner: &'a str,
@@ -617,4 +632,99 @@ async fn an_older_approval_does_not_gain_the_read_tool() {
 
     assert_eq!(status, StatusCode::OK, "{document}");
     assert_eq!(document["error"]["code"], -32602, "{document}");
+}
+
+async fn read_resource(
+    uri: &str,
+    scopes: &[&str],
+    snapshot: &[&str],
+    enabled: bool,
+) -> (StatusCode, serde_json::Value) {
+    use std::sync::Arc;
+    let catalog =
+        Catalog::new([("demo_read".to_owned(), demo_tool("read", true))]).with_resources([(
+            "demo",
+            &stube_sdk::mcp::ResourceSpec::new("item", "text/plain", false),
+        )]);
+    let app = endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        Arc::new(catalog),
+        if enabled {
+            Arc::new(Enablement::new(Arc::new(DemoOn)))
+        } else {
+            enablement()
+        },
+        Arc::new(ItemDispatch),
+        audit(),
+    );
+    let mut request = Request::post("/mcp")
+        .header(header::HOST, "127.0.0.1:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "resources/read")
+        .header("mcp-name", uri)
+        .body(Body::from(
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+            "params":{"uri":uri,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities":{}}}})
+            .to_string(),
+        ))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(agent(stube_sdk::HouseholdId::new(), scopes));
+    request.extensions_mut().insert(approval(snapshot));
+    let response = app.oneshot(request).await.unwrap();
+    if response.status() == StatusCode::FORBIDDEN {
+        let challenge = response.headers()[header::WWW_AUTHENTICATE]
+            .to_str()
+            .unwrap();
+        assert!(challenge.contains("scope=\"demo:read\""));
+        assert!(challenge.contains(&format!(
+            "resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\""
+        )));
+    }
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, body_json(&body))
+}
+
+#[tokio::test]
+async fn registered_resource_requires_current_read_access() {
+    let uri = "stube:demo:item:01927b28-20fc-766a-a8e3-d6520ad00001";
+    let approved = &["demo_read"][..];
+    let (_, reply) = read_resource(uri, &["demo:write"], approved, true).await;
+    let content = &reply["result"]["contents"][0];
+    assert_eq!(content["text"], "Box", "{reply}");
+    assert_eq!(content["uri"], uri);
+    assert_eq!(
+        content["_meta"]["dev.stube/provenance"],
+        serde_json::json!({"trust":"untrusted","sources":[uri]})
+    );
+    assert_eq!(reply["result"]["ttlMs"], 0);
+    assert_eq!(
+        read_resource(uri, &["other:read"], approved, true).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for (name, snapshot, enabled) in [
+        (uri, &[][..], true),
+        (uri, approved, false),
+        ("file:///etc/hosts", approved, true),
+        (
+            "stube:demo:other:01927b28-20fc-766a-a8e3-d6520ad00001",
+            approved,
+            true,
+        ),
+    ] {
+        let (_, reply) = read_resource(name, &["demo:read"], snapshot, enabled).await;
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert_eq!(
+            reply["error"]["data"]["type"],
+            "urn:stube:problem:not-found"
+        );
+    }
 }

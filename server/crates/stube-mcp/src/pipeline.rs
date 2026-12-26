@@ -39,6 +39,15 @@ pub struct Output {
 
 /// Routes a tool call to the module that contributed it.
 pub trait Dispatch: Send + Sync {
+    /// Read a registered resource after checking view in the caller's household.
+    fn read_resource<'a>(
+        &'a self,
+        _ctx: &'a dyn ToolCallCtx,
+        _id: stube_sdk::GlobalId,
+    ) -> BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
     /// Calls `action` of the module `owner`.
     fn call<'a>(
         &'a self,
@@ -90,7 +99,7 @@ impl std::error::Error for PipelineError {}
 #[derive(Clone)]
 pub struct Pipeline {
     pub(crate) catalog: Arc<Catalog>,
-    dispatch: Arc<dyn Dispatch>,
+    pub(crate) dispatch: Arc<dyn Dispatch>,
 }
 
 impl std::fmt::Debug for Pipeline {

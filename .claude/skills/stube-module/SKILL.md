@@ -145,3 +145,11 @@ Pass the global file ID to `files_read` with Files read access. Encode
 the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
 Larger downloads use the authorized REST content path in the 413 problem.
 Leave encrypted bytes intact and keep the key on the member's device.
+
+### MCP resource reads
+
+Register a `ResourceSpec` and implement `Module::read_resource` for the
+same global object type. Module content currently requires an approved
+read-only `<module>_read` tool. The host checks scope, enablement and
+`view`. Use the same live read service as REST and return the requested
+URI with exactly one of text or blob. The host marks both untrusted.
