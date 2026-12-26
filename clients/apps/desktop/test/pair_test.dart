@@ -64,6 +64,17 @@ void main() {
     );
     pair = Pair(home, client, owner);
   });
+  test('window_receives_verified_results', () async {
+    final results = <String>[];
+    final session = Pair(home, client, owner, progress: results.add);
+    await session.start(folder);
+    expect(results, contains('Verified "Trip.txt"'));
+    expect(session.lastCheck, isNotNull);
+    results.clear();
+    denied = true;
+    await expectLater(session.check(), throwsA(isA<StubeProblem>()));
+    expect(results, isEmpty);
+  });
   test('pair_home_folder_opens_itinerary_offline', () async {
     await pair.start(folder);
     denied = true;

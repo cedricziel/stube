@@ -110,12 +110,16 @@ touch offsite/.stube-backup
 "$bin" backup schedule --once
 set_path=$(realpath offsite/scheduled/*)
 test -f "$set_path/manifest.json"
+# The backup login records how a run went, through its one function.
+recorded() { psql -Atc "SELECT last_outcome, last_success_at IS NOT NULL FROM core.backup_status"; }
+test "$(recorded)" = 'ok|t'
 "$bin" backup schedule --once
 test "$(find offsite/scheduled -name manifest.json | wc -l)" = 1
 mv offsite disconnected
 mkdir offsite
 reject 1 "$bin" backup schedule --once
 test -z "$(ls -A offsite)"
+test "$(recorded)" = 'failed|t'
 rmdir offsite
 mv disconnected offsite
 export STUBE_OPS__SECRETS_DIR="$work/keys/db"
@@ -191,6 +195,12 @@ restore --key-file offline.key
 test "$(stat -c %a keys/master.key)" = 600
 cmp offline.key keys/master.key
 test -f "data/blobs/v1/$house/af/13/$hash"
+# The restored record was of the old server, so it is gone, and the grant is back.
+test "$(psql -Atc "SELECT count(*) FROM core.backup_status")" = 0
+grants="SELECT has_function_privilege('stube_backup', f, 'EXECUTE'),
+    has_function_privilege('public', f, 'EXECUTE')
+    FROM (VALUES ('core.record_backup_outcome(text)')) AS v(f)"
+test "$(psql -Atc "$grants")" = 't|f'
 # The same command again, as after a try that got as far as writing the key.
 reject 2 restore --key-file offline.key 2>error
 grep -q 'already holds data' error

@@ -4,6 +4,7 @@
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import type { Share } from "@stube/ui";
+import { send } from "@stube/upload";
 
 export { allowed } from "@stube/ui";
 export type { Share };
@@ -39,6 +40,15 @@ export interface Page<T> extends Paged<T> {
   readonly state: string;
 }
 
+export {
+  appendUpload,
+  send,
+  startUpload,
+  createUpload,
+  deleteUpload,
+  uploadOffset,
+} from "@stube/upload";
+
 const BASE = "/api/files/v1";
 
 /**
@@ -60,31 +70,6 @@ export const toProblem = (error: unknown): ProblemError =>
   error instanceof ProblemError
     ? error
     : clientProblem("Files could not be loaded", "Check your connection and try again.");
-
-export async function send(
-  api: ApiAccess,
-  path: string,
-  init: Omit<RequestInit, "headers"> & {
-    readonly headers?: Readonly<Record<string, string>>;
-  },
-): Promise<Response> {
-  const response = await api.fetch(path, {
-    ...init,
-    headers: { accept: "application/json", ...init.headers },
-  });
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError(
-        {
-          type: "about:blank",
-          title: `The server answered ${String(response.status)}`,
-        },
-        response,
-      )
-    );
-  return response;
-}
 
 async function get<T>(
   api: ApiAccess,
@@ -390,86 +375,6 @@ export async function ensureFolder(
       return existing;
     throw error;
   }
-}
-
-/** Creates a resumable upload of `length` bytes (spec `resumable-uploads`); answers its URL. */
-export async function createUpload(
-  api: ApiAccess,
-  length: number,
-  blake3: string | null,
-  signal: AbortSignal,
-): Promise<string> {
-  return (await startUpload(api, length, blake3, signal)).location;
-}
-
-/** A keyed retry may already have completed even if the last PATCH reply was lost. */
-export async function startUpload(
-  api: ApiAccess,
-  length: number,
-  blake3: string | null,
-  signal: AbortSignal,
-  key?: string,
-) {
-  const response = await send(api, "/api/v1/uploads", {
-    method: "POST",
-    headers: {
-      "upload-complete": "?0",
-      ...(key ? { "Idempotency-Key": key } : {}),
-      "upload-length": String(length),
-      ...(blake3 ? { "stube-blake3": blake3 } : {}),
-    },
-    signal,
-  });
-  const location = response.headers.get("location");
-  if (!location) throw new Error("the upload has no location");
-  const completion = response.headers.get("Upload-Complete") === "?1"
-    ? ((await response.json()) as { blake3: string }) : null;
-  return { location, completion };
-}
-
-/** Appends `chunk` at `offset`; answers the new offset, or the blob's BLAKE3 once complete. */
-export async function appendUpload(
-  api: ApiAccess,
-  location: string,
-  offset: number,
-  chunk: Blob,
-  last: boolean,
-  signal: AbortSignal,
-): Promise<{ offset: number } | { blake3: string }> {
-  const response = await send(api, location, {
-    method: "PATCH",
-    headers: {
-      "content-type": "application/partial-upload",
-      "upload-offset": String(offset),
-      "upload-complete": last ? "?1" : "?0",
-    },
-    body: chunk,
-    signal,
-  });
-  if (last && response.status === 201)
-    return { blake3: ((await response.json()) as { blake3: string }).blake3 };
-  return {
-    offset: Number(
-      response.headers.get("upload-offset") ?? offset + chunk.size,
-    ),
-  };
-}
-
-/** The bytes the server holds of an upload. */
-export async function uploadOffset(
-  api: ApiAccess,
-  location: string,
-  signal: AbortSignal,
-): Promise<number> {
-  const response = await send(api, location, { method: "HEAD", signal });
-  return Number(response.headers.get("upload-offset") ?? 0);
-}
-
-export async function deleteUpload(
-  api: ApiAccess,
-  location: string,
-): Promise<void> {
-  await send(api, location, { method: "DELETE" });
 }
 
 /** A fresh `Idempotency-Key` value, quoted as the shell and the hosts make theirs. */

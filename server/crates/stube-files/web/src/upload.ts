@@ -10,14 +10,13 @@ import {
   type UploadClaim,
   ProblemError,
 } from "@stube/sdk";
+import { appendAll, INSUFFICIENT_STORAGE, transient } from "@stube/upload";
 import {
-  appendUpload,
   createFile,
   createUpload,
   deleteUpload,
   ensureFolder,
   newKey,
-  uploadOffset,
 } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
 
@@ -102,32 +101,8 @@ interface Item {
 }
 
 const TASK = "files-upload";
-const INSUFFICIENT_STORAGE = "urn:stube:problem:insufficient-storage";
-const MISMATCHING_OFFSET =
-  "https://iana.org/assignments/http-problem-types#mismatching-upload-offset";
-
-/** A broken connection or a server error that a later request may not meet. */
-const transient = (error: unknown): boolean =>
-  !(error instanceof ProblemError) ||
-  error.status === 408 ||
-  error.status === 429 ||
-  (error.status >= 500 && error.type !== INSUFFICIENT_STORAGE);
-
 const plural = (n: number, one: string): string =>
   `${String(n)} ${one}${n === 1 ? "" : "s"}`;
-
-const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const abort = (): void => {
-      clearTimeout(timer);
-      reject(signal.reason as Error);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", abort, { once: true });
-  });
 
 const claimed = (request: Item["request"]): request is ClaimRequest =>
   "claim" in request;
@@ -521,76 +496,24 @@ export class UploadQueue {
     location: string,
     signal: AbortSignal,
   ): Promise<string> {
-    let setbacks = 0;
-    for (;;) {
-      signal.throwIfAborted();
-      const end = Math.min(item.sent + this.#chunkSize, file.size);
-      try {
-        const result = await appendUpload(
-          api,
-          location,
-          item.sent,
-          file.slice(item.sent, end),
-          end === file.size,
-          signal,
-        );
-        setbacks = 0;
-        if ("blake3" in result) {
-          this.#sent(item, file.size);
-          this.#changed();
-          return result.blake3;
-        }
-        this.#sent(item, result.offset);
-      } catch (error) {
-        setbacks += 1;
-        if (signal.aborted || setbacks > this.#retries) throw error;
-        try {
-          await this.#recover(api, item, file, location, error, setbacks, signal);
-        } catch (fatal) {
-          // The upload expired or was dropped: a retry starts a new one.
-          if (fatal instanceof ProblemError && fatal.status === 404) {
-            item.location = null;
-            this.#sent(item, 0);
-          }
-          throw fatal;
-        }
-      }
-      this.#changed();
-    }
-  }
-
-  /**
-   * Moves `item` to the offset to go on from after a failed append: the one a mismatch names,
-   * or, after a break or a transient server error, the server's. Any other problem is final.
-   */
-  async #recover(
-    api: ApiAccess,
-    item: Item,
-    file: File,
-    location: string,
-    error: unknown,
-    attempt: number,
-    signal: AbortSignal,
-  ): Promise<void> {
-    if (error instanceof ProblemError && error.type === MISMATCHING_OFFSET) {
-      const expected = error.extensions["expected-offset"];
-      if (
-        typeof expected === "number" &&
-        Number.isSafeInteger(expected) &&
-        expected >= 0 &&
-        expected <= file.size
-      ) {
-        this.#sent(item, expected);
-        return;
-      }
-    } else if (!transient(error)) throw error;
-    await sleep(this.#retryDelay(attempt), signal);
-    try {
-      this.#sent(item, await uploadOffset(api, location, signal));
-    } catch (failed) {
-      // Still down: the next append tries again from where it was.
-      if (signal.aborted || !transient(failed)) throw failed;
-    }
+    return appendAll(api, {
+      file,
+      location,
+      offset: item.sent,
+      chunkSize: this.#chunkSize,
+      retries: this.#retries,
+      retryDelay: this.#retryDelay,
+      signal,
+      onOffset: (offset) => {
+        this.#sent(item, offset);
+        this.#changed();
+      },
+      // The upload expired or was dropped: a retry starts a new one.
+      onGone: () => {
+        item.location = null;
+        this.#sent(item, 0);
+      },
+    });
   }
 
   /** Releases a cancelled upload's staged bytes; a failure only leaves them to expire. */

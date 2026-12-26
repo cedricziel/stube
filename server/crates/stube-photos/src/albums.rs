@@ -730,12 +730,15 @@ async fn summaries_of(
     max_set: u32,
 ) -> Result<Vec<PhotosAlbumSummary>, Problem> {
     // Albums the caller's library counts towards: their own and those they added to.
-    let mut reads = Vec::new();
-    for row in &rows {
-        if row.owner_account == account || album_viewer::added_to(tx, row.id, account).await? {
-            reads.push(row.id);
-        }
-    }
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let added = album_viewer::added_among(tx, &ids, account).await?;
+    let (reads, others_only): (Vec<Uuid>, Vec<Uuid>) =
+        rows.iter().map(|row| row.id).partition(|id| {
+            added.contains(id)
+                || rows
+                    .iter()
+                    .any(|row| row.id == *id && row.owner_account == account)
+        });
     let (listed, mut held) = if reads.is_empty() {
         (None, HashMap::new())
     } else {
@@ -744,15 +747,17 @@ async fn summaries_of(
         let held = held_items(tx, &reads, account, &listed).await?;
         (Some(listed), held)
     };
-    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let visits = crate::album_visits::visits(tx, account, &ids).await?;
+    // The photos of the whole page at once: album by album is seconds with many albums.
+    let mut shown = album_viewer::shown_in(tx, &reads, account, listed.as_deref()).await?;
+    let mut passed = album_viewer::passed(tx, &others_only).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let mine = row.owner_account == account;
         let looked_at = visits.get(&row.id).copied();
         let (held, shared, others) = if reads.contains(&row.id) {
             let own = held.remove(&row.id).unwrap_or_default();
-            let shown = album_viewer::shown_to(tx, row.id, account, listed.as_deref()).await?;
+            let shown = shown.remove(&row.id).unwrap_or_default();
             let others = &shown.ids[shown.own..];
             let cover = cover_among(tx, row.id, own.cover, others).await?;
             let count = i64::try_from(shown.ids.len()).unwrap_or(i64::MAX);
@@ -760,8 +765,7 @@ async fn summaries_of(
                 || crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
             (Held { count, cover }, shared, others.to_vec())
         } else {
-            let granted = album_viewer::granted(tx, row.id).await?;
-            let visible = album_viewer::visible(tx, row.id, &granted).await?;
+            let visible = passed.remove(&row.id).unwrap_or_default();
             let held = Held {
                 count: visible.count(),
                 cover: visible.cover(),
@@ -3750,4 +3754,223 @@ pub(crate) mod tests {
 
         assert_eq!(marker(&w, &w.carol).await, (true, 0));
     }
+
+    /// Every card and photo list of a household with all the kinds of album the list treats
+    /// differently. The expected lines were recorded from the list read album by album, so
+    /// that reading a page at once answers the same.
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one household with every kind of album"
+    )]
+    async fn a_page_of_mixed_albums_answers_as_each_album_alone_did() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let carol = member(db, home, "member").await;
+        let dave = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        // `p1`, `p2`, ... by the order the photos are made, which is also the order taken.
+        let mut photos: Vec<Uuid> = Vec::new();
+        for (n, who) in [
+            &owner, &owner, &owner, &owner, &bob, &bob, &bob, &owner, &owner, &owner, &owner,
+            &owner, &owner, &owner, &bob, &owner,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let taken = format!("2026-07-{:02} 10:00:00", n + 1);
+            photos.push(asset(&mut tx, who, Uuid::now_v7(), &taken).await);
+        }
+        let p = |n: usize| photos[n - 1];
+        // `p7` is Bob's copy of `p3`.
+        content_of(&mut tx, &[p(3), p(7)]).await;
+        // Two Live Photos: `p11` moves `p10`, and `p13` moves `p12`.
+        sqlx::query(
+            "UPDATE m_photos.assets SET space_id = $1, folder_path = 'Photos' WHERE id = ANY($2)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(vec![p(10), p(11), p(12), p(13)])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for (still, clip) in [(p(10), p(11)), (p(12), p(13))] {
+            sqlx::query(
+                "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/quicktime', \
+                 file_etag = 'e', motion_of = $1 WHERE id = $2",
+            )
+            .bind(still)
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+
+        let private = album_of(&h, &mut tx, &owner, "Private").await;
+        for n in [1, 2] {
+            item(&mut tx, private, p(n), &owner).await;
+        }
+        let trip = album_of(&h, &mut tx, &owner, "Trip").await;
+        for n in [3, 4, 8, 9] {
+            item(&mut tx, trip, p(n), &owner).await;
+        }
+        for n in [5, 6, 7] {
+            item(&mut tx, trip, p(n), &bob).await;
+        }
+        share_album(
+            &mut tx,
+            &owner,
+            trip,
+            &carol,
+            &[p(3), p(4), p(5), p(7), p(8), p(9)],
+        )
+        .await;
+        share_album(&mut tx, &owner, trip, &bob, &[]).await;
+        let motion = album_of(&h, &mut tx, &owner, "Motion").await;
+        for n in [10, 11, 12, 13] {
+            item(&mut tx, motion, p(n), &owner).await;
+        }
+        share_album(&mut tx, &owner, motion, &carol, &[p(10), p(11), p(13)]).await;
+        let everyone = album_of(&h, &mut tx, &owner, "Everyone").await;
+        item(&mut tx, everyone, p(14), &owner).await;
+        share_album(&mut tx, &owner, everyone, &carol, &[p(14)]).await;
+        let empty = album_of(&h, &mut tx, &owner, "Empty").await;
+        share_album(&mut tx, &owner, empty, &carol, &[]).await;
+        let bobs = album_of(&h, &mut tx, &bob, "Bobs").await;
+        item(&mut tx, bobs, p(15), &bob).await;
+        item(&mut tx, bobs, p(16), &owner).await;
+        share_album(&mut tx, &bob, bobs, &owner, &[p(15), p(16)]).await;
+
+        let relation = |album, relation, subject| {
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/album", album),
+                relation,
+                subject,
+            ))
+        };
+        let account =
+            |who: &Principal| SubjectRef::new("core/account", who.account_id().unwrap().uuid());
+        let household = SubjectRef::new("core/household", home.uuid()).with_relation("edit");
+        crate::test_support::engine()
+            .write(
+                &mut tx,
+                &owner,
+                &[relation(everyone, "viewer", household)],
+                &[],
+            )
+            .await
+            .unwrap();
+        crate::test_support::engine()
+            .write(
+                &mut tx,
+                &owner,
+                &[relation(trip, "contributor", account(&bob))],
+                &[],
+            )
+            .await
+            .unwrap();
+        for (album, cover) in [(trip, p(4)), (private, p(1))] {
+            sqlx::query("UPDATE m_photos.albums SET cover_asset_id = $2 WHERE id = $1")
+                .bind(album)
+                .bind(cover)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(p(8))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        hide(&mut tx, p(9), &carol).await;
+        // Carol and Bob opened `Trip` long ago, so the list counts for them.
+        for who in [&carol, &bob] {
+            sqlx::query(
+                "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, \
+                 looked_at) VALUES (core.current_household(), $1, $2, 'epoch')",
+            )
+            .bind(who.account_id().unwrap().uuid())
+            .bind(trip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let label = |id: &str| {
+            let n = photos.iter().position(|photo| global_asset(*photo) == id);
+            format!("p{}", n.unwrap() + 1)
+        };
+        let scope = TxScope::for_job(home, "test");
+        let mut lines = Vec::new();
+        for (name, who) in [
+            ("owner", &owner),
+            ("bob", &bob),
+            ("carol", &carol),
+            ("dave", &dave),
+        ] {
+            let every = AlbumsQuery {
+                filter: Some("all".to_owned()),
+                ..AlbumsQuery::default()
+            };
+            let page = super::list_albums(&h.ctx, &scope, who, &every)
+                .await
+                .unwrap();
+            let mut cards: Vec<_> = page.items.iter().collect();
+            cards.sort_by(|a, b| a.title.cmp(&b.title));
+            for card in cards {
+                let id: Uuid = card.id.rsplit(':').next().unwrap().parse().unwrap();
+                let listed = crate::album_listing::list_album_assets(
+                    &h.ctx,
+                    &scope,
+                    who,
+                    id,
+                    &PageRequest {
+                        cursor: None,
+                        limit: None,
+                    },
+                )
+                .await
+                .unwrap();
+                let listed: Vec<String> = serde_json::to_value(listed.items)
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| label(item["id"].as_str().unwrap()))
+                    .collect();
+                lines.push(format!(
+                    "{name} {}: count {} cover {} shared {} {} never {:?} new {:?} [{}]",
+                    card.title,
+                    card.count,
+                    card.cover.as_deref().map_or("-".to_owned(), label),
+                    card.shared,
+                    card.role,
+                    card.never_opened.unwrap(),
+                    card.new_count.unwrap(),
+                    listed.join(" "),
+                ));
+            }
+        }
+        assert_eq!(lines.join("\n"), EXPECTED_MIXED);
+    }
+
+    const EXPECTED_MIXED: &str = "\
+        owner Bobs: count 2 cover p16 shared true viewer never true new 0 [p16 p15]\n\
+        owner Empty: count 0 cover - shared true owner never false new 0 []\n\
+        owner Everyone: count 1 cover p14 shared true owner never false new 0 [p14]\n\
+        owner Motion: count 2 cover p12 shared true owner never false new 0 [p12 p10]\n\
+        owner Private: count 2 cover p1 shared false owner never false new 0 [p2 p1]\n\
+        owner Trip: count 4 cover p4 shared true owner never false new 1 [p9 p5 p4 p3]\n\
+        bob Bobs: count 2 cover p16 shared true owner never false new 1 [p16 p15]\n\
+        bob Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]\n\
+        bob Trip: count 5 cover p4 shared true contributor never false new 2 [p9 p7 p6 p5 p4]\n\
+        carol Empty: count 0 cover - shared true viewer never true new 0 []\n\
+        carol Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]\n\
+        carol Motion: count 2 cover p13 shared true viewer never true new 0 [p13 p10]\n\
+        carol Trip: count 5 cover p4 shared true viewer never false new 4 [p7 p5 p4 p3]\n\
+        dave Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]";
 }
