@@ -15,6 +15,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/edit_album.dart';
+import 'support/jpeg_fixtures.dart';
 
 void main() {
   late Directory locks;
@@ -1690,5 +1691,42 @@ void main() {
     );
     await loadAlbums(tester);
     expect(cover('Garden').top, cover('Family').top);
+  });
+
+  testWidgets('each_card_shows_its_own_albums_cover', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 2000);
+    addTearDown(tester.view.reset);
+    String cover(int i) => '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d$i';
+    final asked = <String>[];
+    final client = MockClient((request) async {
+      if (request.url.path.contains('/thumbnail/')) {
+        asked.add(request.url.path);
+        return http.Response.bytes(jpegBaseline420, 200);
+      }
+      return page([
+        for (var i = 0; i < 8; i++)
+          {
+            ...album('a$i', 'Album $i'),
+            'cover': 'stube:photos:asset:${cover(i)}',
+          },
+      ]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+
+    expect(asked, [
+      for (var i = 0; i < 8; i++)
+        '/api/photos/v1/assets/${cover(i)}/thumbnail/thumb',
+    ]);
+    expect(
+      find.descendant(
+        of: find.byType(PhotosAlbumCard),
+        matching: find.byType(Image),
+      ),
+      findsNWidgets(8),
+    );
   });
 }
