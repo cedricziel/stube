@@ -262,8 +262,10 @@ async fn write_item(
         return Ok(false);
     };
     let clip = match item.clip {
-        Some(_) => match paired_clip(ctx, scope, principal, item.asset, false).await {
-            Ok(clip) => Some(clip),
+        // Only the clip the plan named, and counted, goes in; another one is as good as gone.
+        Some(planned) => match paired_clip(ctx, scope, principal, item.asset, false).await {
+            Ok(clip) if clip.id == planned => Some(clip),
+            Ok(_) => None,
             Err(problem) if is_gone(&problem) => None,
             Err(problem) => return Err(problem),
         },
@@ -988,6 +990,40 @@ mod tests {
         // The still goes by its own name, as the friend holds it; the clip's raw suffix is not
         // the friend's to read.
         assert_eq!(names(&got), ["IMG_2.heic", "IMG_2"]);
+    }
+
+    #[tokio::test]
+    async fn only_the_clip_the_plan_named_is_written() {
+        let w = world("Stream other clip").await;
+        let owner = w.member().await;
+        let (still, _, still_file, _) = live(&w, &owner, "IMG_3.heic", "IMG_3.mov").await;
+        // The plan named a clip that is not the one the still is paired with now.
+        let plan = Plan {
+            items: vec![Item {
+                asset: still,
+                clip: Some(Uuid::now_v7()),
+            }],
+            bytes: 0,
+        };
+        let (ctx, principal) = (w.ctx.clone(), owner.clone());
+        let scope = TxScope::from_principal(&principal).unwrap();
+        let body = stube_zip_stream::stream(move |zip| async move {
+            write_zip(&ctx, &scope, &principal, plan, 0, zip).await
+        });
+        let zip = axum::body::to_bytes(Body::from_stream(body), 1 << 22)
+            .await
+            .unwrap();
+
+        let all = entries(zip.to_vec()).await;
+
+        // The clip that was not promised is not written; the one that was cannot be, and counts
+        // as one photo that could not be added.
+        assert_eq!(names(&all), ["IMG_3.heic", "_stube-skipped.txt"]);
+        assert_eq!(all[0].1, bytes_of(still_file));
+        assert_eq!(
+            String::from_utf8(all[1].1.clone()).unwrap(),
+            "1 photo could not be added. It was removed or is no longer available to you.\n"
+        );
     }
 
     #[tokio::test]

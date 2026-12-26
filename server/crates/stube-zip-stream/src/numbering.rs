@@ -66,7 +66,7 @@ impl Names {
         } else {
             format!(".{}", escape(clip_extension))
         };
-        if extension.eq_ignore_ascii_case(&clip_extension) {
+        if extension.to_lowercase() == clip_extension.to_lowercase() {
             let still = self.claim(&name);
             let (stem, _) = split(&still);
             let clip = self.claim(&format!("{stem}{clip_extension}"));
@@ -75,7 +75,11 @@ impl Names {
         let mut number = 1_u64;
         loop {
             let (still, clip) = if number == 1 {
-                (name.clone(), format!("{stem}{clip_extension}"))
+                // `stem` may be all dots (`..jpg`), so the name is made safe like any other.
+                (
+                    name.clone(),
+                    safe_component(&format!("{stem}{clip_extension}")),
+                )
             } else {
                 (
                     format!("{stem} ({number}){extension}"),
@@ -175,6 +179,38 @@ mod tests {
         assert_eq!(names.claim("a (2).jpg"), "a (2).jpg");
         assert_eq!(names.claim("a.jpg"), "a.jpg");
         assert_eq!(names.claim("a.jpg"), "a (3).jpg");
+    }
+
+    #[test]
+    fn a_pairs_clip_is_a_safe_component_too() {
+        let mut names = Names::new();
+        // The stem of `..jpg` is `.`, and of `...jpg` it is `..`: with no clip extension the
+        // clip would be named `.` or `..`.
+        assert_eq!(
+            names.claim_pair("..jpg", ""),
+            ("..jpg".to_owned(), "%2E".to_owned())
+        );
+        assert_eq!(
+            names.claim_pair("...jpg", ""),
+            ("...jpg".to_owned(), "%2E%2E".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_numbered_name_is_never_a_dot_name() {
+        let mut names = Names::new();
+        assert_eq!(names.claim("..jpg"), "..jpg");
+        assert_eq!(names.claim("..jpg"), ". (2).jpg");
+        assert_eq!(names.claim("...jpg"), "...jpg");
+        assert_eq!(names.claim("...jpg"), ".. (2).jpg");
+    }
+
+    #[test]
+    fn a_pair_compares_extensions_the_way_names_are_compared() {
+        let mut names = Names::new();
+        // KELVIN SIGN lowercases to `k`: the still `a.K` and the clip `a.k` are one name.
+        let (still, clip) = names.claim_pair("a.\u{212A}", "k");
+        assert_ne!(still.to_lowercase(), clip.to_lowercase());
     }
 
     #[test]
