@@ -21,6 +21,12 @@
     const name = label;
     downloading = true;
     try {
+      if (ctx.objects.save) {
+        const { saved } = await ctx.objects.save(folder.id);
+        if (saved && !ctx.signal.aborted)
+          ctx.toast(`Saved ${name}.zip.`, { kind: "success" });
+        return;
+      }
       const response = await folderArchive(ctx.api, folder.id, ctx.signal);
       const blob = await response.blob();
       if (!ctx.signal.aborted) saveBlob(blob, `${name}.zip`);

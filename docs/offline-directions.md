@@ -1,7 +1,8 @@
 # Take directions offline
 
-Use a phone browser without a directory picker that can download a ZIP, a file manager that extracts it
-and a text editor that can save UTF-8 Markdown. Try this before leaving coverage.
+Use Hub on Android or iOS, or a phone browser without a directory picker
+that can download a ZIP. Have a file manager that extracts ZIPs and a
+text editor that can save UTF-8 Markdown. Try this before leaving coverage.
 
 1. In Files, create a small folder called **Trip**. Give the other traveler
    edit access. Everyone who can read the folder can take a copy.
@@ -15,8 +16,12 @@ and a text editor that can save UTF-8 Markdown. Try this before leaving coverage
    ```
 
 3. Open **Trip** in Files. With no file selected, open **Details**, check
-   the folder name and choose **Download ZIP**. The ZIP can include
+   the folder name and choose **Download ZIP**. In Hub, choose a local
+   destination for `Trip.zip` in the system save dialog. Cancel to leave
+   Files open without saving. The ZIP can include
    other readable files in this folder and its subfolders, even hidden files.
+   Check `_stube-skipped.txt` if present for unreadable external files.
+   Files you lack permission to read are omitted without a list.
 4. Extract the ZIP into a new folder on your own device. Turn on airplane
    mode. Open `directions.md` in your text editor and `map.png` in your
    image viewer. Check both before leaving. Keep them together so the

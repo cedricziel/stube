@@ -22,7 +22,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function detailsFor(response: Response) {
+async function detailsFor(
+  response: Response,
+  save?: () => Promise<{ saved: boolean }>,
+) {
   const saved: string[] = [];
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
@@ -32,6 +35,7 @@ async function detailsFor(response: Response) {
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
+    ...(save ? { save } : {}),
     route: `/folder/${trip.id}`,
     api: {
       ...SPACES,
@@ -85,3 +89,34 @@ it("denied_archive_saves_nothing", async () => {
   });
   expect(saved).toEqual([]);
 });
+
+it.each(["cancel", "denied"])(
+  "host_%s_never_falls_back_to_browser",
+  async (outcome) => {
+    const { ui, saved, ctx } = await detailsFor(
+      new Response("PK"),
+      async () => {
+        if (outcome === "denied") throw new Error("not-found");
+        return { saved: false };
+      },
+    );
+    const button = await ui.findByRole("button", { name: "Download ZIP" });
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(ctx.calls.saves).toEqual([trip.id]);
+      expect(button.hasAttribute("disabled")).toBe(false);
+    });
+    expect(ctx.calls.api).not.toContain(archive);
+    expect(saved).toEqual([]);
+    expect(ctx.calls.toast).toEqual(
+      outcome === "cancel"
+        ? []
+        : [
+            {
+              message: "Trip could not be downloaded.",
+              opts: { kind: "error" },
+            },
+          ],
+    );
+  },
+);

@@ -329,3 +329,68 @@ describe("Space previews in the real Files bundle in the host page", () => {
     expect(errors).toEqual([]);
   });
 });
+
+it("hub_recovery", async () => {
+  const api = world.api;
+  const versions = `/api/files/v1/files/${local(NOTES[0]!.id)}/versions`;
+  let version = 1;
+  world.api = (req) => {
+    if (!req.path.startsWith(versions)) return api(req);
+    if (req.method === "POST") {
+      if (
+        req.path !== `${versions}/${version}/restore` ||
+        req.headers["if-match"] !== JSON.stringify(String(version + 1)) ||
+        !req.headers["idempotency-key"]
+      )
+        return { status: 412 };
+      version++;
+    }
+    return {
+      body: {
+        content_etag: JSON.stringify(String(version + 1)),
+        previous: { version, size: 1024, replaced_at: "2026-11-30T10:00:00Z" },
+      },
+    };
+  };
+  await openReports();
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await option(NOTES[0]!.name).click();
+  for (const name of [
+    "Details",
+    "Restore previous save",
+    "Restore",
+    "Undo restore",
+    "Restore",
+  ])
+    await page.getByRole("button", { name, exact: true }).click();
+  await page.getByText("Restore undone.").waitFor();
+  expect(version).toBe(3);
+  expect(page.url()).toBe(backend.origin + "/__host");
+  expect(errors).toEqual([]);
+});
+
+it("hub_downloads_folder_by_id", async () => {
+  const host = await openFilesHost(
+    browser,
+    backend,
+    { width: 390, height: 844 },
+    (message) =>
+      message.method === "objects.save"
+        ? { result: { saved: true } }
+        : undefined,
+  );
+  page = host.page;
+  await option(REPORTS.name).click();
+  await page.getByRole("button", { name: "Details" }).click();
+  await page
+    .getByRole("button", { name: "Download ZIP" })
+    .click();
+  await expect
+    .poll(() =>
+      host.posted.filter((m) => m.method === "objects.save").map((m) => m.args),
+    )
+    .toEqual([{ object: REPORTS.id }]);
+  expect(page.url()).toBe(backend.origin + "/__host");
+  expect(host.errors).toEqual([]);
+});
