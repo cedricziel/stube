@@ -16,12 +16,23 @@ creates a new folder and compares each uploaded file with its BLAKE3 digest
 in Files. The receipt covers the entries observed during this copy. It cannot
 certify hidden remote entries or later changes. Keep both versions.
 
-Choose **Stop** to pause. Keep the dialog open and use **Retry copy** after
-a disconnection. Closing the dialog loses retry progress and keeps any copies.
+Choose **Stop** to pause. Use **Retry copy** after a disconnection. To resume
+after closing Files, use the same private browser profile, Stube account and
+household. Pick the original folder, enter the same destination, select
+**Copy to private Home**, then **Resume copy**. Files compares the listing and
+all file hashes before continuing. Leave the source unchanged. An unfinished
+file may restart. If a create reply was lost, retry within 23 hours.
+
+The browser stores a fingerprint, operation keys, creation times, hashes and
+Stube item IDs until verification finishes. It saves no names, source handles,
+file contents or passwords. **Forget progress** removes only this local record.
+Clearing site data also loses recovery. Use a private browser profile with
+site storage and Web Locks available. Allow time to read the whole folder
+before copying.
 If a folder was shared, stop and check its readers before starting again.
 Earlier copies may be visible to them. Use a fresh name for a new trial.
 Choose **Open in Files** after verification. Review exclusions separately.
-For restart recovery or to read directly from Nextcloud, use WebDAV below.
+To read directly from Nextcloud, use WebDAV below.
 
 ## Copy from WebDAV
 
