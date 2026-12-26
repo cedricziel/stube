@@ -12,7 +12,10 @@ import 'album_contributions.dart';
 import 'album_page.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
+import 'photos_album_card.dart';
+import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
+import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
 
@@ -144,8 +147,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   final _newAlbum = FocusNode();
   final _albumRow = FocusNode();
   String? _albumRowId;
-  final _rename = FocusNode();
-  String? _renameId;
   final _filterFocus = FocusNode();
   final _filter = TextEditingController();
   bool _sortByName = false;
@@ -311,7 +312,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _sectionFocus.dispose();
     _newAlbum.dispose();
     _albumRow.dispose();
-    _rename.dispose();
+    _covers?.dispose();
     _leftBehindEntry.dispose();
     _filterFocus.dispose();
     _filter.dispose();
@@ -906,10 +907,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   void _closeEditor({bool deleted = false}) {
     final opener = _sectionFocus.hasFocus
-        ? (_creating || deleted ? _newAlbum : _rename)
+        ? (_creating || deleted ? _newAlbum : _albumRow)
         : null;
+    if (_editing != null) _albumRowId = _editing;
     if (opener != null) _sectionFocus.requestFocus();
-    _renameId = _editing;
     if (_needsRefresh) _openAlbum = null;
     setState(() {
       _creating = false;
@@ -1409,6 +1410,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   );
 
   Widget? _albumSubtitle(PhotosAlbumSummary album) {
+    final details = _albumDetails(album);
+    if (details.isEmpty) return null;
+    return Text(details, maxLines: 2, overflow: TextOverflow.ellipsis);
+  }
+
+  String _albumDetails(PhotosAlbumSummary album) {
     final description = album.description.trim();
     final details = [
       if (_names[album.owner] case final name? when album.role != 'owner')
@@ -1419,12 +1426,117 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       ],
       if (description.isNotEmpty) description,
     ];
-    if (details.isEmpty) return null;
-    return Text(
-      details.join(' · '),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
+    return details.join(' · ');
+  }
+
+  /// The albums as covers: two to a line on a phone, three where there is room.
+  Widget _grid(List<PhotosAlbumSummary> albums) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final seen = <String>{};
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= tokens.breakpointCompact
+            ? 3
+            : 2;
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var first = 0; first < albums.length; first += columns)
+                Padding(
+                  padding: EdgeInsets.only(bottom: tokens.space4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var i = 0; i < columns; i++) ...[
+                        if (i > 0) SizedBox(width: tokens.space3),
+                        Expanded(
+                          child: first + i < albums.length
+                              ? _card(albums[first + i], seen)
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
+  }
+
+  Widget _card(PhotosAlbumSummary album, Set<String> seen) => PhotosAlbumCard(
+    // The card keeps its focus through a refresh. Pages can repeat an album.
+    key: seen.add(album.id) ? ValueKey(album.id) : ObjectKey(album),
+    focusNode: album.id == _albumRowId ? _albumRow : null,
+    title: album.title,
+    details: _albumDetails(album),
+    cover: _coverOf(album),
+    onOpen: () => _openOwnerAlbum(album),
+  );
+
+  /// The cover pictures of this account, read as their cards are built.
+  PhotosLibraryThumbnailLoader? _covers;
+
+  ImageProvider? _coverOf(PhotosAlbumSummary album) {
+    final id = albumCoverAssetId(album.cover);
+    if (id == null) return null;
+    final covers = _covers ??= _coverLoader(widget.session);
+    final item = PhotosTimelineBucketItem(
+      archived: false,
+      favourite: false,
+      hasMotion: false,
+      id: id,
+      kind: 'image',
+      takenLocal: '',
+      thumbV: '',
+    );
+    if (_remaining == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) covers.demand(item);
+      });
+    }
+    return covers.failureFor(item) == null ? covers.imageFor(item) : null;
+  }
+
+  PhotosLibraryThumbnailLoader _coverLoader(AccountSession session) {
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final client = OwnerAlbumContentsClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: current,
+      // Nobody asked for a cover, so it never ends the session.
+      onAuthenticationFailure: (_) async {},
+    );
+    return PhotosLibraryThumbnailLoader(
+      accountKey: session.record.accountId,
+      fetch:
+          ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) => client.getAssetThumbnail(
+            assetId: assetId,
+            variant: 'thumb',
+            canSendRequest: canSendRequest,
+            isFresh: current,
+            transfer: transfer,
+          ),
+      now: widget.now,
+    )..addListener(() {
+      if (!mounted) return;
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        })
+        ..ensureVisualUpdate();
+    });
   }
 
   Widget _page() {
@@ -1582,7 +1694,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         return order == 0 ? a.id.compareTo(b.id) : order;
       });
     }
-    final rows = <String>{};
     final list = AlbumPage.rows(
       context,
       child: Column(
@@ -1660,8 +1771,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                 child: const Text('No matching albums loaded'),
               ),
             ),
-          for (final album in matches)
-            if (widget.addAssetIds != null) ...[
+          if (widget.addAssetIds != null)
+            for (final album in matches)
               if (_mayAddTo(album))
                 ListTile(
                   key: ObjectKey(album),
@@ -1686,26 +1797,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                     ),
                   ),
                 ),
-            ] else
-              ListTile(
-                // The row keeps its focus through a refresh. Pages can repeat an album.
-                key: rows.add(album.id) ? ValueKey(album.id) : ObjectKey(album),
-                focusNode: album.id == _albumRowId ? _albumRow : null,
-                title: Text(album.title),
-                subtitle: _albumSubtitle(album),
-                leading: const Icon(Icons.photo_album_outlined),
-                trailing: album.role == 'owner'
-                    ? IconButton(
-                        focusNode: album.id == _renameId ? _rename : null,
-                        tooltip: 'Edit album ${album.title}',
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: _loading || _loadingMore || remaining != null
-                            ? null
-                            : () => _edit(album.id),
-                      )
-                    : null,
-                onTap: () => _openOwnerAlbum(album),
-              ),
+          if (widget.addAssetIds == null) _grid(matches),
           if (_targetsFailed && widget.addAssetIds != null) ...[
             const Text('Could not load albums shared with you.'),
             TextButton(onPressed: _loadTargets, child: const Text('Try again')),

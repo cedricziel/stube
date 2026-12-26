@@ -12,6 +12,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/edit_album.dart';
 
 const _alex = 'stube:core:account:00000000-0000-7000-8000-00000000000a';
 const _album = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
@@ -219,7 +220,7 @@ void main() {
     await back(tester);
     expect(onScreen('Hillside'), findsOneWidget);
 
-    await tap(tester, find.byTooltip('Edit album Hillside'));
+    await openAlbumEditor(tester, 'Hillside', () => tester.pumpAndSettle());
     await tap(tester, find.text('Delete album'));
     await back(tester);
     expect(find.text('Delete album'), findsOneWidget, reason: 'only asked');

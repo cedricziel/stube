@@ -14,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/edit_album.dart';
 
 void main() {
   late Directory locks;
@@ -150,6 +151,7 @@ void main() {
       if (request.url.path.endsWith('/albums')) {
         return page([album('stube:photos:album:$uuid', 'Family')]);
       }
+      if (request.url.path.endsWith('/assets')) return page([]);
       expect(request.url.path, '/api/photos/v1/albums/$uuid');
       return http.Response(
         jsonEncode({
@@ -167,7 +169,7 @@ void main() {
     });
     await pump(tester, await session(tester), client);
     await loadAlbums(tester);
-    await tapAndSettle(tester, find.byTooltip('Edit album Family'));
+    await openAlbumEditor(tester, 'Family', () => tester.pumpAndSettle());
     expect(find.text('Other album'), findsNothing);
     expect(find.byType(EditableText), findsNothing);
     expect(find.text('Save'), findsNothing);
@@ -193,10 +195,17 @@ void main() {
     await tester.pump();
     await tapAndSettle(tester, find.text('Load more albums'));
     expect(requests.last.url.queryParameters['cursor'], 'next-1');
-    double top(String title) => tester.getTopLeft(find.text(title)).dy;
-    expect(top('autumn trip'), lessThan(top('Winter trip')));
+    // Covers read across, then down.
+    bool before(String a, String b) {
+      final first = tester.getTopLeft(find.text(a));
+      final second = tester.getTopLeft(find.text(b));
+      return first.dy < second.dy ||
+          first.dy == second.dy && first.dx < second.dx;
+    }
+
+    expect(before('autumn trip', 'Winter trip'), isTrue);
     await tapAndSettle(tester, find.byTooltip('Restore server order'));
-    expect(top('Winter trip'), lessThan(top('autumn trip')));
+    expect(before('Winter trip', 'autumn trip'), isTrue);
     expect(find.text('Family'), findsNothing);
     expect(requests, hasLength(2));
   });
@@ -479,6 +488,9 @@ void main() {
       -200,
       scrollable: list,
     );
+    // The first scroll can stop short while the list is still measuring.
+    await tester.ensureVisible(find.text('Sign out'));
+    await tester.pumpAndSettle();
     expect(find.text('Sign out').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     client.close();
@@ -1039,6 +1051,8 @@ void main() {
     await pump(tester, active, client);
     await loadAlbums(tester);
     secrets.failReads = true;
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     await settle(tester);
@@ -1465,6 +1479,8 @@ void main() {
           deadlines[session.record.accountKey] = deadline,
     );
     await loadAlbums(tester);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     pendingPage.complete(
@@ -1533,6 +1549,8 @@ void main() {
     await loadAlbums(tester);
     await settle(tester);
     expect(find.text('Old account'), findsOneWidget);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     await pump(tester, second, client);
@@ -1616,5 +1634,61 @@ void main() {
     }
     expect(find.text('Hillside'), findsOneWidget);
     expect(reads.first, endsWith('/albums/${id.split(':').last}'));
+  });
+
+  testWidgets('albums_are_square_covers_in_two_columns_on_a_phone', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final client = MockClient(
+      (_) async => page([
+        album('a1', 'Family'),
+        {...album('a2', 'Trips'), 'shared': true},
+        album('a3', 'Garden'),
+      ]),
+    );
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+
+    Rect cover(String title) => tester.getRect(
+      find.descendant(
+        of: find.widgetWithText(PhotosAlbumCard, title),
+        matching: find.byType(PhotosAlbumCover),
+      ),
+    );
+    expect(cover('Family').width, closeTo(cover('Family').height, 0.1));
+    expect(cover('Family').width, greaterThan(150));
+    expect(cover('Trips').top, cover('Family').top);
+    expect(cover('Trips').left, greaterThan(cover('Family').right));
+    expect(cover('Garden').top, greaterThan(cover('Family').bottom));
+    expect(find.text('3 items · Shared'), findsOneWidget);
+    // Editing is in the album.
+    expect(find.byTooltip('Edit album Family'), findsNothing);
+
+    // A pane as wide as a tablet's holds three.
+    tester.view.physicalSize = const Size(800, 1000);
+    final active = await session(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              session: active,
+              httpClient: NoHouseholdOwner(client),
+              isSessionActive: (_) => true,
+              onAuthenticationFailure: (_) async {},
+              retryDeadline: (_) => null,
+              onRetryAfter: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await loadAlbums(tester);
+    expect(cover('Garden').top, cover('Family').top);
   });
 }

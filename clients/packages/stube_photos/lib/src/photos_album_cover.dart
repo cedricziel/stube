@@ -9,7 +9,13 @@ import 'package:stube_ui/stube_ui.dart';
 /// `null` for every other case. Search rows use it, and so can an album card.
 class PhotosAlbumCover extends StatelessWidget {
   /// Creates a cover showing [image], or the icon when it is null.
-  const PhotosAlbumCover({this.image, super.key});
+  const PhotosAlbumCover({this.image, super.key}) : fills = false;
+
+  /// Creates a cover that is as large a square as it is given, for an album card.
+  const PhotosAlbumCover.fill({this.image, super.key}) : fills = true;
+
+  /// Whether the cover takes its size from the space around it.
+  final bool fills;
 
   /// The cover's side length in logical pixels.
   static const side = 56.0;
@@ -29,11 +35,13 @@ class PhotosAlbumCover extends StatelessWidget {
         color: scheme.onSurfaceVariant,
       ),
     );
+    final extent = fills ? double.infinity : side;
     return ExcludeSemantics(
-      child: SizedBox.square(
-        dimension: side,
+      child: _box(
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(tokens.radiusXs),
+          borderRadius: BorderRadius.circular(
+            fills ? tokens.radiusMd : tokens.radiusXs,
+          ),
           child: ColoredBox(
             color: scheme.surfaceContainerLow,
             child: picture == null
@@ -41,8 +49,8 @@ class PhotosAlbumCover extends StatelessWidget {
                 : Image(
                     image: picture,
                     fit: BoxFit.cover,
-                    width: side,
-                    height: side,
+                    width: extent,
+                    height: extent,
                     // Until the first frame the sunken surface alone, so a cover that loads
                     // never flashes the icon.
                     frameBuilder: (context, child, frame, synchronous) =>
@@ -56,4 +64,8 @@ class PhotosAlbumCover extends StatelessWidget {
       ),
     );
   }
+
+  Widget _box({required Widget child}) => fills
+      ? AspectRatio(aspectRatio: 1, child: child)
+      : SizedBox.square(dimension: side, child: child);
 }
