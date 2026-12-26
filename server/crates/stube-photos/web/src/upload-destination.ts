@@ -114,6 +114,31 @@ export async function homeRoot(
 }
 
 /**
+ * Whether the session still answers for `household`, the one the page was loaded in: another tab
+ * may have switched it since.
+ */
+export async function inSessionHousehold(
+  api: ApiAccess,
+  household: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  let cursor: string | null = null;
+  do {
+    const query = cursor ? `?${new URLSearchParams({ cursor }).toString()}` : "";
+    const page = (await (
+      await send(api, `/api/v1/me/households${query}`, { signal })
+    ).json()) as {
+      items: readonly { id: string; current: boolean }[];
+      next_cursor?: string | null;
+    };
+    const current = page.items.find((item) => item.current);
+    if (current) return current.id === household;
+    cursor = page.next_cursor ?? null;
+  } while (cursor);
+  return false;
+}
+
+/**
  * Asked at the start of every batch. `acknowledged` is the person's "Upload anyway" for a shared
  * home space. A check that cannot be completed throws.
  */

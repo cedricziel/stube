@@ -13,7 +13,11 @@ import {
   uploadOffset,
 } from "@stube/upload";
 import { addToAlbum, retriesWithSameKey } from "./albums.ts";
-import { accepted, findDestination } from "./upload-destination.ts";
+import {
+  accepted,
+  findDestination,
+  homeRoot,
+} from "./upload-destination.ts";
 
 export type UploadState =
   | "queued"
@@ -89,6 +93,9 @@ const ASSET_WAIT = 2 * 60_000;
 /** The most hashes one lookup takes. */
 const LOOKUP_MAX = 1000;
 const KNOWN = "Already in your library";
+const SWITCHED =
+  "You switched to another account or household. Reload this page, then choose the files again.";
+const UNKNOWN = "Could not check where to upload. Try again.";
 
 /** A failure the queue words itself. */
 class Stop extends Error {
@@ -125,6 +132,7 @@ function why(error: unknown): string {
 export class UploadQueue {
   readonly #options: UploadOptions;
   #host: UploadHost | null = null;
+  #page: { readonly home: string | null | undefined } | null = null;
   readonly #items: Item[] = [];
   #running = 0;
   #next = 0;
@@ -191,13 +199,18 @@ export class UploadQueue {
     for (const file of files) {
       const ok = accepted(file);
       this.#next += 1;
+      const refused = !ok
+        ? "Not a photo or video that Photos can show"
+        : this.#page
+          ? null
+          : UNKNOWN;
       this.#items.push({
         id: `photo-${String(this.#next)}`,
         file,
         batch,
         sent: 0,
-        state: ok ? "queued" : "failed",
-        note: ok ? null : "Not a photo or video that Photos can show",
+        state: refused ? "failed" : "queued",
+        note: refused,
         retryable: ok,
         controller: new AbortController(),
         hash: null,
@@ -211,6 +224,40 @@ export class UploadQueue {
       });
     }
     this.#pump();
+  }
+
+  /**
+   * The home space this page belongs to; only the first answer counts, for as long as the page
+   * lives. `undefined` for a person without one, `null` when the session had already moved to
+   * another household than the page's.
+   */
+  usePageHome(root: string | null | undefined): void {
+    this.#page ??= { home: root };
+  }
+
+  /**
+   * Refuses to go on in another household than the page's: a switch in another tab keeps the
+   * session, so the queue would otherwise upload into the household switched to.
+   */
+  async #sameHome(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    if (!this.#page) throw new Stop(UNKNOWN);
+    if ((await homeRoot(api, signal)) !== this.#page.home)
+      throw new Stop(SWITCHED, false);
+  }
+
+  /** What the server refused after a switch says nothing useful; the switch does. */
+  async #reason(
+    api: ApiAccess,
+    error: unknown,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    if (!(error instanceof ProblemError)) return error;
+    try {
+      await this.#sameHome(api, signal);
+    } catch (switched) {
+      if (switched instanceof Stop) return switched;
+    }
+    return error;
   }
 
   uploadAnyway(): void {
@@ -359,7 +406,11 @@ export class UploadQueue {
       signal.throwIfAborted();
       item.state = "done";
       item.sent = item.file.size;
-    } catch (error) {
+    } catch (caught) {
+      const api = this.#host?.api;
+      const error = api
+        ? await this.#reason(api, caught, signal)
+        : caught;
       if (signal.aborted) return;
       item.state = "failed";
       item.note = why(error);
@@ -375,6 +426,8 @@ export class UploadQueue {
   }
 
   async #save(api: ApiAccess, item: Item, signal: AbortSignal): Promise<void> {
+    // A new check may make a folder, which may not happen in another household.
+    if (!item.batch.folder) await this.#sameHome(api, signal);
     const parent = await this.#folder(api, item.batch);
     signal.throwIfAborted();
     if (parent === null) {
@@ -387,6 +440,9 @@ export class UploadQueue {
     }
     item.hash ??= await this.#options.hash(item.file, signal);
     const { hash } = item;
+    // Hashing takes long enough for a switch, and the lookup answers for the household of now.
+    await this.#sameHome(api, signal);
+    signal.throwIfAborted();
     if (hash === null) {
       await this.#send(api, item, parent, signal);
       return;
@@ -514,6 +570,8 @@ export class UploadQueue {
       });
     }
     item.hash ??= item.blob;
+    // The transfer may have taken long enough for a switch.
+    await this.#sameHome(api, signal);
     // Another folder is another body, which may not go under the same key.
     if (item.parent && item.parent !== parent)
       item.createKey = `"${crypto.randomUUID()}"`;
@@ -569,6 +627,7 @@ export class UploadQueue {
       asset = await this.#assetOf(api, item.hash, signal);
     }
     if (!asset) throw new Stop("Uploaded, not yet in the album");
+    await this.#sameHome(api, signal);
     let skipped;
     try {
       ({ skipped } = await addToAlbum(api, album, [asset], item.addKey, signal));
