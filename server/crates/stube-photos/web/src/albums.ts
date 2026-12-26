@@ -17,6 +17,10 @@ export interface AlbumSummary {
   /** The owner's account id, `stube:core:account:<uuid>`; their name is in the household's member list. */
   readonly owner?: string | null;
   readonly updated_at: string;
+  /** Shared with the caller and never opened by them. */
+  readonly never_opened?: boolean | null;
+  /** How many items others added since the caller last saw the album, counted up to 100. */
+  readonly new_count?: number | null;
 }
 
 export interface AlbumPage {
@@ -296,6 +300,8 @@ export interface AlbumDetail {
   /** For the owner and a person who may add; a server that lets only the owner add has none. */
   readonly audience?: AlbumAudience | null;
   readonly updated_at: string;
+  /** When the server read this album: what `markSeen` says the caller has seen. */
+  readonly read_at?: string | null;
 }
 
 /** One page of an album's photos, in the album's sort order. */
@@ -317,6 +323,37 @@ export async function getAlbum(
   const response = await api.fetch(restPath(id), { signal });
   if (!response.ok) return throwProblem(response, "The album could not be loaded");
   return (await response.json()) as AlbumDetail;
+}
+
+/** Says the caller saw the album as it was at `through`; whether the server took it. */
+export async function markSeen(api: ApiAccess, id: string, through: string, signal: AbortSignal): Promise<boolean> {
+  const response = await api.fetch(`${restPath(id)}/seen`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": `"${crypto.randomUUID()}"` },
+    body: JSON.stringify({ through }),
+    signal,
+  });
+  return response.ok;
+}
+
+/** What an album's tile says about what the caller has not seen, or null. */
+export const newLabel = (album: AlbumSummary): string | null => {
+  if (album.never_opened) return "New";
+  const count = album.new_count ?? 0;
+  if (count < 1) return null;
+  return `${count > 99 ? "99+" : String(count)} new`;
+};
+
+/** How many of the albums shared with the caller have something new, over every page. */
+export async function listNewShared(api: ApiAccess, signal: AbortSignal): Promise<readonly string[]> {
+  const found = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
+    for (const album of page.items) if (newLabel(album) !== null) found.add(album.id);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return [...found];
 }
 
 /** The fields an edit sends: only the ones the member changed, the title trimmed. */

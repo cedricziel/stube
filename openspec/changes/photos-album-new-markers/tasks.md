@@ -9,7 +9,7 @@
 
 Requires: photos-album-new-markers group 1
 
-- [ ] 2.1 Mark albums in "My albums" and "Shared with me", count the new ones on the latter's switch, and mark an album seen once its photos are shown; prove with the module's web tests.
+- [x] 2.1 Mark albums in "My albums" and "Shared with me", count the new ones on the latter's switch, and mark an album seen once its photos are shown; prove with the module's web tests.
 
 ## 3. The apps show it (scope `app-photos`)
 

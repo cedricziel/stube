@@ -3,7 +3,7 @@
   import type { ApiAccess } from "@stube/sdk";
   import type { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
-  import { listAlbums, readProblem, sharedCaption, type AlbumSummary } from "./albums.ts";
+  import { listAlbums, newLabel, readProblem, sharedCaption, stamp, type AlbumSummary } from "./albums.ts";
   import AlbumGrid from "./AlbumGrid.svelte";
   import { memberNames } from "./members.ts";
 
@@ -12,11 +12,16 @@
     api,
     signal,
     onopen,
+    seenAt,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
     onopen: (id: string) => void;
+    /** When the member saw an album, on the clock of `stamp`: a list read before that is behind. */
+    seenAt: ReadonlyMap<string, number>;
   } = $props();
+
+  let readAt = $state(0);
 
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
@@ -30,6 +35,7 @@
     status = "loading";
     problem = null;
     try {
+      const sentAt = stamp();
       const [page, found] = await Promise.all([
         listAlbums(api, null, signal, "shared"),
         memberNames(api, signal),
@@ -37,6 +43,7 @@
       items = page.items;
       nextCursor = page.nextCursor;
       names = found;
+      readAt = sentAt;
       status = "ready";
     } catch (error) {
       if (signal.aborted) return;
@@ -82,7 +89,9 @@
       />
     </div>
   {:else}
-    <AlbumGrid {api} {items} {onopen} caption={(album: AlbumSummary) => sharedCaption(album, names)} />
+    <AlbumGrid {api} {items} {onopen} caption={(album: AlbumSummary) => sharedCaption(album, names)}
+      marker={(album: AlbumSummary) => ((seenAt.get(album.id) ?? 0) > readAt ? null : newLabel(album))}
+    />
     {#if more === "error" && moreProblem}
       <p class="more-problem">{moreProblem.title}</p>
     {/if}

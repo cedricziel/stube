@@ -8,7 +8,9 @@
     albumPath,
     ALBUMS_PATH,
     listAlbums,
+    listNewShared,
     MY_ALBUMS,
+    newLabel,
     ownCaption,
     SHARED_WITH_ME,
     stamp,
@@ -84,6 +86,25 @@
   let heading: HTMLElement | undefined = $state();
   let moreArea: HTMLElement | undefined = $state();
 
+  /** When the member saw an album in this window, on the clock of `stamp`. */
+  const seenAt = new SvelteMap<string, number>();
+  /** The shared albums with something new, as of the read sent at `sentAt`. */
+  let newShared: { ids: readonly string[]; sentAt: number } = $state.raw({ ids: [], sentAt: 0 });
+  const newSharedCount = $derived(
+    newShared.ids.filter((id) => (seenAt.get(id) ?? 0) <= newShared.sentAt).length,
+  );
+
+  /** Only the switch's number hangs on it, so a failure leaves what is there. */
+  async function countNew(): Promise<void> {
+    const sentAt = stamp();
+    try {
+      const ids = await listNewShared(api, controller.signal);
+      if (sentAt > newShared.sentAt) newShared = { ids, sentAt };
+    } catch {
+      // Read again on the next visit to the list.
+    }
+  }
+
   const controller = new AbortController();
   const stop = () => {
     controller.abort();
@@ -123,6 +144,9 @@
       returnTo = route.kind === "detail" ? route.id : "";
       return;
     }
+    untrack(() => {
+      void countNew();
+    });
     if (!listStarted) {
       listStarted = true;
       if (householdOwner) void loadLeftBehind();
@@ -475,6 +499,9 @@
     onremovalsettled={removalSettled}
     onsharechange={albumChanged}
     onadded={albumChanged}
+    onseen={(id: string) => {
+      seenAt.set(id, stamp());
+    }}
   />
 {:else}
 <section
@@ -515,13 +542,16 @@
       onclick={() => {
         chosen = true;
         listing = "shared";
-      }}>{SHARED_WITH_ME}</Button
+      }}
+      >{SHARED_WITH_ME}{#if newSharedCount > 0}
+        <span class="new">{newSharedCount}<span class="spoken"> new</span></span>{/if}</Button
     >
   </div>
 
   {#if listing === "shared"}
     <SharedAlbums
       {api}
+      {seenAt}
       signal={controller.signal}
       onopen={(id: string) => {
         onnavigate(albumPath(id));
@@ -553,6 +583,8 @@
           : dirty.has(album.id) || pending.has(album.id)
             ? "Updating count…"
             : ownCaption(album)}
+      marker={(album: AlbumSummary) =>
+        (seenAt.get(album.id) ?? 0) > (seen[album.id]?.readAt ?? 0) ? null : newLabel(album)}
     />
     {#if more === "error" && moreProblem}
       <p class="more-problem">{moreProblem.title}</p>
@@ -605,6 +637,21 @@
   .switch {
     display: flex;
     gap: var(--space-2);
+  }
+  .new {
+    margin-inline-start: var(--space-2);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-full);
+    background: var(--accent);
+    color: var(--on-accent);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+  }
+  .spoken {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .heading {
     margin: 0;
