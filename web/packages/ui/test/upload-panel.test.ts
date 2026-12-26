@@ -53,6 +53,16 @@ describe("UploadPanel", () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 
+  it("a_cancelled_row_says_its_note", () => {
+    render(UploadPanel, {
+      rows: [row({ state: "cancelled", note: "Kept in your library" })],
+      onretry: vi.fn(),
+      oncancel: vi.fn(),
+    });
+    expect(screen.getByText("Kept in your library")).toBeTruthy();
+    expect(screen.queryByText("Cancelled")).toBeNull();
+  });
+
   it("pause_is_optional", async () => {
     const onpause = vi.fn();
     const props = { rows: [row({})], onretry: vi.fn(), oncancel: vi.fn() };

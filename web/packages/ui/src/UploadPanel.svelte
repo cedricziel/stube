@@ -58,7 +58,7 @@
               </Button>
             {/if}
           {:else if row.state === "cancelled"}
-            <span class="note">Cancelled</span>
+            <span class="note">{row.note ?? "Cancelled"}</span>
           {:else if row.note}
             <span class="note">{row.note}</span>
           {:else}

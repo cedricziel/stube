@@ -114,7 +114,7 @@ export interface UploadRow {
   readonly fraction: number;
   readonly state: "active" | "done" | "failed" | "cancelled";
   readonly error?: string | null;
-  /** Shown in place of the progress bar. */
+  /** Shown in place of the progress bar, or of "Cancelled". */
   readonly note?: string | null;
   /** Whether a failed row offers Retry; it does unless this says no. */
   readonly retryable?: boolean;
