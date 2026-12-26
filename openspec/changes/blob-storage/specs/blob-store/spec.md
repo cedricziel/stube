@@ -15,6 +15,16 @@ Blob writes SHALL check the free space of the staging directory and of a local b
 - **WHEN** something else fills the volume after the server started and a client uploads
 - **THEN** the response is 507 with `scope: "instance"`, and uploads work again once space is freed, without a restart
 
+#### Scenario: Resumable upload with a declared length
+
+- **WHEN** space runs out before or during an append to an upload whose quota was reserved at creation
+- **THEN** the append fails with 507, the upload keeps the offset it had, and it continues from there once there is room
+
+#### Scenario: Last append that could not be published
+
+- **WHEN** the last append would leave no room for the local store's copy
+- **THEN** it fails with 507 and the upload stays open at the offset it had
+
 #### Scenario: Disk refuses a write
 
 - **WHEN** writing staged or stored bytes fails with "no space left" or a disk quota error

@@ -20,6 +20,8 @@ pub mod read;
 mod refs;
 pub mod reservation;
 mod space;
+#[cfg(test)]
+mod space_tests;
 pub mod staging;
 pub mod storage;
 pub mod store;

@@ -139,3 +139,4 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 ## 18. Full disk
 
 - [x] 18.1 Check free space as blobs are written, keep a built-in reserve, and answer 507 for a full disk; prove with `store.rs::tests::space_is_checked_as_bytes_arrive`, `space::tests::the_reserve_is_a_gigabyte_or_five_percent`, `space::tests::a_full_disk_is_insufficient_storage` and a live run on a small volume
+- [x] 18.2 Check the disk on every append, apart from the quota a declared length reserved at creation; prove with `space_tests.rs` and a live run of a declared-length resumable upload

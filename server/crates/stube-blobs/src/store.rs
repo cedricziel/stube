@@ -54,7 +54,6 @@ impl From<&BlobsConfig> for StoreSettings {
             upload_expiry: config.upload_expiry,
             gc_grace: config.gc_grace,
             gc_delete: config.gc_delete,
-            // Set by `BlobStore::new` from the backend's volume.
             quotas: DefaultQuotas {
                 household: config.default_household_quota,
                 account: config.default_account_quota,
@@ -366,10 +365,7 @@ impl BlobStore {
     async fn publish(&self, household: HouseholdId, staged: &Staged) -> Result<(), BlobError> {
         let store = self.inner.backend.store();
         let key = object_key(household, &staged.digests.blake3);
-        // The local store keeps a second copy, which has to fit beside the staged one.
-        if self.inner.backend.local_root().is_some()
-            && staged.len > self.inner.backend.staging_available()
-        {
+        if !self.inner.backend.can_publish(staged.len) {
             return Err(space::full());
         }
         let io = |e: std::io::Error| space::failed("staging file", &e);

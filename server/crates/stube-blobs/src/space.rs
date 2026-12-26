@@ -26,6 +26,9 @@ pub(crate) enum Space {
         expect(dead_code, reason = "tests only")
     )]
     Fixed(Arc<AtomicU64>),
+    /// A test's disk of this size, holding what is in this directory.
+    #[cfg(test)]
+    Capacity(u64, PathBuf),
     /// The volumes blobs are written to, asked each time.
     Volumes(Vec<PathBuf>),
 }
@@ -35,6 +38,8 @@ impl Space {
     pub(crate) fn available(&self) -> u64 {
         match self {
             Self::Fixed(bytes) => bytes.load(Ordering::Relaxed),
+            #[cfg(test)]
+            Self::Capacity(bytes, dir) => bytes.saturating_sub(tests::size_of(dir)),
             Self::Volumes(paths) => paths
                 .iter()
                 .map(|path| available_on(path))
@@ -86,6 +91,20 @@ pub(crate) fn failed(context: &str, error: &(dyn Error + 'static)) -> BlobError 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bytes of the files under `dir`.
+    pub(super) fn size_of(dir: &std::path::Path) -> u64 {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| match entry.metadata() {
+                    Ok(meta) if meta.is_dir() => size_of(&entry.path()),
+                    Ok(meta) => meta.len(),
+                    Err(_) => 0,
+                })
+                .sum()
+        })
+    }
 
     const GIB: u64 = 1 << 30;
 

@@ -136,11 +136,38 @@ impl Backend {
 
     /// The same backend, reading its free bytes from `free`; for tests in which the
     /// disk fills up.
-    #[cfg(feature = "testing")]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_free_space(mut self, free: Arc<AtomicU64>) -> Self {
         self.space = Space::Fixed(free);
         self
+    }
+
+    /// The same backend on a disk of `bytes`, of which the staged files take their
+    /// share.
+    #[cfg(test)]
+    pub(crate) fn with_capacity(mut self, bytes: u64) -> Self {
+        self.space = Space::Capacity(bytes, self.staging_dir.clone());
+        self
+    }
+
+    /// The same backend, treating its store as a local one, which keeps a second copy
+    /// of what it publishes.
+    #[cfg(test)]
+    pub(crate) fn with_local_copies(mut self) -> Self {
+        self.local_root = Some(self.staging_dir.clone());
+        self
+    }
+
+    /// Whether publishing writes a second copy to a local disk.
+    pub(crate) const fn keeps_a_copy(&self) -> bool {
+        self.local_root.is_some()
+    }
+
+    /// Whether a staged file of `len` bytes can be published: a local store's copy has
+    /// to fit beside it.
+    pub(crate) fn can_publish(&self, len: u64) -> bool {
+        !self.keeps_a_copy() || len <= self.staging_available()
     }
 
     /// The bytes blobs may still write now.
