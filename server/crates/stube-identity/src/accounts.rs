@@ -165,6 +165,9 @@ pub enum AccountError {
     /// Another account has the username.
     #[error("the username is taken")]
     UsernameTaken,
+    /// The passkey offered as a first sign-in method already belongs to an account.
+    #[error("this passkey is already registered")]
+    CredentialInUse,
     /// The account or membership does not exist.
     #[error("not found")]
     NotFound,
@@ -282,6 +285,16 @@ impl Accounts {
     ///
     /// As [`Self::create`].
     pub async fn create_in(tx: &mut InstanceTx, new: NewAccount) -> Result<Account, AccountError> {
+        Self::create_as_in(tx, AccountId::new(), new).await
+    }
+
+    /// [`Self::create_in`] under the ID `id`, chosen before the account exists: a first
+    /// sign-in method is made for it before either is stored.
+    pub(crate) async fn create_as_in(
+        tx: &mut InstanceTx,
+        id: AccountId,
+        new: NewAccount,
+    ) -> Result<Account, AccountError> {
         let username = normalize_username(&new.username)?;
         let display_name = normalize_display_name(&new.display_name)?;
         let inserted = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -291,7 +304,7 @@ impl Accounts {
              ON CONFLICT (username) DO NOTHING \
              RETURNING {ACCOUNT_COLUMNS}"
         )))
-        .bind(AccountId::new())
+        .bind(id)
         .bind(new.kind.as_str())
         .bind(username)
         .bind(display_name)
