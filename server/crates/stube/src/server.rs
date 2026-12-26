@@ -1539,6 +1539,7 @@ async fn start_identity_and_modules<'a>(
             approvals,
         );
         let audit = tool_audit(services);
+        let dispatch = crate::mcp_dispatch::McpDispatch::new(order.handles(), services);
         // The gateway's per-IP limits first: they must run before any credential work.
         late.set(stube_gateway::ip_limited(
             stube_mcp::auth::with_auth(
@@ -1549,10 +1550,7 @@ async fn start_identity_and_modules<'a>(
                     Arc::new(stube_mcp::catalog::Enablement::new(Arc::clone(
                         &services.household_modules,
                     ))),
-                    Arc::new(crate::mcp_dispatch::McpDispatch::new(
-                        order.handles(),
-                        services,
-                    )),
+                    Arc::new(dispatch),
                     Arc::clone(&audit),
                 )
                 .layer(axum::Extension(idempotency))
