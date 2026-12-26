@@ -104,17 +104,22 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 
 ### Requirement: A Live Photo brings both parts
 
-A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's own extension. A clip the person may not read SHALL be left out and counted in the report.
+A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's own extension. A still and its clip SHALL be numbered together: when either name is taken, both get the first number for which both names are free, compared without regard to case, so the two parts of a Live Photo always share one name. A clip the person may not read SHALL be left out and counted in the report, and the still keeps its name.
 
 #### Scenario: Both parts
 
 - **WHEN** B downloads a Live Photo
 - **THEN** the ZIP holds `2026-07-03_101500.heic` and `2026-07-03_101500.mov`
 
+#### Scenario: Two Live Photos with one stem
+
+- **WHEN** B downloads two Live Photos named `IMG_1.heic` and `IMG_1.jpg`, each with a clip `IMG_1.mov`
+- **THEN** the ZIP holds `IMG_1.heic` with `IMG_1.mov`, and `IMG_1 (2).jpg` with `IMG_1 (2).mov`, and never `IMG_1.jpg` beside `IMG_1 (2).mov`
+
 #### Scenario: The clip is withheld
 
 - **WHEN** B may see the still but not read the clip
-- **THEN** the ZIP holds the still and the report counts one motion clip that could not be added
+- **THEN** the ZIP holds the still under the name it would have had with its clip, and the report counts one motion clip that could not be added
 
 ### Requirement: What is missing is said in plain words
 

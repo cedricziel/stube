@@ -5,7 +5,7 @@ One group, one PR, about 500 changed lines, in order. Each task names the failin
 ## 1. One ZIP helper
 
 - [ ] 1.1 Move the streaming ZIP writer, the producer guard, the entry builder and the report of left-out items from `stube-files/src/archive.rs` into a helper crate of kind `helper`; Files behaves and tests as before; prove with the existing `archive::tests` and `tests/archive.rs` of `stube-files` unchanged, and `check-architecture.py`
-- [ ] 1.2 Number equal names (` (2)`, ` (3)` before the extension, case-insensitively) and keep names unique against the report file; prove with the helper's `numbering::tests::equal_names_are_numbered_before_the_extension`, `::numbering_ignores_case` and `::the_report_never_takes_a_used_name`
+- [ ] 1.2 Number equal names (` (2)`, ` (3)` before the extension, case-insensitively), a Live Photo's still and clip together, and keep names unique against the report file; prove with the helper's `numbering::tests::equal_names_are_numbered_before_the_extension`, `::numbering_ignores_case`, `::a_pair_takes_one_number_for_both_names` and `::the_report_never_takes_a_used_name`
 
 ## 2. The download address
 
@@ -19,7 +19,7 @@ One group, one PR, about 500 changed lines, in order. Each task names the failin
 ## 4. Streaming
 
 - [ ] 4.1 `GET /downloads/{token}` streams the ZIP64 with each photo checked before its bytes are read, names by who holds the photo, numbering, capture times; prove with `tests/photos_download.rs::a_member_gets_their_originals_in_one_zip`, `::an_album_viewer_gets_date_time_names`, `::equal_names_are_numbered`, `::another_session_cannot_use_the_address` and `::a_link_is_refused_the_stream`
-- [ ] 4.2 Live Photos bring their clip; a clip that may not be read is counted; prove with `tests/photos_download.rs::a_live_photo_brings_both_parts` and `::a_withheld_clip_is_counted`
+- [ ] 4.2 Live Photos bring their clip, numbered together with it; a clip that may not be read is counted; prove with `tests/photos_download.rs::a_live_photo_brings_both_parts`, `::two_live_photos_with_one_stem_share_numbers` and `::a_withheld_clip_is_counted`
 - [ ] 4.3 What is no longer there is left out and said in plain words, without names; prove with `tests/photos_download.rs::a_photo_removed_meanwhile_is_left_out_and_counted` and `::the_report_names_nothing`
 
 ## 5. Web and guide

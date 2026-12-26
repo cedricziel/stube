@@ -29,7 +29,7 @@ Selected photos go in the order of the request; an album's photos go in the orde
 
 ### 4. Live Photos
 
-A still that has a paired clip, and that the caller may see with it (the rule of `/motion`), adds the clip next to it under the still's final name and the clip's own extension. A clip the person may not read is left out and counted in the report. A clip is never a photo of its own in a ZIP.
+A still that has a paired clip, and that the caller may see with it (the rule of `/motion`), adds the clip next to it under the still's final name and the clip's own extension. The two names are numbered together: the still and its clip take the first number, ` (2)`, ` (3)` and so on, for which both names are free (compared without regard to case), so that two Live Photos `IMG_1.heic` and `IMG_1.jpg` with the clips `IMG_1.mov` give `IMG_1.heic` with `IMG_1.mov` and `IMG_1 (2).jpg` with `IMG_1 (2).mov`, never `IMG_1.jpg` beside `IMG_1 (2).mov`. The names are taken when the still is added, before its clip is read; a clip the person may not read is left out and counted in the report, and the still keeps its name. A clip is never a photo of its own in a ZIP.
 
 ### 5. What is no longer there
 
