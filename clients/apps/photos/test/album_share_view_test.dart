@@ -262,6 +262,78 @@ void main() {
     await tap(tester, find.widgetWithText(ListTile, to.label).last);
   }
 
+  for (final (kind, name, subject) in [
+    ('person', 'Bea', _bea),
+    ('household', _everyone, _household),
+  ]) {
+    testWidgets('backup_before_sharing_with_$kind', (tester) async {
+      final pending = Completer<bool>();
+      final warning = find.textContaining('Backup adds new photos');
+      final share = find.bySemanticsLabel('Share: $name');
+      await open(tester, sharing: roles, filledByBackup: (_) => pending.future);
+
+      expect(find.text('Only you'), findsOneWidget);
+      expect(warning, findsNothing);
+      if (share.evaluate().isNotEmpty) await tap(tester, share);
+      expect(roles.sent, isEmpty);
+      expect(share, findsNothing);
+
+      pending.complete(true);
+      await settle(tester);
+      expect(warning, findsOneWidget);
+      expect(
+        tester.getTopLeft(warning).dy,
+        lessThan(tester.getTopLeft(share).dy),
+      );
+      await tap(tester, share);
+      expect(roles.sent, ['share $subject viewer']);
+    });
+  }
+
+  testWidgets('removal_stays_available_while_checking_backup', (tester) async {
+    final pending = Completer<bool>();
+    roles.list.add((id: 'b', subject: _bea, role: AlbumRole.view, etag: null));
+    await open(tester, sharing: roles, filledByBackup: (_) => pending.future);
+
+    await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+    expect(find.text('Stop sharing with Bea?'), findsOneWidget);
+    expect(roles.list.single.subject, _bea);
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
+    expect(roles.list, isEmpty);
+    expect(find.bySemanticsLabel('Share: Bea'), findsNothing);
+    pending.complete(false);
+    await settle(tester);
+    expect(find.bySemanticsLabel('Share: Bea'), findsOneWidget);
+  });
+
+  testWidgets('backup_check_failure_allows_removal_and_retry', (tester) async {
+    roles.list.add((id: 'b', subject: _bea, role: AlbumRole.view, etag: null));
+    var attempts = 0;
+    await open(
+      tester,
+      sharing: roles,
+      filledByBackup: (_) async {
+        if (++attempts == 1) throw const FileSystemException();
+        return false;
+      },
+    );
+
+    expect(
+      find.textContaining('Could not check whether backup'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Share: $_everyone'), findsNothing);
+    await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+    expect(find.text('Stop sharing with Bea?'), findsOneWidget);
+    expect(roles.list.single.subject, _bea);
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
+    expect(roles.list, isEmpty);
+    expect(find.bySemanticsLabel('Share: Bea'), findsNothing);
+    await tap(tester, find.text('Retry backup check'));
+    expect(find.bySemanticsLabel('Share: Bea'), findsOneWidget);
+    expect(find.textContaining('Could not check whether backup'), findsNothing);
+  });
+
   testWidgets('says_that_backup_shares_new_photos_by_itself', (tester) async {
     final asked = <String>[];
     await open(

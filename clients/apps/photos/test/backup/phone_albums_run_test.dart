@@ -194,10 +194,15 @@ void main() {
 
     chosen(null, off: true);
     expect(await fed(), isEmpty, reason: 'backup is off');
+  });
 
-    chosen(null);
+  test('unreadable_album_record_is_not_an_empty_result', () async {
+    chosen(['camera']);
     File('${dir.path}/phone-albums.json').writeAsStringSync('not json');
-    expect(await fed(), isEmpty, reason: 'nothing is filled then');
+    await expectLater(
+      albumsFedByBackup(dir, _scope, source: library),
+      throwsA(isA<PhoneAlbumsUnreadable>()),
+    );
   });
 
   test('with all photos an unticked shared album is not filled', () async {

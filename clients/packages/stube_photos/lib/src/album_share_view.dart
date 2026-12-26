@@ -79,6 +79,8 @@ class AlbumShareView extends StatefulWidget {
   State<AlbumShareView> createState() => _AlbumShareViewState();
 }
 
+enum _BackupCheck { checking, failed, fills, clear }
+
 class _AlbumShareViewState extends State<AlbumShareView> {
   static const _everyone = 'Everyone in the household';
 
@@ -118,8 +120,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
 
   bool get _adding => _sharing?.adding ?? false;
 
-  /// Whether this phone's backup fills the album; null until it was asked.
-  bool? _backupFills;
+  _BackupCheck _backup = _BackupCheck.checking;
 
   @override
   void initState() {
@@ -129,13 +130,20 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   }
 
   Future<void> _askBackup() async {
+    final lookup = widget.filledByBackup;
+    if (lookup == null) {
+      _backup = _BackupCheck.clear;
+      return;
+    }
     try {
-      final fills = await widget.filledByBackup?.call(widget.album.id) ?? false;
-      if (mounted) setState(() => _backupFills = fills);
+      final fills = await lookup(widget.album.id);
+      if (_current) {
+        setState(
+          () => _backup = fills ? _BackupCheck.fills : _BackupCheck.clear,
+        );
+      }
     } on Object {
-      // This phone's record cannot be read; backup adds nothing from it then. Another
-      // phone's still may.
-      if (mounted) setState(() => _backupFills = false);
+      if (_current) setState(() => _backup = _BackupCheck.failed);
     }
   }
 
@@ -401,7 +409,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),
             // Known from this phone, so said even when who has access could not be read.
-            if (_backupFills == false)
+            if (_backup == _BackupCheck.clear || _backup == _BackupCheck.failed)
               Padding(
                 padding: inset.add(
                   EdgeInsets.only(
@@ -416,18 +424,40 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                   ),
                 ),
               ),
-            if (_backupFills ?? false)
+            if (_backup == _BackupCheck.checking && sharing != null)
+              _message(
+                'Checking whether backup adds photos to this album…',
+                error: false,
+              ),
+            if (_backup == _BackupCheck.failed) ...[
+              _message(
+                'Could not check whether backup adds photos to this album. '
+                'Check again before sharing with anyone new.',
+                error: true,
+              ),
+              TextButton(
+                onPressed: () {
+                  setState(() => _backup = _BackupCheck.checking);
+                  unawaited(_askBackup());
+                },
+                child: const Text('Retry backup check'),
+              ),
+            ],
+            if (_backup == _BackupCheck.fills)
               Padding(
                 padding: inset.add(
                   EdgeInsets.only(
                     top: Theme.of(context).extension<StubeTokens>()!.space3,
                   ),
                 ),
-                child: const StubeMessageBlock.info(
-                  message:
-                      'Backup adds new photos from your phone’s album to this '
-                      'album. Everyone it is shared with sees them, with the '
-                      'location they carry.',
+                child: Semantics(
+                  liveRegion: true,
+                  child: const StubeMessageBlock.info(
+                    message:
+                        'Backup adds new photos from your phone’s album to this '
+                        'album. Everyone it is shared with sees them, with the '
+                        'location they carry.',
+                  ),
                 ),
               ),
             if (_busy && _changing == null)
@@ -506,7 +536,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           padding: _inset,
           child: StubeMessageBlock.info(message: _notShown(sharing.notShown)),
         ),
-      if (offerEveryone || (offerPeople && others.isNotEmpty))
+      if ((_backup == _BackupCheck.clear || _backup == _BackupCheck.fills) &&
+          (offerEveryone || (offerPeople && others.isNotEmpty)))
         StubeSettingsGroup(
           title: 'Share with',
           children: [
