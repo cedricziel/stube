@@ -12,6 +12,11 @@ the note inside Files, then bring back a copy without losing a concurrent edit.
 - Extend the Files MCP write tool with opt-in rename matching existing
   POST /files. No new REST endpoints or core services.
 
+In web Files and General, open the destination folder and choose **Upload →
+Edit offline note**. Both use POST /api/files/v1/files. Direct server editing,
+`files_write` rename parity and physical phone evidence remain tracked in
+[#1827](https://github.com/cedricziel/stube/issues/1827).
+
 ## Capabilities
 
 ### Modified Capabilities
