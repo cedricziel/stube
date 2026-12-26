@@ -32,7 +32,9 @@ it.each(["signOut", "switchTo"] as const)(
       assign: vi.fn(),
     });
     try {
+      const before = localStorage.getItem("stube.session-change");
       await expect(account[action]("other")).rejects.toThrow();
+      expect(localStorage.getItem("stube.session-change")).toBe(before);
       expect(restart).not.toHaveBeenCalled();
       denied = false;
       await account[action]("other");
