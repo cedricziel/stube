@@ -1,0 +1,27 @@
+# The decoder tests that only run on Linux with the real programs: the Photos derive worker
+# (photo thumbnail and preview, video probe and poster) and the Files PDF text reader
+# (`pdftotext`), each through the real sandbox launcher, in a container with the packages of
+# the server image (`deploy/image/runtime-packages.txt`). Nothing else runs them: they are
+# `#[ignore]`d. Called by ci.yml for a change to what they cover, and daily on main here.
+name: decoder-tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  decoders:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: deploy/tests/decoder_tests.sh
