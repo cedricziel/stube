@@ -161,7 +161,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
 fn members_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     ToolSpec::builder(
         LIST_HOUSEHOLD_MEMBERS,
-        "List household members",
+        "List household members (includes email addresses if you manage members)",
         "Lists members and roles in the current household. Only membership managers see email addresses.",
     )
     .input_schema(no_arguments())

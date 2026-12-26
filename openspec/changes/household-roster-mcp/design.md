@@ -8,7 +8,7 @@ Return only the current household roster. Leave the existing identity restrictio
 
 ## Decisions
 
-Share the member projection and both permission checks through the identity API handle. Use the existing core module context. The no-argument tool requires core read scope and treats user-written names as untrusted. No schema, event, file, module contract or OpenAPI changes.
+Share the member projection and both permission checks through the identity API handle. Use the existing core module context. The no-argument tool requires core read scope and treats user-written names as untrusted. The MCP host expands core write to effective core read for approved reads as required by mcp-auth. REST scopes stay unchanged. No schema, event, file, module contract or OpenAPI changes.
 
 ## Risks / Trade-offs
 

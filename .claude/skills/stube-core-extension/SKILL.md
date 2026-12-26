@@ -16,7 +16,7 @@ The core stays thin: it owns identity, authorization, blobs, jobs, events, searc
 
 ## Patterns
 
-For identity reads, share the authorized service and its output filtering across REST and MCP. For example, `ApiHandle::household_members` checks explicit read scope because the MCP catalog also admits write scopes, then checks household permissions before revealing any email addresses.
+For identity reads, share the authorized service and its output filtering across REST and MCP. For example, `ApiHandle::household_members` checks household permissions before revealing any email addresses.
 
 The contract is defined in `openspec/changes/core-foundation/design.md` (or `openspec/specs/` once archived). Follow the existing patterns rather than inventing new ones:
 

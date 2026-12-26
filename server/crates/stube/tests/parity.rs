@@ -17,7 +17,6 @@ use parity::{
     Fixture, SearchNotes, create_item, item_id, project, route_extra_scopes, tool_names, tools,
 };
 use serde_json::json;
-use stube_sdk::db::sqlx;
 use stube_sdk::time::OffsetDateTime;
 
 /// Every tool the parity cases drive.
@@ -169,6 +168,8 @@ async fn households_match_rest() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn household_members_match_rest() {
+    use stube_sdk::db::sqlx;
+
     let f = fixture().await;
     let manager = f.new_member().await;
     f.approve_account(manager).await;
@@ -198,6 +199,10 @@ async fn household_members_match_rest() {
         mcp.body["result"]["_meta"]["dev.stube/provenance"]["trust"],
         "untrusted"
     );
+    // MCP grants the declared read to an approved core writer (mcp-auth).
+    let write = f.token("agent", "core:write", "/mcp", f.home);
+    let reply = f.mcp_call(&write, "core_list_household_members", &json!({}));
+    assert_eq!(reply.structured(), &rest.body);
     let rest = f.rest(
         &f.token_for(manager, "user", "core:read", "/api"),
         "GET",
@@ -239,12 +244,34 @@ async fn household_members_denied_matches_rest() {
         assert_eq!(reply.status, 403, "{}", reply.text);
         assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
     }
-    // The catalog admits write scopes for read tools. This REST route still
-    // requires an explicit core:read, so identity must also check at dispatch.
-    let write = f.token("agent", "core:write", "/mcp", f.home);
-    let reply = f.mcp_call(&write, "core_list_household_members", &json!({}));
-    assert_eq!(reply.tool_problem()["type"], "urn:stube:problem:forbidden");
-    assert_eq!(reply.tool_problem()["status"], 403);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn household_members_require_new_approval() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+
+    let f = fixture().await;
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "roster.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.mcp_approvals SET tool_snapshot = array_remove(tool_snapshot, $1)
+         WHERE household_id = $2 AND account_id = $3",
+    )
+    .bind("core_list_household_members")
+    .bind(f.home)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let reply = f.mcp_call(&agent(&f), "core_list_household_members", &json!({}));
+    assert_eq!(reply.body["error"]["code"], -32602, "{}", reply.text);
+    assert!(reply.body.get("result").is_none());
     f.stop().await;
 }
 

@@ -327,17 +327,13 @@ impl ApiHandle {
     ///
     /// # Errors
     ///
-    /// Denies callers without core read scope or household membership and
+    /// Denies callers without household roster access and
     /// propagates failures reading the roster.
     pub async fn household_members(
         &self,
         ctx: &ModuleCtx,
         principal: &Principal,
     ) -> Result<Value, Problem> {
-        // The MCP catalog accepts write for reads, but this route requires read.
-        if !principal.scopes().has("core:read") {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
         let household = authorize(ctx, principal, "view_members").await?;
         let (_, show_email) = permitted(ctx, principal, "manage_members").await?;
         let items: Vec<MemberBody> = self
