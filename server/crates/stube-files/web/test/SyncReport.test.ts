@@ -24,7 +24,7 @@ it("checks a Home folder in Files and clears the previous observation on denial"
       { state: "conflict", received_at, stale: false },
       { headers },
     ),
-    Response.json({ state: "checked", received_at, stale: true }),
+    Response.json({ state: "checked", received_at, stale: true }, { headers }),
     Response.json({ state: "pending", received_at, stale: false }, { headers }),
     problem(404, "urn:stube:problem:not-found"),
   ];
