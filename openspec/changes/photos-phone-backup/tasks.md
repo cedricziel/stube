@@ -5,7 +5,7 @@
 
 ## 2. Phone publication and app recovery
 
-- [x] 2.1 Publish ledger summaries after runs without affecting uploads. Prove with phone_report_failure_keeps_upload_result and no_report_when_saved_policy_is_unavailable.
+- [x] 2.1 Publish ledger summaries after runs without affecting uploads. Prove with phone_report_failure_keeps_upload_result, no_report_when_saved_policy_is_unavailable and the folder and household refusal tests in foreground_backup_continue_test. Keep local refusals off the network.
 - [x] 2.2 Show reports and recovery in Backup. Prove with phone_reports_clear_on_denial, interrupted_phone_shows_recovery, phone_reports_without_local_enrollment and refresh_finds_first_phone_report.
 
 ## 3. Web recovery and evidence

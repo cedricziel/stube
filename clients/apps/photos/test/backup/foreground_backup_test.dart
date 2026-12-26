@@ -852,6 +852,11 @@ void main() {
       expect(ended.stopReason, 'waiting-for-space');
       expect(library.opened, 0);
       expect(uploads.uploadCount, 0);
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isNotEmpty,
+        reason: 'a scan interrupted during staging still reports its status',
+      );
     });
 
     test(
