@@ -236,6 +236,16 @@ describe("Photos phone grid in a real browser", () => {
       }
     });
 
+    it("scrubber_rail_is_slim_while_its_touch_target_covers_no_tile", async () => {
+      await openMonths(390);
+      const strip = rail()?.getBoundingClientRect();
+      const target = slider().getBoundingClientRect();
+
+      expect(strip?.width).toBeLessThanOrEqual(32);
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      for (const rect of rects()) expect(rect.right).toBeLessThanOrEqual(target.left + 0.5);
+    });
+
     for (const width of [360, 390]) {
       it(`no_horizontal_scroll_with_rail_at_${String(width)}`, async () => {
         await openMonths(width);

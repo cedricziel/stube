@@ -118,6 +118,9 @@
 
 <style>
   .tile {
+    /* A long press asks for the menu, not for the browser's own sheet over the picture. */
+    -webkit-touch-callout: none;
+    user-select: none;
     position: absolute;
     box-sizing: border-box;
     padding: var(--space-1);
