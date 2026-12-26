@@ -170,9 +170,15 @@ pub(super) async fn run(once: bool) -> Result<PathBuf> {
                         let delay = backoff(failures);
                         failures = failures.saturating_add(1);
                         retry = Instant::now() + delay;
+                        let why = match error {
+                            Error::Full => format!(": {}", super::FULL),
+                            error => format!(
+                                " ({error:?}); check PostgreSQL and reconnect the marked destination"
+                            ),
+                        };
                         let _ = writeln!(
                             io::stderr(),
-                            "scheduled backup failed ({error:?}); check PostgreSQL and reconnect the marked destination. Retry in {} minutes or run docker compose restart backup",
+                            "scheduled backup failed{why}. Retry in {} minutes or run docker compose restart backup",
                             delay.as_secs() / 60
                         );
                     }

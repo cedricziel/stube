@@ -28,6 +28,8 @@ pub type KnownMigrations = BTreeMap<String, u32>;
 enum Error {
     Config,
     Destination,
+    /// The destination has no room left for the backup.
+    Full,
     Key,
     Busy(i64),
     Occupied,
@@ -40,6 +42,11 @@ enum Error {
         migration: String,
     },
 }
+
+/// What a person can do about [`Error::Full`].
+const FULL: &str = "the backup destination is full, so no backup was made and no earlier \
+                    backup was removed; free space there or choose another destination \
+                    (STUBE_BACKUP_PATH)";
 
 /// The file that is missing, unreadable or not what the set records.
 fn damaged(path: &Path) -> Error {
@@ -83,6 +90,7 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
         }
         Err(error) => {
             let (code, message) = match error {
+                Error::Full => (1, FULL.to_owned()),
                 Error::Destination => (1,"reconnect the backup destination with its .stube-backup marker and restart backup".into()),
                 Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
                 Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
