@@ -1440,11 +1440,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             : 2;
         return Padding(
           // Clear of the filter's underline above.
-          padding: EdgeInsets.fromLTRB(
-            tokens.space5,
-            tokens.space3,
-            tokens.space5,
-            0,
+          padding: EdgeInsets.only(
+            left: tokens.space5,
+            top: tokens.space3,
+            right: tokens.space5,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
