@@ -114,13 +114,31 @@ async fn revoked_replay_denied() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    for reply in [rest(), f.rest(&user, "GET", SHOPPING, None)] {
+    for reply in [
+        rest(),
+        f.rest(&user, "GET", SHOPPING, None),
+        f.rest(&user, "GET", LISTS, None),
+        f.rest(&user, "POST", LISTS, Some(json!({"name":"Trip"}))),
+        f.rest(
+            &user,
+            "PUT",
+            &format!("{LISTS}/{}", uuid::Uuid::now_v7()),
+            Some(json!({"name":"Trip","revision":0})),
+        ),
+    ] {
         assert_eq!(reply.status, 403);
         assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
         assert!(!reply.idempotency_replayed());
     }
     for reply in [
         tool(),
+        f.mcp_call(&agent, "tasks_list_lists", &json!({})),
+        f.mcp_call(&agent, "tasks_create_list", &json!({"name":"Trip"})),
+        f.mcp_call(
+            &agent,
+            "tasks_rename_list",
+            &json!({"id":uuid::Uuid::now_v7(),"name":"Trip","revision":0}),
+        ),
         f.mcp_call(&agent, "tasks_list_shopping", &json!({})),
     ] {
         assert_eq!(reply.tool_problem()["status"], 403, "{}", reply.text);
@@ -443,5 +461,174 @@ async fn a_revision_from_before_a_restore_conflicts() {
 
     assert_eq!(set(true, 0).status, 200);
     assert_eq!(set(false, 1).status, 409);
+    f.stop().await;
+}
+
+const LISTS: &str = "/api/tasks/v1/lists";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_task_lists() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let create = || {
+        f.rest_with_idempotency(
+            &user,
+            "POST",
+            LISTS,
+            Some(json!({"name":" Trip "})),
+            "trip-list",
+        )
+    };
+    let trip = create();
+    assert_eq!(trip.body["name"], "Trip", "{}", trip.text);
+    assert_eq!(create().body, trip.body);
+    let id = trip.body["id"].as_str().unwrap();
+    let rename = || {
+        f.mcp_call(
+            &agent,
+            "tasks_rename_list",
+            &json!({"id":id,"name":"Camp","revision":0,"idempotency_key":"camp-list"}),
+        )
+    };
+    let camp = rename();
+    assert_eq!(camp.structured()["revision"], 1, "{}", camp.text);
+    assert_eq!(rename().structured(), camp.structured());
+    assert_eq!(
+        f.rest(
+            &user,
+            "PUT",
+            &format!("{LISTS}/{id}"),
+            Some(json!({"name":"Old","revision":0}))
+        )
+        .status,
+        409
+    );
+    let second = f.other_member_token(SCOPES, "/api").await;
+    let page = f.rest(&second, "GET", LISTS, None);
+    assert_eq!(
+        f.mcp_call(&agent, "tasks_list_lists", &json!({}))
+            .structured(),
+        &page.body
+    );
+    assert!(
+        page.body["items"]
+            .as_array()
+            .unwrap()
+            .contains(camp.structured())
+    );
+    assert_eq!(
+        f.rest(&user, "POST", LISTS, Some(json!({"name":"x".repeat(81)})))
+            .status,
+        400
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_lists_keep_legacy_defaults() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let second = f.other_member_token(SCOPES, "/api").await;
+    let old = milk(&f, &user);
+    let defaults = f.rest(&user, "GET", LISTS, None);
+    assert_eq!(defaults.status, 200, "{}", defaults.text);
+    let shopping = defaults.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["legacy"] == "shopping")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let created = f.mcp_call(&agent, "tasks_create_list", &json!({"name":"Trip"}));
+    let id = created.structured()["id"].as_str().unwrap();
+    let rename = || {
+        f.rest_with_idempotency(
+            &user,
+            "PUT",
+            &format!("{LISTS}/{shopping}"),
+            Some(json!({"name":"Groceries","revision":0})),
+            "rename-shopping",
+        )
+    };
+    assert_eq!(rename().body["legacy"], "shopping");
+    assert!(rename().idempotency_replayed());
+    let mut weekly = bins(&f);
+    weekly["list_id"] = json!(id);
+    assert_eq!(f.rest(&user, "POST", CHORES, Some(weekly)).status, 201);
+    let item = f.mcp_call(
+        &agent,
+        "tasks_add_item",
+        &json!({"label":"Tent","list_id":id}),
+    );
+    assert_eq!(item.structured()["label"], "Tent");
+    for (path, tool) in [
+        (SHOPPING, "tasks_list_shopping"),
+        (CHORES, "tasks_list_chores"),
+    ] {
+        let list = f.rest(&second, "GET", &format!("{path}?list_id={id}"), None);
+        assert_eq!(list.body["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            f.mcp_call(&agent, tool, &json!({"list_id":id}))
+                .structured(),
+            &list.body
+        );
+    }
+    assert_eq!(f.rest(&user, "GET", CHORES, None).body["items"], json!([]));
+    assert_eq!(
+        f.rest(
+            &user,
+            "GET",
+            &format!("{SHOPPING}?list_id={shopping}"),
+            None
+        )
+        .body["items"][0]["id"],
+        old
+    );
+    let foreign = uuid::Uuid::now_v7();
+    for reply in [
+        f.rest(&user, "GET", &format!("{SHOPPING}?list_id={foreign}"), None),
+        f.rest(
+            &user,
+            "POST",
+            SHOPPING,
+            Some(json!({"label":"Book","list_id":foreign})),
+        ),
+    ] {
+        assert_eq!(reply.status, 404);
+        assert_eq!(reply.problem(), "urn:stube:problem:not-found");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn list_input_parity() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let name = "ü".repeat(80);
+    let padded = json!({"name":format!(" {name} ")});
+    assert_eq!(
+        f.rest(&user, "POST", LISTS, Some(padded.clone())).body["name"],
+        name
+    );
+    assert_eq!(
+        f.mcp_call(&agent, "tasks_create_list", &padded)
+            .structured()["name"],
+        name
+    );
+    for (path, tool, mut body) in [
+        (SHOPPING, "tasks_add_item", json!({"label":"Milk"})),
+        (CHORES, "tasks_add_chore", bins(&f)),
+    ] {
+        body["list_id"] = json!(null);
+        let invalid = f.rest(&user, "POST", path, Some(body.clone()));
+        assert_eq!(invalid.status, 400, "{}", invalid.text);
+        let rejected = f.mcp_call(&agent, tool, &body);
+        assert_eq!(rejected.tool_problem()["status"], 400, "{}", rejected.text);
+        assert_eq!(f.rest(&user, "GET", path, None).body["items"], json!([]));
+    }
     f.stop().await;
 }

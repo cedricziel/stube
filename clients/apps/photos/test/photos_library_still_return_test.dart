@@ -1236,7 +1236,7 @@ void main() {
       expect(retry, findsNothing);
       expect(
         find.descendant(
-          of: rig.tile(44),
+          of: rig.tile(38),
           matching: find.byType(Image),
           skipOffstage: false,
         ),

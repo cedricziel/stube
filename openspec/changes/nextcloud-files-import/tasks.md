@@ -30,6 +30,7 @@
 
 - [x] 5.1 Start with `confirms private copy`, `stops after sharing` and `retries a lost reply`. Confirm a fresh Home destination, use guarded writes and reconcile all local entries in the open dialog.
 - [ ] 5.1a Run focused tests, verify and required CI for the private copy.
-- [ ] 5.1b Start with `resumes after browser restart` and `another account cannot resume`. Restore private progress only after the same account reselects and confirms the source. Run focused checks, verify and required CI.
+- [x] 5.1b Start with `resumes after browser restart` and `another account cannot resume`. Restore private progress only after the same account reselects and confirms the source.
+- [ ] 5.1c Run focused checks, verify and required CI for restart recovery.
 - [ ] 5.2 Start with `previews in app`, `resumes private copy in app` and `revocation stops transfer`. Complete the same trial inside Stube and compare authorized and denied results across clients.
 - [ ] 5.3 Run focused checks, the verify skill and all applicable required CI checks. Document local device proof and outstanding limits.

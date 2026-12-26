@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The household shopping list.",
+  "description": "Shared household task lists.",
   "scripts": {
     "build": "vite build"
   },

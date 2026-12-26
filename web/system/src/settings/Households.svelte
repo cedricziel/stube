@@ -5,6 +5,7 @@
   import { asProblem, call, explain, listAll, RetryKey } from "../api.ts";
   import type { Household } from "../admin/api.ts";
   import { ROLE_LABELS, type Role } from "../admin/roles.ts";
+  import Members from "../admin/Members.svelte";
   import Loaded from "../Loaded.svelte";
   import type { Me, MyHousehold } from "./api.ts";
   import type { SettingsContext } from "./appearance.ts";
@@ -19,6 +20,7 @@
   let failure: string | null = $state(null);
   let switching: string | null = $state(null);
 
+  let reviewing = $state(false);
   let leaving = $state(false);
   let busy = $state(false);
   let refusal: string | null = $state(null);
@@ -149,6 +151,33 @@
       </li>
     {/each}
   </ul>
+
+  {#if current}
+    <Button
+      disabled={switching !== null}
+      onclick={() => {
+        reviewing = true;
+      }}
+    >
+      Members of {current.name}
+    </Button>
+    <Dialog
+      bind:open={reviewing}
+      title="Members of {current.name}"
+      description="These roles apply to this household only. Server administration is separate."
+    >
+      <Members {ctx} readOnly />
+      {#snippet actions()}
+        <Button
+          onclick={() => {
+            reviewing = false;
+          }}
+        >
+          Close
+        </Button>
+      {/snippet}
+    </Dialog>
+  {/if}
 
   {#if mayCreate}
     <form class="form" onsubmit={create}>

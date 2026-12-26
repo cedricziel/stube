@@ -1,33 +1,39 @@
-# Shop together
+# Organize household tasks
 
-Sign in to the same household on each phone and open **Tasks** in the web app. Everyone in the household except guests can read and change the list.
+Open **Tasks** on the web. Everyone in the household except guests can read and edit all lists. Shopping and Chores keep their existing tasks. You can rename either one.
 
-1. Enter **Milk** in **Item** and tap **Add**. Wait for Milk to appear.
-2. On the other phone, open **Tasks** or tap **Refresh**. Tap **Buy** beside Milk when you put it in the basket. Look for **Bought**.
-3. On the first phone, come back to the tab or tap **Refresh** to confirm the purchase. Tap **Undo** to correct a mistake. Bought items stay on the list.
+1. Choose **New list**, type a name such as **Summer trip** and select **Create**.
+2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
+3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**.
+4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Rename** to change the current list’s name.
 
-The list doesn’t update continuously. If a change is uncertain, use **Retry** in the same tab so the request keeps its original key. If someone else changed the item, check the refreshed list before acting again. If refresh fails, reconnect and tap **Refresh** before relying on the list.
+## Finish a task
 
-## Synthetic check
+Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
 
-Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. In a 360 × 740 Chromium viewport, two mounted sessions with distinct test accounts shared a simulated list. Alex added Milk, Sam marked it bought and Alex saw **Undo** after refreshing. Separate tests exercised a lost reply and denied access. This check uses synthetic responses. Physical phones and a live household remain unverified.
+A weekly task stays on the list. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you.
 
-## Assign a weekly chore
+Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed the task, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
 
-In **Tasks**, choose **Chores**. Enter the chore, choose the first due date and select a household member under **Assigned to**. Tap **Assign weekly**. Check the name and date beside the chore.
+## Browser checks
 
-Tap **Complete** when the work is done. The due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the chore says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you. Refresh on the other phone to confirm.
+Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, and retrying after a lost reply.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
 
 ## Use Tasks in Stube Hub
 
-Sign in on a server with Tasks enabled. If you signed in before Hub supported Tasks, sign out and sign back in to request access. Select **Tasks** in Hub. Shopping and weekly chores share one list.
+Sign in on a server with Tasks enabled. If you signed in before Hub supported Tasks, sign out and sign back in to request access. Select **Tasks** in Hub.
 
-- Enter an item and tap **Add**. Use **Buy** or **Undo** beside the item.
-- Choose **Weekly chore**, enter the name and first date (YYYY-MM-DD), choose **Assigned to**, then tap **Assign weekly**. Tap **Complete** to see the next date.
+Named lists require a server build with [the Tasks list API (#1921)](https://github.com/cedricziel/stube/pull/1921). On older servers, Hub shows the original shopping items and weekly tasks together. You can still add and complete tasks.
+
+On a server with named lists, choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+
+- Tap **New list**, enter up to 80 characters and tap **Create**. Use **Rename** and **Save** to change the selected list’s name.
+- Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
+- For a weekly task, enter the task, select **Repeat weekly**, enter the first due date (YYYY-MM-DD) and choose **Assigned to**. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
 
-For a device check, use distinct members on two phones. Add Milk on one and buy it on the other. Refresh the first and confirm **Undo**. Assign Bins to Sam for 2026-12-29 and complete it on the second phone. Check that both show Sam and 2027-01-05 after refresh. Remove the second account’s access and refresh there. Check that names and items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.
+For a device check, use distinct members on two phones. Create a list called Home, add Milk, then select Home on the other phone and mark Milk done. Refresh the first and confirm **Undo**. Assign Bins to Sam for 2026-12-29 in Home. Rename Home to Household, refresh the second phone and complete Bins there. Check that both show Sam and 2027-01-05 after refresh. Remove the second account’s access and refresh there. Check that names and items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.
 
 From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart` for the native Hub check. It uses the real module shell and a simulated server, including lost responses, a stale purchase and revoked access. The two-phone check above still needs physical devices.

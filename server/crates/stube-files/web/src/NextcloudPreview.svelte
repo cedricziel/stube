@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button, Dialog, ProgressBar, TextField } from "@stube/ui";
+  import { forget } from "./trial-progress.ts";
   import { onDestroy } from "svelte";
   import type { Formats } from "./format.ts";
   import type { ModuleContext } from "@stube/sdk";
@@ -17,6 +18,7 @@
     formats: Formats;
     onclose: () => void;
   } = $props();
+  let resume = $state(false);
   let reason = $state("");
   let name = $state("");
   let trial = $state.raw<Trial | null>(null);
@@ -68,24 +70,45 @@
     const run = new AbortController();
     copying = run;
     count = 0;
+    reason = "";
+    resume = false;
     trial ??= {
       name,
       home,
       account: ctx.session.accountId,
       household: ctx.session.householdId,
-      rows: result.entries.map((entry) => ({ ...entry })),
+      rows: result.entries
+        .map((entry) => ({ ...entry }))
+        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     };
     const signal = AbortSignal.any([run.signal, ctx.signal, controller.signal]);
     try {
-      await copyPrivate(ctx.api, trial, result, signal, (index) => {
-        count = index;
-      });
-      complete = !signal.aborted;
+      const finished = await copyPrivate(
+        ctx.api,
+        trial,
+        result,
+        signal,
+        (index) => {
+          count = index;
+        },
+      );
+      resume = !finished;
+      complete = finished && !signal.aborted;
     } catch (error) {
       reason = copyProblem(error);
       complete = false;
     } finally {
       copying = null;
+    }
+  }
+
+  async function discard() {
+    if (!trial?.progress) return;
+    try {
+      await forget(trial.progress);
+      open = false;
+    } catch (error) {
+      reason = copyProblem(error);
     }
   }
 
@@ -107,34 +130,50 @@
       <p role="status">Reading local folder…</p>
     {:else if trial}
       <strong>Home / <bdi>{trial.name}</bdi></strong>
-      <p role="status">
-        {count} of {trial.rows.length} verified · {result?.gaps.length ?? 0} excluded
-      </p>
-      {#if copying}
-        <ProgressBar label="Copying and verifying" />
-        <p>Copying and verifying…</p>
-      {:else if !complete}
-        <p role="alert">
-          Copy stopped. {reason}
+      {#if resume}
+        {#if reason}<p role="alert">{reason}</p>{/if}
+        <p role="status">
+          This browser has a saved copy in progress. Resume only if this is the
+          same source. Forgetting progress leaves both libraries unchanged.
         </p>
-        <p>Closing loses retry progress and keeps earlier copies.</p>
+      {:else}
+        <p role="status">
+          {count} of {trial.rows.length} verified · {result?.gaps.length ?? 0} excluded
+        </p>
+        {#if copying}
+          <ProgressBar label="Copying and verifying" />
+          <p>Copying and verifying…</p>
+        {:else if !complete}
+          <p role="alert">
+            Copy stopped. {reason}
+          </p>
+          <p>
+            Closing keeps earlier copies. Reselect this folder and destination
+            to resume.
+          </p>
+        {/if}
+        <ul>
+          {#each trial.rows as row, index (row.path)}
+            <li>
+              <bdi>{row.path || trial.name}</bdi> — {index < count
+                ? "Verified"
+                : index === count
+                  ? copying
+                    ? "Checking"
+                    : "Unverified"
+                  : "Remaining"}
+            </li>
+          {/each}
+          {#each result?.gaps ?? [] as gap, index (index)}<li>
+              <bdi>{gap}</bdi>
+            </li>{/each}
+        </ul>
       {/if}
-      <ul>
-        {#each trial.rows as row, index (row.path)}
-          <li>
-            <bdi>{row.path || trial.name}</bdi> — {index < count
-              ? "Verified"
-              : index === count
-                ? copying
-                  ? "Checking"
-                  : "Unverified"
-                : "Remaining"}
-          </li>
-        {/each}
-        {#each result?.gaps ?? [] as gap, index (index)}<li>
-            <bdi>{gap}</bdi>
-          </li>{/each}
-      </ul>
+      {#if !complete && !copying && trial.progress}
+        <Button variant="quiet" onclick={() => void discard()}>
+          Forget progress
+        </Button>
+      {/if}
     {:else if result}
       <div role="status">
         <strong><bdi>{result.name}</bdi></strong>
@@ -169,7 +208,8 @@
         </details>{/if}
       <p>
         Copy to private Home for {ctx.session.displayName}. Existing files stay
-        untouched.
+        untouched. This browser saves progress until completion. Use a private
+        browser profile.
       </p>
       <details>
         <summary>Account and household</summary>
@@ -212,7 +252,9 @@
     {#if complete}
       <Button variant="primary" onclick={showCopy}>Open in Files</Button>
     {:else if trial && !copying}
-      <Button variant="primary" onclick={() => void copy()}>Retry copy</Button>
+      <Button variant="primary" onclick={() => void copy()}>
+        {resume ? "Resume copy" : "Retry copy"}
+      </Button>
     {:else if !busy && !trial}
       {#if !result}
         <Button variant="primary" onclick={() => void choose()}>
