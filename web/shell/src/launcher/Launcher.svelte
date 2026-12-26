@@ -1,11 +1,14 @@
 <script lang="ts">
   import { ProblemError } from "@stube/sdk";
   import { ICON_NAMES } from "@stube/tokens/icons";
+  import { untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import type { Shell } from "../context/shell.ts";
   import { expectOk } from "../context/http.ts";
   import { Dialog, Icon, IconButton, RadioGroup, Spinner } from "@stube/ui";
   import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
+  import { type Hit, Details, shapeOf, splitPath } from "./details.ts";
 
   let {
     open = $bindable(false),
@@ -28,14 +31,6 @@
   let query = $state("");
   let field: HTMLInputElement | undefined = $state();
   let active = $state(0);
-  interface Hit {
-    id: string;
-    type: string;
-    title: string;
-    icon: string;
-    deep_link: string;
-    snippet: string;
-  }
   let results = $state<Hit[]>([]);
   /** Albums whose name matches, asked for on their own so photos cannot crowd them out. */
   let albums = $state<Hit[]>([]);
@@ -103,6 +98,27 @@
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
 
+  const fresh = () =>
+    new Details(shell.api, navigator.languages, new SvelteMap());
+  let details = $state.raw(fresh());
+  /** The pictures that did not load; their rows show the app's icon instead. */
+  let broken = $state<readonly string[]>([]);
+  const detailOf = (hit: Hit) => ({
+    line: details.of(hit).line,
+    picture: details.picture(hit),
+  });
+
+  /** Asks about a row once it is in view. */
+  const inView = (hit: Hit) => (row: Element) => {
+    const seen = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) details.want(hit);
+    });
+    seen.observe(row);
+    return () => {
+      seen.disconnect();
+    };
+  };
+
   async function hits(
     params: Record<string, string>,
     signal: AbortSignal,
@@ -148,6 +164,11 @@
     albums = [];
     only = "all";
     failure = "";
+    // What was asked about the last words is dropped; answers are kept while open.
+    untrack(() => {
+      details.cancel();
+      details.hold(250);
+    });
     const shouldSearch = open && Array.from(text).length >= 2;
     pending = shouldSearch;
     if (!shouldSearch) return;
@@ -201,6 +222,10 @@
     query = "";
     active = 0;
     only = "all";
+    // The next search asks again: what may be seen can change.
+    details.cancel();
+    details = fresh();
+    broken = [];
     // Opening after the dialog returned focus lets the new window take focus last.
     const item = chosen;
     chosen = null;
@@ -286,27 +311,65 @@
         </li>
       {/if}
       <!-- The combobox keeps focus and handles the keys. -->
+      {@const shape = "deep_link" in item ? shapeOf(item.type) : null}
       <li
         id={optionId(i)}
         role="option"
         aria-selected={i === active}
+        class={shape}
         onmousedown={(event) => {
           event.preventDefault();
           choose(option);
         }}
+        {@attach "deep_link" in item ? inView(item) : undefined}
       >
         {#if "showAll" in item}
           <span class="all">Show all in {item.showAll.name}</span>
         {:else if "deep_link" in item}
-          <Icon
-            name={ICON_NAMES.find((name) => name === item.icon) ?? "search"}
-          />
+          {@const detail = detailOf(item)}
+          {@const found = item.snippet.replaceAll(/<\/?b>/g, "")}
+          {@const icon =
+            ICON_NAMES.find((name) => name === item.icon) ?? "search"}
+          {#if shape === "tile" || shape === "card"}
+            <span class="picture">
+              {#if detail.picture && !broken.includes(item.id)}
+                <!-- The title beside it names the row. -->
+                <img
+                  src={detail.picture}
+                  alt=""
+                  onerror={() => {
+                    broken = [...broken, item.id];
+                  }}
+                />
+              {:else}
+                <Icon name={icon} size="lg" />
+              {/if}
+            </span>
+          {:else}
+            <Icon name={icon} />
+          {/if}
           <span class="hit">
-            <span>{item.title}</span>
-            {#if item.type === ALBUM}<span class="snippet">Album</span>
-            {:else if item.snippet}<span class="snippet">
-                {item.snippet.replaceAll(/<\/?b>/g, "")}
-              </span>{/if}
+            <span class:visually-hidden={shape === "tile"}>{item.title}</span>
+            {#if shape === "tile"}
+              <span class="snippet">{detail.line ?? ""}</span>
+            {:else if shape === "card"}
+              <span class="snippet">
+                {detail.line ?? (item.type === ALBUM ? "Album" : "")}
+              </span>
+            {:else if detail.line}
+              {@const [above, last] = splitPath(detail.line)}
+              <span class="snippet line">
+                {#if above}<span class="above">{above}</span>{/if}<span
+                  class="last"
+                >
+                  {last}
+                </span>{#if found}<span class="found">
+                    {` · ${found}`}
+                  </span>{/if}
+              </span>
+            {:else if found}
+              <span class="snippet">{found}</span>
+            {/if}
           </span>
         {:else}
           <AppTile app={item.module?.id ?? item.id} icon={item.icon} small />
@@ -408,9 +471,94 @@
   }
 
   ul {
+    display: grid;
+    /* Five tiles beside each other in the panel, three on a phone. */
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(calc(var(--space-16) * 2 - var(--space-3)), 1fr)
+    );
+    column-gap: var(--space-2);
     margin: 0;
     padding: 0 var(--space-2) var(--space-2);
     list-style: none;
+  }
+
+  /* Each row takes the width; pictures and covers stand beside each other. */
+  li {
+    box-sizing: border-box;
+    grid-column: 1 / -1;
+    min-inline-size: 0;
+  }
+
+  [role="option"].tile,
+  [role="option"].card {
+    grid-column: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    padding: var(--space-2);
+  }
+
+  .picture {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    aspect-ratio: 1;
+    border-radius: var(--radius-sm);
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+  }
+
+  .picture img {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+  }
+
+  .hit .snippet {
+    min-block-size: 1lh;
+  }
+
+  /* The words found give way first, then the folders above; the last folder stays. */
+  .hit .line {
+    display: flex;
+  }
+
+  .line span {
+    white-space: pre;
+  }
+
+  .line .above {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .line .last {
+    flex: none;
+    max-inline-size: 100%;
+  }
+
+  .line .found {
+    flex: 0 100 auto;
+    min-inline-size: 0;
+  }
+
+  /* A cover's name gets a second line before it is cut; the height is kept either way. */
+  .card .hit span:first-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    min-block-size: 2lh;
+    white-space: normal;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .all {
@@ -465,5 +613,15 @@
   .empty {
     margin: var(--space-2) 0 0;
     color: var(--ink-muted);
+  }
+
+  /* A picture is marked by a ring around it; a filled block would swallow it. */
+  [role="option"].tile[aria-selected="true"],
+  [role="option"].card[aria-selected="true"] {
+    background: transparent;
+  }
+
+  [aria-selected="true"] .picture {
+    box-shadow: var(--focus-ring);
   }
 </style>

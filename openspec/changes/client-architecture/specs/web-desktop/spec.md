@@ -184,6 +184,20 @@ The launcher SHALL be a panel over a dimmed desktop. It SHALL show matching albu
 - **WHEN** a member picks "Show all in Files"
 - **THEN** a Files window opens its search with the same words
 
+### Requirement: A search result says more about what was found
+
+The launcher SHALL show the subtitle the search sends, such as where a file lies. It SHALL show photos with their picture and date, and albums with cover, count and who shared them, asking the owning module only for results in view and only for what this person may see. Results SHALL show at once, and rows SHALL NOT move when details arrive.
+
+#### Scenario: A long path
+
+- **WHEN** a file's path is longer than its row
+- **THEN** the folders in the middle are cut and the last folder stays readable
+
+#### Scenario: Details are refused
+
+- **WHEN** the module refuses or no longer has what is asked
+- **THEN** the result stays plain, without an error
+
 ### Requirement: An empty desktop points to the apps
 
 While no window is open, the desktop SHALL say so and offer the launcher; when the household has no app with a navigation entry, it SHALL say that there are no apps to open and offer Admin to a person who may use it, or tell anyone else to ask a household admin. The shell reads the manifest at boot, so the hint tells the admin to reload after turning apps on.
