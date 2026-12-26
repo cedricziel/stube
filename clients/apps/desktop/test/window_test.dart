@@ -40,6 +40,7 @@ void main() {
       if (denied) return http.Response('{}', 403);
       if (request.method != 'GET') writes++;
       final path = request.url.path;
+      if (path.endsWith('/blobs/check')) return http.Response('{}', 429);
       if (path.endsWith('/content')) return http.Response(body, 200);
       final listingHome = path.contains(root.split(':').last);
       return http.Response(
@@ -153,6 +154,21 @@ void main() {
     expect(find.text('Save Files copy of Trip.txt'), findsOneWidget);
     expect(other.readAsStringSync(), 'bike');
     expect(draft.readAsStringSync(), 'bus');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('pending_publication_hides_compare', (tester) async {
+    await conflict(tester);
+    await tester.tap(find.text('Save Files copy of Trip.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Publish my local copy'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Upload pending'), findsOneWidget);
+    expect(find.text('Save Files copy of Trip.txt'), findsNothing);
+    final before = calls;
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(calls, greaterThan(before));
     await tester.pumpWidget(const SizedBox());
   });
 

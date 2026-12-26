@@ -69,6 +69,7 @@ extension Resolution on Pair {
     entry.remove('reviewed');
     entry.remove('reviewedHash');
     entry.remove('conflict');
+    _conflicts.remove(name);
     if (digest(chosen) == node.blake3) {
       entry['hash'] = node.blake3;
       _save();

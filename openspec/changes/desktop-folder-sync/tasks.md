@@ -46,4 +46,4 @@
 
 ## 10. Compare conflicting drafts in the window
 
-- [x] 10.1 Fail `save_other_copy_and_review_again_after_race` and `denied_comparison_stops_checks` first. Offer a separate Files copy and explicit publication after review. Run Linux build, Flutter tests, analysis, visual and spec checks, verify and required CI.
+- [x] 10.1 Fail `pending_publication_hides_compare`, `save_other_copy_and_review_again_after_race` and `denied_comparison_stops_checks` first. Offer a separate Files copy and explicit publication after review. Run Linux build, Flutter tests, analysis, visual and spec checks, verify and required CI.
