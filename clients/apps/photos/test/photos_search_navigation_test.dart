@@ -20,6 +20,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/search_tab.dart';
 
 const _buckets = '/api/photos/v1/timeline/buckets';
 
@@ -91,24 +92,14 @@ void main() {
           _navigation(offered: ValueNotifier(true), onSearch: () => opened++),
         );
 
-        expect(find.byTooltip('Search'), findsOneWidget);
-        final node = tester.getSemantics(find.byTooltip('Search'));
-        expect(node.tooltip, 'Search');
-        expect(node.flagsCollection.isButton, isTrue);
+        final search = searchTab();
+        expect(search, findsOneWidget);
+        final node = tester.getSemantics(search);
+        expect(node.label, contains('Search'));
         expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-        expect(
-          tester
-              .getSize(
-                find.byWidgetPredicate(
-                  (w) => w is IconButton && w.tooltip == 'Search',
-                ),
-              )
-              .shortestSide,
-          greaterThanOrEqualTo(kMinInteractiveDimension),
-        );
-        await tester.tap(find.byTooltip('Search'));
+        await tester.tap(searchTab());
         expect(opened, 1);
         handle.dispose();
       },
@@ -139,21 +130,21 @@ void main() {
       expect(opened, 1);
     });
 
-    testWidgets('photos_search_action_is_absent_on_albums', (tester) async {
+    testWidgets('photos_search_stays_in_the_bar_on_albums', (tester) async {
       await tester.pumpWidget(
         _navigation(offered: ValueNotifier(true), onSearch: () {}),
       );
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
 
       await tester.tap(find.text('Albums'));
       await tester.pump();
       expect(find.text('Albums slot'), findsOneWidget);
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsOneWidget);
       expect(find.byTooltip('Account'), findsOneWidget);
 
       await tester.tap(find.text('Library'));
       await tester.pump();
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
     });
 
     testWidgets(
@@ -169,9 +160,9 @@ void main() {
         offered.value = true;
         await tester.pump();
         expect(
-          find.byTooltip('Search'),
-          findsNothing,
-          reason: 'an offer arriving while Albums is shown stays out of Albums',
+          searchTab(),
+          findsOneWidget,
+          reason: 'the bar is the same on every destination',
         );
       },
     );
@@ -192,20 +183,20 @@ void main() {
       await tester.pump();
 
       final actions = tester.widget<AppBar>(find.byType(AppBar)).actions!;
-      expect(actions, hasLength(2), reason: 'Search and Account, nothing else');
-      expect(find.byType(IconButton), findsNWidgets(2));
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(actions, hasLength(1), reason: 'Search is in the bottom bar');
+      expect(find.byType(IconButton), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
       expect(find.byTooltip('Account'), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
       expect(find.text('More'), findsNothing);
-      expect(find.byType(NavigationDestination), findsNWidgets(2));
+      expect(find.byType(NavigationDestination), findsNWidgets(3));
     });
 
     testWidgets('photos_search_action_is_never_offered_without_a_listener', (
       tester,
     ) async {
       await tester.pumpWidget(_navigation());
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsNothing);
       expect(tester.widget<AppBar>(find.byType(AppBar)).actions, hasLength(1));
     });
   });
@@ -484,7 +475,7 @@ void main() {
 
     Future<void> searchOffered(WidgetTester tester) => settleOrFail(
       tester,
-      done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+      done: () => searchTab().evaluate().isNotEmpty,
       what: 'the Search action',
     );
 
@@ -509,11 +500,11 @@ void main() {
             .status,
         DiscoveryStatus.succeeded,
       );
-      expect(find.byTooltip('Search'), findsNothing, reason: 'read pending');
+      expect(searchTab(), findsNothing, reason: 'read pending');
 
       bucketGate!.complete();
       await searchOffered(tester);
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
       expect(searchSent(), isFalse, reason: 'offering sends nothing');
     });
 
@@ -524,7 +515,7 @@ void main() {
       await open(tester);
 
       expect(find.text('No access to Photos'), findsOneWidget);
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsNothing);
     });
 
     testWidgets(
@@ -533,10 +524,10 @@ void main() {
         search = {'source_types': <Object?>[]};
         await open(tester);
 
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
         search = null;
         await foreground(tester);
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
       },
     );
 
@@ -550,7 +541,7 @@ void main() {
             .state<AppRootState>(find.byType(AppRoot))
             .discoveryView!;
         expect(view.snapshot.status, DiscoveryStatus.pending);
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
         expect(find.byTooltip('Account'), findsOneWidget);
         expect(
           find.text('No photos yet'),
@@ -560,7 +551,7 @@ void main() {
 
         discoveryGate!.complete();
         await searchOffered(tester);
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
       },
     );
 
@@ -569,7 +560,7 @@ void main() {
       (tester) async {
         search = {'source_types': <Object?>[]};
         await open(tester);
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
         final asks = asked.length;
 
         search = {
@@ -578,7 +569,7 @@ void main() {
         await foreground(tester);
         await searchOffered(tester);
 
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
         expect(
           asked.skip(asks).where((r) => r.url.path.contains('oauth')),
           isEmpty,
@@ -591,17 +582,17 @@ void main() {
       'photos_search_action_disappears_after_refresh_removes_the_source',
       (tester) async {
         await open(tester);
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
 
         search = {'source_types': <Object?>[]};
         await foreground(tester);
         await settleOrFail(
           tester,
-          done: () => find.byTooltip('Search').evaluate().isEmpty,
+          done: () => searchTab().evaluate().isEmpty,
           what: 'the Search action to go',
         );
 
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
         expect(find.byTooltip('Account'), findsOneWidget);
       },
     );
@@ -610,7 +601,7 @@ void main() {
       'photos_search_failed_refresh_offers_no_search_even_for_the_same_account',
       (tester) async {
         await open(tester);
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
 
         nextDiscovery.add(() async => http.Response('', 500));
         await foreground(tester);
@@ -623,7 +614,7 @@ void main() {
           view.snapshot.capability('search').lastKnown,
           CapabilityKind.supported,
         );
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
       },
     );
 
@@ -637,7 +628,7 @@ void main() {
             .state<AppRootState>(find.byType(AppRoot))
             .discoveryView!;
         expect(view.snapshot.status, DiscoveryStatus.failed);
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
         expect(find.text('Retry'), findsNothing);
         expect(
           tester.widget<AppBar>(find.byType(AppBar)).actions,
@@ -666,7 +657,7 @@ void main() {
       (tester) async {
         await slowDiscovery(tester, const Duration(seconds: 5));
         await open(tester);
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
       },
     );
 
@@ -674,7 +665,7 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
       final view = tester
           .state<AppRootState>(find.byType(AppRoot))
           .discoveryView!;
@@ -690,14 +681,14 @@ void main() {
       await elapse(tester);
       expect(view.snapshot.status, DiscoveryStatus.succeeded);
       final asks = discoveryAsks();
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
       final before = view.snapshot;
 
       await foreground(tester);
 
       expect(discoveryAsks(), asks, reason: 'a held foreground sends nothing');
       expect(identical(view.snapshot, before), isTrue, reason: 'snapshot kept');
-      expect(find.byTooltip('Search'), findsOneWidget, reason: 'offer kept');
+      expect(searchTab(), findsOneWidget, reason: 'offer kept');
     });
 
     testWidgets('photos_search_action_has_accessible_name_and_opens_screen', (
@@ -705,7 +696,7 @@ void main() {
     ) async {
       await open(tester);
 
-      await tester.tap(find.byTooltip('Search'));
+      await tester.tap(searchTab());
       await tester.pumpAndSettle();
 
       expect(find.widgetWithText(AppBar, 'Search'), findsOneWidget);
@@ -715,14 +706,14 @@ void main() {
 
     testWidgets('photos_search_back_returns_to_library', (tester) async {
       await open(tester);
-      await tester.tap(find.byTooltip('Search'));
+      await tester.tap(searchTab());
       await tester.pumpAndSettle();
 
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
 
       expect(find.byType(TextField), findsNothing);
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
       expect(find.text('No photos yet'), findsOneWidget);
     });
 
@@ -730,7 +721,7 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await tester.tap(find.byTooltip('Search'));
+      await tester.tap(searchTab());
       await tester.pumpAndSettle();
 
       expect(find.byType(TextField), findsOneWidget);
@@ -772,7 +763,7 @@ void main() {
       await settle(tester);
       await elapse(tester);
 
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsNothing);
       expect(searchSent(), isFalse);
       expect(
         tester

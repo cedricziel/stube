@@ -13,6 +13,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/search_tab.dart';
 
 const _july = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
 const _june = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
@@ -253,7 +254,7 @@ void main() {
         ),
         findsWidgets,
       );
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsNothing);
 
       home.reachable = true;
       await tester.tap(find.text('Retry'));
@@ -311,7 +312,7 @@ void main() {
         what: 'an older month to be saved',
       );
       await launch(tester);
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(searchTab(), findsOneWidget);
 
       home.reachable = false;
       await toOldest(tester);
@@ -320,13 +321,13 @@ void main() {
         done: () => find.byType(StubeOfflineBanner).evaluate().isNotEmpty,
         what: 'the saved copy of the older month',
       );
-      expect(find.byTooltip('Search'), findsNothing);
+      expect(searchTab(), findsNothing);
 
       home.reachable = true;
       await tester.tap(find.text('Retry').first);
       await settleOrFail(
         tester,
-        done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+        done: () => searchTab().evaluate().isNotEmpty,
         what: 'Search to come back',
       );
       expect(find.byType(StubeOfflineBanner), findsNothing);

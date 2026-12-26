@@ -62,6 +62,23 @@ abstract final class StubeTheme {
       splashColor: Color(colors.surfaceHover),
       highlightColor: Color(colors.surfaceHover),
       textTheme: _textTheme(Color(colors.ink)),
+      // The current tab sits on the accent's soft fill, as in the web shell's phone tab bar.
+      navigationBarTheme: NavigationBarThemeData(
+        indicatorColor: Color(colors.accentSoft),
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: Color(
+              states.contains(WidgetState.selected)
+                  ? colors.accentInk
+                  : colors.inkMuted,
+            ),
+          ),
+        ),
+      ),
+      navigationRailTheme: NavigationRailThemeData(
+        indicatorColor: Color(colors.accentSoft),
+        selectedIconTheme: IconThemeData(color: Color(colors.accentInk)),
+      ),
       extensions: <ThemeExtension<dynamic>>[StubeTokens(colors: colors)],
     );
   }

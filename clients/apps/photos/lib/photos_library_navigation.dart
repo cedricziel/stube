@@ -114,12 +114,17 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
     if (mounted) setState(() {});
   }
 
-  bool get _searchShown =>
-      _current == 0 &&
-      widget.onSearch != null &&
-      (widget.searchOffered?.value ?? false);
+  bool get _searchOffered =>
+      widget.onSearch != null && (widget.searchOffered?.value ?? false);
+
+  /// Search's place in the bar: it opens over the page rather than becoming it.
+  static const _searchIndex = 2;
 
   void _selectDestination(int index) {
+    if (index == _searchIndex) {
+      if (_searchOffered) widget.onSearch!(focusQuery: false);
+      return;
+    }
     if (index == _current) {
       if (index == 0) _libraryReselected.value++;
       return;
@@ -200,6 +205,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             label: 'Library',
             title: 'Library',
             subtitle: _monthTitle,
+            largeTitle: true,
             icon: 'photos',
             page: retainedPages,
           ),
@@ -209,20 +215,26 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             icon: 'folder',
             page: retainedPages,
           ),
+          if (_searchOffered)
+            StubeDestination(
+              label: 'Search',
+              icon: 'search',
+              page: retainedPages,
+            ),
         ],
         actions: <Widget>[
           if (_current == 0 && _monthTitle.goToMonth.value != null)
             PhotosLibraryGoToMonthAction(title: _monthTitle),
-          if (_searchShown)
-            _SearchAction(onPressed: () => widget.onSearch!(focusQuery: false)),
           _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
         ],
       ),
     );
     return photoFindShortcuts(
-      onFind: _searchShown
+      onFind: _current == 0 && _searchOffered
           ? () {
-              if (_searchShown && ModalRoute.isCurrentOf(context) != false) {
+              if (_current == 0 &&
+                  _searchOffered &&
+                  ModalRoute.isCurrentOf(context) != false) {
                 widget.onSearch!(focusQuery: true);
               }
             }
@@ -309,19 +321,6 @@ class _RetainedPages extends StatelessWidget {
       ],
     );
   }
-}
-
-class _SearchAction extends StatelessWidget {
-  const _SearchAction({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Search',
-    onPressed: onPressed,
-    icon: const StubeIcon('search'),
-  );
 }
 
 class _AccountAvatar extends StatelessWidget {
