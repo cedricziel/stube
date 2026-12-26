@@ -328,3 +328,11 @@ for screen in files-page modules upload-progress; do
     flutter test test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done
 ```
+
+## Keep a folder on your Mac
+
+Offline copies stay on this Mac even if someone revokes your access to the folder. If you share or lose this Mac, someone else could read those files.
+
+In Hub, go to **Settings → Offline folder**. Choose a folder directly in Files Home, then choose **Create private copy**. Hub creates a new folder in its own Documents area. Choose **Open in Finder** to locate it.
+
+Choose **Check now** to receive missing documents up to 16 MiB. Hub skips subfolders and leaves different copies untouched. Edits and new files on your Mac stay local. Save them separately before removing Hub. To end the pairing, note the folder location in Finder and choose **Stop and keep files**. This works even if Files denies access.
