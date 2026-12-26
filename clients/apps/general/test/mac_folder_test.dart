@@ -129,6 +129,10 @@ void main() {
     await open(t);
     await tap(t, 'Trip');
     expect(binding, isNull);
+    expect(
+      find.textContaining('Copies stay on this Mac even if you lose access'),
+      findsOneWidget,
+    );
     await tap(t, 'Create private copy');
     expect(local, 'Train');
     expect(reports, ['checked']);

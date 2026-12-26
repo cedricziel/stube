@@ -210,6 +210,8 @@ class _MacFolderState extends State<MacFolderPage> {
             ),
           if (_choice != null)
             const Text(
+              'Copies stay on this Mac even if you lose access to the folder. '
+              'If you share or lose this Mac, someone else could read them.\n\n'
               'Create a new private folder in Hub’s Documents on this Mac?',
             ),
           if (_message.isNotEmpty)
