@@ -154,6 +154,9 @@ assert doc["openapi"].startswith("3.1."), doc
 assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
+assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
+assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
+assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
 assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc

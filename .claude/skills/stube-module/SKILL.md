@@ -74,6 +74,7 @@ For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
 exact destination in the service. Never grant view or edit to the link.
 
+Discover, create and rename shared lists with GET and POST `/api/tasks/v1/lists` and PUT `/api/tasks/v1/lists/{id}` (`tasks_list_lists`, `tasks_create_list`, `tasks_rename_list`). Use the current revision for rename. Pass the local UUID as `list_id` when reading or adding either kind of task. Omission selects the original default even after rename.
 The default Tasks feature exposes GET and POST `/api/tasks/v1/shopping` alongside `tasks_list_shopping` and `tasks_add_item`. Use `Shopping::open` before returning a stored reply. Run `cargo test -p stube --test shopping` for parity and demotion checks.
 Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tasks_set_checked`. Send the revision from the current list and refresh on conflict. Reuse the same idempotency key for an interrupted request.
 
