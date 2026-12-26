@@ -58,7 +58,7 @@
   onMount(() => {
     let focused = ctx.window.focused;
     const stop = ctx.window.onStateChange((win) => {
-      if (win.focused && !focused) void refresh();
+      if (win.focused && !focused) void refresh(offset);
       focused = win.focused;
     });
     function clear() {
@@ -79,7 +79,7 @@
 
 <svelte:document
   onvisibilitychange={() => {
-    if (!document.hidden) void refresh();
+    if (!document.hidden) void refresh(offset);
   }}
 />
 <section aria-label="Household calendar">

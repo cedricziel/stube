@@ -78,3 +78,23 @@ test.each([
     expect(result[0]?.end.toISOString()).toBe(expected);
   },
 );
+
+test.each([
+  ["20270328", "2027-03-28T01:30:00.000Z"],
+  ["20271031", "2027-10-31T00:30:00.000Z"],
+])(
+  "uses the pre-transition offset for a missing or repeated Berlin time on %s",
+  async (day, expected) => {
+    const { expand } = await import("../src/agenda.ts");
+    const ical =
+      moved.slice(0, moved.indexOf("END:VEVENT")) +
+      "END:VEVENT\r\nEND:VCALENDAR\r\n";
+    const result = expand({
+      ical: ical
+        .replace("20270321T090000", day + "T023000")
+        .replace("20270321T093000", day + "T043000"),
+      etag: '"rev"',
+    });
+    expect(result[0]?.start.toISOString()).toBe(expected);
+  },
+);
