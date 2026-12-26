@@ -113,6 +113,59 @@ describe("Upload on the timeline", () => {
     );
   }, 10_000);
 
+  it("finished_upload_appears_on_the_open_timeline", async () => {
+    const { server, element } = open();
+    const asset = {
+      id: "stube:photos:asset:00000000-0000-7000-8000-000000000001",
+      taken_local: "2026-07-12T10:00:00",
+      w: 1200,
+      h: 800,
+      kind: "photo",
+      favourite: false,
+      archived: false,
+      thumbhash: null,
+      thumb_v: "v1",
+    };
+    let landed = false;
+    const rest = server.answer.on.bind(server.answer);
+    server.answer.on = (call) => {
+      if (call.route === "POST /api/files/v1/files") landed = true;
+      if (!landed) return rest(call);
+      if (call.route === "GET /api/photos/v1/timeline/buckets")
+        return Response.json({
+          buckets: [{ key: "2026-07", count: 1, etag: '"b"' }],
+        });
+      return call.route === "GET /api/photos/v1/timeline/buckets/2026-07"
+        ? Response.json({ items: [asset] })
+        : rest(call);
+    };
+    await found(element, "Upload");
+    expect(element.textContent).toContain("No photos yet");
+    await choose(element, [photo()]);
+    // No reload, no focus, no event: the timeline reads itself.
+    await waitFor(
+      () => {
+        expect(element.querySelectorAll("[role=option]")).toHaveLength(1);
+      },
+      { timeout: 4000 },
+    );
+  });
+
+  it("clear_list_takes_the_panel_away", async () => {
+    const { element } = open();
+    await found(element, "Upload");
+    await choose(element, [photo()]);
+    await uploads.idle();
+    // Rows of an earlier test may still be on screen until the panel redraws.
+    await waitFor(() => {
+      expect(element.textContent).toContain("1 of 1 uploaded");
+    });
+    await fireEvent.click(await found(element, "Clear list"));
+    await waitFor(() => {
+      expect(element.querySelector('[aria-label="Uploads"]')).toBeNull();
+    });
+  });
+
   it("drop_uploads_files", async () => {
     const { server, element } = open();
     await found(element, "Upload");

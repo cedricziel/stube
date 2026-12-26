@@ -70,6 +70,9 @@
   oncancel={(id: string) => {
     uploads.cancel(id);
   }}
+  onclear={() => {
+    uploads.clear();
+  }}
 />
 
 <style>
