@@ -20,3 +20,9 @@ Reconcile existing managed direct documents up to 16 MiB. Keep plain files usabl
 ## Risks / Trade-offs
 
 Older servers stay receive-only. Confirm the current Hub grant supports publication before offering it. A denied or unsupported write leaves edits local. No new database tables, migrations, CloudEvents or module contract version changes. Existing Files writes use m_files.nodes and normal events. Dart helpers are additive. Roll back by disabling publication while retaining drafts and journal recovery.
+
+## Publication gates
+
+Before any draft bytes leave Hub, including retries, prove current edit permission and guarded replacement support. Home visibility alone proves neither. Keep publication disabled until Files supplies a reliable check. The agreed PUT uses the file UUID in the path, one quoted content version in If-Match, the existing Idempotency-Key and exactly `{"guarded":{"blob":"<BLAKE3>","parent":"<direct folder UUID>","name":"<exact name>"}}`. A refusal retains the draft and never triggers ordinary PUT.
+
+At consent bind the local file identity and exact directory entry as well as the verified digest. Rename, substitution, case or Unicode aliases and atomic editor replacements require fresh local confirmation. Compare both the reviewed local digest and remote version again when resolving a conflict. Invalidate the choice if either changed. Foreground scheduling belongs to the active account and household beyond the settings route.

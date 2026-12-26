@@ -60,3 +60,14 @@ Hub SHALL reconcile only eligible existing documents while open, verify both cop
 - **WHEN** the owner inspects a reported pending edit or conflict via REST GET, files_sync_report, web Files or embedded Files
 - **THEN** all show the same latest observation and freshness without exposing any local paths or permitting remote publication
 - **AND** another account receives HTTP 404 `urn:stube:problem:not-found` through REST and MCP and neither view reveals the report
+
+#### Scenario: Write revoked or legacy server
+
+- **WHEN** edit access is unproven, revoked with HTTP 403 `urn:stube:problem:forbidden`, or guarded replacement support is unknown
+- **THEN** Hub sends zero draft bytes, preserves the pending edit and never falls back to ordinary replacement
+
+#### Scenario: A reviewed copy changes
+
+- **WHEN** local identity, exact name, reviewed digest or server version changes before confirmation
+- **THEN** the old decision cannot publish either copy and Hub asks for fresh review
+- **AND** HTTP 404 `urn:stube:problem:not-found` leaves local drafts intact without further transfers
