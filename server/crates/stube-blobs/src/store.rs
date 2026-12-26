@@ -54,7 +54,6 @@ impl From<&BlobsConfig> for StoreSettings {
             upload_expiry: config.upload_expiry,
             gc_grace: config.gc_grace,
             gc_delete: config.gc_delete,
-            // Set by `BlobStore::new` from the backend's volume.
             quotas: DefaultQuotas {
                 household: config.default_household_quota,
                 account: config.default_account_quota,

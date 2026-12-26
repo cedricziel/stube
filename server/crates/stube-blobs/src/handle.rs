@@ -6,7 +6,7 @@ use stube_sdk::authz::Authz;
 use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
     AccountId, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream,
-    GlobalId, Grant, HouseholdId, Principal, PutReceipt,
+    GlobalId, Grant, HouseholdId, Principal, PutReceipt, StorageSpace,
 };
 use uuid::Uuid;
 
@@ -80,10 +80,7 @@ impl ModuleBlobs {
         media_type: Option<&str>,
     ) -> Result<(BlobMeta, PutReceipt), BlobError> {
         let household = scope.household();
-        let account = match scope.actor() {
-            Actor::Principal(p) => p.account_id(),
-            _ => None,
-        };
+        let account = account_of(scope);
         let settings = self.store.settings();
         let store = self.store.clone();
         let (writer, _lease, mut reservation) =
@@ -101,6 +98,14 @@ impl ModuleBlobs {
         };
         let receipt = PutReceipt::mint(meta.hash, household, self.module);
         Ok((meta, receipt))
+    }
+}
+
+/// The account whose quota `scope` writes against; a job has none.
+fn account_of(scope: &TxScope) -> Option<AccountId> {
+    match scope.actor() {
+        Actor::Principal(p) => p.account_id(),
+        _ => None,
     }
 }
 
@@ -177,6 +182,26 @@ fn stage(error: StageError) -> BlobError {
 impl Blobs for ModuleBlobs {
     fn upload_expiry(&self) -> std::time::Duration {
         self.store.settings().upload_expiry
+    }
+
+    fn space<'a>(
+        &'a self,
+        scope: &'a TxScope,
+    ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
+        Box::pin(async move {
+            let mut tx = self.store.begin(scope).await?;
+            let (used, left) = crate::usage::space(
+                tx.conn(),
+                scope.household(),
+                account_of(scope),
+                self.store.settings().quotas,
+            )
+            .await?;
+            tx.commit().await.map_err(crate::store::problem)?;
+            let disk = self.store.backend().staging_available();
+            let available = left.map_or(disk, |left| left.min(disk));
+            Ok(Some(StorageSpace::new(used, available)))
+        })
     }
 
     fn put<'a>(

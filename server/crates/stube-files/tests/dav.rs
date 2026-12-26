@@ -729,3 +729,43 @@ async fn dav_on_disabled_module_is_404() {
     assert!(body.is_empty());
     assert!(headers.get(header::CONTENT_TYPE).is_none());
 }
+
+/// The `DAV:propfind` body a Mac network drive sends for the size of a volume.
+const QUOTA: &str = "<?xml version=\"1.0\"?><D:propfind xmlns:D=\"DAV:\"><D:prop>\
+     <D:quota-available-bytes/><D:quota-used-bytes/></D:prop></D:propfind>";
+
+#[tokio::test]
+async fn collections_answer_the_quota_properties_when_asked() {
+    let world = World::new().await;
+    world.file(world.root, "note.txt", b"hello").await;
+    world.blobs.set_space(stube_sdk::StorageSpace::new(5, 1000));
+
+    let (status, body) = world
+        .propfind_body("/dav/files/home/", Some("0"), QUOTA)
+        .await;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    assert!(
+        body.contains("<D:quota-available-bytes>1000</D:quota-available-bytes>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<D:quota-used-bytes>5</D:quota-used-bytes>"),
+        "{body}"
+    );
+
+    // RFC 4331 §3 keeps them out of `allprop`, and a file has none.
+    let (_, all) = world.propfind("/dav/files/home/", "0").await;
+    assert!(!all.contains("quota-"), "{all}");
+    let (_, file) = world
+        .propfind_body("/dav/files/home/note.txt", Some("0"), QUOTA)
+        .await;
+    assert!(file.contains("404"), "{file}");
+    assert!(!file.contains(">1000<"), "{file}");
+
+    // Somebody who may not see the folder learns nothing about it.
+    let (status, hidden) = world
+        .propfind_body("/dav/files/spaces/Family/", Some("0"), QUOTA)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!hidden.contains("quota-"), "{hidden}");
+}

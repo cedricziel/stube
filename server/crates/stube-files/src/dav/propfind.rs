@@ -8,7 +8,7 @@ use stube_dav::{Multistatus, PropFindMode, PropName, PropStat, Property, Respons
 use stube_sdk::db::sqlx;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
-use stube_sdk::{ETag, HouseholdTx, ModuleCtx, Principal, Problem, TxScope};
+use stube_sdk::{ETag, HouseholdTx, ModuleCtx, Principal, Problem, StorageSpace, TxScope};
 use uuid::Uuid;
 
 use super::layout::{self, Resource};
@@ -71,12 +71,40 @@ pub(super) async fn handle(
     if tx.commit().await.is_err() {
         return raw(StatusCode::INTERNAL_SERVER_ERROR);
     }
+    let space = match storage_space(ctx, &scope, &find.mode).await {
+        Ok(space) => space,
+        Err(problem) => return raw(status_of(&problem)),
+    };
     let mut document = Multistatus::new();
-    document.push(response_of(&resource, &find.mode, &dead, &locks));
+    document.push(response_of(&resource, &find.mode, &dead, &locks, space));
     for child in &resource.children {
-        document.push(child_response(child, &find.mode, &dead, &locks));
+        document.push(child_response(child, &find.mode, &dead, &locks, space));
     }
     xml(StatusCode::MULTI_STATUS, document.render())
+}
+
+/// The storage behind the collections, read only when `mode` names it: RFC 4331 §3
+/// keeps the quota properties out of `allprop`.
+async fn storage_space(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mode: &PropFindMode,
+) -> Result<Option<StorageSpace>, Problem> {
+    let asked = match mode {
+        PropFindMode::AllProp => false,
+        PropFindMode::PropName => true,
+        PropFindMode::Prop(wanted) => wanted
+            .iter()
+            .any(|name| name.namespace == super::DAV && name.name.starts_with("quota-")),
+    };
+    if !asked {
+        return Ok(None);
+    }
+    Ok(ctx
+        .blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .space(scope)
+        .await?)
 }
 
 /// The `403` for an infinite-depth `PROPFIND` (RFC 4918 §9.1).
@@ -111,6 +139,8 @@ pub(super) fn is_live_property(name: &PropName) -> bool {
                 | "creationdate"
                 | "supportedlock"
                 | "lockdiscovery"
+                | "quota-available-bytes"
+                | "quota-used-bytes"
         ))
         || (name.namespace == super::STUBE_NS && name.name == "id")
 }
@@ -145,6 +175,7 @@ fn response_of(
     mode: &PropFindMode,
     dead: &DeadProperties,
     locks: &LockProperties,
+    space: Option<StorageSpace>,
 ) -> Response {
     let href = resource.href.clone();
     Response::props(
@@ -156,6 +187,7 @@ fn response_of(
             dead,
             mode,
             locks,
+            space,
         ),
     )
 }
@@ -166,6 +198,7 @@ fn child_response(
     mode: &PropFindMode,
     dead: &DeadProperties,
     locks: &LockProperties,
+    space: Option<StorageSpace>,
 ) -> Response {
     Response::props(
         child.href.clone(),
@@ -176,6 +209,7 @@ fn child_response(
             dead,
             mode,
             locks,
+            space,
         ),
     )
 }
@@ -189,13 +223,26 @@ fn propstats(
     dead: &DeadProperties,
     mode: &PropFindMode,
     locks: &LockProperties,
+    space: Option<StorageSpace>,
 ) -> Vec<PropStat> {
     let lock_properties = node
         .and_then(|node| uuid_of(&node.id))
         .and_then(|id| locks.get(&id))
         .cloned()
         .unwrap_or_else(|| super::locks::empty_properties(node.is_some()));
-    let properties = properties(name, node, collection, dead, &lock_properties);
+    let mut properties = properties(name, node, collection, dead, &lock_properties);
+    if let Some(space) = space.filter(|_| collection) {
+        for (property, bytes) in [
+            ("quota-available-bytes", space.available),
+            ("quota-used-bytes", space.used),
+        ] {
+            let property = dav(property);
+            properties.push((
+                property.clone(),
+                Property::text(property, bytes.to_string()),
+            ));
+        }
+    }
     match mode {
         PropFindMode::AllProp => vec![PropStat::ok(
             properties
