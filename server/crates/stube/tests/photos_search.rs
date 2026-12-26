@@ -698,12 +698,13 @@ async fn plant_foreign(f: &Fixture, owner: AccountId) -> Uuid {
         .unwrap();
     sqlx::query(
         "INSERT INTO core.search_documents (household_id, object_id, kind, revision, title, \
-         body, lang, facets, created_at, updated_at, generation, tsv) \
+         body, lang, facets, created_at, updated_at, generation, tsv, fold) \
          VALUES ($1, $2, 'photos/asset', 1, 'Marienplatz', 'Marienplatz', 'simple', '{}'::jsonb, \
-         now(), now(), 1, to_tsvector('simple', 'Marienplatz'))",
+         now(), now(), 1, core.search_tsv3('simple', 'Marienplatz', 'Marienplatz'), $3)",
     )
     .bind(f.home)
     .bind(id)
+    .bind(stube_search::INDEX_FOLD)
     .execute(core.conn())
     .await
     .unwrap();

@@ -314,12 +314,22 @@ Owners and admins SHALL be able to create invitation links for the current house
 
 ### Requirement: Invitation acceptance
 
-An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. Expired, revoked, exhausted or unknown tokens behave identically.
+An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. On the page, the account, its membership, the use of the invitation and that first method SHALL be saved in one transaction, or none of them. Expired, revoked, exhausted or unknown tokens behave identically.
 
-#### Scenario: A new account is told to finish
+#### Scenario: Closing the page leaves nothing behind
 
-- **WHEN** a visitor has created an account through an invitation and it has no sign-in method yet
-- **THEN** the account security page says to add one now and that they cannot sign in again without it, and does not speak of recovering an account
+- **WHEN** a visitor opens an invitation page, or enters only a name, and saves no passkey or password
+- **THEN** no account exists, the username stays free and the invitation can still be used
+
+#### Scenario: A visitor joins with their first sign-in method
+
+- **WHEN** a visitor saves a passkey, or a password with a matching authenticator code, on the invitation page
+- **THEN** they are a member with the invited role, are signed in with a full session and are offered recovery codes
+
+#### Scenario: The username is taken at the last moment
+
+- **WHEN** the username was taken between opening the page and saving the method
+- **THEN** nothing is saved, the invitation can still be used and the visitor is asked for another username
 
 #### Scenario: A way into Stube
 

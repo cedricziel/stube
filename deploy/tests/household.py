@@ -63,13 +63,19 @@ class Browser:
         self.request(path, "POST", urlencode(fields), {"Content-Type": "application/x-www-form-urlencoded"}, (303,))
 
     def enrol(self, path, name, **fields):
-        self.form(path, username=name, display_name=name.title(), **fields)
-        page = self.request("/account/security").decode()
+        fields.update(username=name, display_name=name.title())
+        if path == "/setup":
+            self.form(path, **fields)
+            page = self.request("/account/security").decode()
+            path = "/account/security/password"
+            fields = {"csrf": field(page.split('data-form="password"')[1], "csrf")}
+        else:
+            # An invitation creates the account and its first credential together.
+            page = self.request(path).decode()
         secret = re.search('id="totp-secret">([^<]+)', page).group(1)
         password = secrets.token_urlsafe(24)
         self.login = [name, password, secret, int(time.time()) // 30]
-        self.form("/account/security/password", password=password, code=totp(secret),
-                  csrf=field(page.split('data-form="password"')[1], "csrf"), enrolment=field(page, "enrolment"))
+        self.form(path, password=password, code=totp(secret), enrolment=field(page, "enrolment"), **fields)
         return self.authorize()
 
     def sign_in(self, name, password, secret, enrolled):
