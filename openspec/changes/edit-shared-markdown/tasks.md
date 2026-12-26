@@ -8,7 +8,7 @@
 
 ## 2. Open a managed note directly
 
-- [ ] 2.1 Fail `opens_managed_note` including denied reads. Load the selected note into the editor without leaving Files.
+- [x] 2.1 Fail `opens_managed_note` including denied reads. Load the selected note into the editor without leaving Files.
 
 ## 3. Preserve concurrent edits through MCP
 

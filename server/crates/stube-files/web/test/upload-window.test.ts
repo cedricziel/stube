@@ -9,6 +9,7 @@ import {
   HOME,
   SPACES,
   filesContext,
+  fileId,
   folder,
   folderId,
   node,
@@ -27,12 +28,17 @@ afterEach(async () => {
 });
 
 /** A window on `shown`, whose upload and create requests reach `server`. */
-function open(shown = DOCS, server: FakeServer = fakeServer()) {
+function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Response) {
   const el = document.createElement("div");
   document.body.append(el);
   const base = filesContext({
     route: `/folder/${shown.id}`,
-    api: { ...SPACES, ...folder(shown, [], [node(HOME, "")]) },
+    api: {
+      ...SPACES,
+      "GET /api/v1/ui/manifest": { modules: [] },
+      ...folder(shown, content ? [node(fileId(8), "Route.MD"), node(fileId(9), "Other.md")] : [], [node(HOME, "")]),
+      [`GET /api/files/v1/files/${pathId(fileId(8))}/content`]: () => content,
+    },
   });
   let listingReads = 0;
   const api: ApiAccess = {
@@ -263,5 +269,49 @@ describe("Offline notes", () => {
     fireEvent.click(button(el,"Upload"));
     fireEvent.click(await ui.findByText("Resume note"));
     expect(await ui.findByDisplayValue("# Café")).toBeTruthy();
+  });
+});
+
+describe("Managed notes", () => {
+  async function edit(content: Response) {
+    const win = open(DOCS, fakeServer(), content);
+    const ui = within(win.el);
+    fireEvent.click(await ui.findByText("Route.MD"));
+    fireEvent.click(await ui.findByRole("button", { name: "Edit note" }));
+    return { ...win, ui };
+  }
+
+  it("keeps_external_notes_read_only", async () => {
+    const {el} = open(DISK, fakeServer(), new Response("# Remote"));
+    const ui = within(el);
+    fireEvent.click(await ui.findByText("Route.MD"));
+    await waitFor(() => expect(el.querySelector('[aria-selected="true"]')?.textContent).toContain("Route.MD"));
+    expect(ui.queryByRole("button", { name: "Edit note" })).toBeNull();
+  });
+
+  it("opens_managed_note", async () => {
+    const {ui, server} = await edit(new Response("# Start"));
+    const editor = await ui.findByDisplayValue("# Start");
+    fireEvent.input(editor, {target: {value: "# New route"}});
+    fireEvent.click(ui.getByText("Close"));
+    fireEvent.click(await ui.findByText("Other.md"));
+    expect(ui.queryByRole("button", {name: "Edit note"})).toBeNull();
+    fireEvent.click(await ui.findByRole("button", {name:"Resume note"}));
+    expect(await ui.findByDisplayValue("# New route")).toBeTruthy();
+    fireEvent.click(ui.getByText("Upload copy"));
+    await uploads.idle();
+    expect(server.files).toMatchObject([{name:"Route.MD", parent:DOCS.id, on_conflict:"rename"}]);
+    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("# New route");
+  });
+
+  it.each([
+    [() => problem(404, "urn:stube:problem:not-found", "Note unavailable"), "Note unavailable"],
+    [() => new Response(new Uint8Array([255])), "Could not read the file as UTF-8 Markdown."],
+    [() => new Response(new Uint8Array(1024 * 1024 + 1)), "This note exceeds 1 MiB."],
+  ] as const)("opens_managed_note refuses %s", async (response, message) => {
+    const {ui, server} = await edit(response());
+    expect(await ui.findByText(message)).toBeTruthy();
+    expect(ui.queryByRole("textbox", {name:"Markdown"})).toBeNull();
+    expect(server.log).toEqual([]);
   });
 });
