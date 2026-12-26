@@ -421,6 +421,8 @@ pub(crate) struct OriginalSource {
     pub(crate) etag: Option<String>,
     /// The name to download it as: the file's own only for someone who holds it.
     pub(crate) name: String,
+    /// When it was taken, for the time of its entry in an archive.
+    pub(crate) taken_at: OffsetDateTime,
 }
 
 /// The file of asset `id` for a caller who may see it, under the rules of [`visible_asset`].
@@ -451,6 +453,7 @@ pub(crate) async fn original_source(
         file: row.file_id,
         etag: row.file_etag,
         name,
+        taken_at: row.taken_at,
     })
 }
 

@@ -30,6 +30,7 @@ stube-sdk.workspace = true
 stube-web-embed.workspace = true
 thiserror = { workspace = true }
 stube-xmp.workspace = true
+stube-zip-stream.workspace = true
 time = { workspace = true, features = ["formatting", "macros", "parsing"] }
 tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
@@ -43,6 +44,8 @@ image = { workspace = true, default-features = false, features = ["jpeg", "png",
 stube-web-embed.workspace = true
 
 [dev-dependencies]
+async_zip = { workspace = true, default-features = false, features = ["tokio"] }
+futures-lite = { workspace = true }
 image = { workspace = true, default-features = false, features = ["jpeg", "webp"] }
 tower = { workspace = true, features = ["util"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }

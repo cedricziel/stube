@@ -220,6 +220,10 @@ class PhotosApi {
     body: body.toJson(),
   );
 
+  /// openDownload
+  Future<Stream<List<int>>> openDownload({required String token}) =>
+      _client.getStream('/api/photos/v1/downloads/${token}');
+
   /// removeAlbumAssets
   Future<PhotosRemovedAssets> removeAlbumAssets({
     required String id,

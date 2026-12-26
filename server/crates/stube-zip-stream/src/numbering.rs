@@ -51,6 +51,44 @@ impl Names {
         candidate
     }
 
+    /// Takes the names of a Live Photo, its still `name` and its clip, which has the extension
+    /// `clip_extension` (without the dot), under the first number for which both are free, so
+    /// that the two always share one name: `IMG_1 (2).jpg` goes with `IMG_1 (2).mov`, never
+    /// with `IMG_1.mov`. A clip whose name would equal its still's is named on its own.
+    pub fn claim_pair(&mut self, name: &str, clip_extension: &str) -> (String, String) {
+        let (stem, extension) = split(name);
+        let clip_extension = if clip_extension.is_empty() {
+            String::new()
+        } else {
+            format!(".{clip_extension}")
+        };
+        if extension.eq_ignore_ascii_case(&clip_extension) {
+            let still = self.claim(name);
+            let (stem, _) = split(&still);
+            let clip = self.claim(&format!("{stem}{clip_extension}"));
+            return (still, clip);
+        }
+        let mut number = 1_u64;
+        loop {
+            let (still, clip) = if number == 1 {
+                (name.to_owned(), format!("{stem}{clip_extension}"))
+            } else {
+                (
+                    format!("{stem} ({number}){extension}"),
+                    format!("{stem} ({number}){clip_extension}"),
+                )
+            };
+            if !self.taken.contains(&still.to_lowercase())
+                && !self.taken.contains(&clip.to_lowercase())
+            {
+                self.taken.insert(still.to_lowercase());
+                self.taken.insert(clip.to_lowercase());
+                return (still, clip);
+            }
+            number = number.saturating_add(1);
+        }
+    }
+
     /// The path for the report of what was left out, free of every name taken.
     #[must_use]
     pub fn report_path(&self) -> Option<String> {
@@ -105,6 +143,37 @@ mod tests {
         assert_eq!(names.claim("a (2).jpg"), "a (2).jpg");
         assert_eq!(names.claim("a.jpg"), "a.jpg");
         assert_eq!(names.claim("a.jpg"), "a (3).jpg");
+    }
+
+    #[test]
+    fn a_pair_takes_one_number_for_both_names() {
+        let mut names = Names::new();
+        assert_eq!(
+            names.claim_pair("IMG_1.heic", "mov"),
+            ("IMG_1.heic".to_owned(), "IMG_1.mov".to_owned())
+        );
+        // The clip name is taken, so the second still takes the number with its clip.
+        assert_eq!(
+            names.claim_pair("IMG_1.jpg", "mov"),
+            ("IMG_1 (2).jpg".to_owned(), "IMG_1 (2).mov".to_owned())
+        );
+        // A taken still name moves the clip too, and case does not matter.
+        assert_eq!(names.claim("IMG_2.JPG"), "IMG_2.JPG");
+        assert_eq!(
+            names.claim_pair("img_2.jpg", "MOV"),
+            ("img_2 (2).jpg".to_owned(), "img_2 (2).MOV".to_owned())
+        );
+        // A later single claim sees both numbers taken.
+        assert_eq!(names.claim("IMG_1 (2).mov"), "IMG_1 (2) (2).mov");
+    }
+
+    #[test]
+    fn a_pair_that_would_share_one_name_is_named_on_its_own() {
+        let mut names = Names::new();
+        assert_eq!(
+            names.claim_pair("a.mov", "mov"),
+            ("a.mov".to_owned(), "a (2).mov".to_owned())
+        );
     }
 
     #[test]

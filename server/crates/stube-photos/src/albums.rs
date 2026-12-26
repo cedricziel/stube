@@ -1170,19 +1170,49 @@ pub(crate) mod tests {
         harness_with(db, serde_json::json!({}), |authz| authz)
     }
 
+    /// The harness with `content` as the module's view of Files' bytes.
+    pub(crate) fn harness_content(
+        db: &stube_db::Db,
+        content: Arc<dyn stube_sdk::content::Content>,
+    ) -> Harness {
+        build_harness(db, serde_json::json!({}), |authz| authz, Some(content))
+    }
+
     fn harness_with(
         db: &stube_db::Db,
         config: serde_json::Value,
         wrap: fn(Arc<dyn Authz>) -> Arc<dyn Authz>,
     ) -> Harness {
-        let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
-            Capability::Db,
-            Capability::Events,
-            Capability::Authz,
-            Capability::Activity,
-            Capability::Jobs,
-            Capability::Search,
-        ]);
+        build_harness(db, config, wrap, None)
+    }
+
+    fn build_harness(
+        db: &stube_db::Db,
+        config: serde_json::Value,
+        wrap: fn(Arc<dyn Authz>) -> Arc<dyn Authz>,
+        content: Option<Arc<dyn stube_sdk::content::Content>>,
+    ) -> Harness {
+        let capabilities: &'static [Capability] = if content.is_some() {
+            &[
+                Capability::Db,
+                Capability::Events,
+                Capability::Authz,
+                Capability::Activity,
+                Capability::Jobs,
+                Capability::Search,
+                Capability::Blobs,
+            ]
+        } else {
+            &[
+                Capability::Db,
+                Capability::Events,
+                Capability::Authz,
+                Capability::Activity,
+                Capability::Jobs,
+                Capability::Search,
+            ]
+        };
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities);
         let search = Arc::new(crate::search::tests::Queue::default());
         let jobs: Arc<dyn stube_sdk::jobs::Jobs> =
             Arc::new(crate::extract::tests::JobsRecorder::default());
@@ -1197,7 +1227,16 @@ pub(crate) mod tests {
         let activity_service: Arc<dyn Activity> = activity.clone();
         let changes_service: Arc<dyn Changes> = changes.clone();
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
-        let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
+        let mut builder = ModuleCtxBuilder::new(&manifest, config, metrics);
+        if let Some(content) = content {
+            builder = builder
+                .service::<dyn stube_sdk::Blobs>(
+                    Capability::Blobs,
+                    Arc::new(crate::http::tests::TestBlobs),
+                )
+                .content(content);
+        }
+        let ctx = builder
             .service(Capability::Authz, Arc::clone(&authz))
             .service(Capability::Events, events_service)
             .service(Capability::Jobs, jobs)

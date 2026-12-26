@@ -29,6 +29,9 @@ pub(crate) enum Selection {
 pub(crate) struct Grant {
     pub(crate) household: HouseholdId,
     pub(crate) selection: Selection,
+    /// The photos the person could read when the address was made. What is missing from the
+    /// list read at the start of the stream was removed meanwhile, and the report counts it.
+    pub(crate) planned: Vec<Uuid>,
     /// The name of the ZIP, made when the address was.
     pub(crate) name: String,
 }
@@ -42,13 +45,6 @@ pub(crate) struct Holder {
 
 struct Kept {
     holder: Holder,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by `open`, which the download route of the next change calls"
-        )
-    )]
     grant: Grant,
     made: Instant,
 }
@@ -103,13 +99,6 @@ impl Addresses {
     /// What `token` stands for, if it is `holder`'s and not older than a minute. Opening it
     /// does not use it up: some browsers ask twice. An unknown, late or foreign token all
     /// answer `None`, and a foreign one stays valid for its holder.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the download route of the next change opens addresses"
-        )
-    )]
     pub(crate) fn open(&self, token: &str, holder: Holder, now: Instant) -> Option<Grant> {
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = kept.get(token)?;
@@ -136,6 +125,7 @@ mod tests {
             ))
             .unwrap(),
             selection: Selection::Assets(vec![Uuid::from_u128(7)]),
+            planned: vec![Uuid::from_u128(7)],
             name: name.to_owned(),
         }
     }
