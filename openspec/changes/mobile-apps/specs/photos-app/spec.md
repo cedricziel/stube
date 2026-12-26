@@ -1016,7 +1016,7 @@ The app SHALL let the person save the original of a photo open in the Library vi
 
 ### Requirement: Send and save a video
 
-The app SHALL let the person send and, where the device can, save the original of a video open in the video viewer, from their own albums, their Library and albums shared with them. Each action SHALL ask first and say that the file can include where and when the video was taken. A video SHALL go as the original alone, with no preview or metadata-removal choice. A copy of a video MAY hold up to 2 GiB; a larger one SHALL be refused with nothing sent or saved.
+The app SHALL let the person send and, where the device can, save the original of a video open in the video viewer, from their own albums, their Library and albums shared with them. Each action SHALL ask first and say that the file can include where and when the video was taken. A video SHALL go as the original alone, up to 2 GiB.
 
 #### Scenario: Save a video from a shared album
 
@@ -1028,7 +1028,12 @@ The app SHALL let the person send and, where the device can, save the original o
 - **WHEN** the server refuses the video to this account (not found or not allowed)
 - **THEN** nothing is sent or saved and no action is offered
 
+#### Scenario: Video over the limit
 
+- **WHEN** a video is larger than 2 GiB
+- **THEN** nothing is sent or saved, and the app says to open Stube in a browser to download it
+
+### Requirement: Metadata removal for a sent copy
 
 The app SHALL be able to rewrite a JPEG into a file that keeps the picture and its orientation and carries none of the metadata it was taken with. It SHALL build the file from the unchanged image data and headers it writes itself, carry a colour profile only when it is, apart from its ID field, exactly a listed standard one, verify what it wrote, read in bounded pieces, and refuse, producing no file, anything it cannot classify with certainty.
 

@@ -80,6 +80,23 @@ void main() {
     }
   }
 
+  test('a video over the limit says where to get it instead', () {
+    for (final (action, what) in [
+      (PhotosCopyAction.save, 'save'),
+      (PhotosCopyAction.send, 'send'),
+    ]) {
+      expect(
+        photosSendCopyFailureMessage(
+          PhotosSendCopyStatus.tooLarge,
+          action: action,
+          video: true,
+        ),
+        'This video is too large to $what here. Open Stube in a browser to '
+        'download it.',
+      );
+    }
+  });
+
   testWidgets('a video is saved after the person agrees', (tester) async {
     await open(tester);
 

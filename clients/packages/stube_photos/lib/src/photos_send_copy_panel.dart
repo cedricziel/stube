@@ -50,6 +50,9 @@ String? photosSendCopyFailureMessage(
           'with a motion clip, a depth map, an HDR gain map or an unusual '
           'colour profile, cannot be rewritten safely. Turn off "Remove '
           'metadata" to send the original instead.',
+    PhotosSendCopyStatus.tooLarge when video =>
+      'This video is too large to $what here. Open Stube in a browser to '
+          'download it.',
     PhotosSendCopyStatus.tooLarge =>
       'This $kind is too large to $what. $nothing',
     PhotosSendCopyStatus.unavailable =>
