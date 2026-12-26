@@ -16,6 +16,8 @@ export 'package:stube_api/stube_api.dart'
         PhotosTimelineBucket,
         PhotosTimelineBucketList,
         PhotosTimelineBucketItem,
+        SearchItem,
+        SearchResponse,
         StubeProblem;
 
 export 'src/account_directory.dart';
@@ -32,6 +34,7 @@ export 'src/files_backup_client.dart';
 export 'src/household_members_client.dart';
 export 'src/household_modules_client.dart';
 export 'src/household_scope.dart';
+export 'src/household_search.dart';
 export 'src/left_behind_albums_client.dart';
 export 'src/lock_file.dart';
 export 'src/my_households_client.dart';

@@ -18,6 +18,12 @@ In **Settings**, tap **Share server address** beside the address under your name
 
 On the sign-in screen, tap **Use a different address** and then **Saved servers**. If you have three or more saved servers, type part of the address in **Filter servers** to narrow the list. Choose an address to fill the field. You can edit it before tapping **Connect**. To use the address in another app, tap the copy icon beside it. Hub keeps whatever you typed in the field. Neither action contacts the server.
 
+## Find a trip in Files and Photos
+
+In Hub, go to **Settings → Search household**. Enter a trip name and tap the magnifying glass. Choose a file to read it in Files or a photo to see it in Photos. Return to **Settings → Search household** to check the same search again. Hub keeps the submitted words until you edit them, switch households or leave the session. Tap **Next results** for another page.
+
+To check sharing on a phone, use a test account with access to a shared itinerary and photo that match the same word. Open both, then have the owner withdraw each share in turn. Search again after each change. Only the remaining shared item should appear, then neither. If the connection fails, use **Retry**.
+
 ## Use Files in Hub
 
 Files keeps one previous distinct save for files in your Home. It counts toward storage. Another change replaces that save, even if an editor or an autosave made it. Copies start without history. Moving a file out of Home or permanently deleting it removes its history. Keep a separate backup for older versions.

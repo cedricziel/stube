@@ -469,9 +469,7 @@ void main() {
     });
     tearDown(() => assets = null);
 
-    Future<void> choose(WidgetTester tester) async {
-      await photoInfo(tester);
-      expect(households.resolves, isEmpty);
+    Future<void> readyFiles(WidgetTester tester) async {
       platform.page.post(
         bridgeChannelName,
         jsonEncode({
@@ -489,6 +487,102 @@ void main() {
         }),
       );
       await idle(tester);
+    }
+
+    final trip = [
+      for (final (key, type, title) in [
+        (id, 'files/file', 'Itinerary.md'),
+        (photosAsset, 'photos/asset', 'Garden'),
+      ])
+        {
+          'id': key,
+          'type': type,
+          'title': title,
+          'deep_link': '/$type/$key',
+          'web_url': 'https://other.invalid',
+          'score': 1.0,
+          'icon': 'file',
+          'snippet': '',
+          'updated_at': '2026-01-01T00:00:00Z',
+        },
+    ];
+
+    Future<void> searchPage(WidgetTester tester) async {
+      await openSettings(tester);
+      final tile = find.text('Search household');
+      expect(tile, findsOneWidget);
+      await tester.ensureVisible(tile);
+      await tester.pump();
+      await tester.tap(tile);
+      await turnPage(tester);
+    }
+
+    Future<void> findTrip(WidgetTester tester) async {
+      server.tripHits = trip;
+      await open(tester);
+      await searchPage(tester);
+      await tester.enterText(find.byType(TextField), 'Marienplatz');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await idle(tester);
+      expect(server.searches.single.queryParameters, {'query': 'Marienplatz'});
+    }
+
+    testWidgets('trip_search_opens_both_and_drops_revoked_hits', (
+      tester,
+    ) async {
+      server.preview = preview;
+      await findTrip(tester);
+      final file = find.text('Itinerary.md');
+      final photo = find.text('Garden');
+      expect(tester.getTopLeft(file).dy, lessThan(tester.getTopLeft(photo).dy));
+      await tester.tap(file);
+      await turnPage(tester);
+      expect(households.resolves.single.ids, [id]);
+      await readyFiles(tester);
+      expect(platform.page.scripts.join(), contains('/file/$id'));
+      households.objects[homeId]!.clear();
+      server.tripHits = [trip.last];
+      await searchPage(tester);
+      expect(file, findsNothing);
+      await tester.tap(photo);
+      await turnPage(tester);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to Library'));
+      await turnPage(tester);
+      server.tripHits = [];
+      await searchPage(tester);
+      expect(photo, findsNothing);
+      expect(find.text('No matches'), findsOneWidget);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('trip_search_denied_and_retry', (tester) async {
+      await findTrip(tester);
+      server.denySearch = true;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      server.denySearch = false;
+      server.searchFailure = 503;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      server.searchFailure = null;
+      await tester.tap(find.text('Retry'));
+      await idle(tester);
+      households.objects[homeId]!.clear();
+      server.tripHits = [];
+      await tester.tap(find.text('Itinerary.md'));
+      await idle(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(households.resolves.single.ids, [id]);
+      expect(launched, isEmpty);
+    });
+
+    Future<void> choose(WidgetTester tester) async {
+      await photoInfo(tester);
+      expect(households.resolves, isEmpty);
+      await readyFiles(tester);
       final button = find.text('Open in Files');
       await tester.ensureVisible(button);
       await tester.tap(button);
