@@ -2,6 +2,16 @@
 
 Start with households using Nextcloud for files and photos. After a month, would both the person running the server and another household member choose to keep using Stube?
 
+## Prioritize Apple devices
+
+Build around **Stube Hub** on iPhone, iPad and Mac. Keep **Stube Photos** as the optional app for automatic camera backup. Members can browse their photos in Hub. The web interface remains available on every platform.
+
+1. [Make Hub recognizable](https://github.com/cedricziel/stube/issues/1869). Use the Stube house on the Home Screen, at launch and in the Dock. Show distinct icons and readable names for enabled apps, including at large text sizes.
+2. Check the same task on a compact iPhone and a wide iPad. After sign-in, keep the member in Hub and preserve the selected household when switching views.
+3. [Bring folder sync to Hub on Mac](https://github.com/cedricziel/stube/issues/1824). Choose a folder, edit in Finder while offline, reconnect and keep both drafts after a conflict. Show when sync stops. A Mac user should only need to install Hub.
+
+These are delivery priorities. The Linux pilot is still the reference for safe folder sync. Keep existing Android support and the physical phone and Linux trial checks below. Record build, simulator and physical device evidence separately. A passing build alone does not establish that background uploads work on a locked iPhone.
+
 ## Finish core tasks on all four surfaces
 
 [Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Start with a verified backup and a clean restore. Verify file history before rolling out two-way sync. Phone checks and import previews can proceed independently. Require evidence for every other P0 outcome before recruiting households for the [trial](switching-trial.md).
@@ -95,7 +105,7 @@ A club needs to edit documents without circulating copies. Two members can co-ed
 ## What comes next
 
 - **Recovery and portability.** Extend the first restore drill to guided upgrades, TrueNAS, storage limits and integrity checks, bulk undo, configurable history and a readable household export. Show the last verified restore separately from the last successful backup. Include originals, photo sidecars, calendars, contacts and notes as each becomes available.
-- **Everyday access.** Expand sync to Windows, macOS and Linux, multiple selected folders and on-demand files. Show people what remains local when access ends. Keep Music working while other apps are open.
+- **Everyday access.** After Mac, expand desktop coverage to Windows and extend the Linux pilot. Add multiple selected folders and on-demand files. Show people what remains local when access ends. Keep Music working while other apps are open.
 - **Household paperwork.** Test receipts, expiring contracts, duplicate detection and email intake after invoice retrieval works. Keep local intelligence optional. People must be able to complete the same work manually.
 - **Group coordination.** Consider bookmarks, polls and forms when a pilot group needs them. Keep CalDAV and CardDAV available alongside the Stube calendar and address book. Keep ordinary tasks in General and camera backup in Photos.
 - **Later bets.** Recipes, inventory, mail clients and calls need repeated demand. Revisit a marketplace when independent module authors need distribution. Defer custom office engines, mail hosting, password storage, enterprise compliance, broad automation and further shell customization.

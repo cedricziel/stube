@@ -277,7 +277,7 @@ pub(super) async fn export(
     let mut file = out.file("tasks/chores.json").await?;
     file.write_all(b"[")?;
     let mut rows = sqlx::query_scalar::<_, String>(
-        "SELECT json_build_object('id',id,'title',title,'due_on',due_on,'frequency','weekly',
+        "SELECT json_build_object('id',id,'list_id',list_id,'title',title,'due_on',due_on,'frequency','weekly',
  'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text FROM chores ORDER BY id",
     )
     .bind(allowed)

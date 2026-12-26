@@ -10,6 +10,8 @@ pub const MAX_CARD_BYTES: usize = 1024 * 1024;
 pub struct Card<'a> {
     source: &'a str,
     uid: String,
+    name: String,
+    phone: Option<String>,
 }
 
 impl std::fmt::Debug for Card<'_> {
@@ -36,6 +38,7 @@ impl<'a> Card<'a> {
         let mut version = None;
         let mut uid = None;
         let mut formatted = None;
+        let mut phone = None;
         let mut name = None;
         while let Some(line) = lines.next() {
             let mut field = line.to_owned();
@@ -61,6 +64,10 @@ impl<'a> Card<'a> {
                 "VERSION" => &mut version,
                 "UID" if value.len() > 1024 => return None,
                 "UID" => &mut uid,
+                "TEL" if phone.is_none() => {
+                    phone = Some(value.to_owned());
+                    continue;
+                }
                 "FN" => &mut formatted,
                 "N" => &mut name,
                 _ => continue,
@@ -69,10 +76,15 @@ impl<'a> Card<'a> {
                 return None;
             }
         }
-        if version.as_deref()? != "3.0" || formatted.is_none() || name.is_none() {
+        if version.as_deref()? != "3.0" || name.is_none() {
             return None;
         }
-        Some(Self { source, uid: uid? })
+        Some(Self {
+            source,
+            uid: uid?,
+            name: formatted?,
+            phone,
+        })
     }
 
     /// The unfolded identifier, unique within this household's book.
@@ -88,28 +100,52 @@ impl<'a> Card<'a> {
     }
 }
 
+mod api;
 mod dav;
 mod storage;
 pub use storage::Book;
 
-use stube_sdk::{Capability, Manifest, Migration, Module};
+use stube_sdk::{
+    BoxFuture, Capability, Manifest, Migration, Module, ModuleCtx, ModuleError, Problem,
+};
 
 /// One shared address book in each enabled household.
 #[derive(Debug, Default)]
-pub struct Contacts;
+pub struct Contacts(std::sync::OnceLock<ModuleCtx>);
 
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
             .contract("^1.14")
             .protocols(&["carddav"])
-            .capabilities(&[Capability::Db, Capability::Authz])
+            .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
     }
 
-    fn contribute(
-        &self,
-        contributions: &mut stube_sdk::Contributions,
-    ) -> Result<(), stube_sdk::ModuleError> {
+    fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        Box::pin(async move {
+            self.0
+                .set(ctx)
+                .map_err(|_| ModuleError("Contacts already started".into()))
+        })
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            let ctx = self
+                .0
+                .get()
+                .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
+            api::call(ctx, call, action, args).await
+        })
+    }
+
+    fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
+        api::contribute(contributions)?;
         contributions.add(stube_sdk::WellKnownClaim::new("carddav", "/dav/contacts/"));
         for route in dav::routes() {
             contributions.add(route);

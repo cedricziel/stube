@@ -15,13 +15,14 @@ kind = "module"
 workspace = true
 
 [dependencies]
+serde_json.workspace = true
 quick-xml.workspace = true
 stube-dav.workspace = true
-axum = { workspace = true, default-features = false }
+axum = { workspace = true, default-features = false, features = ["query"] }
 http.workspace = true
 stube-sdk.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
-uuid = { workspace = true, features = ["v7"] }
+uuid = { workspace = true, features = ["v7", "serde"] }
 
 [dev-dependencies]
 stube-identity.workspace = true

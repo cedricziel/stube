@@ -66,6 +66,9 @@ async fn handle(
     none: IfNoneMatch,
     body: Body,
 ) -> Response {
+    if principal.kind() != stube_sdk::PrincipalKind::User {
+        return Status::FORBIDDEN.into_response();
+    }
     let request = Request {
         method,
         uri,

@@ -302,7 +302,7 @@ for path in \
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# How the backups went needs a signed-in web session.
+# Backup status requires a signed-in web or Hub session.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/system/backup" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # Asking for a mount rescan needs a signed-in household admin too.
@@ -344,6 +344,8 @@ done
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
+
+For builds with Contacts, run `cargo test -p stube --features contacts --test contacts` against the throwaway test database. This checks the optional directory alongside CardDAV, including guest denial through REST and MCP.
 
 ## Verify Flutter iOS builds
 

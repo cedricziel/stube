@@ -103,3 +103,23 @@ The importer SHALL stop before continuing into a shared destination, even when t
 - **WHEN** a subtree update bumps the row version before a guarded creation finishes
 - **THEN** the original retry SHALL still publish metadata once and an ordinary request SHALL NOT settle the unfinished file
 - **AND** ordinary create-with-replacement, content PUT and WebDAV PUT SHALL refuse replacement until the guarded retry publishes the file
+
+### Requirement: Inspect a synced folder in Files web
+
+Files web SHALL let a member with a read-only directory picker preview one locally synced Nextcloud folder without sending any source data to Stube or requesting Nextcloud credentials. It SHALL distinguish local coverage from the remote library and show known size, file and folder counts, exclusions, unreadable paths and unknown capacity.
+
+#### Scenario: Inspect and close
+
+- **WHEN** a member previews a synced folder containing a file, an empty directory and an inaccessible subtree
+- **THEN** the browser counts the readable entries including the root, names the gap and explains that shares, history and unsynced items are outside the preview
+- **AND** closing the preview leaves both libraries unchanged
+
+#### Scenario: Permission refused during enumeration
+
+- **WHEN** the picker or root listing denies access
+- **THEN** no partial results appear and the member can retry without exposing the underlying exception or sending data
+
+#### Scenario: Stop inspecting
+
+- **WHEN** the member closes the dialog or the session ends during enumeration
+- **THEN** the client stops before the next read and discards late results

@@ -74,7 +74,7 @@ A file whose name is taken by other content SHALL be saved under a new name. The
 
 ### Requirement: Private destination folder
 
-Uploads SHALL go to "Uploaded to Photos" in the member's home root. If that folder has a share or link, the client SHALL take the first of "Uploaded to Photos (2)", "(3)" and so on that is free or has neither. The check SHALL run at the start of every batch, before any byte is sent.
+Uploads SHALL go to "Uploaded to Photos" in the member's home root. If that folder has a share or link, the client SHALL take the first of "Uploaded to Photos (2)", "(3)" and so on that is free or has neither. The check SHALL run at the start of every batch, before any byte is sent, and again before a retry of a file that has not been created yet. A retry of only the album step needs no check.
 
 #### Scenario: Private folder exists
 
@@ -90,6 +90,11 @@ Uploads SHALL go to "Uploaded to Photos" in the member's home root. If that fold
 
 - **WHEN** the folder gets a link after the first batch, and the member uploads again without reloading
 - **THEN** the second batch does not go to that folder
+
+#### Scenario: Retry after sharing
+
+- **WHEN** a create fails, the folder is shared, and the member retries
+- **THEN** the file is not created in the shared folder but in the next private one, and if the home root was shared instead, the retry waits for "Upload anyway"
 
 ### Requirement: Shared home needs a decision
 
@@ -112,7 +117,7 @@ If the home root has a share or link, the client SHALL hold the batch and say th
 
 ### Requirement: Progress, cancel and retry
 
-The client SHALL show progress per file and overall, let the person cancel one file, and let them retry a failed one. Uploads SHALL go on when the Photos window closes and SHALL report to the shell tray. Leaving or reloading the page while uploads are queued or running SHALL warn.
+The client SHALL show progress per file and overall, let the person cancel one file, and let them retry a failed one. When nothing is uploading or waiting, "Clear list" SHALL take the list off the screen, failed files included. Uploads SHALL go on when the Photos window closes and SHALL report to the shell tray. Leaving or reloading the page while uploads are queued or running SHALL warn. A file that is uploaded and still waits to be added to its album counts as running.
 
 #### Scenario: Cancel one
 
@@ -131,7 +136,7 @@ The client SHALL show progress per file and overall, let the person cancel one f
 
 ### Requirement: Named upload failures
 
-A 413 SHALL fail only its file, named as too large. A 507 SHALL fail its file and every file still queued with the reason that storage is full, without sending the queued ones. Failed files SHALL be retryable.
+A 413 SHALL fail only its file, named as too large. A 507 SHALL fail its file and every file still queued with the reason that storage is full, without sending the queued ones. Failed files SHALL be retryable and SHALL stay listed when more files are added. A retry after the create answered 404 SHALL send the bytes again. A file cancelled after it was saved SHALL say that it is in the library and not in the album.
 
 #### Scenario: Too large
 

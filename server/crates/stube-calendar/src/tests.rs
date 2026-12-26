@@ -201,6 +201,9 @@ fn call(p: Principal) -> Call {
     Call(p, scope, None)
 }
 async fn rest(ctx: &ModuleCtx, p: Principal, id: Uuid, input: Option<Value>) -> Response {
+    request(ctx, p, &format!("/events/{id}"), input).await
+}
+async fn request(ctx: &ModuleCtx, p: Principal, path: &str, input: Option<Value>) -> Response {
     let mut router = Router::new();
     for r in super::api::routes() {
         router = router.route(r.path, r.handler);
@@ -210,7 +213,7 @@ async fn rest(ctx: &ModuleCtx, p: Principal, id: Uuid, input: Option<Value>) -> 
         .with_state(ctx.clone())
         .oneshot(
             Request::builder()
-                .uri(format!("/events/{id}"))
+                .uri(path)
                 .method(if input.is_some() { "PUT" } else { "GET" })
                 .header("content-type", "application/json")
                 .body(Body::from(input.map(|v| v.to_string()).unwrap_or_default()))
@@ -333,4 +336,57 @@ async fn full_calendar_keeps_retries_and_edits_available() {
     );
     assert_eq!(store.put(id, None, PICKUP).await.unwrap_err().status(), 412);
     store.put(id, Some(tag), MOVED).await.unwrap();
+}
+
+#[tokio::test]
+async fn calendar_list_parity() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    let other = homes.create("Other").await.unwrap().id;
+    let p = user(h, Role::Member);
+    let module = Calendar::default();
+    module.start(ctx.clone()).await.unwrap();
+    let ids = [Uuid::now_v7(), Uuid::now_v7()];
+    for (household, id, source) in [
+        (other, Uuid::now_v7(), PICKUP.to_owned()),
+        (h, ids[1], PICKUP.replace("pickup@example", "other@example")),
+        (h, ids[0], PICKUP.to_owned()),
+    ] {
+        json_body(
+            rest(
+                &ctx,
+                user(household, Role::Member),
+                id,
+                Some(json!({"ical":source})),
+            )
+            .await,
+        )
+        .await;
+    }
+    let listed = json_body(request(&ctx, p.clone(), "/events", None).await).await;
+    assert_eq!(
+        listed,
+        json!({"ids":ids.map(|id|format!("stube:calendar:event:{id}"))})
+    );
+    assert_eq!(
+        listed,
+        module
+            .call_tool(&call(p), "list_events", json!({}))
+            .await
+            .unwrap()
+    );
+    let guest = user(h, Role::Guest);
+    assert_eq!(
+        request(&ctx, guest.clone(), "/events", None).await.status(),
+        403
+    );
+    assert_eq!(
+        module
+            .call_tool(&call(guest), "list_events", json!({}))
+            .await
+            .unwrap_err()
+            .status(),
+        403
+    );
 }
