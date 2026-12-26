@@ -24,3 +24,12 @@ transport exemptions. No schema, tables, events, migration or SDK changes.
 
 Device exports survive revocation. Tell travelers to remove them. A suspended
 webview can be evicted, so keep local originals and verify saved copies.
+
+## Shared browser sessions
+
+A web account-menu change affects every tab sharing the session cookie.
+Signal successful changes with a random local storage marker containing no
+account, household or file details. Check again on history restoration.
+With storage blocked use a live channel. Unmount the previous desktop even
+when navigation cannot complete offline. Warn members to save work in other
+tabs first. No remote session polling or new authorization.

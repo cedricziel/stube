@@ -4,7 +4,7 @@
  */
 import { CONTRACT_VERSION } from "@stube/sdk";
 import shared from "@stube/sdk/shared-specifiers.json";
-import { mount } from "svelte";
+import { mount, unmount } from "svelte";
 import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
 import type { ShellTheme } from "./context/services.ts";
@@ -19,6 +19,7 @@ export async function startDesktop(
   target: HTMLElement,
   booted: Booted,
   theme: ShellTheme,
+  signal: AbortSignal,
 ): Promise<void> {
   const shell = createShell(booted, {
     origin: location.origin,
@@ -52,6 +53,7 @@ export async function startDesktop(
     document,
   });
   const desktop = await shell.loadDesktop();
+  if (signal.aborted) return;
   const loaderOptions = {
     contract: CONTRACT_VERSION,
     svelte: shared.svelte,
@@ -66,10 +68,17 @@ export async function startDesktop(
   // Before mounting, which starts keeping the URL on the focused window.
   const href = location.href;
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
-  mount(App, {
+  const view = mount(App, {
     target,
     props: { booted, shell, desktop, loaderOptions, apple },
   });
+  signal.addEventListener(
+    "abort",
+    () => {
+      void unmount(view);
+    },
+    { once: true },
+  );
   new ManifestWatch({
     fetch: (input, init) => fetch(input, init),
     manifest: booted.manifest,

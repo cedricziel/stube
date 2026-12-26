@@ -2,6 +2,9 @@
 
 ## Start from a shared note
 
+Save work in every browser tab before signing out or changing households.
+The other tabs restart too, so no one can keep using the previous desktop.
+
 In Files on the web or in Hub, open the shared folder while online.
 Select a `.md` or `.markdown` file and choose **Edit note**. On iPhone
 or iPad, touch and hold the row to find **Edit note**. The editor reads
