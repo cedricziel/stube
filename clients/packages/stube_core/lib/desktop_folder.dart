@@ -103,8 +103,17 @@ typedef CopyResult = ({
 /// The signed-in household's managed desktop folders.
 final class DesktopFolder {
   /// Bind to one account and screen lifetime.
-  DesktopFolder(this._client, {required bool Function() isCurrent})
-    : _active = isCurrent;
+  DesktopFolder({
+    required Uri baseUrl,
+    required http.Client httpClient,
+    required bool Function() isCurrent,
+    AccountSessionAuthHandler? auth,
+  }) : _active = isCurrent,
+       _client = StubeClient(
+         baseUrl: baseUrl,
+         httpClient: _ActiveTransport(httpClient, isCurrent),
+         auth: auth,
+       );
 
   /// Use the same credentials and revocation path as the rest of Hub.
   DesktopFolder.forSession(
@@ -113,14 +122,12 @@ final class DesktopFolder {
     required bool Function() isCurrent,
     required Future<void> Function(AccountSession) onAuthenticationFailure,
   }) : this(
-         StubeClient(
-           baseUrl: session.server.origin,
-           httpClient: httpClient,
-           auth: AccountSessionAuthHandler(
-             session,
-             isCurrent: isCurrent,
-             onAuthenticationFailure: onAuthenticationFailure,
-           ),
+         baseUrl: session.server.origin,
+         httpClient: httpClient,
+         auth: AccountSessionAuthHandler(
+           session,
+           isCurrent: isCurrent,
+           onAuthenticationFailure: onAuthenticationFailure,
          ),
          isCurrent: isCurrent,
        );
@@ -186,6 +193,7 @@ final class DesktopFolder {
           ? 'pending'
           : 'checked',
     );
+    _check();
     return (
       verified: verified,
       different: different,
@@ -204,6 +212,7 @@ final class DesktopFolder {
         id: folder.split(':').last,
         body: FolderObservation(state: state),
       );
+      _check();
       return true;
     } on StubeProblem catch (e) {
       if ([401, 403, 404].contains(e.status)) rethrow;
@@ -211,5 +220,17 @@ final class DesktopFolder {
     } on Exception {
       return false;
     }
+  }
+}
+
+// StubeClient may retry with cached authorization after a transient failure.
+final class _ActiveTransport extends http.BaseClient {
+  _ActiveTransport(this.client, this.active);
+  final http.Client client;
+  final bool Function() active;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (!active()) throw StateError('Stopped');
+    return client.send(request);
   }
 }

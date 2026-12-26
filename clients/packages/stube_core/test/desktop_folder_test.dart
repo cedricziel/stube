@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:stube_api/stube_api.dart';
 import 'package:stube_core/desktop_folder.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
 const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
@@ -14,70 +14,71 @@ void main() {
   late bool active, denied, stop, changed;
   late List<String> installed, reports;
   late int downloads;
+  int? stopStatus;
   setUp(() {
     active = true;
+    stopStatus = null;
     denied = stop = changed = false;
     installed = [];
     reports = [];
     downloads = 0;
     source = DesktopFolder(
-      StubeClient(
-        baseUrl: Uri.https('example.org'),
-        httpClient: MockClient((request) async {
-          final path = request.url.path;
-          if (request.method == 'POST') {
-            expect(
-              path,
-              '/api/files/v1/folders/${folder.split(':').last}/sync-report',
-            );
-            expect(request.headers['Idempotency-Key'], isNotNull);
-            final body = jsonDecode(request.body) as Map;
-            expect(body.keys, ['state']);
-            reports.add(body['state'] as String);
-            return http.Response('', 204);
-          }
-          if (path.endsWith('/content')) {
-            downloads++;
-            if (stop) active = false;
-            return http.Response('day', 200);
-          }
-          if (denied && path.contains(folder.split(':').last)) {
-            return http.Response('{}', 403);
-          }
-          final items = path.endsWith('/spaces')
-              ? [
-                  {'kind': 'home', 'root': root},
-                ]
-              : path.contains(root.split(':').last)
-              ? [
-                  {
-                    'kind': 'folder',
-                    'parent': root,
-                    'id': folder,
-                    'name': 'Trip',
-                    'origin': 'managed',
-                  },
-                ]
-              : [
-                  for (final n in [3, 4])
-                    {
-                      'kind': 'file',
-                      'id':
-                          'stube:files:file:00000000-0000-4000-8000-00000000000$n',
-                      'parent': folder,
-                      'name': '$n.txt',
-                      'origin': 'managed',
-                      'size': 3,
-                      'blake3': digest(utf8.encode('day')),
-                    },
-                ];
-          return http.Response(
-            jsonEncode({'items': items, 'next_cursor': null}),
-            200,
-            headers: {'content-type': 'application/json'},
+      baseUrl: Uri.https('example.org'),
+      httpClient: MockClient((request) async {
+        final path = request.url.path;
+        if (request.method == 'POST') {
+          expect(
+            path,
+            '/api/files/v1/folders/${folder.split(':').last}/sync-report',
           );
-        }),
-      ),
+          expect(request.headers['Idempotency-Key'], isNotNull);
+          final body = jsonDecode(request.body) as Map;
+          expect(body.keys, ['state']);
+          reports.add(body['state'] as String);
+          if (stopStatus != null) active = false;
+          return http.Response('', stopStatus ?? 204);
+        }
+        if (path.endsWith('/content')) {
+          downloads++;
+          if (stop) active = false;
+          return http.Response('day', 200);
+        }
+        if (denied && path.contains(folder.split(':').last)) {
+          return http.Response('{}', 403);
+        }
+        final items = path.endsWith('/spaces')
+            ? [
+                {'kind': 'home', 'root': root},
+              ]
+            : path.contains(root.split(':').last)
+            ? [
+                {
+                  'kind': 'folder',
+                  'parent': root,
+                  'id': folder,
+                  'name': 'Trip',
+                  'origin': 'managed',
+                },
+              ]
+            : [
+                for (final n in [3, 4])
+                  {
+                    'kind': 'file',
+                    'id':
+                        'stube:files:file:00000000-0000-4000-8000-00000000000$n',
+                    'parent': folder,
+                    'name': '$n.txt',
+                    'origin': 'managed',
+                    'size': 3,
+                    'blake3': digest(utf8.encode('day')),
+                  },
+              ];
+        return http.Response(
+          jsonEncode({'items': items, 'next_cursor': null}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
       isCurrent: () => active,
     );
   });
@@ -93,6 +94,13 @@ void main() {
     },
     progress: (_, _) {},
   );
+  for (final status in [409, 204]) {
+    test('stop_during_report_$status', () async {
+      stopStatus = status;
+      await expectLater(run(), throwsStateError);
+      expect(reports, ['checked']);
+    });
+  }
   test('receive_verified_home', () async {
     expect((await source.folders()).single.name, 'Trip');
     expect((await run()).verified, 2);
