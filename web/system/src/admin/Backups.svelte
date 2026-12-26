@@ -1,0 +1,69 @@
+<script lang="ts">
+  import type { ModuleContext } from "@stube/sdk";
+  import { call } from "../api.ts";
+  import { age } from "../format.ts";
+  import Loaded from "../Loaded.svelte";
+  import { isInstanceAdmin } from "./instance.ts";
+
+  interface Backup {
+    readonly last_success_at: string | null;
+    readonly last_outcome: "ok" | "full" | "failed";
+  }
+
+  let { ctx }: { ctx: ModuleContext } = $props();
+
+  let backup: Backup | null = $state(null);
+
+  async function load(): Promise<void> {
+    const { data } = await call<{ readonly backup: Backup | null }>(
+      ctx.api,
+      "GET",
+      "/system/backup",
+      { signal: ctx.signal },
+    );
+    backup = data.backup;
+  }
+</script>
+
+{#await isInstanceAdmin(ctx) then admin}
+  {#if admin}
+    <section>
+      <h3 class="type-heading">Backups</h3>
+      <Loaded {load}>
+        {#if !backup}
+          <p>No backup recorded yet</p>
+        {:else}
+          {#if backup.last_success_at}
+            <p>
+              Last good backup: {age(ctx.session, backup.last_success_at)}
+            </p>
+          {/if}
+          {#if backup.last_outcome === "full"}
+            <p class="error">
+              The backup destination is full. Free space there or choose another
+              destination.
+            </p>
+          {:else if backup.last_outcome === "failed"}
+            <p class="error">The last attempt failed.</p>
+          {/if}
+        {/if}
+      </Loaded>
+    </section>
+  {/if}
+{/await}
+
+<style>
+  section {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  h3,
+  p {
+    margin: 0;
+  }
+
+  .error {
+    color: var(--danger);
+  }
+</style>

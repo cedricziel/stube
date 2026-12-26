@@ -18,6 +18,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import '../files_link.dart';
 import '../files_link_opener.dart';
+import '../household_search_page.dart';
 import '../household_switcher.dart';
 import '../incoming_links.dart';
 import '../modules_index.dart';
@@ -544,6 +545,77 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (link != null && link.isActive) _navigator?.removeRoute(link);
   }
 
+  String _searchQuery = '';
+
+  void _searchHousehold() {
+    final household = widget.session.tokens.household;
+    if (household == null || _linkRoute != null) return;
+    final navigator = _navigator = Navigator.of(context);
+    final origin = widget.session.server.origin;
+    late final Route<void> route;
+    bool current() => _isCurrentHousehold(household) && route.isCurrent;
+
+    String address(SearchItem item) =>
+        '$origin/app/${item.type_}/${Uri.encodeComponent(item.id)}';
+    String? source(SearchItem item) {
+      final url = address(item);
+      if ((item.type_ == 'files/file' || item.type_ == 'files/folder') &&
+          _hostsFiles &&
+          FilesLink.parse(url, origin).$1?.id == item.id) {
+        return 'Files';
+      }
+      if (item.type_ == 'photos/asset' &&
+          _photosPath(url) == '/asset/${item.id}') {
+        return 'Photos';
+      }
+      return null;
+    }
+
+    route = MaterialPageRoute<void>(
+      builder: (_) => HouseholdSearchPage(
+        initialQuery: _searchQuery,
+        remember: (query) {
+          if (current()) _searchQuery = query;
+        },
+        search: (query, cursor, fresh) => searchHousehold(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: () => current() && fresh(),
+          onAuthenticationFailure: _endSession,
+          query: query,
+          cursor: cursor,
+        ),
+        source: source,
+        open: (item, fresh) async {
+          bool active() => current() && fresh();
+          if (!active()) return false;
+          switch (source(item)) {
+            case 'Photos':
+              navigator.pop();
+              _showPhotos('/asset/${item.id}');
+              return true;
+            case 'Files':
+              final error = await _filesLinkOpener(
+                isCurrent: active,
+                showRoute: _showFilesRoute,
+              ).open(address(item), pasted: false);
+              if (error != null || !active()) return false;
+              navigator.pop();
+              return true;
+            default:
+              return false;
+          }
+        },
+      ),
+    );
+    _linkRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_linkRoute == route) _linkRoute = null;
+      }),
+    );
+  }
+
   /// Opens the "Open a link" screen. Its answers belong to this screen: closing it, for any
   /// reason, drops a check that is still running before it can show anything.
   void _openLink({String? sharedText}) {
@@ -760,6 +832,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Drops every link that waits, is being checked or waits for the person to review, from either
   /// intake: the household or account it was meant for is going away.
   void _dropLinks() {
+    _searchQuery = '';
     _intakeRun++;
     widget.incomingLinks?.clear();
     _sharedText = null;
@@ -1252,6 +1325,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             value: enabled == 1 ? '1 turned on' : '$enabled turned on',
             onTap: _openModules,
           ),
+          if (hostsFiles || _hostsPhotos)
+            StubeValueTile(
+              icon: 'search',
+              title: 'Search household',
+              value: hostsFiles && _hostsPhotos
+                  ? 'Files and Photos'
+                  : hostsFiles
+                  ? 'Files'
+                  : 'Photos',
+              onTap: _searchHousehold,
+            ),
           StubeValueTile(
             title: 'Sessions and devices',
             value: 'Review sign-ins or sign out another device',

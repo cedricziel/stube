@@ -5,9 +5,13 @@ import 'package:stube_module/stube_module.dart' show NativeModule;
 import 'package:stube_photos/stube_photos.dart';
 
 import 'native_module_mount.dart';
+import 'tasks.dart';
 
 /// The modules compiled into the General app, by module id (mobile-apps design D9).
-const hubNativeModules = <String, NativeModuleFactory>{'photos': _photos};
+const hubNativeModules = <String, NativeModuleFactory>{
+  'photos': _photos,
+  'tasks': _tasks,
+};
 
 /// Binds availability checks to the same stored servers Hub signed in with.
 Map<String, NativeModuleFactory> hubModulesFor(ServerRegistry registry) => {
@@ -41,3 +45,10 @@ NativeModule _photos({
   openSourceFile: openSourceFile,
   sendCopy: PhotosSendCopyService(sharer: const SharePlusCopySharer()),
 );
+
+NativeModule _tasks({
+  required AccountSession session,
+  required http.Client httpClient,
+  SourceFileOpener? openSourceFile,
+  VoidCallback? onSignInAgain,
+}) => const TasksModule();
