@@ -93,6 +93,50 @@ void main() {
   Finder row(String name) =>
       find.descendant(of: find.byType(StubeSheet), matching: find.text(name));
 
+  Future<void> openRoster(WidgetTester tester) async {
+    await open(tester);
+    await openSettings(tester);
+    final tile = find.text('Household members');
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('roster_reload_is_single_flight', (tester) async {
+    await openRoster(tester);
+    final gate = server.holdRoster = Completer<void>();
+    final reload = tester
+        .widget<TextButton>(find.widgetWithText(TextButton, 'Reload'))
+        .onPressed!;
+    reload();
+    reload();
+    await tester.pump();
+    expect(find.text('Alex Lake'), findsNothing);
+    server.rosterStatus = 403;
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(
+      server.requests.where((r) => r.path.endsWith('/members')),
+      hasLength(2),
+    );
+    expect(find.textContaining('Access denied'), findsOneWidget);
+  });
+
+  testWidgets('household_roster_clears_on_denial', (tester) async {
+    await openRoster(tester);
+    expect(find.text('Flat'), findsOneWidget);
+    expect(find.text('Alex Lake'), findsOneWidget);
+    expect(find.text('@alex · Household admin'), findsOneWidget);
+    expect(find.textContaining('hidden@example.test'), findsNothing);
+    expect(find.text('Invite a member'), findsNothing);
+    expect(server.handoffs, isEmpty);
+    server.rosterStatus = 403;
+    await tester.tap(find.text('Reload'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alex Lake'), findsNothing);
+    expect(find.textContaining('Access denied'), findsOneWidget);
+  });
+
   Future<void> openSessions(WidgetTester tester) async {
     await open(tester);
     await openSettings(tester);
