@@ -91,7 +91,7 @@ void main() {
       final source = File(params.sourceFilePath!);
 
       final name = source.uri.pathSegments.last;
-      saved.add((name: name, body: source.readAsStringSync()));
+      saved.add((name: name, body: source.readAsStringSync(encoding: latin1)));
       return dialogSaves ? '/chosen/$name' : null;
     },
   );
@@ -1416,20 +1416,42 @@ void main() {
     expectNoScratchLeft();
   });
 
-  testWidgets('a_folder_is_not_offered_to_the_save_dialog', (tester) async {
-    const folderId = 'stube:files:folder:0190aa00-0000-7000-8000-000000000008';
+  const folderUuid = '0190aa00-0000-7000-8000-000000000008';
+  const folderId = 'stube:files:folder:$folderUuid';
+  Future<void> saveFolder(WidgetTester tester) async {
     server.objects[homeId] = {
       folderId: objectSummary(folderId, type: 'files/folder', mime: ''),
     };
     await open(tester, saveDialog: saveSheet());
     await mountFiles(tester);
-
-    saveObject(page(), folderId);
+    saveObject(page(), {'id': folderId, 'name': 'wrong.zip', 'url': 'ignored'});
     await saveAnswered(tester);
+    expect(
+      server.requests,
+      contains((
+        path: '/api/files/v1/folders/$folderUuid/archive',
+        household: homeId,
+      )),
+    );
+    expect(server.contentReads.single.bearer, isTrue);
+    expect(launched, isEmpty);
+    expectNoScratchLeft();
+  }
 
-    expect(replyTo(page(), 40), contains('"unsupported"'));
-    expect(server.contentReads, isEmpty);
-    expect(saved, isEmpty);
+  testWidgets('hub_saves_folder_zip', (tester) async {
+    const bytes = 'PK\u0003\u0004\u0000\u00ff';
+    server.contents[homeId] = {folderUuid: latin1.encode(bytes)};
+    await saveFolder(tester);
+    expect(saved, [(name: 'Report.zip', body: bytes)]);
+    expect(replyTo(page(), 40), contains('"saved":true'));
+    expect(page().scripts.join(), isNot(contains(bytes)));
+  });
+
+  testWidgets('hub_denied_folder_zip', (tester) async {
+    server.contentStatus = 404;
+    await saveFolder(tester);
+    expect(replyTo(page(), 40), contains('"not-found"'));
+    expect(offered, isEmpty);
   });
 
   testWidgets('without_a_save_dialog_the_page_is_told_it_is_unavailable', (
