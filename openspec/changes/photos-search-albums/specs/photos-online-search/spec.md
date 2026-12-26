@@ -39,3 +39,18 @@ Photos SHALL index each album as its own search result holding its title and des
 
 - **WHEN** a member without `view` on an album, a guest, or a member of another household searches for its title
 - **THEN** the album is not found and no snippet, facet or total names it
+
+### Requirement: The web launcher shows matching albums first
+
+The web launcher SHALL ask for albums by name separately from other results, show the matching albums first under **Albums** as their title and the word "Album", and open an album from one Enter or click through its deep link. An album SHALL NOT appear twice, and a failing album request SHALL leave the other results.
+
+#### Scenario: Urlaub
+
+- **WHEN** a member types `Urlaub` into the launcher and an album `Urlaub in Ligurien` matches
+- **THEN** it is the first result, labelled `Album`, and Enter opens it in Photos
+
+#### Scenario: Album zuerst
+
+- **WHEN** viele Fotos und Dateien `Urlaub` enthalten
+- **THEN** steht das Album trotzdem oben unter **Albums**
+

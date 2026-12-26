@@ -22,6 +22,7 @@
     fullscreen?: boolean;
   } = $props();
 
+  const ALBUM = "photos/album";
   const id = $props.id();
   let query = $state("");
   let active = $state(0);
@@ -34,23 +35,49 @@
     snippet: string;
   }
   let results = $state<Hit[]>([]);
+  /** Albums whose name matches, asked for on their own so photos cannot crowd them out. */
+  let albums = $state<Hit[]>([]);
   let pending = $state(false);
   let failure = $state("");
   const matches = $derived(filterApps(apps, query));
-  const options = $derived([...matches, ...results]);
+  const options = $derived([...matches, ...albums, ...results]);
+  const groupOf = (index: number) =>
+    index < matches.length
+      ? "Apps"
+      : index < matches.length + albums.length
+        ? "Albums"
+        : "Results";
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
 
+  async function hits(
+    params: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<Hit[]> {
+    const query = new URLSearchParams(params);
+    const response = await shell.api.fetch(
+      `/api/v1/search?${query.toString()}`,
+      { signal },
+    );
+    await expectOk(response, "Search");
+    return ((await response.json()) as { items: Hit[] }).items;
+  }
+
   async function search(text: string, signal: AbortSignal): Promise<void> {
     try {
-      const params = new URLSearchParams({ query: text, limit: "8" });
-      const response = await shell.api.fetch(
-        `/api/v1/search?${params.toString()}`,
-        { signal },
-      );
-      await expectOk(response, "Search");
-      const { items } = (await response.json()) as { items: Hit[] };
-      if (!signal.aborted) results = items;
+      const [found, named] = await Promise.all([
+        hits({ query: text, limit: "8" }, signal),
+        // The group is an addition: without it the other results still show.
+        hits({ query: text, type: ALBUM, limit: "4" }, signal).catch(
+          (error: unknown) => {
+            if (signal.aborted) throw error;
+            return [];
+          },
+        ),
+      ]);
+      if (signal.aborted) return;
+      albums = named.filter((hit) => hit.type === ALBUM);
+      results = found.filter((hit) => hit.type !== ALBUM);
     } catch (error) {
       if (!signal.aborted)
         failure =
@@ -65,6 +92,7 @@
   $effect(() => {
     const text = query.trim();
     results = [];
+    albums = [];
     failure = "";
     const shouldSearch = open && Array.from(text).length >= 2;
     pending = shouldSearch;
@@ -147,10 +175,8 @@
     aria-label="Apps and results"
   >
     {#each options as item, i (item.id)}
-      {#if i === 0 || i === matches.length}
-        <li role="presentation" class="section">
-          {i < matches.length ? "Apps" : "Results"}
-        </li>
+      {#if i === 0 || groupOf(i) !== groupOf(i - 1)}
+        <li role="presentation" class="section">{groupOf(i)}</li>
       {/if}
       <!-- The combobox keeps focus and handles the keys. -->
       <li
@@ -168,7 +194,8 @@
           />
           <span class="hit">
             <span>{item.title}</span>
-            {#if item.snippet}<span class="snippet">
+            {#if item.type === ALBUM}<span class="snippet">Album</span>
+            {:else if item.snippet}<span class="snippet">
                 {item.snippet.replaceAll(/<\/?b>/g, "")}
               </span>{/if}
           </span>
