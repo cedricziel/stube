@@ -38,3 +38,10 @@ A member uploads straight into an album. Tests in `server/crates/stube-photos/we
 - [x] 4.3 Show the album step's result and its retry; prove with `denied_add_is_told_and_retried_alone`.
 - [x] 4.4 Add albums to the guide section from 3.5.
 - [ ] 4.5 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes. The `verify` skill needs no update, because no endpoint is added.
+
+## 5. What the real-server run showed (scope `ui`, `photos`)
+
+- [x] 5.1 Keep the file name readable at phone width; prove with `web/packages/ui/test/browser/upload-panel.test.ts` (`a_long_message_never_hides_the_file_name`).
+- [x] 5.2 Show "Preparing…" while a file is read; prove with the hash tests in `server/crates/stube-files/web/test/`, `preparing a file` in `upload-queue.test.ts` and `upload-panel.test.ts`.
+- [x] 5.3 Count failed files in the overall line; prove with `web/packages/ui/test/upload-panel.test.ts`.
+- [x] 5.4 Keep no "no home space" answer; prove with `server/crates/stube-photos/web/tests/upload-home-gained.test.ts`.
