@@ -39,10 +39,36 @@ enum PhotosSearchPhase {
 /// At most one search request is in flight. A failure belongs to the request that raised it: its
 /// retry, its wait and its text live here and are replaced by the next submit, never kept by
 /// the screen.
+///
+/// A person can search by pressing Enter ([submit], at once, and loud about failures) or by
+/// typing ([typing], after a pause, and quiet about a wait the server asks for). A typed query
+/// replaces the one in flight on the wire, and the results of the previous query stay, marked as
+/// updating through [pendingQuery], until the typed query's answer replaces them.
 class PhotosSearchController extends ChangeNotifier {
   /// Creates the controller over [client], which must read [generation] as its search generation.
-  PhotosSearchController({required this.client, DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+  ///
+  /// [typingDelay] is the pause after the last keystroke before a typed query is sent.
+  PhotosSearchController({
+    required this.client,
+    DateTime Function()? now,
+    this.typingDelay = typingPause,
+  }) : _now = now ?? DateTime.now;
+
+  /// The pause after the last keystroke before a typed query is sent.
+  static const typingPause = Duration(milliseconds: 200);
+
+  /// The fewest characters a typed query has; under it the results go at once and nothing is sent.
+  static const typedMinChars = 2;
+
+  /// The wait before the latest typed text is sent again after a `429` without a usable
+  /// `Retry-After`.
+  static const quietRetryAfter = Duration(seconds: 2);
+
+  /// The most waits for the server that stay quiet in a row; the next one is shown.
+  static const maxQuietWaits = 3;
+
+  /// See [typingPause].
+  final Duration typingDelay;
 
   /// The account-bound client; its `searchGeneration` is [generation].
   final PhotosSearchClient client;
@@ -67,8 +93,49 @@ class PhotosSearchController extends ChangeNotifier {
   var _invalidCursor = false;
   var _disposed = false;
 
+  /// Counts requests and clears: a request whose count changed is dropped, and on the wire
+  /// closed, even when the results it was for stayed on screen.
+  int _requests = 0;
+  var _abort = Completer<void>();
+
+  /// The typed query asked for while the results of [_query] stay on screen; null when none.
+  String? _pending;
+
+  /// The latest typed text, trimmed, waiting for the pause or for the server's wait.
+  var _typed = '';
+  Timer? _typingTimer;
+  Timer? _resumeTimer;
+
+  /// Until when the server asked typed searches to wait, and what it said.
+  DateTime? _pausedUntil;
+  PhotosSearchFailure? _pausedFailure;
+  var _quietWaits = 0;
+
+  /// The first page in flight, if one is; cleared when its answer is used.
+  ({int generation, int requests})? _inFlight;
+
+  bool get _requestInFlight {
+    final flying = _inFlight;
+    return flying != null && !_stale(flying);
+  }
+
+  /// Whether the request in flight was asked for with Enter, so its failure is shown.
+  var _loud = true;
+
+  /// Whether Photos is known to be on for the household: an answer that said so, never the
+  /// opposite. A Retry, Enter and a loss of confirmation ask again.
+  var _photosEnabled = false;
+
   /// What a call made now belongs to; a call whose value changed is dropped.
+  ///
+  /// It changes when the results on screen change: a new search that clears them, the typed
+  /// answer that replaces them, a clear. A typed query while results stay on screen does not
+  /// change it until its answer arrives.
   int get generation => _generation;
+
+  /// The typed query whose answer will replace the results on screen; null unless they are
+  /// updating.
+  String? get pendingQuery => _pending;
 
   /// The phase to draw.
   PhotosSearchPhase get phase => _phase;
@@ -97,37 +164,193 @@ class PhotosSearchController extends ChangeNotifier {
 
   /// Whether a request of this controller is in flight.
   bool get busy =>
-      _phase == PhotosSearchPhase.loading || _loadingMore || _probeRetrying;
+      _phase == PhotosSearchPhase.loading ||
+      _loadingMore ||
+      _probeRetrying ||
+      _pending != null;
 
   var _probeRetrying = false;
 
-  /// Submits [raw] as a new query: trimmed and never empty; a different query still in flight is
-  /// replaced, and the same one is left to finish.
+  /// Submits [raw] as a new query, at once: trimmed and never empty; a different query still in
+  /// flight is replaced, and the same one is left to finish. Whatever the old query showed is
+  /// dropped first, so no result of it survives the submit.
   ///
-  /// Whatever the old query showed is dropped first, so no result of it survives the submit.
+  /// A failure of this query is shown, a server's wait included.
   void submit(String raw) {
     final trimmed = raw.trim();
     if (_disposed || trimmed.isEmpty) return;
-    // The query that is loading right now, asked for again: the request in flight is the answer,
-    // so nothing is bumped, cleared or announced and it is not restarted.
-    if (_phase == PhotosSearchPhase.loading && trimmed == _query) return;
+    _stopTyping();
+    // The query that is loading right now, typed or submitted, asked for again: the request in
+    // flight is the answer, so nothing is bumped, cleared or announced and it is not restarted;
+    // from now on its failure is shown.
+    if ((_requestInFlight || _probeRetrying) &&
+        trimmed == (_pending ?? _query)) {
+      _loud = true;
+      return;
+    }
+    final wait = _pauseRemaining();
+    final held = _pausedFailure;
+    if (wait != null && held != null) {
+      // Typed searches were waiting for the server: pressing Enter shows why, and sends nothing
+      // before it is over.
+      _bump();
+      _query = trimmed;
+      _pending = null;
+      _retained = '';
+      _reset();
+      _fail(
+        PhotosSearchFailure(
+          PhotosSearchFailureKind.rateLimited,
+          held.cause,
+          retryAfter: wait,
+        ),
+      );
+      notifyListeners();
+      return;
+    }
     // A held request sends nothing and cancels nothing; any other query replaces a request still
     // in flight, not queued: its generation is over, so whatever it returns is dropped by the
     // client and by this controller.
     if (_isHeld(PhotosSearchHolds.first(trimmed))) return;
-    _generation++;
+    _bump();
     _query = trimmed;
+    _pending = null;
     _retained = '';
     _reset();
+    _photosEnabled = false;
+    _loud = true;
     _phase = PhotosSearchPhase.loading;
     notifyListeners();
-    unawaited(_first());
+    unawaited(_first(trimmed));
+  }
+
+  /// Reports an edit of the search field: the text is searched [typingDelay] after the last edit,
+  /// when it is at least [typedMinChars] characters and not the query already shown or loading.
+  ///
+  /// The results of the previous query stay, marked through [pendingQuery], until this query's
+  /// answer replaces them. Under [typedMinChars] characters, or with the field cleared, the
+  /// results go at once and nothing is sent. A query that was replaced is closed on the wire.
+  /// Texts typed on the way are never kept anywhere.
+  void typing(String raw) {
+    if (_disposed) return;
+    final text = raw.trim();
+    if (text.runes.length < typedMinChars) {
+      _stopTyping();
+      _dropShown();
+      return;
+    }
+    // Unchanged text, such as a keyboard that repeats its last state, sends nothing and leaves
+    // a wait for the server running.
+    if (text == (_pending ?? _query) &&
+        _phase != PhotosSearchPhase.idle &&
+        (_typed.isEmpty || _typed == text)) {
+      _typed = text;
+      return;
+    }
+    _typed = text;
+    _typingTimer?.cancel();
+    _resumeTimer?.cancel();
+    _typingTimer = Timer(typingDelay, _sendTyped);
+  }
+
+  void _sendTyped() {
+    _typingTimer = null;
+    _resumeTimer = null;
+    final text = _typed;
+    if (_disposed || text.isEmpty) return;
+    final wait = _pauseRemaining();
+    if (wait != null) {
+      // The server asked for time: the results stay, and the latest text goes after it.
+      _resumeTimer = Timer(wait, _sendTyped);
+      return;
+    }
+    // The text already shown, or on its way, is not asked again; one that waited for the server
+    // is on no way at all.
+    final waiting =
+        !_requestInFlight &&
+        (_phase == PhotosSearchPhase.loading || _pending != null);
+    if (text == (_pending ?? _query) &&
+        _phase != PhotosSearchPhase.idle &&
+        !waiting) {
+      return;
+    }
+    if (_phase == PhotosSearchPhase.results && _hits.isNotEmpty) {
+      // The results stay; only the request in flight is replaced, on the wire too.
+      _requests++;
+      _abortInFlight();
+      _pending = text;
+      _nextCursor = null;
+      _loadingMore = false;
+      _pageFailure = null;
+      _invalidCursor = false;
+    } else {
+      _bump();
+      _query = text;
+      _pending = null;
+      _retained = '';
+      _reset();
+      _phase = PhotosSearchPhase.loading;
+    }
+    _loud = false;
+    notifyListeners();
+    unawaited(_first(text, typed: true));
+  }
+
+  /// The field was cleared or went under [typedMinChars]: results, loading and the query go at
+  /// once. A wait the server asked for stays.
+  void _dropShown() {
+    final shown = _phase != PhotosSearchPhase.idle || _pending != null;
+    _typed = '';
+    _quietWaits = 0;
+    if (!shown) return;
+    _bump();
+    _query = '';
+    _pending = null;
+    _retained = '';
+    _reset();
+    _phase = PhotosSearchPhase.idle;
+    notifyListeners();
+  }
+
+  void _stopTyping() {
+    _typed = '';
+    _typingTimer?.cancel();
+    _typingTimer = null;
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+  }
+
+  /// How much longer typed searches wait for the server; null when they do not.
+  Duration? _pauseRemaining() {
+    final until = _pausedUntil;
+    if (until == null) return null;
+    final left = until.difference(_now());
+    if (left <= Duration.zero) {
+      _pausedUntil = null;
+      return null;
+    }
+    return left;
+  }
+
+  /// Closes the request in flight on the wire and gives the next one its own trigger.
+  void _abortInFlight() {
+    if (!_abort.isCompleted) _abort.complete();
+    _abort = Completer<void>();
+  }
+
+  /// Everything shown is over: a new generation for the results, a new request count.
+  void _bump() {
+    _generation++;
+    _requests++;
+    _abortInFlight();
   }
 
   /// Repeats the one request that failed: the first page, the probe of an empty first page or the
   /// next page, whichever it was. A failure that cannot be retried repeats nothing.
   void retry() {
-    if (_disposed || busy) return;
+    if (_disposed || busy || _pauseRemaining() != null) return;
+    _photosEnabled = false;
+    _loud = true;
     if (_probePage?.retryProbe != null && _failure != null) {
       if (_isHeld(PhotosSearchHolds.probe(_query))) return;
       unawaited(_retryProbe());
@@ -139,7 +362,7 @@ class PhotosSearchController extends ChangeNotifier {
       _phase = PhotosSearchPhase.loading;
       _failure = null;
       notifyListeners();
-      unawaited(_first());
+      unawaited(_first(_query));
     }
   }
 
@@ -166,9 +389,13 @@ class PhotosSearchController extends ChangeNotifier {
   /// [rerun] once the server confirms again. Nothing of the old results survives.
   void clearResults() {
     if (_disposed) return;
-    if (_query.isNotEmpty) _retained = _query;
-    _generation++;
+    final shown = _pending ?? _query;
+    if (shown.isNotEmpty) _retained = shown;
+    _stopTyping();
+    _photosEnabled = false;
+    _bump();
     _query = '';
+    _pending = null;
     _reset();
     _phase = PhotosSearchPhase.idle;
     notifyListeners();
@@ -185,7 +412,8 @@ class PhotosSearchController extends ChangeNotifier {
         _phase != PhotosSearchPhase.results) {
       return;
     }
-    _generation++;
+    _bump();
+    _pending = null;
     _hits.clear();
     _nextCursor = null;
     _loadingMore = false;
@@ -210,8 +438,14 @@ class PhotosSearchController extends ChangeNotifier {
   void clear() {
     if (_disposed) return;
     _holds.clear();
-    _generation++;
+    _stopTyping();
+    _pausedUntil = null;
+    _pausedFailure = null;
+    _quietWaits = 0;
+    _photosEnabled = false;
+    _bump();
     _query = '';
+    _pending = null;
     _retained = '';
     _reset();
     _phase = PhotosSearchPhase.idle;
@@ -250,35 +484,50 @@ class PhotosSearchController extends ChangeNotifier {
     _invalidCursor = false;
   }
 
-  Future<void> _first() async {
-    final generation = _generation;
+  /// The first page of [query]. A [typed] query that fails with a wait from the server stays
+  /// quiet: what is on screen stays, and the latest typed text is sent again after the wait.
+  Future<void> _first(String query, {bool typed = false}) async {
+    final token = _token;
+    _inFlight = token;
     try {
-      final query = _query;
       final page = await client.search(
         query: query,
         probeHeldFor: () =>
             _holds.remaining(PhotosSearchHolds.probe(query), _now()),
+        abortTrigger: _abort.future,
+        photosKnownEnabled: typed && _photosEnabled,
       );
-      if (_stale(generation)) return;
+      if (_stale(token)) return;
+      _inFlight = null;
+      _settleQuery(query);
+      _pausedUntil = null;
+      _quietWaits = 0;
       _hits.addAll(page.hits);
       _nextCursor = page.nextCursor;
       if (page.hits.isNotEmpty) {
+        _photosEnabled = true;
         _phase = PhotosSearchPhase.results;
       } else if (page.probeFailure case final probe?) {
         _probePage = page;
         _holdProbe(probe);
         _fail(probe);
       } else {
+        _photosEnabled = page.emptiness == PhotosSearchEmptiness.noMatches;
         _phase = page.emptiness == PhotosSearchEmptiness.disabled
             ? PhotosSearchPhase.disabled
             : PhotosSearchPhase.noMatches;
       }
     } on PhotosSearchFailure catch (failure) {
-      if (_stale(generation)) return;
-      _holdFor(failure, PhotosSearchHolds.first(_query));
+      if (_stale(token)) return;
+      _inFlight = null;
+      _holdFor(failure, PhotosSearchHolds.first(query));
+      if (_waitQuietly(failure, query, typed: typed)) return;
+      _settleQuery(query);
       _fail(failure);
     } on Object catch (error, stack) {
-      if (_stale(generation)) return;
+      if (_stale(token)) return;
+      _inFlight = null;
+      _settleQuery(query);
       if (_cannotSend(error)) {
         _phase = PhotosSearchPhase.idle;
       } else {
@@ -288,8 +537,52 @@ class PhotosSearchController extends ChangeNotifier {
     _settled();
   }
 
+  /// A typed query the server asked to wait for: nothing is shown, the results stay, and the
+  /// latest typed text goes after the wait. False when the failure is for the person to see.
+  bool _waitQuietly(
+    PhotosSearchFailure failure,
+    String query, {
+    required bool typed,
+  }) {
+    if (!typed ||
+        _loud ||
+        failure.kind != PhotosSearchFailureKind.rateLimited ||
+        _quietWaits >= maxQuietWaits ||
+        _typed.isEmpty) {
+      return false;
+    }
+    final cause = failure.cause;
+    final asked =
+        clampRetryAfter(
+          failure.retryAfter ??
+              (cause is StubeProblem ? cause.retryAfter : null),
+        ) ??
+        Duration.zero;
+    final wait = asked > Duration.zero ? asked : quietRetryAfter;
+    _quietWaits++;
+    _pausedUntil = _now().add(wait);
+    _pausedFailure = failure;
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(wait, _sendTyped);
+    // The request is over; what the person sees stays as it was, and a text typed meanwhile
+    // replaces the wait. The text sent after it is the latest one.
+    _settled();
+    return true;
+  }
+
+  /// An answer or a failure for [query] is final: the results of the previous query are gone and
+  /// [query] is the one on screen.
+  void _settleQuery(String query) {
+    if (_pending != null) {
+      _hits.clear();
+      _bump();
+      _pending = null;
+    }
+    _query = query;
+  }
+
   Future<void> _retryProbe() async {
-    final generation = _generation;
+    final token = _token;
     final retry = _probePage!.retryProbe!;
     _probeRetrying = true;
     _phase = PhotosSearchPhase.loading;
@@ -297,17 +590,18 @@ class PhotosSearchController extends ChangeNotifier {
     notifyListeners();
     try {
       final emptiness = await retry();
-      if (_stale(generation)) return;
+      if (_stale(token)) return;
       _probePage = null;
+      _photosEnabled = emptiness == PhotosSearchEmptiness.noMatches;
       _phase = emptiness == PhotosSearchEmptiness.disabled
           ? PhotosSearchPhase.disabled
           : PhotosSearchPhase.noMatches;
     } on PhotosSearchFailure catch (failure) {
-      if (_stale(generation)) return;
+      if (_stale(token)) return;
       _holdProbe(failure);
       _fail(failure);
     } on Object catch (error, stack) {
-      if (_stale(generation)) return;
+      if (_stale(token)) return;
       if (_cannotSend(error)) {
         _phase = PhotosSearchPhase.idle;
       } else {
@@ -319,18 +613,22 @@ class PhotosSearchController extends ChangeNotifier {
   }
 
   Future<void> _page() async {
-    final generation = _generation;
+    final token = _token;
     final cursor = _nextCursor!;
     _loadingMore = true;
     _pageFailure = null;
     notifyListeners();
     try {
-      final page = await client.search(query: _query, cursor: cursor);
-      if (_stale(generation)) return;
+      final page = await client.search(
+        query: _query,
+        cursor: cursor,
+        abortTrigger: _abort.future,
+      );
+      if (_stale(token)) return;
       _hits.addAll(page.hits);
       _nextCursor = page.nextCursor;
     } on PhotosSearchFailure catch (failure) {
-      if (_stale(generation)) return;
+      if (_stale(token)) return;
       if (failure.kind == PhotosSearchFailureKind.invalidCursor) {
         _invalidCursor = true;
         _nextCursor = null;
@@ -338,7 +636,7 @@ class PhotosSearchController extends ChangeNotifier {
           failure.kind == PhotosSearchFailureKind.reauthenticationRequired) {
         // Access is gone for the whole search, not for one page: nothing stays that the server may
         // no longer show, and whatever is still in flight for it is dropped.
-        _generation++;
+        _bump();
         _reset();
         _fail(failure);
       } else {
@@ -346,7 +644,7 @@ class PhotosSearchController extends ChangeNotifier {
         _pageFailure = failure;
       }
     } on Object catch (error, stack) {
-      if (_stale(generation)) return;
+      if (_stale(token)) return;
       // Never back to "eligible": a page that could not be asked for waits for the person's Retry.
       _pageFailure = _cannotSend(error)
           ? PhotosSearchFailure(PhotosSearchFailureKind.unavailable, error)
@@ -386,7 +684,13 @@ class PhotosSearchController extends ChangeNotifier {
     };
   }
 
-  bool _stale(int generation) => _disposed || generation != _generation;
+  ({int generation, int requests}) get _token =>
+      (generation: _generation, requests: _requests);
+
+  bool _stale(({int generation, int requests}) token) =>
+      _disposed ||
+      token.generation != _generation ||
+      token.requests != _requests;
 
   void _settled() {
     if (!_disposed) notifyListeners();
@@ -395,8 +699,9 @@ class PhotosSearchController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopTyping();
     _holds.clear();
-    _generation++;
+    _bump();
     super.dispose();
   }
 }

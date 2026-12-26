@@ -53,12 +53,20 @@ class StubeClient {
 
   final http.Client _http;
 
-  /// `GET`, decoded by [decode].
+  /// `GET`, decoded by [decode]. Completing [abortTrigger] before the response arrives closes the
+  /// connection and throws [http.RequestAbortedException].
   Future<T> get<T>(
     String path, {
     Map<String, String?>? query,
     T Function(Object? json)? decode,
-  }) => _request('GET', path, query: query, decode: decode);
+    Future<void>? abortTrigger,
+  }) => _request(
+    'GET',
+    path,
+    query: query,
+    decode: decode,
+    abortTrigger: abortTrigger,
+  );
 
   /// `GET` with a successful response body exposed as bytes.
   Future<Stream<List<int>>> getStream(
@@ -330,6 +338,7 @@ class StubeClient {
     String? idempotencyKey,
     T Function(Object? json)? decode,
     bool streamResponse = false,
+    Future<void>? abortTrigger,
   }) async {
     final uri = _uri(path, query);
     final unsafe = method != 'GET';
@@ -342,7 +351,9 @@ class StubeClient {
     var refreshed = false;
     while (true) {
       _checkTransport(uri, token);
-      final request = http.Request(method, uri);
+      final request = abortTrigger == null
+          ? http.Request(method, uri)
+          : http.AbortableRequest(method, uri, abortTrigger: abortTrigger);
       if (token != null) {
         request.headers['authorization'] = 'Bearer $token';
       }

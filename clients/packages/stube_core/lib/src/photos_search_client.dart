@@ -267,6 +267,12 @@ class PhotosSearchClient {
   /// A 200 whose JSON parses but has the wrong shape is a retryable [PhotosSearchFailureKind.generic]
   /// failure of that request, probe included; no other error is converted.
   ///
+  /// [abortTrigger] closes the request in flight, the probe included, when it completes before the
+  /// answer, so a search the caller replaced stops using the connection; the call then ends as
+  /// the failure of a closed request, which the caller drops as it drops any stale answer.
+  /// [photosKnownEnabled] says the caller already knows the household's Photos is on, so an empty
+  /// first page is [PhotosSearchEmptiness.noMatches] without the probe request.
+  ///
   /// [probeHeldFor] lets the caller say how much longer the probe of an empty first page has to
   /// wait for its own `Retry-After` (null or zero: not at all). It is read right before the
   /// automatic probe and again before a [PhotosSearchPage.retryProbe]; while the probe waits,
@@ -277,6 +283,8 @@ class PhotosSearchClient {
     required String query,
     String? cursor,
     Duration? Function()? probeHeldFor,
+    Future<void>? abortTrigger,
+    bool photosKnownEnabled = false,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
@@ -290,7 +298,11 @@ class PhotosSearchClient {
     final api = _api(session, isFresh);
     final SearchResponse response;
     try {
-      response = await api.search(query: trimmed, cursor: cursor);
+      response = await api.search(
+        query: trimmed,
+        cursor: cursor,
+        abortTrigger: abortTrigger,
+      );
     } on Object catch (error) {
       throw _failure(error, isFresh);
     }
@@ -307,8 +319,12 @@ class PhotosSearchClient {
     PhotosSearchFailure? probeFailure;
     if (hits.isEmpty && cursor == null) {
       try {
-        _checkProbeNotHeld(probeHeldFor);
-        emptiness = await _probe(api, isFresh);
+        if (photosKnownEnabled) {
+          emptiness = PhotosSearchEmptiness.noMatches;
+        } else {
+          _checkProbeNotHeld(probeHeldFor);
+          emptiness = await _probe(api, isFresh, abortTrigger);
+        }
       } on PhotosSearchFailure catch (failure) {
         probeFailure = failure;
       }
@@ -322,7 +338,7 @@ class PhotosSearchClient {
           ? () async {
               _checkCurrent(isFresh);
               _checkProbeNotHeld(probeHeldFor);
-              return await _probe(api, isFresh);
+              return await _probe(api, isFresh, abortTrigger);
             }
           : null,
     );
@@ -349,11 +365,12 @@ class PhotosSearchClient {
   Future<PhotosSearchEmptiness> _probe(
     _PhotosApi api,
     bool Function() isFresh,
+    Future<void>? abortTrigger,
   ) async {
     _checkCurrent(isFresh);
     final ModulesPage modules;
     try {
-      modules = await api.modules();
+      modules = await api.modules(abortTrigger: abortTrigger);
     } on Object catch (error) {
       throw _failure(error, isFresh);
     }
@@ -470,22 +487,28 @@ final class _PhotosApi {
 
   final StubeClient _client;
 
-  Future<SearchResponse> search({required String query, String? cursor}) =>
-      _client.get<SearchResponse>(
-        '/api/v1/search',
-        query: {
-          'query': query,
-          'type': 'photos/asset',
-          'mode': 'lexical',
-          'cursor': cursor,
-        },
-        decode: (json) => _decoded(json, (map) => SearchResponse.fromJson(map)),
-      );
-
-  Future<ModulesPage> modules() => _client.get<ModulesPage>(
-    '/api/v1/household/modules',
-    decode: (json) => _decoded(json, (map) => ModulesPage.fromJson(map)),
+  Future<SearchResponse> search({
+    required String query,
+    String? cursor,
+    Future<void>? abortTrigger,
+  }) => _client.get<SearchResponse>(
+    '/api/v1/search',
+    query: {
+      'query': query,
+      'type': 'photos/asset',
+      'mode': 'lexical',
+      'cursor': cursor,
+    },
+    decode: (json) => _decoded(json, (map) => SearchResponse.fromJson(map)),
+    abortTrigger: abortTrigger,
   );
+
+  Future<ModulesPage> modules({Future<void>? abortTrigger}) =>
+      _client.get<ModulesPage>(
+        '/api/v1/household/modules',
+        decode: (json) => _decoded(json, (map) => ModulesPage.fromJson(map)),
+        abortTrigger: abortTrigger,
+      );
 
   static T _decoded<T>(Object? json, T Function(Map<String, dynamic>) decode) {
     try {
