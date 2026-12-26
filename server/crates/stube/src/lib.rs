@@ -21,6 +21,7 @@ pub mod search;
 pub mod server;
 pub mod settings;
 pub mod startup;
+pub mod system;
 pub mod telemetry;
 mod verifiers;
 pub mod worker;

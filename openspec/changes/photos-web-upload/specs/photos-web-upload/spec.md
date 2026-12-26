@@ -1,0 +1,182 @@
+# Spec Delta
+
+## Purpose
+
+Lets a household member upload photos and videos from a browser into their Photos library and into an album.
+
+## ADDED Requirements
+
+### Requirement: Upload from the timeline
+
+The timeline page SHALL offer a member with a home space a button that opens the file picker, and SHALL accept dropped files. The button SHALL work by keyboard and at phone width. A session without a home space SHALL get neither.
+
+#### Scenario: Choose files
+
+- **WHEN** a member activates the button by keyboard and chooses two photos
+- **THEN** both are uploaded and are in their library
+
+#### Scenario: Drop files
+
+- **WHEN** a member drops two photos on the timeline
+- **THEN** both are uploaded as if chosen with the button
+
+#### Scenario: Denied without a home space
+
+- **WHEN** a person without a home space opens the timeline and drops a photo
+- **THEN** there is no upload button and nothing is sent
+
+### Requirement: Accepted files
+
+The client SHALL accept the media types Photos indexes. When the browser gives no type or `application/octet-stream`, the file extension SHALL decide. Any other file SHALL be refused before upload, by name and with the reason, and the other files SHALL continue.
+
+#### Scenario: Raw photo without a type
+
+- **WHEN** a member chooses `IMG_1.CR3` and the browser gives no type
+- **THEN** it is uploaded
+
+#### Scenario: Unsupported file
+
+- **WHEN** a member chooses a PDF and a JPEG
+- **THEN** the PDF is named as not supported, nothing is sent for it, and the JPEG is uploaded
+
+### Requirement: Identical content is sent once
+
+The client SHALL look up each file's BLAKE3 hash before upload. Content already in the person's library SHALL show "Already in your library", SHALL NOT be sent, and SHALL still be added to the chosen album. Identical files in one batch SHALL be uploaded once. The result SHALL depend only on what this person may see.
+
+#### Scenario: Already in the library
+
+- **WHEN** a member uploads a photo they already have into an album
+- **THEN** no upload is created, the row says "Already in your library", and the photo is in the album
+
+#### Scenario: Twice in one batch
+
+- **WHEN** a member chooses two identical files with different names
+- **THEN** one upload and one file are created
+
+#### Scenario: Denied view of another member's photo
+
+- **WHEN** a member uploads a photo identical to one only another member can see
+- **THEN** it is uploaded as new, and nothing shown says that someone else has it
+
+### Requirement: Existing files are never overwritten
+
+A file whose name is taken by other content SHALL be saved under a new name. The file's last-modified time SHALL be kept. A repeated create after a lost answer SHALL carry the same `Idempotency-Key`.
+
+#### Scenario: Same name, different content
+
+- **WHEN** a member uploads `beach.jpg` and the folder holds another `beach.jpg`
+- **THEN** both files exist and the first is unchanged
+
+#### Scenario: Retried create
+
+- **WHEN** the answer to the file create is lost and the member retries
+- **THEN** the create carries the same `Idempotency-Key` and one file exists
+
+### Requirement: Private destination folder
+
+Uploads SHALL go to "Uploaded to Photos" in the member's home root. If that folder has a share or link, the client SHALL take the first of "Uploaded to Photos (2)", "(3)" and so on that is free or has neither. The check SHALL run at the start of every batch, before any byte is sent.
+
+#### Scenario: Private folder exists
+
+- **WHEN** a member uploads and "Uploaded to Photos" exists without a share or link
+- **THEN** the files go there and no folder is created
+
+#### Scenario: Folder was shared
+
+- **WHEN** "Uploaded to Photos" has a share, and the member uploads two batches
+- **THEN** both batches go to one new folder, "Uploaded to Photos (2)"
+
+#### Scenario: Shared between batches
+
+- **WHEN** the folder gets a link after the first batch, and the member uploads again without reloading
+- **THEN** the second batch does not go to that folder
+
+### Requirement: Shared home needs a decision
+
+If the home root has a share or link, the client SHALL hold the batch and say that other people can see these uploads. It SHALL upload only after "Upload anyway". If a check cannot be completed, it SHALL send nothing, show the reason, and SHALL NOT offer "Upload anyway".
+
+#### Scenario: Upload anyway
+
+- **WHEN** the home root is shared and the member chooses "Upload anyway"
+- **THEN** the batch is uploaded
+
+#### Scenario: Cancel
+
+- **WHEN** the home root is shared and the member cancels
+- **THEN** no folder, upload or file is created
+
+#### Scenario: Denied check
+
+- **WHEN** reading the shares or links answers 403 `urn:stube:problem:forbidden`
+- **THEN** nothing is created, the reason is shown and "Upload anyway" is not offered
+
+### Requirement: Progress, cancel and retry
+
+The client SHALL show progress per file and overall, let the person cancel one file, and let them retry a failed one. Uploads SHALL go on when the Photos window closes and SHALL report to the shell tray. Leaving or reloading the page while uploads are queued or running SHALL warn.
+
+#### Scenario: Cancel one
+
+- **WHEN** a member cancels one of three running uploads
+- **THEN** it creates no file and the other two finish
+
+#### Scenario: Window closed
+
+- **WHEN** the member closes the Photos window during an upload
+- **THEN** the upload finishes and the tray shows its progress
+
+#### Scenario: Leaving the page
+
+- **WHEN** the member reloads while an upload runs, and again after all have finished
+- **THEN** the browser warns the first time only
+
+### Requirement: Named upload failures
+
+A 413 SHALL fail only its file, named as too large. A 507 SHALL fail its file and every file still queued with the reason that storage is full, without sending the queued ones. Failed files SHALL be retryable.
+
+#### Scenario: Too large
+
+- **WHEN** one of two uploads answers 413 `urn:stube:problem:payload-too-large`
+- **THEN** that file is named as too large and the other finishes
+
+#### Scenario: Storage full
+
+- **WHEN** an upload answers 507 `urn:stube:problem:insufficient-storage` with two files queued
+- **THEN** all three show that reason, and nothing is sent for the queued two until a retry
+
+### Requirement: Upload into an album
+
+The Add photos dialog SHALL offer upload to a person who may add to the album, once the note about who can see the album is shown. Files dropped on the album SHALL open the dialog with the files staged. Nothing SHALL be sent before the person confirms.
+
+#### Scenario: Contributor uploads
+
+- **WHEN** a contributor uploads two photos into a shared album
+- **THEN** both are in the contributor's library and in the album
+
+#### Scenario: Drop on the album
+
+- **WHEN** a member drops files on an album they may add to
+- **THEN** the dialog opens with the files listed, and nothing is sent until they choose upload
+
+#### Scenario: Denied to a viewer
+
+- **WHEN** a person who may only look at the album drops a photo on it
+- **THEN** there is no upload control, no dialog opens and nothing is sent
+
+### Requirement: Album step is separate
+
+After an upload, the client SHALL wait up to 2 minutes for the asset and then add it to the album. If the asset is not there in time, the row SHALL say "Uploaded, not yet in the album". A failed album step SHALL leave the photo in the library, tell the person, and be retried without another upload.
+
+#### Scenario: Asset is late
+
+- **WHEN** no asset exists after 2 minutes, and the member retries once it does
+- **THEN** the photo is added to the album and no second upload or file is created
+
+#### Scenario: Denied album add
+
+- **WHEN** the right to add is removed during the upload and the add answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** the photo stays in the library, the person is told it is not in the album, and retry repeats only the album step
+
+#### Scenario: Retried add
+
+- **WHEN** the answer to the album add is lost and the member retries
+- **THEN** the add carries the same `Idempotency-Key` and the album holds the photo once

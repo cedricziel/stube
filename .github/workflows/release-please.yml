@@ -46,8 +46,10 @@ jobs:
       - if: steps.release.outputs.pr && env.RELEASE_PLEASE_TOKEN_AVAILABLE != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
-        run: gh workflow run ci.yml --ref "$RELEASE_BRANCH" -f release_validation=true
+          RELEASE_PR: ${{ steps.release.outputs.pr }}
+        run: |
+          branch=$(jq -er .headBranchName <<<"$RELEASE_PR")
+          gh workflow run ci.yml --ref "$branch" -f release_validation=true
   testflight:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
