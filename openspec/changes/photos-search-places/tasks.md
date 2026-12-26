@@ -9,6 +9,7 @@ Two PRs in this order, commit scope `photos`. Each task names the failing test t
 - [x] 1.3 `photos.extract` stores the place with the coordinates and clears it with them; prove with `extract::tests::the_place_follows_the_location_and_is_cleared_with_it` and `place::tests::a_coordinate_gets_english_names_and_the_country_code`.
 - [x] 1.4 Migration 16 (`place_geoname`, `place_version`, schema only, rollback stated) and `photos.geocode-backfill` (per household, 200 a run, resumable, idempotent, never reads a file); prove with `geocode::tests::the_backfill_fills_only_what_is_missing_and_is_resumable`, `geocode::tests::a_photo_filled_with_an_older_version_is_filled_again`, `geocode::tests::a_library_is_filled_page_by_page_and_then_left_alone` and `geocode::tests::the_backfill_runs_every_hour_for_each_household`.
 - [x] 1.5 `[modules.photos.geocoding]` dropped; the status reports no dataset step; third-party notice and docs carry the GeoNames attribution; prove with `config::tests::an_old_geocoding_section_is_accepted_and_ignored`.
+- [x] 1.6 The asset detail carries `country_name` beside the ISO code and both clients show it (code as fallback); prove with `assets::tests::the_place_names_its_country_for_people_and_keeps_the_code`, the web test `asset-details.test.ts` and `owner_album_contents_client_test.dart` `photo_info_shows_the_country_by_its_name_and_falls_back_to_its_code`.
 
 ## 2. PR 2: the words in search
 

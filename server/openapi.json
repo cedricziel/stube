@@ -3117,6 +3117,14 @@
             ]
           },
           "country": {
+            "description": "The ISO 3166-1 alpha-2 code.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country_name": {
+            "description": "The English name of the country, for people to read; absent when the data has none.",
             "type": [
               "string",
               "null"

@@ -113,7 +113,11 @@ pub(crate) struct PhotosAssetLocation {
 pub(crate) struct PhotosAssetPlace {
     city: Option<String>,
     region: Option<String>,
+    /// The ISO 3166-1 alpha-2 code.
     country: Option<String>,
+    /// The English name of the country, for people to read; absent when the data has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    country_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -250,6 +254,7 @@ struct AssetRow {
     place_city: Option<String>,
     place_region: Option<String>,
     place_country: Option<String>,
+    place_geoname: Option<i32>,
     camera_make: Option<String>,
     camera_model: Option<String>,
     lens: Option<String>,
@@ -293,7 +298,7 @@ async fn visible_asset(
            a.state, \
            a.width, a.height, a.duration_ms, a.taken_local, a.taken_at, a.tz_offset_min, \
            a.taken_source, a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, \
-           a.place_country, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
+           a.place_country, a.place_geoname, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
            a.iso, a.focal_mm, a.description, a.rating, a.revision, a.thumbhash, a.motion_of, \
            COALESCE(s.favourite, false) AS favourite, COALESCE(s.archived, false) AS archived, \
            COALESCE(s.hidden, false) AS hidden, \
@@ -496,6 +501,10 @@ fn view(
     let place = (!is_link
         && (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some()))
     .then_some(PhotosAssetPlace {
+        country_name: row
+            .place_country
+            .as_ref()
+            .and_then(|_| crate::place::country_name(row.place_geoname)),
         city: row.place_city,
         region: row.place_region,
         country: row.place_country,
@@ -692,6 +701,42 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_place_names_its_country_for_people_and_keeps_the_code() {
+        let db = migrated().await;
+        let home = household(db.db(), "Place read").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        // Stored by an older server, without the id of its place: the code stands alone.
+        let (_, _, body) = read(&app, id, "").await;
+        assert_eq!(body["place"]["country"], "DE");
+        assert!(body["place"].get("country_name").is_none(), "{body}");
+
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET place_geoname = 2867714 WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = read(&app, id, "").await;
+        assert_eq!(body["place"]["country"], "DE");
+        assert_eq!(body["place"]["country_name"], "Germany");
+
+        // A photo beside a border has a city and no country, so no country name either.
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET place_country = NULL WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = read(&app, id, "").await;
+        assert!(body["place"].get("country_name").is_none(), "{body}");
     }
 
     #[tokio::test]
