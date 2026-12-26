@@ -775,7 +775,8 @@
   let requests = $state(false);
 
   function noteAction(item: FileNode): MenuItem | null {
-    if (!uploadTarget.folder || item.kind !== "file" || item.origin !== "managed" ||
+    if (!uploadTarget.folder || !shown.some((entry) => entry.id === item.id) ||
+        item.kind !== "file" || item.origin !== "managed" ||
         !item.available || !/\.(md|markdown)$/i.test(item.name)) return null;
     const parent = uploadTarget.folder;
     const label = dropLabel;

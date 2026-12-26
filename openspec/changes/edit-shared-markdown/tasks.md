@@ -12,6 +12,8 @@
 
 - [x] 2.2 Fail `dismisses_note_actions_when_hub_changes_folders`. Dismiss stale touch actions so a selected note cannot be copied to another destination by navigation.
 
+- [x] 2.3 Fail `overlapping_presses_cannot_reopen_old_note_actions`. Cancel the earlier press when another pointer lands before navigation.
+
 ## 3. Preserve concurrent edits through MCP
 
 - [ ] 3.1 Fail `write_renames_on_request` for MCP and REST collision, retry and denial. Keep fail as default and private writes protected.

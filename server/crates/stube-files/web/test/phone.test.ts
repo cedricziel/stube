@@ -116,6 +116,36 @@ describe("Phone layout", () => {
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
   });
 
+  it("overlapping_presses_cannot_reopen_old_note_actions", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const note = node(fileId(8), "Route.md");
+    const ctx = filesContext({
+      route: `/folder/${DOCS.id}`,
+      api: {
+        ...SPACES,
+        ...folder(ROOT, [DOCS]),
+        ...folder(DOCS, [note], [ROOT]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+    const row = (await listOf(el, note.id)).querySelector<HTMLElement>("[data-node]");
+    if (!row) throw new Error("no note");
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(row, { pointerType: "touch", pointerId: 1 });
+      fireEvent.pointerDown(row, { pointerType: "touch", pointerId: 2 });
+      ctx.navigate(`/folder/${HOME}`);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(el.querySelector(`[data-node="${DOCS.id}"]`)).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(el.querySelector("dialog[open]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("long_press_selects_and_opens_action_sheet", async () => {
     const el = document.createElement("div");
     document.body.append(el);
