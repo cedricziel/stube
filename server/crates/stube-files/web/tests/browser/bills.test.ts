@@ -161,6 +161,7 @@ it("discards earlier matches when the next folder is denied", async () => {
 it("passes only the encrypted original ID to Hub", async () => {
   const save = vi
     .fn()
+    .mockResolvedValueOnce({ saved: true })
     .mockResolvedValueOnce({ saved: false })
     .mockRejectedValueOnce(new Error("Revoked"));
   const original = await search({}, save);
@@ -168,8 +169,10 @@ it("passes only the encrypted original ID to Hub", async () => {
     name: "Save encrypted original for Grid Co",
   });
   action.click();
+  await screen.findByText("Encrypted original saved.");
+  action.click();
   await screen.findByText("Save cancelled.");
-  expect(save.mock.calls).toEqual([[fileId(2)]]);
+  expect(save.mock.calls).toEqual([[fileId(2)], [fileId(2)]]);
   action.click();
   await screen.findByRole("alert");
   expect(document.body.textContent).not.toContain("Grid Co");
