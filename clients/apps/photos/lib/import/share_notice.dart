@@ -55,8 +55,9 @@ final class MethodChannelShareNotices implements ShareNoticePoster {
 }
 
 /// Keeps one notification per share that has a file held after a week (photos-share-import 7.5):
-/// told once, and gone when the person has decided. What was told is kept in [record], so a
-/// restart or a swiped away notification does not tell it again.
+/// told once, and gone when the person has decided. The shares told are kept in [record], so a
+/// restart or a swiped away notification does not tell one again; a share that is no longer held
+/// leaves the record, so one that is retried and held again is told again.
 final class ShareNotices {
   /// The notices of [account], remembered in [record].
   ShareNotices({
@@ -65,7 +66,7 @@ final class ShareNotices {
     required this.poster,
   });
 
-  /// Where what was told and what is shown is kept.
+  /// Where the shares told are kept.
   final File record;
 
   /// The account the shares belong to.
@@ -82,11 +83,9 @@ final class ShareNotices {
 
   Future<void> _sync(Set<String> held) async {
     var told = <String>{};
-    var shown = <String>{};
     try {
       final json = jsonDecode(await record.readAsString()) as Map;
       told = {...(json['told'] as List).cast<String>()};
-      shown = {...(json['shown'] as List).cast<String>()};
     } on Object {
       // None yet, or unreadable: at worst a share is told once more.
     }
@@ -94,20 +93,16 @@ final class ShareNotices {
     for (final share in held.difference(told)) {
       if (!await poster.post(account, share)) continue;
       told.add(share);
-      shown.add(share);
       changed = true;
     }
-    for (final share in shown.difference(held)) {
+    for (final share in told.difference(held)) {
       await poster.cancel(account, share);
-      shown.remove(share);
+      told.remove(share);
       changed = true;
     }
     if (!changed) return;
     final next = File('${record.path}.next');
-    await next.writeAsString(
-      jsonEncode({'told': told.toList(), 'shown': shown.toList()}),
-      flush: true,
-    );
+    await next.writeAsString(jsonEncode({'told': told.toList()}), flush: true);
     await next.rename(record.path);
   }
 }

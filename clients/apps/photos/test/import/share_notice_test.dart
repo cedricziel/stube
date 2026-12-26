@@ -57,10 +57,10 @@ void main() {
     await shown.sync({'b1'});
 
     await shown.sync({});
-    // Held a second time: it was told already.
-    await shown.sync({'b1'});
+    // Retried, and a week later held again: that is news.
+    await notices().sync({'b1'});
 
-    expect(phone.calls, ['post b1', 'cancel b1']);
+    expect(phone.calls, ['post b1', 'cancel b1', 'post b1']);
   });
 
   test('a_share_is_told_when_notifications_are_allowed_later', () async {

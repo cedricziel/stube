@@ -121,6 +121,16 @@ Future<bool> _takeUp(
   var over = false;
   unawaited(cancel.then((_) => over = true));
   Future<void> ignoreFailure(AccountSession _) async {}
+  final record = session.record;
+  final scope = backupScopeFor(record.server, record.accountId);
+  final accountKey = record.accountKey;
+  final told = ShareNotices(
+    record: shareNoticesFileFor(durable),
+    account: accountKey,
+    poster: notices,
+  );
+  // Before the server is asked: a week without it is when the person has to be told.
+  await _tellFromQueue(durable, scope, told);
   final read =
       parts.currentHousehold ??
       currentHouseholdReader(
@@ -137,8 +147,6 @@ Future<bool> _takeUp(
   if (household == null || over) return false;
   final selection = AccountSelection(File('${base.path}/selection.json'));
   await selection.load();
-  final record = session.record;
-  final scope = backupScopeFor(record.server, record.accountId);
   final stamp = ImportSessionStamp(
     scope: scope,
     household: household,
@@ -161,7 +169,6 @@ Future<bool> _takeUp(
   // Taken back by the system, or the person signed this account out: ending the import stops
   // its runs and keeps their place. The app cannot tell this engine of a sign-out, so it looks.
   final signedOut = Completer<void>();
-  final accountKey = record.accountKey;
   final fence = (await selection.load()).signOutFences[accountKey];
   final watch = Timer.periodic(_signOutLook, (_) async {
     final now = (await selection.load()).signOutFences[accountKey];
@@ -175,11 +182,9 @@ Future<bool> _takeUp(
       case ImportOpened(:final composition):
         final settled = await settleShares(composition.engine, stop);
         if (!signedOut.isCompleted) {
-          await ShareNotices(
-            record: shareNoticesFileFor(durable),
-            account: accountKey,
-            poster: notices,
-          ).sync(await composition.engine.queue.heldForTheWeek(DateTime.now()));
+          await told.sync(
+            await composition.engine.queue.heldForTheWeek(DateTime.now()),
+          );
         }
         return settled;
       // The app, or another run, has it: asked again.
@@ -202,6 +207,31 @@ Future<bool> _takeUp(
         ledger: selection,
       );
     }
+  }
+}
+
+// Reads the queue without owning or changing it. A week that ran out counts even when no run
+// could hold the file yet.
+Future<void> _tellFromQueue(
+  Directory durable,
+  AccountScope scope,
+  ShareNotices notices,
+) async {
+  try {
+    final queue = await openExistingImportQueue(
+      importQueueFileFor(durable),
+      scope,
+    );
+    if (queue == null) return;
+    try {
+      await notices.sync(
+        await queue.heldForTheWeek(DateTime.now(), overdue: true),
+      );
+    } finally {
+      await queue.close();
+    }
+  } on Object {
+    // A queue that cannot be read now is looked at again after the run opened it.
   }
 }
 

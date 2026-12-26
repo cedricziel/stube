@@ -193,6 +193,35 @@ void main() {
     expect(await states(), ['held']);
   });
 
+  test('a week-old share is told while the server does not answer', () async {
+    await confirmedByAnEarlierRun();
+    final queue = await ImportQueue.open(
+      openImportWriterDatabase(importQueueFileFor(durableOf(alex))),
+      backupScopeFor(alex.record.server, alex.record.accountId),
+    );
+    await queue.database.customStatement(
+      'UPDATE import_batch SET confirmed_at = confirmed_at - ${const Duration(days: 8).inMilliseconds}',
+    );
+    await queue.close();
+    final notices = _Notices();
+
+    final done = await runBackgroundSharesFor(
+      [alex],
+      phone.accounts,
+      wire,
+      Completer<void>().future,
+      HeadlessBackupParts(
+        conditions: () async => _wifi,
+        currentHousehold: () async => null,
+      ),
+      freeSpace: (_) async => 1 << 40,
+      notices: notices,
+    );
+
+    expect(done, isFalse);
+    expect(notices.posted, ['b1']);
+  });
+
   test('a_share_without_mobile_data_waits_for_wifi', () async {
     await confirmedByAnEarlierRun();
 
