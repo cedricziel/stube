@@ -33,6 +33,14 @@ use crate::document::StoredDocument;
 use crate::language;
 use crate::query::{Candidate, Filters};
 
+/// The version of the way documents are indexed, stored in `core.search_documents.fold`.
+///
+/// Rows of a lower version are rewritten by the refold job, which also starts a reindex
+/// of the household; a row written without this value looks old to it. Anything that
+/// inserts documents, a test fixture included, writes this value and a vector from
+/// `core.search_tsv3`, so no background run touches the row.
+pub const INDEX_FOLD: i16 = 3;
+
 /// The job kind that drains the queue.
 pub const SEARCH_INDEX_JOB: &str = "core.search-index";
 
@@ -1962,7 +1970,7 @@ async fn apply_upsert(
            (household_id, object_id, kind, revision, title, body, lang, facets, created_at, \
             updated_at, generation, tsv, fold) \
          VALUES ($1, $2, $3, $4, $5, $6, $7::regconfig, $8::jsonb, $9, $10, $11, \
-           core.search_tsv3($7::regconfig, $5, $6), 3) \
+           core.search_tsv3($7::regconfig, $5, $6), $12) \
          ON CONFLICT (household_id, object_id) DO UPDATE SET \
            kind = excluded.kind, revision = excluded.revision, title = excluded.title, \
            body = excluded.body, lang = excluded.lang, facets = excluded.facets, \
@@ -1983,6 +1991,7 @@ async fn apply_upsert(
     .bind(document.created_at)
     .bind(document.updated_at)
     .bind(generation)
+    .bind(INDEX_FOLD)
     .execute(tx.conn())
     .await?;
 
