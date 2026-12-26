@@ -230,3 +230,4 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings
+- [x] 35.2 Say in web settings when there is no recovery code (`GET /api/v1/me/recovery-codes`), and mention old codes only when a set replaces unused ones; prove with `tests/api_me.rs::recovery_code_status_says_whether_one_is_left`, `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes` and `recovery_codes_missing_is_said_until_a_set_exists` in `web/system`

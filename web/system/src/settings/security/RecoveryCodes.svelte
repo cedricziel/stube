@@ -91,8 +91,11 @@
     <div>
       <Button
         onclick={() => {
-          confirming = true;
+          // Without a working code there is nothing to warn about.
+          if (none) void create();
+          else confirming = true;
         }}
+        loading={creating && !confirming}
       >
         {none ? "Create recovery codes" : "Create new recovery codes"}
       </Button>

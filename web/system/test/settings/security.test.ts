@@ -288,11 +288,8 @@ describe("Settings: security", () => {
     await user.click(
       screen.getByRole("button", { name: "Create recovery codes" }),
     );
-    await user.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Create codes",
-      }),
-    );
+    // Nothing stops working, so there is nothing to confirm.
+    expect(screen.queryByRole("dialog")).toBeNull();
     await screen.findByRole("list", { name: "Recovery codes" });
     expect(screen.queryByText(/You have no recovery codes/)).toBeNull();
   });
