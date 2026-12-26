@@ -31,3 +31,4 @@
 - [x] 5.2 Run the focused browser, module and spec checks and verify. Keep physical iPhone and iPad proof separate from simulated touch input and require green CI.
 - [x] 5.3 Fail `replaces_atomically` and extend `recovers_encrypted_draft`. Preserve the previous snapshot on failure and invalidate stale confirmation.
 - [x] 5.4 Fail `retries_recovery` on a failed bundle request. Retry in place, remove stale confirmation on failed replacement and detect changes from another page.
+- [x] 5.5 Extend `retries_recovery` to remove a snapshot during replacement. Preserve the warning when another window wins.

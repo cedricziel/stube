@@ -37,6 +37,7 @@
       removed = false;
       error = "Device copy changed. Close and reopen the editor.";
     }
+    return draft !== undefined;
   }
   const leave = new AbortController();
   onMount(() => {
@@ -83,6 +84,7 @@
       saved = draft.saved !== null;
       keeping = removing = false;
     } catch {
+      if (!refresh()) return;
       error =
         saved && !removing && !keeping
           ? "Could not unlock this draft. Check your passphrase and folder."

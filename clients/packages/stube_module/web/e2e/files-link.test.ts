@@ -198,7 +198,21 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     const opened = page.waitForEvent("popup");
     await page.evaluate(() => { window.open("about:blank"); });
     const peer = await opened;
-    await peer.evaluate(() => localStorage.clear());
+    await peer.evaluate(async () => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("stube.files.note."))!;
+      await new Promise<void>(ready => {
+        void navigator.locks.request(key, async () => {
+          ready();
+          while (!(await navigator.locks.query()).pending?.some(lock => lock.name === key))
+            await new Promise(resolve => setTimeout(resolve, 20));
+          localStorage.removeItem(key);
+        });
+      });
+    });
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("replacement test phrase");
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Working on device copy…").waitFor({ state: "hidden" });
     await peer.close();
     await page.getByText("Device copy changed. Close and reopen the editor.").waitFor();
     expect(await saved.isVisible()).toBe(false);
