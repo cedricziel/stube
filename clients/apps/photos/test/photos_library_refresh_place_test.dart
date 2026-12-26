@@ -12,6 +12,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 /// The real Library screen over a synthetic server. A refresh takes the grid
 /// out of the tree behind the "Loading your library" page, so the place the
@@ -318,7 +319,7 @@ void main() {
   });
 }
 
-final _scrollable = find.byType(Scrollable).first;
+final _scrollable = verticalScrollable.first;
 
 class _Server {
   /// Newest day first, as the server sends them.

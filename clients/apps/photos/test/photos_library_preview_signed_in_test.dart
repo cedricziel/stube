@@ -19,6 +19,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/vertical_scrollable.dart';
 
 final _pixel = Uint8List.fromList(
   base64.decode(
@@ -763,11 +764,11 @@ void main() {
       await tester.scrollUntilVisible(
         tile,
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: verticalScrollable.first,
       );
       await tester.ensureVisible(tile);
       await tester.pumpAndSettle();
-      final scrollable = find.byType(Scrollable).first;
+      final scrollable = verticalScrollable.first;
       final scrollState = tester.state<ScrollableState>(scrollable);
       expect(scrollState.position.pixels, greaterThan(0));
 

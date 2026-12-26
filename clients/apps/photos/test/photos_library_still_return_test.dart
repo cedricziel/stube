@@ -14,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 const _april = '2026-04';
 const _forbidden = 'urn:stube:problem:forbidden';
@@ -99,7 +100,7 @@ class _Rig {
   Finder get scrollable => find
       .descendant(
         of: find.byType(CustomScrollView, skipOffstage: false),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
         skipOffstage: false,
       )
       .first;

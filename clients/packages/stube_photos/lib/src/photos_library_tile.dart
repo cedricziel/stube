@@ -25,7 +25,11 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
     required this.onAction,
     this.actionLabel = 'Select',
     this.actionWaiting = false,
+    this.stacked = false,
   });
+
+  /// Whether the month takes the whole width, above the count and the button.
+  final bool stacked;
 
   final String actionLabel;
   final bool actionWaiting;
@@ -68,10 +72,25 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
             children: [heading, meta],
           );
     if (onAction == null && !actionWaiting) return labels;
+    final button = TextButton(onPressed: onAction, child: Text(actionLabel));
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          heading,
+          Row(
+            children: [
+              Expanded(child: meta),
+              button,
+            ],
+          ),
+        ],
+      );
+    }
     return Row(
       children: [
         Expanded(child: labels),
-        TextButton(onPressed: onAction, child: Text(actionLabel)),
+        button,
       ],
     );
   }

@@ -13,6 +13,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 void main() {
   late Directory locks;
@@ -115,7 +116,7 @@ void main() {
 
     final scrollable = find.descendant(
       of: find.byType(PhotosLibraryTimelineGrid),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
     position.jumpTo(position.maxScrollExtent);
