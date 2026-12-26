@@ -5,7 +5,7 @@
 
 ## 2. Read in Files
 
-- [ ] 2.1 Start with failing SyncReport.test.ts for missing, reported, stale and denied states on folder details in web and embedded General. Use the same view in both.
+- [x] 2.1 Start with failing SyncReport.test.ts for missing, reported, stale and denied states on folder details in web and embedded General. Use the same view in both.
 
 ## 3. Publish from desktop clients
 
