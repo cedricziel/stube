@@ -40,7 +40,7 @@ void main() {
   late String local;
   late FakeUploadServer uploads;
   late bool refuseWrite, loseReply;
-  String remote = 'Train';
+  late String remote;
   late int writes, checks;
   setUp(() async {
     phone = await Phone.create();
