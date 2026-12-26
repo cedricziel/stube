@@ -16,7 +16,9 @@
 
 `core.search-refold`, recurring `*/5 * * * *`, per household, lease 300 s. Each transaction locks up to 500 `fold < 2` rows (`FOR UPDATE SKIP LOCKED`, so a drain and a second run never wait on it) and rewrites `tsv` and `fold`. A body PostgreSQL refuses as a vector after folding gets the drain's fallback: truncated to 64 KiB, then title only, so one document cannot hold the run. The job completes in the transaction that finds no row left. Idle cost: one lookup on the partial index, 0.03 ms.
 
-When the rewrite is done the job starts one reindex run (`requested_by` the nil UUID marks it as no person's) unless one is queued or running; a household that already has such a run gets none. That run is what brings back an object whose submission failed on NUL, and it is a plain reindex: the old documents stay searchable until its sweep.
+A transaction that rewrote rows also starts one reindex run in the same transaction (`requested_by` the nil UUID marks it as no person's) unless one is queued or running; a household that already has such a run gets none. That run is what brings back an object whose submission failed on NUL, and it is a plain reindex: the old documents stay searchable until its sweep.
+
+A household with no `fold < 2` row gets no automatic run. Without one it is new or was never indexed: everything it holds was indexed by the current code, and a run it did not ask for would only collide with the reindex a manager starts (`reindex-in-progress`) and with tests that count runs. Limit: an upgraded household whose index held no document at all, with files that failed on NUL, is not repaired automatically; a manager's reindex does it.
 
 ## D4. Ranking
 

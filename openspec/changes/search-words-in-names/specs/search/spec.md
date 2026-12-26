@@ -36,7 +36,7 @@ A document whose title equals the query, ignoring case and surrounding spaces, S
 
 ### Requirement: Existing documents are repaired without action
 
-The core SHALL rewrite every document indexed before this change from its stored title and body, in the background and in batches, and SHALL match such a document as it was indexed until then. After the rewrite it SHALL start one reindex per household, so that objects that never reached the index come back without a manager acting.
+The core SHALL rewrite every document indexed before this change from its stored title and body, in the background and in batches, and SHALL match such a document as it was indexed until then. When it rewrote documents it SHALL start one reindex for that household, so that objects that never reached the index come back without a manager acting. A household with no document to rewrite SHALL get none.
 
 #### Scenario: Old document during the rewrite
 
@@ -47,3 +47,8 @@ The core SHALL rewrite every document indexed before this change from its stored
 
 - **WHEN** a text file with NUL characters failed to index before the upgrade and the rewrite is done
 - **THEN** the household's reindex indexes it, and `Kaution` or `Entwurf` finds it with no manager action
+
+#### Scenario: Household with nothing old
+
+- **WHEN** the refold job runs for a household whose documents were all indexed by the current code, such as a new household
+- **THEN** no reindex starts, and a manager's reindex request is accepted at once
