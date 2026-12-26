@@ -1,6 +1,6 @@
 # Try one Nextcloud folder in Files
 
-## Preview a synced folder in Files web
+## Copy a synced folder in Files web
 
 Make one Nextcloud folder available offline and let sync finish. In Files,
 choose **Upload → Preview Nextcloud folder → Choose folder** and grant read
@@ -8,10 +8,20 @@ access. This action appears in browsers with a directory picker, such as
 desktop Chromium over HTTPS. Review the counts and excluded paths. A skipped
 folder excludes its contents. Hidden local files may be included. Stube cannot
 see what Nextcloud left out of the local folder or confirm available space.
-Close the preview to discard it. No data is sent and no password is needed.
+Close the preview to discard it. Preview sends no data and needs no password.
 
-This preview does not start a copy. Ordinary uploads use the open destination,
-which might be shared. For a verified private copy, use the trial below.
+Check **Included items** and **Account and household**. Enter a fresh name
+and select **Copy to private Home**. Files checks the local listing again,
+creates a new folder and compares each uploaded file with its BLAKE3 digest
+in Files. The receipt covers the entries observed during this copy. It cannot
+certify hidden remote entries or later changes. Keep both versions.
+
+Choose **Stop** to pause. Keep the dialog open and use **Retry copy** after
+a disconnection. Closing the dialog loses retry progress and keeps any copies.
+If a folder was shared, stop and check its readers before starting again.
+Earlier copies may be visible to them. Use a fresh name for a new trial.
+Choose **Open in Files** after verification. Review exclusions separately.
+For restart recovery or to read directly from Nextcloud, use WebDAV below.
 
 ## Copy from WebDAV
 

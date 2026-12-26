@@ -37,7 +37,7 @@
 
 ## 9. Find a number on web
 
-- [ ] 9.1 Start with `finds shared numbers and clears on denial` in the mounted module. Declare navigation, search and refresh.
+- [x] 9.1 Start with `finds shared numbers and clears on denial` in the mounted module. Declare navigation, search and refresh.
 
 ## 10. Maintain a number
 

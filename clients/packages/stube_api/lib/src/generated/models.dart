@@ -3006,21 +3006,31 @@ class PhotosAssetLocation {
 }
 
 class PhotosAssetPlace {
-  const PhotosAssetPlace({this.city, this.country, this.region});
+  const PhotosAssetPlace({
+    this.city,
+    this.country,
+    this.countryName,
+    this.region,
+  });
 
   factory PhotosAssetPlace.fromJson(Map<String, dynamic> json) =>
       PhotosAssetPlace(
         city: json['city'] == null ? null : json['city'] as String,
         country: json['country'] == null ? null : json['country'] as String,
+        countryName: json['country_name'] == null
+            ? null
+            : json['country_name'] as String,
         region: json['region'] == null ? null : json['region'] as String,
       );
 
   final String? city;
   final String? country;
+  final String? countryName;
   final String? region;
   Map<String, dynamic> toJson() => {
     if (city != null) 'city': city!,
     if (country != null) 'country': country!,
+    if (countryName != null) 'country_name': countryName!,
     if (region != null) 'region': region!,
   };
 }

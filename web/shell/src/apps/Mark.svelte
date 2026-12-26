@@ -1,5 +1,5 @@
 <script lang="ts">
-  import mark from "../../../../docs/design/stube-mark.svg";
+  import mark from "../../../../docs/design/stube-mark-candidate.svg";
 </script>
 
 <!-- Stube's own tile, the size of an app's. Its button names it. -->
