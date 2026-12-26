@@ -15,6 +15,7 @@ class MacEditPage extends StatefulWidget {
     required this.stop,
     required this.close,
     this.showSibling,
+    this.canSend = true,
     super.key,
   });
 
@@ -26,6 +27,9 @@ class MacEditPage extends StatefulWidget {
 
   /// Cancel the current attempt, keeping any uncertain draft.
   final VoidCallback stop;
+
+  /// Receive-only sessions may still inspect the two saved copies.
+  final bool canSend;
 
   /// Reveal the saved server version outside the paired directory.
   final Future<void> Function()? showSibling;
@@ -145,7 +149,8 @@ class _MacEditPageState extends State<MacEditPage> {
                 },
               ),
             ],
-            Semantics(liveRegion: true, child: Text(_message)),
+            if (widget.canSend)
+              Semantics(liveRegion: true, child: Text(_message)),
           ],
         ),
         actions: [
@@ -167,12 +172,13 @@ class _MacEditPageState extends State<MacEditPage> {
               onPressed: widget.close,
               child: Text(widget.showSibling == null ? 'Cancel' : 'Keep both'),
             ),
-            FilledButton(
-              onPressed: () => unawaited(_send()),
-              child: Text(
-                widget.showSibling == null ? 'Send' : 'Send Mac copy',
+            if (widget.canSend)
+              FilledButton(
+                onPressed: () => unawaited(_send()),
+                child: Text(
+                  widget.showSibling == null ? 'Send' : 'Send Mac copy',
+                ),
               ),
-            ),
           ],
         ],
       ),

@@ -96,11 +96,13 @@ void main() {
               '${phone.support.path}/Files-${args['slot']}/${args['name']}',
             );
             if (call.method == 'saveSibling') {
+              binding!['recovery'] = 'Recovery-Trip';
               if (!sibling.existsSync()) {
                 sibling.parent.createSync();
                 sibling.writeAsBytesSync(args['bytes'] as Uint8List);
               }
-              return true;
+              return digest(sibling.readAsBytesSync()) ==
+                  digest(args['bytes'] as Uint8List);
             }
             if (call.method == 'showSibling') {
               opened = true;
@@ -489,6 +491,7 @@ void main() {
 
   for (final scenario in [
     'two_writers_keep_both',
+    'receive_only_conflict',
     'reviewed_version_changed_again',
     'local_digest_changed_during_review',
     'denied_resolution_preserves_drafts',
@@ -497,7 +500,8 @@ void main() {
     'saved_sibling_changed',
   ]) {
     testWidgets(scenario, (t) async {
-      await pending(t);
+      final readOnly = scenario == 'receive_only_conflict';
+      await pending(t, reduced: readOnly);
       if (scenario == 'denied_then_remote_change') {
         refuseWrite = true;
         await tap(t, 'Review edit');
@@ -520,6 +524,7 @@ void main() {
       );
       expect(reports.last, 'conflict');
       expect(local, 'Draft');
+      expect(find.text('Open recovery copies'), findsOneWidget);
       expect(find.text('Review both copies'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       await open(t);
@@ -541,7 +546,8 @@ void main() {
           .singleWhere((d) => d.path.contains('/Files-'));
       final saved = File('${sibling.path}/Trip: notes.txt');
       expect(saved.readAsStringSync(), 'Plane');
-      if (scenario == 'two_writers_keep_both') {
+      if (readOnly) expect(find.text('Send Mac copy'), findsNothing);
+      if (readOnly || scenario == 'two_writers_keep_both') {
         await tap(t, 'Keep both');
         expect(local, 'Draft');
         expect(remote, 'Plane');
@@ -569,6 +575,13 @@ void main() {
         saved.readAsStringSync(),
         scenario == 'saved_sibling_changed' ? 'Edited' : 'Plane',
       );
+      if (scenario == 'saved_sibling_changed') {
+        await tap(t, 'Check now');
+        expect(saved.readAsStringSync(), 'Edited');
+        expect(find.text('Review both copies'), findsOneWidget);
+        await tap(t, 'Review both copies');
+        expect(find.text('Files version 2'), findsOneWidget);
+      }
       if (scenario == 'publish_reviewed_mac_edit' ||
           scenario == 'denied_then_remote_change') {
         expect(writes, before + 1);

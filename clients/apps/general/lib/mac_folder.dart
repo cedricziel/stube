@@ -80,14 +80,21 @@ class _MacFolderState extends State<MacFolderPage> {
 
   String? _summary;
   List<VerifiedDocument> _pending = [];
-  final _conflicts = <VerifiedDocument>{};
+  final _conflicts = <VerifiedDocument, int>{};
+  bool get _canSend =>
+      widget.session.tokens.hasScope('core:write') &&
+      widget.session.tokens.hasScope('files:write');
   bool _recheck = false;
 
-  Map<String, Object?> _sibling(VerifiedDocument doc) => {
+  Map<String, Object?> _sibling(VerifiedDocument doc, [int? copy]) => {
     ..._args,
     'identity': _live.binding,
     'name': doc.name,
-    'slot': digest(utf8.encode(jsonEncode([doc.id, doc.version, doc.hash]))),
+    'slot': digest(
+      utf8.encode(
+        jsonEncode([doc.id, doc.version, doc.hash, copy ?? _conflicts[doc]]),
+      ),
+    ),
   };
 
   Future<bool> _intact(VerifiedDocument doc) async {
@@ -138,7 +145,8 @@ class _MacFolderState extends State<MacFolderPage> {
       if (local == null || !_active(run) || digest(local.bytes) == doc.hash) {
         return 'The copy changed. Check again.';
       }
-      if (_conflicts.contains(doc) && (!await _intact(doc) || !_active(run))) {
+      if (_conflicts.containsKey(doc) &&
+          (!await _intact(doc) || !_active(run))) {
         return 'The saved Files copy changed. Check both copies again.';
       }
       _consent = (
@@ -169,7 +177,7 @@ class _MacFolderState extends State<MacFolderPage> {
       base: base,
       store: DraftUploadStore(base),
       read: () async {
-        if (_conflicts.contains(doc) &&
+        if (_conflicts.containsKey(doc) &&
             (!await _intact(doc) || !_active(run))) {
           return null;
         }
@@ -180,7 +188,7 @@ class _MacFolderState extends State<MacFolderPage> {
     try {
       final result = await attempt.attempt(
         recovery: widget.documents,
-        resolvingConflict: _conflicts.contains(doc),
+        resolvingConflict: _conflicts.containsKey(doc),
       );
       if (_active(run) &&
           (result == EditOutcome.verified || result == EditOutcome.laterEdit)) {
@@ -345,7 +353,7 @@ class _MacFolderState extends State<MacFolderPage> {
     _run('Checking access…', (source, run) async {
       final folder = _binding?['folder'] ?? _choice!.id;
       _conflicts.clear();
-      final conflicts = <VerifiedDocument>{};
+      final conflicts = <VerifiedDocument, int>{};
       late MacJournal journal;
       final result = await source.receive(
         folder,
@@ -433,12 +441,26 @@ class _MacFolderState extends State<MacFolderPage> {
                 version: node.contentVersion!,
                 hash: node.blake3!,
               );
-              final saved = await _channel.invokeMethod<bool>('saveSibling', {
-                ..._sibling(doc),
-                'bytes': data,
-              });
-              if (!_active(run)) return false;
-              if (saved == true) conflicts.add(doc);
+              // A different file in a previously allocated slot may be an
+              // edited recovery copy. Keep it and try the next private slot.
+              for (var copy = 0; _active(run); copy++) {
+                final saved = await _channel.invokeMethod<bool>('saveSibling', {
+                  ..._sibling(doc, copy),
+                  'bytes': data,
+                });
+                if (saved == null || !_active(run)) return false;
+                if (!saved) continue;
+                final current = await _channel.invokeMapMethod<String, String>(
+                  'current',
+                  _args,
+                );
+                if (!_active(run) || current?['identity'] != _live.binding) {
+                  return false;
+                }
+                _binding = current;
+                conflicts[doc] = copy;
+                break;
+              }
               return false;
             }
           }
@@ -453,9 +475,8 @@ class _MacFolderState extends State<MacFolderPage> {
             setState(() => _message = 'Checked $done of $total items.'),
       );
       if (!_active(run)) return '';
-      _conflicts.addAll(
-        conflicts.where((doc) => !_pending.any((e) => e.id == doc.id)),
-      );
+      conflicts.removeWhere((doc, _) => _pending.any((e) => e.id == doc.id));
+      _conflicts.addAll(conflicts);
 
       return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
           '${result.different > 0 ? "Local and server copies kept. " : ""}'
@@ -511,7 +532,8 @@ class _MacFolderState extends State<MacFolderPage> {
     if (_consent case final consent?) {
       return MacEditPage(
         consent: consent,
-        showSibling: _conflicts.contains(consent.review.document)
+        canSend: _canSend,
+        showSibling: _conflicts.containsKey(consent.review.document)
             ? () => _channel.invokeMethod<void>(
                 'showSibling',
                 _sibling(consent.review.document),
@@ -564,14 +586,11 @@ class _MacFolderState extends State<MacFolderPage> {
               'If you share or lose this Mac, someone else could read them.\n\n'
               'Create a new private folder in Hub’s Documents on this Mac?',
             ),
-          if (!_busy &&
-              _binding?['source']?.isNotEmpty == true &&
-              widget.session.tokens.hasScope('core:write') &&
-              widget.session.tokens.hasScope('files:write'))
-            for (final doc in [..._conflicts, ..._pending])
+          if (!_busy && _binding?['source']?.isNotEmpty == true)
+            for (final doc in [..._conflicts.keys, if (_canSend) ..._pending])
               StubeValueTile(
                 title: doc.name,
-                value: _conflicts.contains(doc)
+                value: _conflicts.containsKey(doc)
                     ? 'Review both copies'
                     : 'Review edit',
                 onTap: () => _review(doc),
