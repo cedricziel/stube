@@ -779,8 +779,9 @@ final class MacReconnect with _MacReceive {
     if (_stopped || _pages.any((page) => page._journalKey == _journalKey)) {
       return Future.value();
     }
-    if (_automatic.containsKey(_journalKey))
+    if (_automatic.containsKey(_journalKey)) {
       return _draining[_journalKey]!.future;
+    }
     _automatic[_journalKey] = this;
     _abort = Completer<void>();
     return _exclusive(() async {
