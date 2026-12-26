@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ALBUM_MS, keepFresh } from "./fresh.ts";
   import { onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
@@ -143,14 +144,11 @@
   let touchTarget = $state(44);
   const failed = new SvelteSet<string>();
 
-  /** How often an open album is read again, for what others added. */
-  const REFRESH_MS = 30_000;
-
-  /** Reads the album again where somebody may be looking and nothing else is at work on it. */
-  function refresh(): void {
-    if (document.visibilityState !== "visible" || status !== "ready") return;
-    if (bulkBusy || recovering || pending.size > 0 || more === "loading") return;
-    void revalidate(true);
+  /** Reads the album again where nothing else is at work on it; false when the read failed. */
+  async function refresh(): Promise<boolean> {
+    if (status !== "ready") return true;
+    if (bulkBusy || recovering || pending.size > 0 || more === "loading") return true;
+    return revalidate(true);
   }
 
   const controller = new AbortController();
@@ -166,13 +164,9 @@
     baseRow = (token("--space-16") ?? 64) * 3;
     touchTarget = token("--touch-target") ?? 44;
     void load();
-    const timer = setInterval(refresh, REFRESH_MS);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    const stopFresh = keepFresh(refresh, ALBUM_MS);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      stopFresh();
       signal.removeEventListener("abort", stop);
       stop();
     };
@@ -601,7 +595,7 @@
    * Reads every page that is shown again, after a write that may have taken a photo out, or
    * `quiet`ly for what others did: then nothing moves unless the photos did.
    */
-  async function revalidate(quiet = false): Promise<void> {
+  async function revalidate(quiet = false): Promise<boolean> {
     const used = cursors;
     const generation = ++revalidation;
     const mine = epoch;
@@ -629,14 +623,15 @@
         mine === epoch
       )
         void recover();
-      return;
+      return staleCursor(error);
     }
     if (controller.signal.aborted || cursors !== used || generation !== revalidation || mine !== epoch)
-      return;
+      return true;
     const next = untaken(fresh);
     nextCursor = last;
     if (quiet) {
-      if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id)) return;
+      if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id))
+        return true;
       const had = new Set(items.map((asset) => asset.id));
       const arrived = next.some((asset) => !had.has(asset.id));
       // The album's cover and revision moved with its photos; what arrived is seen once read.
@@ -646,6 +641,7 @@
     }
     items = next;
     revalidations += 1;
+    return true;
   }
 
   /** The viewer closed: the grid takes focus on the photo it was on, or the title if that is gone. */
@@ -801,7 +797,9 @@
     onsetcover={(asset: string) => void setCover(asset)}
     {coverPending}
     {notice}
-    onstate={() => revalidate()}
+    onstate={async () => {
+      await revalidate();
+    }}
     {onannounce}
     {signal}
     onclose={viewerClosed}

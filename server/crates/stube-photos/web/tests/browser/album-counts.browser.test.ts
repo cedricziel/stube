@@ -64,6 +64,7 @@ async function openAlbums(width: number, hold: { removal?: Promise<void>; refres
   const present = [1, 2, 3];
   let count = 5;
   let lists = 0;
+  let held = false;
   const posts: string[] = [];
   ctx.api.fetch = async (target, init) => {
     const url = new URL(target, location.origin);
@@ -93,7 +94,11 @@ async function openAlbums(width: number, hold: { removal?: Promise<void>; refres
       });
     if (url.pathname === "/api/photos/v1/albums") {
       lists += 1;
-      if (lists === 2) await hold.refresh;
+      // Coming to the front reads the list too; the read held is the one after the removal.
+      if (posts.length > 0 && !held) {
+        held = true;
+        await hold.refresh;
+      }
       return json({
         items: [
           {

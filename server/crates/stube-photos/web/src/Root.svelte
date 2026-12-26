@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepFresh, LIST_MS } from "./fresh.ts";
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
@@ -858,6 +859,7 @@
       return true;
     } catch (error) {
       if (ctx.signal.aborted || started !== generation) return false;
+      listFailed = true;
       // As for a month: what may pass takes nothing off the screen, nor a dialog open over it.
       if (buckets.length > 0 && keepsItems(error)) return true;
       problem =
@@ -881,17 +883,24 @@
   /** Counts revalidations, so an open viewer reads its asset's details again. */
   let revalidations = $state(0);
 
-  async function revalidate(): Promise<void> {
-    revalidations += 1;
+  let listFailed = false;
+  /** `quiet` reads no month, and no photo's details, unless the month list changed. */
+  async function revalidate(quiet = false): Promise<void> {
+    const before = listEtag;
+    if (!quiet) revalidations += 1;
     // The viewer arrows through every loaded month, so the asset on screen may sit outside the
     // ones the grid is scrolled to.
     const shown = activeEntry ? buckets[activeEntry.monthIndex]?.key : undefined;
     if (!(await refreshList())) return;
+    if (quiet) {
+      if (listEtag === before) return;
+      revalidations += 1;
+    }
     const at = shown === undefined ? -1 : buckets.findIndex((bucket) => bucket.key === shown);
     const bucket = buckets[at];
     await Promise.all([
-      loadAround(activeIndex, true),
-      bucket && Math.abs(at - activeIndex) > 1 ? loadMonth(bucket, true) : undefined,
+      loadAround(activeIndex, !quiet),
+      bucket && Math.abs(at - activeIndex) > 1 ? loadMonth(bucket, !quiet) : undefined,
     ]);
   }
 
@@ -1143,14 +1152,26 @@
   }
   let redirected: Route | null = null;
 
+  /** Reads the timeline again while somebody may be looking; false when that failed. */
+  async function checkTimeline(returned: boolean): Promise<boolean> {
+    if (!timelineStarted) return true;
+    // A timed run waits while the member is at work; coming back reads whatever is going on.
+    if (!returned && (onAlbums || loading || bulkBusy || ranging || scrubbing)) return true;
+    listFailed = false;
+    await keepingPlace(() => revalidate(!returned));
+    return !listFailed;
+  }
+
   /** Reads the timeline again for new uploads, with the member's place kept under them. */
-  async function showLanded(): Promise<void> {
+  const showLanded = (): Promise<void> => keepingPlace(() => revalidate());
+
+  async function keepingPlace(change: () => Promise<void>): Promise<void> {
     const top = scrollTop;
     // At the very top the member stays there and sees what is new.
     const anchor =
       top > 0 ? gridEntries.find((entry) => tileTop(entry) + rowHeight > top) : undefined;
     const before = anchor ? tileTop(anchor) : 0;
-    await revalidate();
+    await change();
     await tick();
     if (!anchor || !viewport) return;
     const now = gridEntries.find((entry) => entry.asset.id === anchor.asset.id);
@@ -1166,9 +1187,9 @@
     });
     const focus = () => {
       void checkHome();
-      if (timelineStarted) void revalidate();
     };
     window.addEventListener("focus", focus);
+    const stopFresh = keepFresh(checkTimeline, LIST_MS);
     const stopEvents = ctx.events.subscribe(["photos/asset"], () => {
       if (timelineStarted) void revalidate();
     });
@@ -1236,6 +1257,7 @@
     void checkHome();
     return () => {
       window.removeEventListener("focus", focus);
+      stopFresh();
       stopEvents();
       stopRoute();
       stopUploads();
