@@ -36,17 +36,28 @@ When a backup fails for lack of room, the command SHALL say that the destination
 
 ### Requirement: An instance admin sees how old the last good backup is
 
-`stube backup` SHALL record each attempt in the database. `GET /api/v1/system/backup` SHALL return the last attempt, its outcome and the last success only to the web session of an account that is an instance admin now, without an admin sign-in. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
+`stube backup` SHALL record each attempt in the database. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return the last attempt, its outcome and the last success only to a current instance admin without an admin sign-in. REST SHALL require a live web or Hub session. MCP SHALL require a separately approved Hub grant. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
 
 #### Scenario: A full destination after a good backup
 
 - **WHEN** an attempt finds no room
 - **THEN** the admin sees the cause and the age of the last good backup
 
+#### Scenario: A public client ID alone is insufficient
+
+- **WHEN** an instance admin uses a desktop private-use callback or a web handoff from that session
+- **THEN** REST and MCP refuse with 403 `urn:stube:problem:forbidden` because an app grant must originate at Hub’s claimed HTTPS callback
+
 #### Scenario: Another credential
 
-- **WHEN** a household owner or member, a share link, a connected app or a token of the admin that is not their web session asks
-- **THEN** the answer is 403, or 401 where the credential is not one for `/api`
+- **WHEN** a household owner or member, a share link, a connected app or a token of the admin that is not their first-party web or app session asks
+- **THEN** the answer is 403 `urn:stube:problem:forbidden`, or 401 for a wrong audience
+
+#### Scenario: An administrator repeats a status read
+
+- **WHEN** an instance admin reads through Hub and web REST sessions and an approved Hub MCP grant and repeats the request without a change in status
+- **THEN** each returns the same recorded times, outcome and alert
+- **AND** after removal as instance admin both refuse with `urn:stube:problem:forbidden` (403) even with the original session
 
 #### Scenario: Recording fails
 

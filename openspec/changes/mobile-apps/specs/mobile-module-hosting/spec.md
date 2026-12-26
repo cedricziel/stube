@@ -151,6 +151,12 @@ The host page SHALL carry a `Content-Security-Policy` meta element equal to the 
 - **WHEN** a files bundle in the webview sends a mutating same-origin request
 - **THEN** the gateway accepts it on both platforms, and a request without the CSRF header answers 403 `urn:stube:problem:forbidden`
 
+#### Scenario: Another hosted module replaces the shared session
+
+- **WHEN** a person opens Files, opens a second hosted module with another handoff in the same cookie store, then returns to Files
+- **THEN** both modules can make authorized writes with the current session's CSRF token without remounting
+- **AND** a host sends no write if the current account or household differs from the one verified at mount, and a revoked session cannot authorize a write
+
 ### Requirement: The bridge implements every ModuleContext member
 
 The host page SHALL mount a module bundle with a `ctx` implementing every member of the web `ModuleContext` and `BackgroundContext` for the bundle's contract version, with `contractVersion` as a string (`"1.0.0"`), `window.presentation` `"fullscreen"`, and module-relative `route` and `navigate`. Only `dnd.draggable` and `dnd.dropTarget` MAY answer "unsupported"; `dnd.offer` SHALL open a native "Send to…" sheet.

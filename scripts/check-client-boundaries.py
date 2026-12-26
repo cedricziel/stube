@@ -22,10 +22,11 @@ WEB_ALLOWED = {
     "@stube/music-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
     "@stube/shell": {"@stube/sdk", "@stube/ui", "@stube/tokens", "@stube/vite-plugin", "@stube/system"},
     "@stube/system": {"@stube/sdk", "@stube/ui", "@stube/tokens", "@stube/vite-plugin"},
-    "@stube/files-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
+    "@stube/files-web": {"@stube/sdk", "@stube/ui", "@stube/upload", "@stube/vite-plugin"},
     "@stube/tasks-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
-    "@stube/photos-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
+    "@stube/photos-web": {"@stube/sdk", "@stube/ui", "@stube/upload", "@stube/vite-plugin"},
     "@stube/ui": {"@stube/sdk", "@stube/tokens"},
+    "@stube/upload": {"@stube/sdk"},
     "@stube/vite-plugin": {"@stube/sdk"},
 }
 IMPORT = re.compile(

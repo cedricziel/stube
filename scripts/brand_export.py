@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Generate the Photos launcher icons and launch images from the approved Photos mark.
+"""Generate Hub and Photos launcher icons and launch images from the approved marks.
 
     python3 scripts/brand_export.py --review   # evidence sheets for both marks (never gated)
     python3 scripts/brand_export.py --check    # regenerate in memory and compare (read only)
     python3 scripts/brand_export.py --write    # write the app assets (gated by approval)
 
-Sources: docs/design/photos-mark-candidate.svg (exported) and docs/design/stube-mark-candidate.svg
-(drawn for review only). Tool: scripts/brand_raster.py, standard library only, so the pixels do not
-depend on an installed renderer. Output: the files listed by `photos_assets()`.
+Sources: docs/design/photos-mark-candidate.svg and docs/design/stube-mark-candidate.svg.
+Tool: scripts/brand_raster.py, standard library only, so the pixels do not
+depend on an installed renderer. Output: the files listed by `native_assets()`.
 
 Writing is refused, before any output path is opened, until `scripts/brand_assets.py` finds both
 marks approved for small-size legibility and the monochrome silhouette against the exact source
@@ -31,8 +31,7 @@ GENERATOR = "brand_export.py 1 (brand_raster.py, standard library)"
 PHOTOS_SOURCE = Path("docs/design/photos-mark-candidate.svg")
 STUBE_SOURCE = Path("docs/design/stube-mark-candidate.svg")
 REVIEW_DIR = Path("docs/design/reviews")
-IOS = Path("clients/apps/photos/ios/Runner/Assets.xcassets")
-ANDROID = Path("clients/apps/photos/android/app/src/main/res")
+APPS = Path("clients/apps")
 
 
 def rgb(value: str) -> Color:
@@ -220,16 +219,16 @@ def _json(value: object) -> str:
     return json.dumps(value, indent=2) + "\n"
 
 
-def ios_assets(mark: Mark) -> dict[Path, Image | bytes]:
+def ios_assets(mark: Mark, catalog: Path) -> dict[Path, Image | bytes]:
     files: dict[Path, Image | bytes] = {}
-    icons = IOS / "AppIcon.appiconset"
+    icons = catalog / "AppIcon.appiconset"
     for _, size, scale, name in IOS_ICON_SLOTS:
         files[icons / name] = full_bleed(mark, ios_icon_pixels(size, scale), DAY)
     files[icons / IOS_DARK_ICON] = full_bleed(mark, 1024, DARK_ICON)
     files[icons / IOS_TINTED_ICON] = full_bleed(mark, 1024, TINTED)
     files[icons / "Contents.json"] = ios_contents_json().encode()
 
-    launch = IOS / "LaunchImage.imageset"
+    launch = catalog / "LaunchImage.imageset"
     per_point = LAUNCH_EXTENT / mark.extent
     for dark, palette in ((False, DAY), (True, EVENING)):
         for scale in IOS_LAUNCH_SCALES:
@@ -237,7 +236,7 @@ def ios_assets(mark: Mark) -> dict[Path, Image | bytes]:
                 mark, LAUNCH_POINTS * scale, per_point * scale, palette
             )
     files[launch / "Contents.json"] = launch_image_json().encode()
-    files[IOS / "LaunchBackground.colorset" / "Contents.json"] = launch_color_json().encode()
+    files[catalog / "LaunchBackground.colorset" / "Contents.json"] = launch_color_json().encode()
     return files
 
 
@@ -262,13 +261,13 @@ def tile_icon(mark: Mark, px: int, shape: str) -> Image:
     return canvas.to_rgba()
 
 
-def android_assets(mark: Mark) -> dict[Path, Image | bytes]:
+def android_assets(mark: Mark, resources: Path) -> dict[Path, Image | bytes]:
     files: dict[Path, Image | bytes] = {}
     adaptive_per_unit = ADAPTIVE_RADIUS_DP / mark.radius
     launch_per_unit = LAUNCH_EXTENT / mark.extent
     for density, factor in ANDROID_DENSITIES:
         legacy = round(LEGACY_DP * factor)
-        folder = ANDROID / f"mipmap-{density}"
+        folder = resources / f"mipmap-{density}"
         files[folder / "ic_launcher.png"] = tile_icon(mark, legacy, "square")
         files[folder / "ic_launcher_round.png"] = tile_icon(mark, legacy, "round")
         adaptive = round(ADAPTIVE_DP * factor)
@@ -279,19 +278,23 @@ def android_assets(mark: Mark) -> dict[Path, Image | bytes]:
             mark, adaptive, adaptive_per_unit * factor, None, mono=(0, 0, 0)
         )
         launch = round(LAUNCH_POINTS * factor)
-        files[ANDROID / f"drawable-{density}" / "launch_mark.png"] = mark_on_transparent(
+        files[resources / f"drawable-{density}" / "launch_mark.png"] = mark_on_transparent(
             mark, launch, launch_per_unit * factor, DAY
         )
-        files[ANDROID / f"drawable-night-{density}" / "launch_mark.png"] = mark_on_transparent(
+        files[resources / f"drawable-night-{density}" / "launch_mark.png"] = mark_on_transparent(
             mark, launch, launch_per_unit * factor, EVENING
         )
     return files
 
 
-def photos_assets(root: Path) -> dict[Path, Image | bytes]:
-    """Every generated Photos file by path from the repository root."""
-    mark = read_mark(root / PHOTOS_SOURCE)
-    return {**ios_assets(mark), **android_assets(mark)}
+def native_assets(root: Path) -> dict[Path, Image | bytes]:
+    """Hub and Photos use the same platform slots with distinct approved marks."""
+    files: dict[Path, Image | bytes] = {}
+    for app, source in (("general", STUBE_SOURCE), ("photos", PHOTOS_SOURCE)):
+        mark = read_mark(root / source)
+        files.update(ios_assets(mark, APPS / app / "ios/Runner/Assets.xcassets"))
+        files.update(android_assets(mark, APPS / app / "android/app/src/main/res"))
+    return files
 
 
 # --- Review sheets -----------------------------------------------------------------------------
@@ -410,7 +413,7 @@ def write_files(root: Path, files: dict[Path, Image] | dict[Path, Image | bytes]
 def export_approved(root: Path) -> list[Path]:
     """Writes the app assets, after the approval check and before any output path is opened."""
     require_approved_brand_assets(root)
-    files = photos_assets(root)
+    files = native_assets(root)
     write_files(root, files)
     return sorted(files)
 
@@ -437,7 +440,7 @@ def stale_files(root: Path) -> list[Path]:
     """Paths whose committed content differs from regeneration (pixels for PNGs, bytes otherwise)."""
     return [
         relative
-        for relative, content in photos_assets(root).items()
+        for relative, content in native_assets(root).items()
         if differs(root / relative, content)
     ]
 
@@ -456,7 +459,7 @@ def main(argv: list[str]) -> int:
         if stale:
             print(f"{len(stale)} generated files differ; regenerate with --write", file=sys.stderr)
             return 1
-        print(f"Generated Photos assets are current ({GENERATOR}).")
+        print(f"Generated Hub and Photos assets are current ({GENERATOR}).")
         return 0
     if argv == ["--write"]:
         try:

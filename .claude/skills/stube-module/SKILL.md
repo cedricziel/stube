@@ -133,3 +133,6 @@ on the locked path before publishing metadata, including on retries.
 For a single member-only collection, Calendar's `Store::open` checks
 `core/household#edit` even on reads. The household view audience includes
 guests. Keep the token scope check separate and reauthorize before replay.
+Calendar discovery uses the same member check for GET /events and
+`calendar_list_events`. Return global IDs only. Use the UUID segment for
+the module's REST event path and the complete ID for MCP.
