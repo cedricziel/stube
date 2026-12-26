@@ -5,6 +5,7 @@ pub mod archive;
 pub mod authz;
 pub mod changes;
 pub mod config;
+pub mod content_text;
 pub mod copy;
 pub mod dav;
 pub mod download;
@@ -18,6 +19,7 @@ pub mod mounts;
 pub mod names;
 pub mod nodes;
 mod path_ids;
+pub mod pdf_text;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
@@ -105,6 +107,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "version_floor",
         sql: include_str!("../migrations/0011_version_floor.sql"),
     },
+    Migration {
+        version: 12,
+        name: "content_text",
+        sql: include_str!("../migrations/0012_content_text.sql"),
+    },
 ];
 
 /// The Files module.
@@ -112,6 +119,8 @@ pub const MIGRATIONS: &[Migration] = &[
 pub struct Files {
     /// This host's context, which the handlers contributed to the host read.
     context: jobs::Slot,
+    /// The PDFs read, by status, for `stube_files_pdf_text_total`.
+    pdf_counts: pdf_text::Counts,
 }
 
 impl Module for Files {
@@ -129,6 +138,7 @@ impl Module for Files {
                 Capability::Jobs,
                 Capability::Search,
                 Capability::Mcp,
+                Capability::Scratch,
             ])
             .protocols(&["webdav"])
     }
@@ -232,6 +242,7 @@ impl Module for Files {
         );
         add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
+        pdf_text::contribute(contributions, &self.context, &self.pdf_counts);
         Ok(())
     }
 
@@ -326,6 +337,12 @@ impl Files {
         jobs::remember_context(ctx);
         copy::install(ctx);
         scan::install(ctx);
+        // Counted by whichever process runs the job: the server, or a worker.
+        ctx.metrics().register(
+            "pdf_text",
+            "PDFs read for their words, by how reading ended",
+            self.pdf_counts.clone(),
+        );
         let _ = self.context.set(ctx.clone());
     }
 }
@@ -352,6 +369,7 @@ mod tests {
                 Capability::Jobs,
                 Capability::Search,
                 Capability::Mcp,
+                Capability::Scratch,
             ]
         );
     }

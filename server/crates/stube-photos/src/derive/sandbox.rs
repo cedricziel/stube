@@ -51,12 +51,14 @@ pub(super) fn run<'a>(
                 arguments,
                 thumbhash_image,
                 thumbhash_output,
+                quiet: false,
             },
         )
         .await
         .map_err(|failure| match failure {
             Failure::Retry(code) => DeriveFailure::Retry(code),
             Failure::Permanent(code) => DeriveFailure::Permanent(code),
+            Failure::Exited(_) => DeriveFailure::Permanent("decode-failed"),
             Failure::Scratch { stage, kind } => {
                 super::scratch_failure(stage, super::io_error_kind(kind))
             }

@@ -35,6 +35,7 @@ serde_path_to_error = { workspace = true }
 # `timestamptz` and `uuid` columns, whose support lives behind these features.
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-dav.workspace = true
+stube-sandbox.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
 thiserror = { workspace = true }
@@ -50,6 +51,7 @@ notify = { workspace = true }
 stube-web-embed.workspace = true
 
 [dev-dependencies]
+stube-testkit.workspace = true
 stube-mcp.workspace = true
 stube-authz.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }
@@ -63,6 +65,7 @@ tempfile = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }
 tower = { workspace = true, features = ["util"] }
+tracing-subscriber = { workspace = true, features = ["fmt"] }
 
 [lints]
 workspace = true

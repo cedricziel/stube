@@ -1,0 +1,846 @@
+//! Reading the words of PDFs (files-search-pdf-text): statuses, bounded runs, edits, deletes,
+//! raised versions and what never reaches a log. The extractor is a fake that decides by the
+//! content of the file; the real `pdftotext` runs in the ignored tests at the end.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::print_stdout,
+    reason = "tests fail by panicking, and the measurement is the ignored test's output"
+)]
+
+pub mod common;
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use common::{
+    FakeBlobs, begin, context_with_recorders, file_with_content, folder, household, migrated, space,
+};
+use stube_files::content_text::{self, Status};
+use stube_files::pdf_text::{self, Budget, Counts, Extract, Raw};
+use stube_sdk::db::sqlx;
+use stube_sdk::scope::TxScope;
+use stube_sdk::{BoxFuture, ModuleCtx};
+use uuid::Uuid;
+
+/// Decides the answer from the first words of the file it is given.
+#[derive(Debug, Default)]
+struct Fake {
+    calls: AtomicUsize,
+}
+
+impl Extract for Fake {
+    fn extract<'a>(
+        &'a self,
+        input: &'a std::path::Path,
+        work: &'a std::path::Path,
+        _: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Raw> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let bytes = std::fs::read(input).expect("the extractor is given a readable file");
+        assert!(work.is_dir() && input.is_absolute());
+        let body = String::from_utf8_lossy(&bytes).into_owned();
+        let answer = if body.contains("SCAN") {
+            Raw::Output(b" \n\t ".to_vec())
+        } else if body.contains("PASSWORD") {
+            Raw::Exited(3)
+        } else if body.contains("USERPW") {
+            Raw::Exited(1)
+        } else if body.contains("HOSTILE") {
+            Raw::TooBig
+        } else if body.contains("PAUSE") {
+            Raw::Pause
+        } else if body.contains("NUL") {
+            Raw::Output(b"Zaun\0pfosten im Garten".to_vec())
+        } else if body.contains("BROKEN") {
+            Raw::Exited(99)
+        } else {
+            Raw::Output(body.trim_start_matches("%PDF-1.4\n").as_bytes().to_vec())
+        };
+        Box::pin(async move { answer })
+    }
+}
+
+struct World {
+    db: stube_db::testing::TestDb,
+    home: stube_sdk::HouseholdId,
+    ctx: ModuleCtx,
+    jobs: Arc<common::RecordedJobs>,
+    blobs: Arc<FakeBlobs>,
+    space: Uuid,
+    dir: Uuid,
+    counts: Counts,
+}
+
+impl World {
+    async fn new() -> Self {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let blobs = Arc::new(FakeBlobs::default());
+        let (ctx, _, jobs) =
+            context_with_recorders(db.db(), blobs.clone(), serde_json::Value::Null);
+        let mut tx = begin(db.db(), home).await;
+        let (space, root) = space(&mut tx).await;
+        let dir = folder(&mut tx, space, root, "Belege").await;
+        tx.commit().await.unwrap();
+        Self {
+            db,
+            home,
+            ctx,
+            jobs,
+            blobs,
+            space,
+            dir,
+            counts: Counts::default(),
+        }
+    }
+
+    fn scope(&self) -> TxScope {
+        TxScope::for_job(self.home, "files.pdf-text")
+    }
+
+    /// A managed PDF whose content is `body`, after the magic bytes.
+    async fn pdf(&self, name: &str, body: &str) -> (Uuid, Vec<u8>) {
+        self.file(name, format!("%PDF-1.4\n{body}").as_bytes())
+            .await
+    }
+
+    async fn file(&self, name: &str, bytes: &[u8]) -> (Uuid, Vec<u8>) {
+        let mut hash = [0_u8; 32];
+        hash[..16].copy_from_slice(Uuid::now_v7().as_bytes());
+        let blob = self.blobs.store(hash, bytes, Some("application/pdf"));
+        let mut tx = begin(self.db.db(), self.home).await;
+        let id = file_with_content(
+            &mut tx,
+            self.space,
+            self.dir,
+            name,
+            &blob,
+            Some("application/pdf"),
+            i64::try_from(bytes.len()).unwrap(),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        (id, blob)
+    }
+
+    async fn run(&self, extract: &dyn Extract, budget: Budget) -> pdf_text::Report {
+        let cancelled = || -> BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
+        pdf_text::run(
+            &self.ctx,
+            &self.scope(),
+            extract,
+            &cancelled,
+            &self.counts,
+            budget,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn stored(&self, hash: &[u8]) -> Option<(String, String)> {
+        let mut tx = begin(self.db.db(), self.home).await;
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT status, text FROM m_files.content_text \
+             WHERE household_id = core.current_household() AND blob_hash = $1",
+        )
+        .bind(hash)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    fn count(&self, status: &str) -> u64 {
+        self.counts
+            .get_or_create(&vec![("status".to_owned(), status.to_owned())])
+            .get()
+    }
+}
+
+fn budget(files: i64) -> Budget {
+    Budget {
+        files,
+        time: Duration::from_secs(60),
+        version: content_text::EXTRACTOR_VERSION,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_pdf_gives_its_words() {
+    let w = World::new().await;
+    let (id, hash) = w
+        .pdf("Zaun.pdf", "Der Zaunpfosten im Garten wurde ersetzt.")
+        .await;
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(report.finished, vec![Status::Text]);
+    let (status, text) = w.stored(&hash).await.unwrap();
+    assert_eq!(
+        (status.as_str(), text.as_str()),
+        ("text", "Der Zaunpfosten im Garten wurde ersetzt.")
+    );
+    let index = w.jobs.of_kind("files.index");
+    assert_eq!(
+        index.len(),
+        1,
+        "the file's document is rebuilt with its words"
+    );
+    assert!(index[0].payload.contains(&id.to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_is_no_text() {
+    let w = World::new().await;
+    let (_, hash) = w.pdf("Scan.pdf", "SCAN").await;
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(report.finished, vec![Status::NoText]);
+    assert_eq!(
+        w.stored(&hash).await.unwrap(),
+        ("no-text".to_owned(), String::new())
+    );
+    assert!(
+        w.jobs.of_kind("files.index").is_empty(),
+        "nothing new to index"
+    );
+    // Not retried: a second run finds nothing to do.
+    assert_eq!(
+        w.run(&Fake::default(), budget(20)).await.finished,
+        Vec::<Status>::new()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_protected_pdf_is_protected() {
+    let w = World::new().await;
+    let (_, forbidden) = w.pdf("Gesperrt.pdf", "PASSWORD").await;
+    let (_, user_password) = w.pdf("Passwort.pdf", "USERPW /Encrypt 12 0 R").await;
+    let (_, damaged) = w.pdf("Kaputt.pdf", "USERPW and no marker").await;
+    let (_, odd) = w.pdf("Anders.pdf", "BROKEN").await;
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(w.stored(&forbidden).await.unwrap().0, "protected");
+    assert_eq!(w.stored(&user_password).await.unwrap().0, "protected");
+    assert_eq!(w.stored(&damaged).await.unwrap().0, "failed");
+    assert_eq!(w.stored(&odd).await.unwrap().0, "failed");
+}
+
+#[tokio::test]
+async fn a_file_that_is_not_a_pdf_is_not_read_and_not_logged() {
+    let w = World::new().await;
+    let (_, hash) = w
+        .file(
+            "Rechnung.pdf",
+            b"age-encryption.org/v1\n-> X25519 AAAA\nciphertext",
+        )
+        .await;
+    let fake = Fake::default();
+    let (log, _guard) = capture();
+
+    let report = w.run(&fake, budget(20)).await;
+
+    assert_eq!(report.finished, vec![Status::NotPdf]);
+    assert_eq!(
+        fake.calls.load(Ordering::SeqCst),
+        0,
+        "the extractor never saw it"
+    );
+    assert_eq!(w.stored(&hash).await.unwrap().0, "not-pdf");
+    assert!(
+        !log.text().contains("stube_files"),
+        "not a line, not a failure: {}",
+        log.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hostile_pdf_is_stopped() {
+    let w = World::new().await;
+    let (_, hostile) = w.pdf("Bombe.pdf", "HOSTILE").await;
+    let (_, fine) = w.pdf("Fein.pdf", "Hecke").await;
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(w.stored(&hostile).await.unwrap().0, "too-big");
+    assert_eq!(w.stored(&fine).await.unwrap().0, "text", "the run went on");
+    assert!(!report.paused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_with_nul_is_stored_without_it() {
+    let w = World::new().await;
+    let (_, hash) = w.pdf("Nul.pdf", "NUL").await;
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(
+        w.stored(&hash).await.unwrap(),
+        ("text".to_owned(), "Zaunpfosten im Garten".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn nothing_of_the_document_reaches_the_log() {
+    let w = World::new().await;
+    w.pdf("Kaution-Mietvertrag.pdf", "Kaution 4711 Zaunpfosten")
+        .await;
+    w.pdf("Gesperrt-Steuer.pdf", "PASSWORD").await;
+    w.pdf("Bombe-Konto.pdf", "HOSTILE").await;
+    let (log, _guard) = capture();
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    let text = log.text();
+    for secret in [
+        "Kaution",
+        "4711",
+        "Zaunpfosten",
+        "Mietvertrag",
+        "Steuer",
+        "Konto",
+        "Gesperrt",
+    ] {
+        assert!(!text.contains(secret), "{secret} reached the log: {text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_takes_at_most_twenty_files() {
+    let w = World::new().await;
+    for n in 0..25 {
+        w.pdf(&format!("{n}.pdf"), &format!("Wort{n}")).await;
+    }
+
+    let report = w.run(&Fake::default(), Budget::RUN).await;
+
+    assert_eq!(report.finished.len(), 20);
+    assert!(report.more);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_backlog_is_worked_off_over_several_runs() {
+    let w = World::new().await;
+    for n in 0..45 {
+        w.pdf(&format!("{n}.pdf"), &format!("Wort{n}")).await;
+    }
+    let mut runs = 0;
+    loop {
+        runs += 1;
+        let report = w.run(&Fake::default(), Budget::RUN).await;
+        if !report.more {
+            break;
+        }
+    }
+    assert_eq!(runs, 3);
+    assert_eq!(w.count("text"), 45);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_cannot_be_read_does_not_hold_back_the_others() {
+    let w = World::new().await;
+    for n in 0..30 {
+        w.pdf(&format!("{n}.pdf"), &format!("Wort{n}")).await;
+    }
+    // The newest file, first in line, has no blob any more.
+    let bad = Uuid::now_v7();
+    let mut tx = begin(w.db.db(), w.home).await;
+    let hash = vec![0xee; 32];
+    file_with_content(
+        &mut tx,
+        w.space,
+        w.dir,
+        "weg.pdf",
+        &hash,
+        Some("application/pdf"),
+        99,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE m_files.nodes SET modified_at = now() + interval '1 day' WHERE name = 'weg.pdf'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let _ = bad;
+
+    w.run(&Fake::default(), Budget::RUN).await;
+    let second = w.run(&Fake::default(), Budget::RUN).await;
+
+    assert_eq!(
+        w.stored(&hash).await.unwrap().0,
+        "failed",
+        "a terminal status, not a retry"
+    );
+    assert!(
+        !second.more,
+        "the other files were reached on the second run"
+    );
+    assert_eq!(w.count("text"), 30);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_replaces_the_words_and_a_rename_keeps_them() {
+    let w = World::new().await;
+    let (id, old_hash) = w.pdf("Brief.pdf", "alter Zaunpfosten").await;
+    w.run(&Fake::default(), budget(20)).await;
+
+    // A rename keeps the content and so its words, with nothing to read again.
+    let mut tx = begin(w.db.db(), w.home).await;
+    sqlx::query(
+        "UPDATE m_files.nodes SET name = 'Brief 2.pdf', name_key = 'brief 2.pdf' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        w.run(&Fake::default(), budget(20)).await.finished,
+        Vec::<Status>::new()
+    );
+    assert_eq!(w.stored(&old_hash).await.unwrap().1, "alter Zaunpfosten");
+
+    // An edit has new content: it is read, and the old words are swept in the same run.
+    let mut hash = [0_u8; 32];
+    hash[..16].copy_from_slice(Uuid::now_v7().as_bytes());
+    let new_hash = w
+        .blobs
+        .store(hash, b"%PDF-1.4\nneue Hecke", Some("application/pdf"));
+    let mut tx = begin(w.db.db(), w.home).await;
+    sqlx::query("UPDATE m_files.nodes SET blob_hash = $2, version = version + 1 WHERE id = $1")
+        .bind(id)
+        .bind(&new_hash)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(report.swept, 1);
+    assert_eq!(w.stored(&old_hash).await, None, "the old words are gone");
+    assert_eq!(w.stored(&new_hash).await.unwrap().1, "neue Hecke");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_removes_the_document_and_sweeps_the_text() {
+    let w = World::new().await;
+    let (id, hash) = w.pdf("Weg.pdf", "Zaunpfosten").await;
+    w.run(&Fake::default(), budget(20)).await;
+    assert!(w.stored(&hash).await.is_some());
+
+    let mut tx = begin(w.db.db(), w.home).await;
+    sqlx::query("DELETE FROM m_files.nodes WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(report.swept, 1);
+    assert_eq!(w.stored(&hash).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raised_version_re_extracts_keeping_the_old_text_meanwhile() {
+    let w = World::new().await;
+    let (_, hash) = w.pdf("Alt.pdf", "Zaunpfosten").await;
+    w.run(&Fake::default(), budget(20)).await;
+
+    let next = Budget {
+        version: content_text::EXTRACTOR_VERSION + 1,
+        ..budget(20)
+    };
+    // Until the new text arrives the old words stay in the row.
+    assert_eq!(w.stored(&hash).await.unwrap().1, "Zaunpfosten");
+    let report = w.run(&Fake::default(), next).await;
+
+    assert_eq!(report.finished, vec![Status::Text]);
+    let mut tx = begin(w.db.db(), w.home).await;
+    let stored = content_text::text(&mut tx, &hash).await.unwrap().unwrap();
+    assert_eq!(
+        stored.extractor_version,
+        content_text::EXTRACTOR_VERSION + 1
+    );
+    assert_eq!(
+        w.run(&Fake::default(), next).await.finished,
+        Vec::<Status>::new()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scratch_pressure_pauses_the_job_and_not_an_upload() {
+    let w = World::new().await;
+    // Newest first: the file that pauses is the first one the run reaches.
+    w.pdf("Danach.pdf", "Hecke").await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let (_, first) = w.pdf("Zuerst.pdf", "PAUSE").await;
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert!(report.paused && report.more);
+    assert!(
+        report.finished.is_empty(),
+        "the run stopped at the first file"
+    );
+    assert_eq!(
+        w.stored(&first).await,
+        None,
+        "no status: it is tried again later"
+    );
+    // An upload does not touch scratch: the blob store takes a file while the job rests.
+    let (_, uploaded) = w.pdf("Neu.pdf", "Neu").await;
+    assert_eq!(w.stored(&uploaded).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_counter_counts_scans_by_status() {
+    let w = World::new().await;
+    w.pdf("a.pdf", "Hecke").await;
+    w.pdf("b.pdf", "SCAN").await;
+    w.pdf("c.pdf", "SCAN").await;
+    w.pdf("d.pdf", "PASSWORD").await;
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(
+        (
+            w.count("text"),
+            w.count("no-text"),
+            w.count("protected"),
+            w.count("failed")
+        ),
+        (1, 2, 1, 0)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_households_copy_of_the_same_file_is_read_by_that_household() {
+    let w = World::new().await;
+    let (_, hash) = w.pdf("Mein.pdf", "Zaunpfosten").await;
+    let other = household(w.db.db(), "B").await;
+    let mut tx = begin(w.db.db(), other).await;
+    let (space, root) = space(&mut tx).await;
+    file_with_content(
+        &mut tx,
+        space,
+        root,
+        "Dein.pdf",
+        &hash,
+        Some("application/pdf"),
+        20,
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    let cancelled = || -> BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
+    let before = Fake::default();
+    let scope = TxScope::for_job(other, "files.pdf-text");
+    assert_eq!(
+        w.stored(&hash).await.unwrap().0,
+        "text",
+        "household A has its row"
+    );
+    let mut tx = begin(w.db.db(), other).await;
+    assert!(
+        content_text::text(&mut tx, &hash).await.unwrap().is_none(),
+        "B has none of A's"
+    );
+    tx.commit().await.unwrap();
+    let report = pdf_text::run(&w.ctx, &scope, &before, &cancelled, &w.counts, budget(20))
+        .await
+        .unwrap();
+    assert_eq!(
+        report.finished,
+        vec![Status::Text],
+        "B read its own copy itself"
+    );
+    assert_eq!(before.calls.load(Ordering::SeqCst), 1);
+}
+
+/// What tracing wrote while a test ran.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Log {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
+/// Starts capturing the tracing output of the current thread until the guard drops: the test
+/// runs on one thread (`current_thread`), so nothing of other tests lands in it.
+fn capture() -> (Log, tracing::subscriber::DefaultGuard) {
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    (log, guard)
+}
+
+// The tests below run the real `pdftotext` through the real sandbox launcher, so they need a
+// Linux kernel with Landlock, poppler and `stube-photos-sandbox` (point `STUBE_PHOTOS_SANDBOX`
+// at it). Run them in the server image: `cargo test -p stube-files --test pdf_text -- --ignored`.
+
+fn real() -> pdf_text::SandboxExtract {
+    pdf_text::SandboxExtract::from_config(&stube_files::FilesConfig::default())
+        .expect("the sandbox launcher and pdftotext are installed")
+}
+
+/// Reads `pdf` with the real extractor and returns its status and words.
+async fn read_real(pdf: &[u8]) -> (String, String) {
+    let w = World::new().await;
+    let (_, hash) = w.file("Datei.pdf", pdf).await;
+    w.run(&real(), budget(20)).await;
+    w.stored(&hash).await.expect("the file was read")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Linux with Landlock, pdftotext and the sandbox launcher; run with --ignored"]
+async fn real_a_text_pdf_gives_its_words() {
+    let (status, text) = read_real(include_bytes!("../testdata/pdf/text.pdf")).await;
+    assert_eq!(status, "text");
+    assert_eq!(
+        text,
+        "Rechnung Nr. 4711 Der Zaunpfosten im Garten wurde ersetzt. Betrag 120 Euro"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Linux with Landlock, pdftotext and the sandbox launcher; run with --ignored"]
+async fn real_umlauts_in_a_font_that_is_not_embedded() {
+    let (status, text) = read_real(include_bytes!("../testdata/pdf/umlauts.pdf")).await;
+    assert_eq!(status, "text");
+    for word in ["Grüße", "Köln", "Änderung", "Prüfung", "Übung", "Öl"] {
+        assert!(text.contains(word), "{word} missing in {text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Linux with Landlock, pdftotext and the sandbox launcher; run with --ignored"]
+async fn real_a_word_split_at_a_line_end_is_found_whole_and_by_its_parts() {
+    let (status, text) = read_real(include_bytes!("../testdata/pdf/hyphen.pdf")).await;
+    assert_eq!(status, "text");
+    assert!(
+        text.contains("Nebenkosten-abrechnung kommt im Mai."),
+        "{text}"
+    );
+    assert!(text.contains("Nebenkostenabrechnung"), "{text}");
+    assert!(
+        text.contains("E- Mail"),
+        "an upper-case continuation is not joined: {text}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Linux with Landlock, pdftotext and the sandbox launcher; run with --ignored"]
+async fn real_a_scan_is_no_text_and_a_protected_pdf_is_protected() {
+    assert_eq!(
+        read_real(include_bytes!("../testdata/pdf/scan.pdf")).await,
+        ("no-text".to_owned(), String::new())
+    );
+    assert_eq!(
+        read_real(include_bytes!("../testdata/pdf/protected.pdf")).await,
+        ("protected".to_owned(), String::new())
+    );
+}
+
+/// A PDF whose text layer is `lines` lines of `line`, 90 lines to a page.
+fn flood(lines: usize, line: &str) -> Vec<u8> {
+    flood_with(lines, |_| line.to_owned())
+}
+
+/// Like [`flood`], with line `n` given by `line`.
+fn flood_with(lines: usize, line: impl Fn(usize) -> String) -> Vec<u8> {
+    const PER_PAGE: usize = 90;
+    let pages = lines.div_ceil(PER_PAGE).max(1);
+    // Objects: 1 catalog, 2 pages, 3 font, then a page and its content per page.
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {pages} >>",
+            (0..pages)
+                .map(|n| format!("{} 0 R", 4 + 2 * n))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    for page in 0..pages {
+        let count = PER_PAGE.min(lines - page * PER_PAGE);
+        let mut content = String::from("BT /F1 8 Tf 8 TL 20 780 Td\n");
+        for n in 0..count {
+            let _ = writeln!(content, "({}) Tj T*", line(page * PER_PAGE + n));
+        }
+        content.push_str("ET");
+        objects.push(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ".to_owned()
+                + &format!(
+                    "{} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+                    5 + 2 * page
+                ),
+        );
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ));
+    }
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (n, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        let _ = writeln!(out, "{} 0 obj\n{body}\nendobj", n + 1);
+    }
+    let xref = out.len();
+    let _ = write!(out, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for offset in offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = writeln!(
+        out,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF",
+        objects.len() + 1
+    );
+    out.into_bytes()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Linux with Landlock, pdftotext and the sandbox launcher; run with --ignored"]
+async fn real_a_long_text_is_cut_and_a_flood_is_stopped() {
+    // About 400 KiB of text: stored, cut at 256 KiB.
+    let (status, text) = read_real(&flood(4_800, &"Zaunpfosten Hecke ".repeat(5))).await;
+    assert_eq!(status, "text");
+    assert!(
+        text.len() <= 256 * 1024 && text.len() > 250 * 1024,
+        "{}",
+        text.len()
+    );
+    // More than the 1 MiB the extractor may write: stopped, and the file keeps its name words.
+    let (status, text) = read_real(&flood(13_000, &"Zaunpfosten Hecke ".repeat(5))).await;
+    assert_eq!((status.as_str(), text.as_str()), ("too-big", ""));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Linux with Landlock, pdftotext and the sandbox launcher; run with --ignored"]
+async fn real_a_hundred_pdfs_are_read_and_measured() {
+    let w = World::new().await;
+    let started = std::time::Instant::now();
+    for n in 0..100 {
+        // Five pages of German-looking prose each, different words in every file.
+        let words = [
+            "Nebenkostenabrechnung",
+            "Zaunpfosten",
+            "Hecke",
+            "Garten",
+            "Rechnung",
+            "Betrag",
+            "Euro",
+            "Versicherung",
+            "Heizung",
+            "Wasser",
+            "Strom",
+            "Mietvertrag",
+            "Kuendigung",
+            "Vermieter",
+            "Zahlung",
+            "Frist",
+            "Termin",
+            "Handwerker",
+            "Angebot",
+            "Garantie",
+            "Wartung",
+            "Dach",
+            "Fenster",
+            "Schornstein",
+            "Gutachten",
+            "Steuer",
+            "Bescheid",
+            "Antrag",
+            "Nachweis",
+            "und",
+            "der",
+            "die",
+            "das",
+            "fuer",
+            "nach",
+            "bitte",
+            "innerhalb",
+            "von",
+            "dreissig",
+            "Tagen",
+        ];
+        let line = |row: usize| {
+            let mut state = (n * 100_003 + row * 7_919 + 1) as u64;
+            (0..11)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1);
+                    words[(state >> 33) as usize % words.len()]
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        w.file(&format!("{n}.pdf"), &flood_with(450, line)).await;
+    }
+    let made = started.elapsed();
+    let started = std::time::Instant::now();
+    let extract = real();
+    let mut runs = 0;
+    while w.run(&extract, Budget::RUN).await.more {
+        runs += 1;
+    }
+    let took = started.elapsed();
+    let mut tx = begin(w.db.db(), w.home).await;
+    let (rows, text_bytes, table_bytes): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), coalesce(sum(octet_length(text)), 0)::bigint, \
+                pg_total_relation_size('m_files.content_text') \
+         FROM m_files.content_text WHERE household_id = core.current_household()",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    println!(
+        "MEASURED files=100 runs={} read_time={took:?} per_file={:?} rows={rows} text_bytes={text_bytes} table_bytes={table_bytes} (fixtures built in {made:?})",
+        runs + 1,
+        took / 100
+    );
+    assert_eq!(rows, 100);
+    assert_eq!(w.count("text"), 100);
+}

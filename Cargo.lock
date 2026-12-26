@@ -5413,7 +5413,9 @@ dependencies = [
  "stube-gateway",
  "stube-identity",
  "stube-mcp",
+ "stube-sandbox",
  "stube-sdk",
+ "stube-testkit",
  "stube-web",
  "stube-web-embed",
  "tempfile",
@@ -5422,6 +5424,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "unicode-normalization",
  "utoipa",
  "uuid",
@@ -5621,6 +5624,7 @@ dependencies = [
  "stube-mcp",
  "stube-sdk",
  "stube-search",
+ "stube-testkit",
  "stube-web",
  "tokio",
  "tracing",
@@ -5718,6 +5722,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -5802,6 +5807,7 @@ dependencies = [
  "serde_json",
  "stube-authz",
  "stube-sdk",
+ "tempfile",
  "tokio",
  "tower",
  "uuid",

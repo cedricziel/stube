@@ -1,0 +1,114 @@
+//! The per-household text rows behind PDF search (files-search-pdf-text D1).
+
+pub mod common;
+
+use common::{begin, file_with_content, folder, household, migrated, space};
+use stube_files::content_text::{self, Status};
+
+const HASH: [u8; 32] = [7; 32];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_is_held_per_household_and_hash() {
+    let db = migrated().await;
+    let (a, b) = (household(db.db(), "A").await, household(db.db(), "B").await);
+
+    let mut tx = begin(db.db(), a).await;
+    content_text::store(&mut tx, &HASH, Status::Text, "Zaunpfosten im Garten")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // The same file in another household has no row: nothing is shared, so nothing is seen.
+    let mut tx = begin(db.db(), b).await;
+    assert_eq!(content_text::text(&mut tx, &HASH).await.unwrap(), None);
+    content_text::store(&mut tx, &HASH, Status::NoText, "")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = begin(db.db(), a).await;
+    assert_eq!(
+        content_text::text(&mut tx, &HASH)
+            .await
+            .unwrap()
+            .map(|s| s.text)
+            .as_deref(),
+        Some("Zaunpfosten im Garten")
+    );
+    // A second store of the same content replaces the row.
+    content_text::store(&mut tx, &HASH, Status::Text, "Hecke")
+        .await
+        .unwrap();
+    assert_eq!(
+        content_text::text(&mut tx, &HASH)
+            .await
+            .unwrap()
+            .map(|s| s.text)
+            .as_deref(),
+        Some("Hecke")
+    );
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_files_without_a_current_row_are_pending_and_unheld_rows_are_swept() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let mut tx = begin(db.db(), h).await;
+    let (space, root) = space(&mut tx).await;
+    let dir = folder(&mut tx, space, root, "Belege").await;
+    let pdf = Some("application/pdf");
+    let known = [1_u8; 32];
+    let fresh = [2_u8; 32];
+    file_with_content(&mut tx, space, dir, "a.pdf", &known, pdf, 10).await;
+    let live = file_with_content(&mut tx, space, dir, "b.pdf", &fresh, pdf, 10).await;
+    file_with_content(
+        &mut tx,
+        space,
+        dir,
+        "c.txt",
+        &[3; 32],
+        Some("text/plain"),
+        10,
+    )
+    .await;
+    file_with_content(&mut tx, space, dir, "empty.pdf", &[4; 32], pdf, 0).await;
+    file_with_content(
+        &mut tx,
+        space,
+        dir,
+        "huge.pdf",
+        &[5; 32],
+        pdf,
+        101 * 1024 * 1024,
+    )
+    .await;
+    content_text::store(&mut tx, &known, Status::Text, "x")
+        .await
+        .unwrap();
+    content_text::store(&mut tx, &[9; 32], Status::Text, "orphan")
+        .await
+        .unwrap();
+
+    let pending = content_text::pending(&mut tx, 20).await.unwrap();
+    assert_eq!(
+        pending
+            .iter()
+            .map(|p| p.blob_hash.clone())
+            .collect::<Vec<_>>(),
+        vec![fresh.to_vec()],
+        "only the PDF without a row; not text, not empty, not over 100 MiB"
+    );
+    assert_eq!(
+        content_text::holders(&mut tx, &fresh).await.unwrap(),
+        vec![(
+            live,
+            content_text::holders(&mut tx, &fresh).await.unwrap()[0].1
+        )]
+    );
+
+    assert_eq!(content_text::sweep(&mut tx, 100).await.unwrap(), 1);
+    assert_eq!(content_text::text(&mut tx, &[9; 32]).await.unwrap(), None);
+    assert!(content_text::text(&mut tx, &known).await.unwrap().is_some());
+    tx.commit().await.unwrap();
+}
