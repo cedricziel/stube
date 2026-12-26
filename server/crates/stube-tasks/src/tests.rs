@@ -20,6 +20,10 @@ use stube_sdk::{Module, TxScope, TxSource, db::sqlx, purge::default_purge};
 use uuid::Uuid;
 
 async fn fixture() -> (TestDb, TxScope, TxScope) {
+    fixture_at(Tasks::default().migrations()).await
+}
+
+async fn fixture_at(migrations: &'static [stube_sdk::Migration]) -> (TestDb, TxScope, TxScope) {
     let db = TestDb::new().await.unwrap();
     migrate(
         db.db(),
@@ -27,7 +31,7 @@ async fn fixture() -> (TestDb, TxScope, TxScope) {
             stube_db::core_migrations(),
             stube_identity::migrations(),
             stube_authz::migrations(),
-            MigrationSource::module("tasks", Tasks::default().migrations()),
+            MigrationSource::module("tasks", migrations),
         ],
     )
     .await
@@ -49,12 +53,20 @@ async fn shopping_isolated_by_household() {
     let id = Uuid::now_v7();
     for scope in [&a, &b] {
         let mut tx = source.begin(scope).await.unwrap();
-        sqlx::query("INSERT INTO shopping_items(household_id,id,label) VALUES ($1,$2,'Milk')")
+        sqlx::query("INSERT INTO lists(household_id,id,name) VALUES ($1,$2,'Trip')")
             .bind(scope.household().uuid())
             .bind(id)
             .execute(tx.conn())
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO shopping_items(household_id,id,label,list_id) VALUES ($1,$2,'Milk',$2)",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
     }
     let mut tx = source.begin(&a).await.unwrap();
@@ -70,6 +82,13 @@ async fn shopping_isolated_by_household() {
     tx.commit().await.unwrap();
     for (scope, count) in [(&a, 0_i64), (&b, 1)] {
         let mut tx = source.begin(scope).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM lists")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap(),
+            count
+        );
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM shopping_items")
                 .fetch_one(tx.conn())
@@ -169,11 +188,12 @@ async fn mixed_shopping_resolution_hides_denials() {
 }
 
 #[derive(Default)]
-struct Archive(Vec<u8>, Vec<u8>);
+struct Archive(Vec<u8>, Vec<u8>, Vec<u8>);
 impl ExportSink for Archive {
     fn file<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<FileWriter<'a>, Problem>> {
         let bytes = match path {
             "tasks/shopping.json" => &mut self.0,
+            "tasks/lists.json" => &mut self.2,
             "tasks/chores.json" => &mut self.1,
             _ => panic!("unexpected archive entry"),
         };
@@ -196,23 +216,43 @@ async fn account_exports_omit_shopping() {
         )
         .await
         .unwrap();
-    assert_eq!(archive.0, Vec::<u8>::new());
+    assert!(archive.0.is_empty() && archive.2.is_empty());
 }
 
 #[tokio::test]
 async fn shopping_json_preserves_state() {
-    let (db, a, b) = fixture().await;
+    let migrations = Tasks::default().migrations();
+    let (db, a, b) = fixture_at(&migrations[..2]).await;
     let ctx = context(&db);
     let milk = insert(&ctx, &a).await;
     insert(&ctx, &b).await;
+    migrate(db.db(), &[MigrationSource::module("tasks", migrations)])
+        .await
+        .unwrap();
+    let id = Uuid::now_v7();
+    for (scope, name) in [(&a, "Trip"), (&b, "Private")] {
+        let mut tx = ctx.begin(scope).await.unwrap();
+        sqlx::query("INSERT INTO lists(household_id,id,name) VALUES ($1,$2,$3)")
+            .bind(scope.household())
+            .bind(id)
+            .bind(name)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
     let mut archive = Archive::default();
     Tasks::default()
         .export(&ctx, &a, ExportTarget::Household, &mut archive)
         .await
         .unwrap();
     assert_eq!(
+        serde_json::from_slice::<Value>(&archive.2).unwrap(),
+        json!([{"id":id,"name":"Trip","revision":0,"legacy":null}])
+    );
+    assert_eq!(
         serde_json::from_slice::<Value>(&archive.0).unwrap(),
-        json!([{"id":milk.uuid().to_string(),"label":"Milk","checked":true,"revision":1}])
+        json!([{"id":milk.uuid().to_string(),"label":"Milk","checked":true,"revision":1,"list_id":null}])
     );
 }
 

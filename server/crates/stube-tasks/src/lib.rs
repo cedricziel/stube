@@ -74,6 +74,11 @@ impl Module for Tasks {
                 name: "chores",
                 sql: include_str!("../migrations/0002_chores.sql"),
             },
+            Migration {
+                version: 3,
+                name: "lists",
+                sql: include_str!("../migrations/0003_lists.sql"),
+            },
         ]
     }
 
@@ -160,24 +165,32 @@ impl Exporter for Tasks {
                 return Ok(());
             }
             let mut tx = ctx.begin(scope).await?;
-            let mut file = out.file("tasks/shopping.json").await?;
-            file.write_all(b"[")?;
-            let mut rows = sqlx::query_scalar::<_, String>(
-                "SELECT json_build_object('id', id, 'label', label,
-                         'checked', checked, 'revision', revision)::text
+            for (path, sql) in [
+                (
+                    "tasks/lists.json",
+                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists ORDER BY id",
+                ),
+                (
+                    "tasks/shopping.json",
+                    "SELECT json_build_object('id', id, 'label', label,
+                         'checked', checked, 'revision', revision, 'list_id', list_id)::text
                  FROM shopping_items ORDER BY id",
-            )
-            .fetch(tx.conn());
-            let mut first = true;
-            while let Some(row) = rows.try_next().await.map_err(|e| Problem::internal(&e))? {
-                if !first {
-                    file.write_all(b",")?;
+                ),
+            ] {
+                let mut file = out.file(path).await?;
+                file.write_all(b"[")?;
+                let mut rows = sqlx::query_scalar::<_, String>(sql).fetch(tx.conn());
+                let mut first = true;
+                while let Some(row) = rows.try_next().await.map_err(|e| Problem::internal(&e))? {
+                    if !first {
+                        file.write_all(b",")?;
+                    }
+                    file.write_all(row.as_bytes())?;
+                    first = false;
                 }
-                file.write_all(row.as_bytes())?;
-                first = false;
+                drop(rows);
+                file.write_all(b"]")?;
             }
-            drop(rows);
-            file.write_all(b"]")?;
             chores::export(ctx, &mut tx, out).await?;
             tx.commit().await
         })
