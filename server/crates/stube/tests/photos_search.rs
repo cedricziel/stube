@@ -731,6 +731,82 @@ async fn a_place_does_not_find_what_the_member_may_not_see() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_place_words_follow_the_parts_that_are_stored_not_what_the_data_knows() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    // Both photos store the id of Munich, as the lookup does for the place that named them.
+    let (beside_a_border, _) = seed_photo(&f, owner).await;
+    update_asset(
+        &f,
+        beside_a_border,
+        "place_region = NULL, place_country = NULL",
+    )
+    .await;
+    let (out_in_the_country, _) = seed_photo(&f, owner).await;
+    update_asset(&f, out_in_the_country, "place_city = NULL").await;
+    reindex(&f);
+    wait_for_hit(&f, &token, "München", beside_a_border).await;
+    wait_for_hit(&f, &token, "Bayern", out_in_the_country).await;
+
+    // A city without country and region is not found by the country the data would add.
+    for word in ["Bayern", "Bavaria", "Deutschland", "Germany"] {
+        let found = search(&f, &token, word);
+        assert!(!found.contains(&global(beside_a_border)), "{word}");
+        assert!(found.contains(&global(out_in_the_country)), "{word}");
+    }
+    // A place without a city is not found by a town the detail does not show.
+    for word in ["München", "Munich"] {
+        let found = search(&f, &token, word);
+        assert!(found.contains(&global(beside_a_border)), "{word}");
+        assert!(!found.contains(&global(out_in_the_country)), "{word}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_filled_before_the_raise_is_found_by_its_place_after_it() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    // The photo already holds its place at the current version, as filled by the update before.
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &token, "München", id).await;
+
+    // The household as it was before: the document without place words, and no version.
+    let mut core = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "search.test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core.search_documents \
+         SET body = replace(body, 'Munich München Bavaria Bayern Germany Deutschland', ''), \
+             tsv = core.search_tsv3('simple', title, \
+                   replace(body, 'Munich München Bavaria Bayern Germany Deutschland', '')) \
+         WHERE kind = 'photos/asset'",
+    )
+    .execute(core.conn())
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM core.search_source_versions WHERE kind = 'photos/asset'")
+        .execute(core.conn())
+        .await
+        .unwrap();
+    core.commit().await.unwrap();
+    assert_eq!(search(&f, &token, "München"), Vec::<String>::new());
+    assert!(search(&f, &token, FIELDS[0]).contains(&global(id)));
+
+    // The job comes due; the photo is not filled again, and nobody starts a reindex.
+    wait_for_job(&f, enqueue_versions_job(&f).await).await;
+    wait_for_hit(&f, &token, "München", id).await;
+    assert!(search(&f, &token, "Deutschland").contains(&global(id)));
+    f.stop().await;
+}
+
 async fn enqueue_photos_job(f: &Fixture, kind: &str) -> Uuid {
     let job = Uuid::now_v7();
     let mut tx = f.db().instance_tx().await.unwrap();

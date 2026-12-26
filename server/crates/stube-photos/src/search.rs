@@ -779,6 +779,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_photo_out_in_the_country_has_region_and_country_words_and_no_city() {
+        // The lookup found the place of a town but named no city, since none lies near; the
+        // data knows the town, the detail does not show it, so the words must not.
+        let asset = AssetRow {
+            place_city: None,
+            ..munich()
+        };
+
+        let body = document(&asset).unwrap().body;
+
+        assert!(
+            body.lines()
+                .any(|line| line == "Bavaria Bayern Germany Deutschland"),
+            "{body}"
+        );
+        assert!(
+            !body.contains("Munich") && !body.contains("München"),
+            "{body}"
+        );
+    }
+
+    #[test]
     fn a_photo_without_a_place_has_no_place_words() {
         let with = document(&munich()).unwrap().body;
         let without = document(&row()).unwrap().body;
