@@ -269,6 +269,14 @@ async function tiles() {
 
 const three = () => [asset(1), asset(2), asset(3)];
 
+const sidebar = () => screen.getByRole("navigation", { name: "Photos sections" });
+/** A view's control is its row in the sidebar. */
+const place = (name: string) => within(sidebar()).getByRole("button", { name });
+const chosen = (name: string) => place(name).getAttribute("aria-current");
+/** A control of the page, not the sidebar's row of the same name. */
+const action = (name: string) =>
+  screen.queryAllByRole("button", { name }).find((button) => !button.closest("nav")) ?? null;
+
 describe("Photos preview viewer", () => {
   it("click_opens_preview_of_tile", async () => {
     open(three());
@@ -1623,7 +1631,7 @@ describe("Photos preview viewer", () => {
   });
 
   describe("Favourites view", () => {
-    const radio = (name: string) => screen.getByRole("radio", { name });
+    const radio = place;
     const mine = () => [
       asset(1, { favourite: true }),
       asset(2),
@@ -1638,21 +1646,21 @@ describe("Photos preview viewer", () => {
     it("favourites_view_switch_sets_route", async () => {
       const app = open(mine());
       await tiles();
-      expect(screen.getByRole("radiogroup", { name: "Show" })).not.toBeNull();
-      expect((radio("All photos") as HTMLInputElement).checked).toBe(true);
+      expect(sidebar()).not.toBeNull();
+      expect(chosen("Timeline")).toBe("page");
 
       await fireEvent.click(radio("Favourites"));
 
       expect(lastNavigation(app)).toEqual({ path: "/?view=favourites", replace: false });
       await waitFor(() => {
-        expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
+        expect(chosen("Favourites")).toBe("page");
       });
 
-      await fireEvent.click(radio("All photos"));
+      await fireEvent.click(radio("Timeline"));
 
       expect(lastNavigation(app)).toEqual({ path: "/", replace: false });
       await waitFor(() => {
-        expect((radio("All photos") as HTMLInputElement).checked).toBe(true);
+        expect(chosen("Timeline")).toBe("page");
       });
     });
 
@@ -1666,7 +1674,7 @@ describe("Photos preview viewer", () => {
         `asset-${assetId(1)}`,
         `asset-${assetId(3)}`,
       ]);
-      expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
+      expect(chosen("Favourites")).toBe("page");
       expect(app.ctx.calls.api).toContain("GET /api/photos/v1/timeline/buckets?view=favourites");
       expect(monthReads(app)).toContain("GET /api/photos/v1/timeline/buckets/2026-07?view=favourites");
     });
@@ -2036,7 +2044,7 @@ describe("Photos preview viewer", () => {
   });
 
   describe("Archive", () => {
-    const archive = () => screen.queryByRole("button", { name: "Archive" });
+    const archive = () => action("Archive");
     const unarchive = () => screen.queryByRole("button", { name: "Unarchive" });
     const either = () => archive() ?? unarchive();
     const heart = () => screen.getByRole("button", { name: "Favourite" });
@@ -2156,13 +2164,13 @@ describe("Photos preview viewer", () => {
             // The region is there before anything happens, with nothing in it.
             expect(viewerStatus().textContent).toBe("");
 
-            await fireEvent.click(screen.getByRole("button", { name: label }));
+            await fireEvent.click(present(action(label)));
 
             await waitFor(() => {
               expect(viewerStatus().textContent).toBe(`The photo couldn't be ${verb}`);
             });
             expect(within(screen.getByRole("dialog")).getAllByRole("status")).toHaveLength(1);
-            expect(screen.getByRole("button", { name: label })).not.toBeNull();
+            expect(present(action(label))).not.toBeNull();
           });
     });
 
@@ -2253,7 +2261,7 @@ describe("Photos preview viewer", () => {
         expect(pageStatus().textContent).toBe("Archived");
       });
       await waitFor(() => {
-        expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All photos" }));
+        expect(document.activeElement).toBe(place("Timeline"));
       });
       expect(screen.getByText("No photos yet")).not.toBeNull();
     });
@@ -2297,7 +2305,7 @@ describe("Photos preview viewer", () => {
       });
       expect(pageStatus()).toBe(region);
       await waitFor(() => {
-        expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All photos" }));
+        expect(document.activeElement).toBe(place("Timeline"));
       });
     });
 
@@ -2611,7 +2619,7 @@ describe("Photos preview viewer", () => {
   });
 
   describe("Archive view", () => {
-    const radio = (name: string) => screen.getByRole("radio", { name });
+    const radio = place;
     const ARCHIVE = "/?view=archive";
     const mixed = () => [asset(1, { archived: true }), asset(2), asset(3, { archived: true })];
     const archivedOnly = (...ns: number[]) =>
@@ -2635,20 +2643,20 @@ describe("Photos preview viewer", () => {
 
       expect(lastNavigation(app)).toEqual({ path: "/?view=archive", replace: false });
       await waitFor(() => {
-        expect((radio("Archive") as HTMLInputElement).checked).toBe(true);
+        expect(chosen("Archive")).toBe("page");
       });
 
-      await fireEvent.click(radio("All photos"));
+      await fireEvent.click(radio("Timeline"));
 
       expect(lastNavigation(app)).toEqual({ path: "/", replace: false });
       await waitFor(() => {
-        expect((radio("All photos") as HTMLInputElement).checked).toBe(true);
+        expect(chosen("Timeline")).toBe("page");
       });
     });
 
     it("archive_view_switch_keeps_other_query_values", async () => {
       const app = open(mixed(), gone, { kind: "user" }, "/?kind=video&view=favourites");
-      await screen.findByRole("radiogroup", { name: "Show" });
+      await screen.findByRole("navigation", { name: "Photos sections" });
 
       await fireEvent.click(radio("Archive"));
 
@@ -2664,7 +2672,7 @@ describe("Photos preview viewer", () => {
         `asset-${assetId(1)}`,
         `asset-${assetId(3)}`,
       ]);
-      expect((radio("Archive") as HTMLInputElement).checked).toBe(true);
+      expect(chosen("Archive")).toBe("page");
       expect(app.ctx.calls.api).toContain("GET /api/photos/v1/timeline/buckets?view=archive");
       expect(app.ctx.calls.api).toContain(
         "GET /api/photos/v1/timeline/buckets/2026-07?view=archive",
@@ -2813,7 +2821,7 @@ describe("Photos preview viewer", () => {
     const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
     const picked = (n: number) => tile(n)?.getAttribute("aria-selected");
     const count = () => pageStatus().textContent;
-    const radio = (name: string) => screen.getByRole("radio", { name });
+    const radio = place;
     /** Walks the active tile to the n-th one (from the first) with the arrow keys. */
     async function activate(n: number) {
       grid().focus();
@@ -3046,9 +3054,9 @@ describe("Photos preview viewer", () => {
 
       await fireEvent.click(radio("Favourites"));
       await waitFor(() => {
-        expect((radio("Favourites") as HTMLInputElement).checked).toBe(true);
+        expect(chosen("Favourites")).toBe("page");
       });
-      await fireEvent.click(radio("All photos"));
+      await fireEvent.click(radio("Timeline"));
       await tiles();
       app.emit();
       await tiles();
@@ -3070,7 +3078,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(count()).toBe("0 selected");
       });
-      await fireEvent.click(radio("All photos"));
+      await fireEvent.click(radio("Timeline"));
       await tiles();
       expect(picked(1)).toBe("false");
     });
@@ -3914,13 +3922,12 @@ describe("Photos preview viewer", () => {
   });
 
   describe("Bulk state", () => {
-    const radio = (name: string) => screen.getByRole("radio", { name });
+    const radio = place;
     const grid = () => screen.getByRole("listbox", { name: "Photo timeline" });
     const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
     const picked = (n: number) => tile(n)?.getAttribute("aria-selected");
     const status = () => pageStatus().textContent;
     const toolbar = () => screen.queryByRole("toolbar", { name: "Selection" });
-    const action = (name: string) => screen.queryByRole("button", { name });
     const listReads = (app: ReturnType<typeof open>) =>
       app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets?")).length;
     /** Opens the timeline in select mode and selects these tiles by click. */
@@ -4403,7 +4410,7 @@ describe("Photos preview viewer", () => {
         expect(screen.getByText("No photos yet")).not.toBeNull();
       });
       await waitFor(() => {
-        expect(document.activeElement).toBe(radio("All photos"));
+        expect(document.activeElement).toBe(radio("Timeline"));
       });
       expect(status()).toBe("Archived 2 photos");
     });
@@ -4493,7 +4500,7 @@ describe("Photos preview viewer", () => {
 
       it("focus_moved_to_view_radio_during_revalidate_is_kept", async () => {
         const { release } = await archiveWithHeldRefresh();
-        radio("All photos").focus();
+        radio("Timeline").focus();
 
         release(july(3));
         await waitFor(() => {
@@ -4501,7 +4508,7 @@ describe("Photos preview viewer", () => {
         });
         await new Promise((resolve) => setTimeout(resolve, 30));
 
-        expect(document.activeElement).toBe(radio("All photos"));
+        expect(document.activeElement).toBe(radio("Timeline"));
       });
 
       it("viewer_opened_during_revalidate_keeps_focus_in_dialog", async () => {
@@ -4555,7 +4562,7 @@ describe("Photos preview viewer", () => {
         });
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect(document.activeElement).toBe(grid());
-        expect(document.activeElement).not.toBe(radio("All photos"));
+        expect(document.activeElement).not.toBe(radio("Timeline"));
       });
     });
 
@@ -6468,7 +6475,7 @@ describe("Photos preview viewer", () => {
       await tiles();
       expect(shown()).toEqual(ids(2, 4));
 
-      await fireEvent.click(radio("Favourites"));
+      await fireEvent.click(place("Favourites"));
 
       expect(lastNavigation(app)).toEqual({ path: "/?kind=video&view=favourites", replace: false });
       await waitFor(() => {
@@ -6479,7 +6486,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(shown()).toEqual(ids(5));
       });
-      expect(checked("Favourites")).toBe(true);
+      expect(chosen("Favourites")).toBe("page");
     });
 
     it("kind_change_clears_selection_and_scroll", async () => {
@@ -6588,7 +6595,7 @@ describe("Photos preview viewer", () => {
             answers.push(resolve);
           }),
       );
-      await fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      await fireEvent.click(present(action("Archive") ?? undefined));
       await waitFor(() => {
         expect(app.writes).toHaveLength(1);
       });
@@ -6821,7 +6828,7 @@ describe("Photos preview viewer", () => {
         });
         expect(options()).toHaveLength(5);
 
-        await fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+        await fireEvent.click(present(action("Archive") ?? undefined));
         await waitFor(() => {
           expect(app.writes).toHaveLength(1);
         });
@@ -6947,7 +6954,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(tile(2)));
       await fireEvent.click(present(tile(3)));
       const release = app.hold();
-      await fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      await fireEvent.click(present(action("Archive") ?? undefined));
       await waitFor(() => {
         expect(pageStatus().textContent).toBe("Archived 2 photos");
       });

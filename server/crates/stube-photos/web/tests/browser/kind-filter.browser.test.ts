@@ -120,9 +120,9 @@ describe("Photos media type filter in a real browser", () => {
     if (!header) throw new Error("expected the header");
     const box = header.getBoundingClientRect();
     const parts = [
-      ...header.querySelectorAll<HTMLElement>("h1, .views, .kinds, button, .scrubber"),
-    ].filter((part) => part.parentElement === header || part.closest(".views, .kinds") === null);
-    expect(parts.length).toBeGreaterThanOrEqual(5);
+      ...header.querySelectorAll<HTMLElement>("h1, .pills, button"),
+    ].filter((part) => part.parentElement === header || part.closest(".pills") === null);
+    expect(parts.length).toBeGreaterThanOrEqual(4);
     for (const part of parts) {
       const rect = part.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(0);

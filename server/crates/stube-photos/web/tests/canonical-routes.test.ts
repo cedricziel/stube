@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, screen, within, waitFor } from "@testing-library/svelte";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { album, detailOf, json, open, photoLabel, problem } from "./albums-helpers.ts";
 
@@ -31,12 +31,12 @@ describe("The canonical asset route", () => {
   it("canonical_asset_route_opens_the_viewer", async () => {
     const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(details) });
 
-    expect(await screen.findByRole("dialog", { name: photoLabel(taken) })).not.toBeNull();
+    const viewer = await screen.findByRole("dialog", { name: photoLabel(taken) });
 
     expect(reads(app, ASSET_PATH)).toEqual([ASSET_PATH]);
-    expect(screen.getByRole("button", { name: /^Info/ })).not.toBeNull();
-    expect(screen.queryByRole("button", { name: /favourite/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /archive/i })).toBeNull();
+    expect(within(viewer).getByRole("button", { name: /^Info/ })).not.toBeNull();
+    expect(within(viewer).queryByRole("button", { name: /favourite/i })).toBeNull();
+    expect(within(viewer).queryByRole("button", { name: /archive/i })).toBeNull();
   });
 
   it("closing_the_asset_route_returns_to_the_timeline", async () => {
