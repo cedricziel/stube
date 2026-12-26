@@ -1449,6 +1449,7 @@ class FilesNode {
     this.size,
     required this.space,
     required this.version,
+    this.etag,
   });
 
   factory FilesNode.fromJson(Map<String, dynamic> json) => FilesNode(
@@ -1469,6 +1470,7 @@ class FilesNode {
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final bool available;
@@ -1486,6 +1488,7 @@ class FilesNode {
   final int? size;
   final String space;
   final int version;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     'available': available,
     if (blake3 != null) 'blake3': blake3!,

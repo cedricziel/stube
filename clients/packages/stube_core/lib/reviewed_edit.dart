@@ -1,0 +1,188 @@
+/// One foreground attempt for a previously verified desktop document.
+/// Not connected to Hub until the Files guard and native consent checks land.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:stube_api/stube_api.dart' show StubeClient;
+
+import 'desktop_folder.dart';
+import 'mac_journal.dart';
+import 'offline_draft.dart';
+import 'stube_core.dart';
+
+/// The native reader returns null for an unsafe or unstable entry.
+typedef LocalEdit = ({String name, String identity, Uint8List bytes});
+
+/// Consent covers only these exact bytes and this destination.
+typedef EditReview = ({
+  String folder,
+  VerifiedDocument document,
+  String identity,
+  String hash,
+});
+
+/// A failed or ambiguous response does not imply publication.
+enum EditOutcome {
+  /// Both the local and freshly read remote document match.
+  verified,
+
+  /// The remote snapshot was confirmed but a newer local edit remains.
+  laterEdit,
+
+  /// A change of identity, content or location needs another review.
+  review,
+
+  /// Transfer was denied, interrupted, declined or stopped.
+  retained,
+}
+
+/// The owner serializes attempts per binding and retains the draft until
+/// verified history is saved or the unsent snapshot is recovered on stop.
+final class ReviewedEdit {
+  /// [_base] is private to one account, household and binding.
+  /// [_active] must cover that lifetime and the current attempt.
+  /// [transferOnce] must throw on failure, never retry internally, and observe
+  /// cancellation. Each resume needs a separate attempt and fresh permission.
+  ReviewedEdit({
+    required this._client,
+    required this._base,
+    required this._folder,
+    required this._document,
+    required this._active,
+    required this._read,
+    required this._confirm,
+    required Future<void> Function(Uint8List) transferOnce,
+  }) : _transfer = transferOnce;
+
+  final StubeClient _client;
+  final Directory _base;
+  final String _folder;
+  final VerifiedDocument _document;
+  final bool Function() _active;
+  final Future<LocalEdit?> Function() _read;
+  final Future<bool> Function(EditReview) _confirm;
+  final Future<void> Function(Uint8List) _transfer;
+
+  Future<LocalEdit?> _snapshot() async {
+    if (!_active()) return null;
+    final item = await _read();
+    if (!_active() ||
+        item == null ||
+        item.identity.isEmpty ||
+        item.name != _document.name ||
+        !safeName(item.name) ||
+        item.bytes.length > 16 * 1024 * 1024) {
+      return null;
+    }
+    return item;
+  }
+
+  Future<bool> _unchanged(EditReview review) async {
+    final item = await _snapshot();
+    return item != null &&
+        item.identity == review.identity &&
+        digest(item.bytes) == review.hash;
+  }
+
+  /// A retry uses fresh local consent, fresh Files metadata and a new check.
+  Future<EditOutcome> attempt() async {
+    try {
+      final pending = await OfflineDraft.restore(_base);
+      if (pending != null &&
+          (pending.folder != _folder || pending.document != _document)) {
+        return EditOutcome.review;
+      }
+      final local = await _snapshot();
+      if (local == null) return EditOutcome.review;
+      final files = FilesBackupClient(_client);
+      final node = await files.getNode(_document.id);
+      if (!_active()) return EditOutcome.retained;
+      if (!sameDocument(
+        node,
+        id: _document.id,
+        parent: _folder,
+        name: _document.name,
+      )) {
+        return EditOutcome.review;
+      }
+      if (pending != null) {
+        final outcome = await _observed(pending, node, local.identity);
+        if (outcome != null) return outcome;
+      }
+      if (node.contentVersion != _document.version ||
+          node.blake3 != _document.hash) {
+        return EditOutcome.review;
+      }
+      final hash = digest(local.bytes);
+      if (hash == _document.hash ||
+          pending != null && !pending.matches(local.bytes)) {
+        return EditOutcome.review;
+      }
+      final review = (
+        folder: _folder,
+        document: _document,
+        identity: local.identity,
+        hash: hash,
+      );
+      if (!_active() || !await _confirm(review)) return EditOutcome.retained;
+      if (!await _unchanged(review) || !_active()) return EditOutcome.review;
+      final draft =
+          pending ??
+          await OfflineDraft.stage(_base, _folder, _document, local.bytes);
+      var sent = false;
+      final allowed = await draft.withApproval(
+        _client,
+        active: _active,
+        send: (bytes) async {
+          if (!await _unchanged(review) ||
+              !_active() ||
+              digest(bytes) != review.hash) {
+            return;
+          }
+          await _transfer(bytes);
+          sent = true;
+        },
+      );
+      if (!allowed || !sent || !_active()) return EditOutcome.retained;
+      if (!await _unchanged(review) || !_active()) return EditOutcome.review;
+      final body = utf8.encode(draft.body);
+      final response = await _client.send(
+        'PUT',
+        draft.path,
+        headers: {
+          'content-type': 'application/json',
+          'if-match': draft.match,
+          'idempotency-key': jsonEncode(draft.key),
+        },
+        body: Stream.value(body),
+        contentLength: body.length,
+      );
+      if (!_active() || response.statusCode != 200) return EditOutcome.retained;
+      final fresh = await files.getNode(_document.id);
+      return await _observed(draft, fresh, review.identity) ??
+          EditOutcome.review;
+    } on Exception {
+      return EditOutcome.retained;
+    }
+  }
+
+  Future<EditOutcome?> _observed(
+    OfflineDraft draft,
+    FilesNode node,
+    String identity,
+  ) async {
+    final live = await _snapshot();
+    if (!_active() || live == null || live.identity != identity) {
+      return EditOutcome.review;
+    }
+    return switch (draft.reconcile(node, live.bytes)) {
+      DraftDecision.confirmed => EditOutcome.verified,
+      DraftDecision.laterEdit => EditOutcome.laterEdit,
+      DraftDecision.retry => null,
+      DraftDecision.review => EditOutcome.review,
+    };
+  }
+}
