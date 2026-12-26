@@ -165,3 +165,7 @@ same global object type. Module content currently requires an approved
 read-only `<module>_read` tool. The host checks scope, enablement and
 `view`. Use the same live read service as REST and return the requested
 URI with exactly one of text or blob. The host marks both untrusted.
+
+### Native album downloads
+
+Use OwnerAlbumContentsClient.albumArchive for an authenticated Photos album ZIP. Keep the download address inside the client. Cancel the transfer when the album or session changes. A null result means the server found nothing to download. Planned bytes are an estimate because access is checked again during streaming.
