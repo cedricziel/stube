@@ -240,6 +240,75 @@ void main() {
   bool opened() =>
       find.byKey(const ValueKey('fake-webview')).evaluate().isNotEmpty;
 
+  testWidgets('contacts_open_inside_hub', (tester) async {
+    server.modules[homeId] = [
+      navModule('contacts', 'Contacts', icon: 'user'),
+      navModule('files', 'Files', icon: 'folder'),
+    ];
+    server.extraManifestModules.add({
+      'id': 'contacts',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {'name': 'Contacts', 'icon': 'user'},
+        'routes': ['/contacts/cards'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+      },
+      'bundle': {
+        'entry': '/ui/modules/contacts/index.js',
+        'css': <String>[],
+        'contract': '^1',
+        'runtime': 'shared',
+        'windows': {'multi': false},
+        'backgrounds': <Object>[],
+        'accepts': <String>[],
+      },
+      'content_reads': <String>[],
+    });
+    await open(tester);
+    final pages = platform.controllers.cast<HostController>();
+    await settleOrFail(
+      tester,
+      done: () =>
+          pages.length == 2 &&
+          pages.every((p) => p.pages.any((page) => page.baseUrl != null)),
+      what: 'both hosted modules',
+    );
+    for (final host in pages) {
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': homeId},
+        }),
+      );
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'ready',
+          'args': {'route': '/'},
+        }),
+      );
+    }
+    await idle(tester);
+    final contacts = pages.singleWhere(
+      (p) => p.pages.last.html.contains('/ui/modules/contacts/index.js'),
+    );
+    final count = contacts.pages.length;
+    for (final tab in ['Contacts', 'Files', 'Contacts']) {
+      await tester.tap(inBar(tab));
+      await idle(tester);
+      expect(opened(), isTrue);
+      expect(find.textContaining('Opening $tab'), findsNothing);
+    }
+    expect(contacts.pages, hasLength(count));
+    expect(launched, isEmpty);
+    expect(server.handoffs, [homeId, homeId]);
+  });
+
   testWidgets('files_tab_mounts_the_real_bundle_for_the_verified_session', (
     tester,
   ) async {

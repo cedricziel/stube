@@ -7,14 +7,18 @@ Stube cannot distinguish a private card deliberately saved to Household.
 
 ## Find a number in Stube
 
-With Contacts enabled, open **Contacts** on the web desktop.
+If you signed in to Hub before Contacts became available, sign out and
+sign in again to request access to the module.
+
+With Contacts enabled, open **Contacts** on the web desktop or in Hub.
 Search by name or number. Spaces, parentheses and dashes in a number
 do not affect the search. Only the first number on each card appears.
 Choose **Refresh** to see a change from another device. Stube does not
 read your phone’s personal address book.
 
-For a cross-client check, repeat the search after step 2 below in two web sessions. Verify that **Private test** never appears. Change the second
-account to a guest and refresh both sessions. The previous results should
+For a cross-client check, repeat the search after step 2 below on web and
+in Hub. Verify that **Private test** never appears. Change the second
+account to a guest and refresh both views. The previous results should
 disappear. Use a disposable household for this role change.
 
 ## Share or correct a number
@@ -26,7 +30,7 @@ number before editing again. Use **Retry save** after a connection loss
 to repeat the same request safely. Use CardDAV for other fields, encoded
 numbers, import and export.
 
-On a separate trial, create **Shop test** on web, correct it on web as
+On a separate trial, create **Shop test** on web, correct it in Hub as
 another member, then refresh web and export through CardDAV. Check for one
 corrected entry. The matching operations are GET and POST
 `/api/contacts/v1/cards` and PUT `/api/contacts/v1/cards/phone`, or
