@@ -260,6 +260,7 @@ describe("Adding to an album", () => {
       count === 1 ? problem("Down", 503) : added(),
     );
     const { ondone } = mountAdd(api);
+    await screen.findByRole("dialog", { name: "Add to album" });
     await within(picker()).findByRole("radio", { name: /Album 1/ });
     await press("New album");
     await fireEvent.input(await screen.findByRole("textbox", { name: /Title/ }), {

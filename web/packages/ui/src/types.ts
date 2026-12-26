@@ -38,6 +38,8 @@ export interface MenuItem {
   readonly disabled?: boolean;
   /** Destructive: shown in the danger colour, after a separator from the rest. */
   readonly danger?: boolean;
+  /** The key that does the same without the menu, such as `F`; shown beside the label. */
+  readonly hint?: string;
   readonly onselect: () => void;
 }
 
