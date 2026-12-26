@@ -83,6 +83,7 @@
     end: (event, released) => {
       onpreview(null);
       if (released) windows.update((d) => wm.release(d, state.id, at(event)));
+      windows.keepPlace(state.id);
     },
   });
 
@@ -111,6 +112,9 @@
         const p = at(event);
         const point = { x: p.x + offset.x, y: p.y + offset.y };
         windows.update((d) => wm.resize(d, state.id, edge, point));
+      },
+      end: () => {
+        windows.keepPlace(state.id);
       },
     });
   };

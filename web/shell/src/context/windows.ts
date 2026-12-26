@@ -301,8 +301,10 @@ export class Windows {
     const adjust = this.#adjust;
     if (!adjust) return;
     this.#adjust = null;
-    if (keep) this.#emit();
-    else {
+    if (keep) {
+      this.#keepAdjusted(adjust);
+      this.#emit();
+    } else {
       const desktop = {
         ...this.#desktop,
         windows: this.#desktop.windows.map((w) =>
@@ -328,7 +330,7 @@ export class Windows {
   async close(id: string): Promise<boolean> {
     if (!this.#entries.get(id)?.turnedOff && !(await this.#guardsAllow(id)))
       return false;
-    this.#keepPlace(id);
+    this.keepPlace(id);
     if (!this.#entries.delete(id)) return true;
     if (this.#adjust?.id === id) this.#adjust = null;
     this.#listeners.delete(id);
@@ -337,14 +339,23 @@ export class Windows {
     return true;
   }
 
-  /** A phone's screen says nothing about where a window belongs. */
-  #keepPlace(id: string): void {
+  /**
+   * Keeps a window's size and position for its app, when the person has chosen them or closes
+   * it: closing the browser tab gives no later chance. A phone's screen says nothing about
+   * where a window belongs.
+   */
+  keepPlace(id: string): void {
     const window = this.layoutDesktop.windows.find((w) => w.id === id);
     if (window && !this.#compact)
       this.#options.places?.set(
         window.app,
         window.snapped?.restore ?? window.rect,
       );
+  }
+
+  #keepAdjusted(adjust: { id: string; before: wm.WindowState }): void {
+    const after = this.#desktop.windows.find((w) => w.id === adjust.id);
+    if (after && after.rect !== adjust.before.rect) this.keepPlace(adjust.id);
   }
 
   /** Asks every window's close guards before the page goes away; false when one refuses. */
@@ -497,8 +508,11 @@ export class Windows {
     this.#desktop = desktop;
     if (clearResizeRestore) this.#resizeRestore = null;
     // Focusing another window ends a keyboard move or resize where it is.
-    if (this.#adjust && wm.focused(desktop)?.id !== this.#adjust.id)
+    const adjust = this.#adjust;
+    if (adjust && wm.focused(desktop)?.id !== adjust.id) {
       this.#adjust = null;
+      this.#keepAdjusted(adjust);
+    }
     for (const [id, listeners] of this.#listeners) {
       const { focused, state } = this.handleState(id);
       const key = `${String(focused)} ${state}`;

@@ -50,6 +50,44 @@ describe("where an app's window was", () => {
     expect(rectOf(other, other.open(filesFixture()))?.width).toBe(1050);
   });
 
+  it("is_kept_when_a_keyboard_resize_ends_and_the_tab_just_closes", () => {
+    const device = storage();
+    const first = desktop(places(device, "account-a"));
+    const id = first.open(filesFixture()) ?? "";
+    first.startAdjust(id, "resize");
+    first.adjustBy({ x: -100, y: -50 });
+    first.endAdjust(true);
+    const chosen = rectOf(first, id);
+
+    const later = desktop(places(device, "account-a"));
+    expect(rectOf(later, later.open(filesFixture()))).toEqual(chosen);
+  });
+
+  it("is_kept_when_focusing_elsewhere_ends_a_keyboard_move", () => {
+    const device = storage();
+    const first = desktop(places(device, "account-a"));
+    const id = first.open(filesFixture()) ?? "";
+    const other = first.open({ ...filesFixture(), id: "other" }) ?? "";
+    first.startAdjust(id, "move");
+    first.adjustBy({ x: 10, y: 10 });
+    first.focus(other);
+
+    expect(places(device, "account-a").get("files")).toEqual(rectOf(first, id));
+  });
+
+  it("is_not_kept_for_an_abandoned_or_unmoved_adjust", () => {
+    const device = storage();
+    const first = desktop(places(device, "account-a"));
+    const id = first.open(filesFixture()) ?? "";
+    first.startAdjust(id, "move");
+    first.endAdjust(true);
+    first.startAdjust(id, "move");
+    first.adjustBy({ x: 10, y: 10 });
+    first.endAdjust(false);
+
+    expect(places(device, "account-a").get("files")).toBeUndefined();
+  });
+
   it("is_ignored_when_storage_holds_nonsense_or_refuses", () => {
     const broken = places(
       {
