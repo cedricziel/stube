@@ -137,7 +137,9 @@ describe("bottom bar", () => {
       document.querySelector<HTMLButtonElement>(
         `nav button[aria-label="${name}"]`,
       );
-    expect(button("Launcher")?.querySelector("img")).not.toBeNull();
+    const mark = button("Launcher")?.querySelector("img");
+    const drawn = await (await fetch(mark?.src ?? "")).text();
+    expect(drawn, "the house chosen for Stube").toMatch(/id=.roof./);
     button("Search")?.click();
     expect(onhome).toHaveBeenCalledOnce();
     expect(
