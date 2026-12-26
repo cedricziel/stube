@@ -5,6 +5,7 @@
     value = $bindable(),
     name,
     onchange,
+    variant = "list",
   }: {
     legend: string;
     options: readonly {
@@ -17,11 +18,18 @@
     /** The radios' form name; generated when not given. */
     name?: string;
     onchange?: (value: T) => void;
+    /** `chips`: a row of pills, for a filter; the legend is then the accessible name only. */
+    variant?: "list" | "chips";
   } = $props();
   const id = $props.id();
 </script>
 
-<fieldset class="group" role="radiogroup" aria-labelledby="{id}-legend">
+<fieldset
+  class="group"
+  class:chips={variant === "chips"}
+  role="radiogroup"
+  aria-labelledby="{id}-legend"
+>
   <legend id="{id}-legend">{legend}</legend>
   {#each options as option, i (option.value)}
     <span class="row">
@@ -113,5 +121,35 @@
   .radio:disabled {
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .chips legend,
+  .chips .radio {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    opacity: 0;
+  }
+  .chips label {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-sm);
+    padding-inline: var(--space-3);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-full);
+    cursor: pointer;
+  }
+  .chips .radio:checked + .text label {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+  .chips .radio:focus-visible + .text label {
+    box-shadow: var(--focus-ring);
   }
 </style>

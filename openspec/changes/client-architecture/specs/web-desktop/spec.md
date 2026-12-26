@@ -170,6 +170,20 @@ The launcher SHALL list the household's apps with navigation entries and the sys
 - **WHEN** a `member` without the instance-admin flag opens the launcher
 - **THEN** Admin is not listed
 
+### Requirement: The launcher groups what it finds
+
+The launcher SHALL be a panel over a dimmed desktop. It SHALL show matching albums first among the results, then each app's results under the app's name and tile. It SHALL offer a filter for every app that returned something, and, where an app has a full list of results, a choice that opens it with the same words. It SHALL NOT change which search is run.
+
+#### Scenario: Filter by app
+
+- **WHEN** a search returns files and photos and the member picks Photos
+- **THEN** only the Photos results are shown
+
+#### Scenario: Show all files
+
+- **WHEN** a member picks "Show all in Files"
+- **THEN** a Files window opens its search with the same words
+
 ### Requirement: An empty desktop points to the apps
 
 While no window is open, the desktop SHALL say so and offer the launcher; when the household has no app with a navigation entry, it SHALL say that there are no apps to open and offer Admin to a person who may use it, or tell anyone else to ask a household admin. The shell reads the manifest at boot, so the hint tells the admin to reload after turning apps on.
