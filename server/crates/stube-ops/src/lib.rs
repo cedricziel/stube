@@ -184,9 +184,9 @@ fn explain(error: Error, args: &[&str]) -> (u8, String) {
             Error::Missing { count, first } => (
                 3,
                 format!(
-                    "the restore finished, but the content of {count} stored files is not \
-                     in the file store, because it was removed after the copy was made. \
-                     The first: {}",
+                    "the restore finished, but the content of {count} stored files is missing \
+                     from the file store or has a different size (for example because it was \
+                     removed after the copy was made). The first: {}",
                     first.join(", ")
                 ),
             ),

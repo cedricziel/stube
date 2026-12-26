@@ -106,8 +106,12 @@ test -s "$set_path/database.dump" && test -s "$set_path/manifest.json" || fail "
 test ! -d "$set_path/blobs" || fail "a copy before an update must hold no files"
 grep -q '"kind":"pre-upgrade"' "$set_path/manifest.json" || fail "wrong kind"
 echo "set: $(du -sh "$set_path" | cut -f1)"
+# A retry always copies anew; sets of the same state collapse to the newest one.
 again=$(upgrade env STUBE_BACKUP__DIR="$work/dest" "$new" upgrade 2>/dev/null)
-test "$again" = "$set_path" || fail "a retry made a second set"
+test "$again" != "$set_path" || fail "a retry made no new set"
+test -d "$again" && test ! -e "$set_path" || fail "a retry left two sets of one state"
+test "$(sets | wc -l | tr -d ' ')" = 1 || fail "expected one set: $(sets)"
+set_path=$again
 ops "$new" backup verify "$set_path" --deep >/dev/null || fail "deep verification failed"
 
 echo "== the update: the newer server migrates, then the household goes on"

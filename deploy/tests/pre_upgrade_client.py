@@ -215,6 +215,10 @@ elif phase == "check":
     for query in ("alphafile", "gone", "lake", "ledger"):
         assert wait_for(owner, query) is not None, query
     assert search(owner, "later") == [], search(owner, "later")
+    # The content of later.txt is still in the file store, but the restored database does not
+    # know it: uploading the same bytes again must work and read back identically.
+    dav("PUT", "later.txt", b"written after the copy\n", {"Content-Type": "text/plain"})
+    assert dav_get("later.txt") == b"written after the copy\n"
     dav("PUT", "restored.txt", b"after the restore\n", {"Content-Type": "text/plain"})
     assert wait_for(owner, "restored") is not None
     print("after going back: sign-in, every original, the album and search work; what came after the copy is gone")
