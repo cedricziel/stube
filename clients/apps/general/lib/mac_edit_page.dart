@@ -102,7 +102,7 @@ class _MacEditPageState extends State<MacEditPage> {
       'Files received the reviewed copy. A newer edit remains on this Mac.',
     EditOutcome.review => 'Review both copies before sending again. Your local edit is still on this Mac.',
     EditOutcome.retained => 'Your edit stays on this Mac. Hub could not confirm whether Files received it. Check both copies before sending again.',
-    null when _cancel == null => 'Sending replaces the copy in Files. People with access to this document can see your changes.',
+    null when _cancel == null => 'Replaces the file for everyone with access.',
     null when _bytes == 0 => 'Checking access and preparing your edit…',
     null when _bytes == 1 => 'Sending… 1 byte received by Files.',
     null => 'Sending… $_bytes bytes received by Files.',
@@ -122,7 +122,7 @@ class _MacEditPageState extends State<MacEditPage> {
               header: true,
               child: Text(
                 widget.review.document.name,
-                style: theme.textTheme.headlineSmall,
+                style: theme.textTheme.titleLarge,
               ),
             ),
             Text(

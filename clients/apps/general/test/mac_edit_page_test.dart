@@ -69,7 +69,10 @@ void main() {
     await open(tester);
     expect(find.text('Trip notes.txt'), findsOneWidget);
     expect(find.text('Home / Travel'), findsOneWidget);
-    expect(find.textContaining('People with access'), findsOneWidget);
+    expect(
+      find.text('Replaces the file for everyone with access.'),
+      findsOneWidget,
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(exits, 1);
@@ -160,22 +163,51 @@ void main() {
     tester.view.physicalSize = const Size(320, 480);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    await open(tester, dark: true, scale: 2);
+    await tester.pumpAndSettle();
+    final warning = find.text('Replaces the file for everyone with access.');
+    final viewport = find.ancestor(
+      of: warning,
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(
+      tester.getBottomLeft(warning).dy,
+      lessThanOrEqualTo(tester.getBottomLeft(viewport).dy),
+    );
     await open(
       tester,
       dark: true,
       scale: 2,
       destination: 'Family holiday documents',
+      review: (
+        folder: original.folder,
+        identity: original.identity,
+        hash: original.hash,
+        document: (
+          id: original.document.id,
+          name: 'Family holiday itinerary and trip notes.txt',
+          hash: original.document.hash,
+          version: original.document.version,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.bySemanticsLabel('Send'), findsOneWidget);
     expect(find.bySemanticsLabel('Cancel'), findsOneWidget);
-    final warning = find.textContaining('People with access');
-    await tester.drag(find.text('Trip notes.txt'), const Offset(0, -600));
+    expect(
+      tester.getBottomLeft(warning).dy,
+      greaterThan(tester.getBottomLeft(viewport).dy),
+    );
+    await tester.drag(viewport, const Offset(0, -600));
     await tester.pumpAndSettle();
     expect(
       tester.getBottomLeft(warning).dy,
-      lessThan(tester.getTopLeft(find.text('Cancel')).dy),
+      lessThanOrEqualTo(tester.getBottomLeft(viewport).dy),
+    );
+    expect(
+      tester.getTopLeft(warning).dy,
+      greaterThanOrEqualTo(tester.getTopLeft(viewport).dy),
     );
     expect(find.text('Send').hitTestable(), findsOneWidget);
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));

@@ -33,7 +33,7 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 
 ### 4.4 Show the consent decision
 
-- [ ] 4.4 Fail `enter_defaults_to_cancel_without_consent`, `changed_identity_requires_fresh_consent` and `narrow_evening_at_double_text_keeps_accessible_actions`. Show the destination, replacement visibility, progress, Stop and uncertain outcomes in a widget harness.
+- [x] 4.4 Fail `enter_defaults_to_cancel_without_consent`, `changed_identity_requires_fresh_consent` and `narrow_evening_at_double_text_keeps_accessible_actions`. Show the destination, replacement visibility, progress, Stop and uncertain outcomes in a widget harness.
 
 ### 4.5 Bind the decision to the current account and destination
 
