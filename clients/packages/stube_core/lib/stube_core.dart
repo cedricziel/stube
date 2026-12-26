@@ -3,6 +3,9 @@ library;
 
 export 'package:stube_api/stube_api.dart'
     show
+        BackupAlert,
+        BackupOutcome,
+        BackupReport,
         BlobUploadCompletion,
         HouseholdMember,
         ShoppingItem,
@@ -27,6 +30,7 @@ export 'src/account_record.dart';
 export 'src/account_session_auth_handler.dart'
     show AccountSessionAuthHandler, sessionRefreshUnavailable;
 export 'src/account_sessions.dart';
+export 'src/backup_health.dart';
 export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
 export 'src/discovery_availability.dart';

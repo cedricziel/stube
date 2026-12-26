@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
-import 'package:stube_api/stube_api.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -59,19 +58,13 @@ class _BackupHealthState extends State<BackupHealth> {
   Future<void> _load() async {
     final generation = ++_generation;
     bool current() => mounted && generation == _generation;
-    final client = StubeClient(
-      baseUrl: widget.session.server.origin,
-      httpClient: widget.httpClient,
-      auth: AccountSessionAuthHandler(
-        widget.session,
+    try {
+      final report = await readBackupHealth(
+        session: widget.session,
+        httpClient: widget.httpClient,
         isCurrent: current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
-      ),
-    );
-    try {
-      final me = await client.get<Object?>('/api/v1/me');
-      if (!current() || me is! Map || me['instance_admin'] != true) return;
-      final report = await CoreApi(client).getBackupStatus();
+      );
       if (current()) setState(() => _report = report);
     } on Object catch (error) {
       if (!current()) return;
