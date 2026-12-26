@@ -52,13 +52,16 @@ it("reviews a scan on the touch host without sending the image, key or words", a
       page.getByRole("button", { name, exact: true });
     await button("Upload").tap();
     await page.getByText("Private bills", { exact: true }).tap();
-    await page
-      .getByLabel("Bill key")
-      .setInputFiles({
-        name: "private.key",
-        mimeType: "text/plain",
-        buffer: Buffer.from("synthetic-key"),
-      });
+    const requests: string[] = [];
+    page.context().on("request", (request) => {
+      requests.push(request.url());
+    });
+    const firstPost = posted.length;
+    await page.getByLabel("Bill key").setInputFiles({
+      name: "private.key",
+      mimeType: "text/plain",
+      buffer: Buffer.from("synthetic-key"),
+    });
     await button("Import scan").tap();
     const image = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
@@ -72,13 +75,11 @@ it("reviews a scan on the touch host without sending the image, key or words", a
       pen.fillText("Meter service charge", 50, 120);
       return canvas.toDataURL().split(",")[1]!;
     });
-    await page
-      .getByLabel("Bill photo")
-      .setInputFiles({
-        name: "private.png",
-        mimeType: "image/png",
-        buffer: Buffer.from(image, "base64"),
-      });
+    await page.getByLabel("Bill photo").setInputFiles({
+      name: "private.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(image, "base64"),
+    });
     expect(
       backend.requests.some((r) => r.path.includes("recognize.worker")),
     ).toBe(false);
@@ -90,9 +91,14 @@ it("reviews a scan on the touch host without sending the image, key or words", a
     await page.getByLabel("Supplier").fill("Grid Co");
     await button("Back").tap();
     expect(backend.requests.filter((r) => r.method !== "GET")).toEqual([]);
-    expect(JSON.stringify(posted)).not.toMatch(
-      /synthetic-key|private\.png|Meter service|Grid Co/u,
+    expect(posted.slice(firstPost)).toEqual([]);
+    expect(requests).toHaveLength(1);
+    const worker = new URL(requests[0]!);
+    expect(worker.origin).toBe(backend.origin);
+    expect(worker.pathname).toMatch(
+      /^\/ui\/modules\/files\/assets\/recognize\.worker-[\w-]+\.js$/u,
     );
+    expect(worker.search).toBe("");
     expect(page.url()).toBe(backend.origin + "/__host");
     expect(errors).toEqual([]);
   } finally {
