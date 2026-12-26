@@ -2,7 +2,7 @@
 
 ### Requirement: Manage personal sessions inside Hub
 
-Hub SHALL list the signed-in member's sessions in Settings, mark this device and require confirmation before deleting another session through identity.
+Hub SHALL list the signed-in member's sessions in Settings, mark this device, identify the client and sign-in time in accessible action names and require confirmation before deleting another session through identity.
 
 #### Scenario: Confirm another session
 - **WHEN** a member reviews another sign-in and confirms sign-out

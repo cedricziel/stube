@@ -88,7 +88,16 @@ class HouseholdServer {
   int? endSessionStatus;
 
   /// Authenticated attempts to end the web session.
-  int sessionDeletes = 0;
+  int get sessionDeletes => deleteKeys.length;
+
+  /// Keys sent on initial deletion and any transport retry.
+  final deleteKeys = <String?>[];
+
+  /// Lose both responses after committing sign-out.
+  bool loseDeleteResponses = false;
+
+  /// A second web sign-in, distinguishable by its date.
+  bool sameClient = false;
 
   /// Whether the web session is still active.
   bool otherSignedIn = true;
@@ -231,6 +240,16 @@ class HouseholdServer {
         if (listSessionsStatus case final status?) return _problem(status);
         return _json({
           'items': [
+            if (sameClient)
+              {
+                'id': '00000000-0000-7000-8000-000000000003',
+                'client': 'Stube web',
+                'household': 'Flat',
+                'current': false,
+                'created_at': '2025-01-03T10:00:00Z',
+                'last_used_at': null,
+                'ip': null,
+              },
             for (final current in [true, if (otherSignedIn) false])
               {
                 'id': current
@@ -250,9 +269,10 @@ class HouseholdServer {
         if (household != homeId || request.method != 'DELETE') {
           return _problem(403);
         }
-        sessionDeletes++;
+        deleteKeys.add(request.headers['idempotency-key']);
         if (endSessionStatus case final status?) return _problem(status);
         otherSignedIn = false;
+        if (loseDeleteResponses) throw http.ClientException('Lost reply');
         return http.Response('', 204);
       case '/api/v1/me/households':
         final status = householdsStatus;

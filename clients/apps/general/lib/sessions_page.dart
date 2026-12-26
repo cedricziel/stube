@@ -55,6 +55,9 @@ class _SessionsPageState extends State<SessionsPage> {
     return '${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
   }
 
+  String _target(DeviceSession session) =>
+      'Sign out ${session.client} signed in ${_date(session.createdAt)}';
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Sessions and devices')),
@@ -82,7 +85,7 @@ class _SessionsPageState extends State<SessionsPage> {
                       ].join(' · '),
                     ),
                     if (session == _selected) ...[
-                      Text('Sign out ${session.client}?'),
+                      Text('${_target(session)}?'),
                       TextButton(
                         onPressed: () => setState(() => _selected = null),
                         style: touchTarget(),
@@ -91,13 +94,19 @@ class _SessionsPageState extends State<SessionsPage> {
                       FilledButton(
                         onPressed: () => unawaited(_reload(end: session)),
                         style: touchTarget(),
-                        child: const Text('Confirm sign out'),
+                        child: Text(
+                          'Confirm sign out',
+                          semanticsLabel: 'Confirm: ${_target(session)}',
+                        ),
                       ),
                     ] else if (!session.current)
                       TextButton(
                         onPressed: () => setState(() => _selected = session),
                         style: touchTarget(),
-                        child: const Text('Sign out'),
+                        child: Text(
+                          'Sign out',
+                          semanticsLabel: _target(session),
+                        ),
                       ),
                   ],
               ],

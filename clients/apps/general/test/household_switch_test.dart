@@ -108,7 +108,7 @@ void main() {
     expect(find.text('Sign out'), findsOneWidget);
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
-    expect(find.text('Sign out Stube web?'), findsOneWidget);
+    expect(find.textContaining('Sign out Stube web signed in'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(server.sessionDeletes, 0);
@@ -125,6 +125,44 @@ void main() {
     expect(find.textContaining('This device'), findsOneWidget);
     expect(signedOut, isEmpty);
     expect(server.handoffs, isEmpty);
+  });
+
+  testWidgets('same_client_sign_out_names_include_time', (tester) async {
+    server.sameClient = true;
+    await openSessions(tester);
+    final target = find.bySemanticsLabel(
+      RegExp('Sign out Stube web signed in .*2026'),
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('Sign out Stube web signed in .*2025')),
+      findsOneWidget,
+    );
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(RegExp('Sign out Stube web signed in .*2026')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('lost_sign_out_reply_reloads_without_another_delete', (
+    tester,
+  ) async {
+    server.loseDeleteResponses = true;
+    await openSessions(tester);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm sign out'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not verify'), findsOneWidget);
+    expect(server.deleteKeys, hasLength(2));
+    expect(server.deleteKeys.first, isNotNull);
+    expect(server.deleteKeys.last, server.deleteKeys.first);
+    await tester.tap(find.text('Reload'));
+    await tester.pumpAndSettle();
+    expect(server.sessionDeletes, 2);
+    expect(find.text('Stube web'), findsNothing);
+    expect(find.textContaining('This device'), findsOneWidget);
   });
 
   testWidgets('session_denials_require_reload', (tester) async {
