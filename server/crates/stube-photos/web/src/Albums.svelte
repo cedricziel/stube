@@ -632,8 +632,8 @@
       >{SHARED_WITH_ME}{#if newSharedCount > 0}
         <span class="new">{newSharedCount}<span class="spoken"> new</span></span>{/if}</Button
     >
-    {@render phones?.()}
   </div>
+  {@render phones?.()}
 
   {#if listing === "shared"}
     <SharedAlbums

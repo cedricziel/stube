@@ -1340,10 +1340,6 @@
   <PhoneBackups api={ctx.api} signal={ctx.signal} variant="line" />
 {/snippet}
 
-{#snippet phoneButton()}
-  {#if albumsAllowed}<PhoneBackups api={ctx.api} signal={ctx.signal} />{/if}
-{/snippet}
-
 <!-- The button does by keyboard what a drop does. -->
 <main
   class="photos"
@@ -1395,7 +1391,7 @@
       onchange={() => {
         changes += 1;
       }}
-      phones={compact ? phoneButton : undefined}
+      phones={compact ? phoneLine : undefined}
     />
     {/key}
   {/if}

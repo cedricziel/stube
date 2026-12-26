@@ -55,3 +55,26 @@ describe("UploadPanel as one line in a window", () => {
     host.remove();
   });
 });
+
+describe("UploadPanel's notes", () => {
+  it("sit_under_their_own_name_with_more_room_between_files", async () => {
+    await page.viewport(390, 844);
+    const row = (id: string): UploadRow => ({
+      id,
+      name: `${id}.jpg`,
+      fraction: 1,
+      state: "done",
+      note: `Already there (${id})`,
+    });
+    render(UploadPanel, {
+      rows: [row("a"), row("b")],
+      onretry: vi.fn(),
+      oncancel: vi.fn(),
+    });
+    const box = (text: string) =>
+      screen.getByText(text).getBoundingClientRect();
+    const own = box("Already there (a)").top - box("a.jpg").bottom;
+    const next = box("b.jpg").top - box("Already there (a)").bottom;
+    expect(own).toBeLessThan(next);
+  });
+});

@@ -95,6 +95,7 @@
       type="button"
       class="row"
       data-album-row={item.id}
+      title={item.title}
       aria-current={current === item.id ? "page" : undefined}
       onclick={() => {
         onalbum(item.id);
