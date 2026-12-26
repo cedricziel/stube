@@ -421,8 +421,6 @@ pub(crate) struct OriginalSource {
     pub(crate) etag: Option<String>,
     /// The name to download it as: the file's own only for someone who holds it.
     pub(crate) name: String,
-    /// Whether the caller holds the photo, so that `name` and its clip's name are the owner's own.
-    pub(crate) library: bool,
     /// When it was taken, for the time of its entry in an archive.
     pub(crate) taken_at: OffsetDateTime,
 }
@@ -455,7 +453,6 @@ pub(crate) async fn original_source(
         file: row.file_id,
         etag: row.file_etag,
         name,
-        library,
         taken_at: row.taken_at,
     })
 }

@@ -104,8 +104,8 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 
 #### Scenario: A clip's extension
 
-- **WHEN** a person who only sees a Live Photo downloads it and the clip's file name ends in something that is not plainly an extension
-- **THEN** the clip is named like its still, without an extension, and nothing of the owner's file name is in the ZIP
+- **WHEN** anyone downloads a Live Photo, the owner and a person who holds only the still included, and the clip's file name ends in something that is not plainly an extension
+- **THEN** the clip is named like its still, without an extension, and nothing of the clip's file name is in the ZIP; a plain extension is kept in lower case
 
 #### Scenario: A burst
 
@@ -114,7 +114,7 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 
 ### Requirement: A Live Photo brings both parts
 
-A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's own extension and numbered together with it. A clip the person may not read SHALL be left out without a word, in the ZIP, in the answer's `items` and `bytes` and in the report alike, and its still SHALL look like an ordinary photo.
+A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's plain extension, in lower case or none, and numbered together with it. A clip the person may not read SHALL be left out without a word, in the ZIP, in the answer's `items` and `bytes` and in the report alike, and its still SHALL look like an ordinary photo.
 
 #### Scenario: Both parts
 
