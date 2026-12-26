@@ -62,6 +62,12 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    /// The server's data directory, where its master key and `update.json` lie.
+    #[must_use]
+    pub fn data_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("data")
+    }
+
     /// A migrated database and a started server with MCP on.
     pub async fn new() -> Self {
         Self::with_modules(vec![Box::new(Demo::new())]).await

@@ -6,105 +6,85 @@ Defines how a running Stube instance moves to a new release without losing data:
 
 ## ADDED Requirements
 
-### Requirement: `stube upgrade` is the single upgrade entry point
+### Requirement: `stube upgrade` makes a copy before an update
 
-`stube upgrade` SHALL run these steps in order and stop at the first failure: provision (first-run-setup), preflight, plan, pre-upgrade backup (when required), migrate, record. It SHALL exit 0 only when the database is migrated to the binary's migration set and the backup, if required, is complete. The Compose stack and the TrueNAS app SHALL run it as a one-shot container before `stube serve`.
-
-#### Scenario: Nothing pending
-
-- **WHEN** the database already holds every migration the binary embeds
-- **THEN** `stube upgrade` takes no backup, applies nothing, records the running version and exits 0
+`stube upgrade` SHALL run before the server in the Compose stack, after provisioning. It reads the applied migrations with the backup login, compares them to the binary's, and, when the database holds data and a migration is pending, writes a database-only `pre-upgrade` set to the backup destination and checks it. The server migrates afterwards, as it does today.
 
 #### Scenario: Pending migrations
 
-- **WHEN** the binary embeds 3 migrations the database lacks
-- **THEN** `stube upgrade` writes a complete pre-upgrade backup set, applies the 3 migrations in order, records the version and exits 0
+- **WHEN** the database holds data and the binary embeds a migration it lacks
+- **THEN** a complete `pre-upgrade` set is written and checked, then `stube upgrade` exits 0 and the server migrates
+
+#### Scenario: Nothing pending
+
+- **WHEN** the database holds every migration the binary embeds
+- **THEN** `stube upgrade` writes no set and exits 0
 
 #### Scenario: Fresh database
 
 - **WHEN** the database has no applied migrations
-- **THEN** `stube upgrade` provisions, takes no backup (nothing to protect), migrates and exits 0
-
-#### Scenario: Step order on failure
-
-- **WHEN** the pre-upgrade backup fails
-- **THEN** no migration is applied and the exit status is non-zero
-
-### Requirement: The plan is read-only and exact
-
-The step "plan" SHALL list the pending migrations per source (`core/<crate>`, `m_<module>`) without applying any, using a read-only call of the migration runner. It SHALL compute `from_set_digest` (SHA-256 over the sorted applied `(source, version, checksum)` rows) and `to_set_digest` (the same over the binary's embedded set), and print both with the pending list.
-
-#### Scenario: Plan output
-
-- **WHEN** `stube upgrade --plan` runs
-- **THEN** it prints the pending migrations and both digests, changes nothing in the database or the backup directory, and exits 0
+- **THEN** `stube upgrade` writes no set (nothing to protect) and exits 0
 
 #### Scenario: Database newer than the binary
 
 - **WHEN** the database has a migration the binary does not embed
-- **THEN** `stube upgrade` exits non-zero before taking a backup, naming the source and version, stating that the binary is older than the data, and pointing to the restore procedure
+- **THEN** `stube upgrade` exits 2 before writing anything, naming the source and version, saying the server is older than the data and pointing to going back with the copy made before the update
 
-### Requirement: A pre-upgrade backup precedes every migration of existing data
+### Requirement: The plan is read-only
 
-When the database has applied migrations and the plan is non-empty, `stube upgrade` SHALL create a pre-upgrade backup set (backup-restore) of the database in `<backups>/pre-upgrade/` before applying the first migration. The set SHALL record `from_version`, `to_version`, `from_set_digest`, `to_set_digest` and a `status` that is `complete` only after the dump is written, its checksum recorded and `pg_restore --list` has read it. Blobs are not copied by a pre-upgrade backup.
+`stube upgrade --plan` SHALL print the pending migrations per source, and whether a copy would be made, without writing to the database or the destination.
 
-#### Scenario: Backup contents
+#### Scenario: Plan output
 
-- **WHEN** a pre-upgrade backup completes
-- **THEN** the set directory holds `database.dump`, `manifest.json` with `status: "complete"`, the key fingerprints and the checksum of the dump
+- **WHEN** `stube upgrade --plan` runs
+- **THEN** it prints what is pending and what it would do, changes nothing and exits 0
 
-#### Scenario: Backup role unavailable
+### Requirement: A pre-upgrade copy precedes every migration of existing data
 
-- **WHEN** the `stube_backup` credential file is missing or rejected
-- **THEN** `stube upgrade` re-provisions it (first-run-setup) and retries once, and fails without migrating if the second attempt fails
+A `pre-upgrade` set SHALL be written to `<backups>/pre-upgrade/` before the server applies the first pending migration of a database that holds data. It holds `database.dump` and a `manifest.json` with `kind: "pre-upgrade"`, `blobs.mode: "none"` and `status: "complete"` only after the dump is checksummed and read back. It copies no files.
 
-#### Scenario: Not enough space
+#### Scenario: Every run makes a new copy
 
-- **WHEN** the free space in `<backups>` is below `upgrade.min_free_space_factor` (default 1.5) times the database size
-- **THEN** `stube upgrade` fails before dumping, naming the free space and the needed space, and applies no migration
+- **WHEN** `stube upgrade` runs again, whatever the state of the database
+- **THEN** a new set is written
 
-#### Scenario: Crash between backup and migration
+#### Scenario: A half-applied update keeps the copy made before it
 
-- **WHEN** `stube upgrade` is killed after the backup completed and before the first migration, and then runs again
-- **THEN** it finds the complete set whose `to_set_digest` equals the binary's and whose `from_set_digest` matches the database, creates no second backup and migrates
+- **WHEN** an update applies some migrations and fails, and a retry and a second retry each write a set
+- **THEN** the set made before the first attempt is still there, and only the newest set of each state of the applied migrations is kept
 
-#### Scenario: Crash during migration
+#### Scenario: Two states are kept
 
-- **WHEN** `stube upgrade` is killed after 1 of 3 migrations and runs again
-- **THEN** it reuses the existing backup (taken before the first migration), applies the remaining 2, and the backup's `from_set_digest` is the original one
+- **WHEN** sets of a third state of the applied migrations verify
+- **THEN** the sets of the oldest state are removed, and no `scheduled` or `manual` set is touched
 
-#### Scenario: Concurrent runs
+#### Scenario: Another backup is running
 
-- **WHEN** two `stube upgrade` processes start together
-- **THEN** one waits for the backup directory lock, then finds the other's complete backup and applies nothing
+- **WHEN** a scheduled backup holds the destination
+- **THEN** `stube upgrade` waits for it up to 30 minutes, then fails like an unreachable destination
 
-### Requirement: The server refuses to migrate existing data without the backup
+### Requirement: A missing destination never blocks an update
 
-`stube serve` SHALL apply pending migrations to a database that already has applied migrations only when `<backups>/pre-upgrade/` holds a complete set whose `to_set_digest` equals the binary's embedded digest and whose `from_set_digest` is a prefix of the database's applied set. Otherwise it SHALL exit 1 without applying a migration, naming `stube upgrade` as the fix. On an empty database the guard does not apply. This amends core-foundation's startup sequence (design D11 step 6).
+When no backup destination is configured, `stube upgrade` SHALL log one line saying the update runs without a copy and why, and exit 0. The server SHALL not refuse to migrate for lack of a copy.
 
-#### Scenario: Server started on the new image without upgrade
+#### Scenario: No destination
 
-- **WHEN** `stube serve` starts against an older database and no matching complete set exists
-- **THEN** it exits 1, logs that `stube upgrade` must run first, and no migration is applied
+- **WHEN** no backup destination is configured and a migration is pending
+- **THEN** `stube upgrade` prints that the update runs without a copy and exits 0
 
-#### Scenario: Matching backup present
+### Requirement: A destination that cannot take the copy stops the update
 
-- **WHEN** the one-shot `upgrade` completed and the server starts
-- **THEN** no migration is pending, the guard finds nothing to do and the server reaches readiness
+When a destination is configured but its marker is missing, it is full or it cannot be reached, `stube upgrade` SHALL exit 2 naming the cause before anything is changed, so the server does not start. `STUBE_UPGRADE__WITHOUT_COPY=true` SHALL let the update go on, and `stube upgrade` SHALL then log a warning naming the cause.
 
-#### Scenario: Empty database
+#### Scenario: Destination full
 
-- **WHEN** the database has no applied migrations
-- **THEN** `stube serve` migrates without a backup, as before
+- **WHEN** the destination has no room for the set
+- **THEN** no set remains, no earlier set is removed, the message names the full destination and `STUBE_UPGRADE__WITHOUT_COPY`, and the exit status is 2
 
-### Requirement: The guard can be disabled explicitly and visibly
+#### Scenario: Switch set
 
-`[upgrade] require_backup = false` SHALL disable the guard, log a warning at every start, and be reported by `GET /api/v1/admin/system` as `upgrade.backup_required: false`.
-
-#### Scenario: Development override at start
-
-- **WHEN** `STUBE_UPGRADE__REQUIRE_BACKUP=false` is set and migrations are pending
-- **THEN** the server migrates and logs a warning naming the override
+- **WHEN** the destination is full and `STUBE_UPGRADE__WITHOUT_COPY=true`
+- **THEN** `stube upgrade` warns that it goes on without a copy and exits 0
 
 ### Requirement: Migrations stay forward-only and releases cannot be skipped past a contract step
 
@@ -125,33 +105,49 @@ The binary SHALL embed `MIN_UPGRADE_FROM`, the oldest release a database may com
 - **WHEN** the database has applied migrations but no `deployed` record
 - **THEN** `stube upgrade` proceeds only if the applied set is a prefix of the binary's embedded set, and otherwise exits 2 naming the first migration that differs
 
-### Requirement: Rolling back means restoring the backup and starting the old image
+### Requirement: Going back means restoring the copy and starting the old image
 
-A rollback SHALL consist of stopping the stack, restoring the pre-upgrade set with `stube restore` and starting the previous image version. `GET /api/v1/admin/system` SHALL report `rollback_window_ends_at`, which is the backup's creation time plus `blobs.gc_grace`.
+Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrade` set with `stube restore --from SET --keep-files` into an empty database, and starting the previous image. `--keep-files` leaves the existing file store alone and lists every file the restored database holds whose content is missing from it; the exit status is then 3.
 
-#### Scenario: Rollback inside the window
+#### Scenario: Going back inside the window
 
-- **WHEN** an operator restores the latest pre-upgrade set 2 days after the upgrade and starts the previous image
-- **THEN** the server starts, `stube restore` reports no missing blob, and data written after the backup is absent
+- **WHEN** an operator restores the latest `pre-upgrade` set and starts the previous image
+- **THEN** the server starts, no file is missing, and data written after the copy is absent
 
-#### Scenario: Rollback after the window
+#### Scenario: A file removed after the copy
 
-- **WHEN** an operator restores a set older than `blobs.gc_grace`
-- **THEN** `stube restore` verifies blob presence and lists every `present` blob row whose object is missing, exit status 3, so the operator knows data is incomplete
+- **WHEN** a file the restored database holds has had its content removed from the store
+- **THEN** `stube restore --keep-files` finishes, names the file and exits 3
 
-#### Scenario: Window in the status
+#### Scenario: A database-only set without the flag
 
-- **WHEN** a pre-upgrade backup was taken at T and `blobs.gc_grace` is 7 days
-- **THEN** `GET /api/v1/admin/system` reports `rollback_window_ends_at` = T + 7 days
+- **WHEN** `stube restore` is given a `pre-upgrade` set without `--keep-files`
+- **THEN** it refuses, changes nothing and says to use `--keep-files`
 
-### Requirement: The rollback window is documented
+### Requirement: An instance admin sees whether the last update had a copy
 
-The documentation SHALL state that a rollback is complete until the earlier of the next successful upgrade and `blobs.gc_grace` (default 7 days) after the backup, because blobs released after the backup may be collected and a restored database would reference them.
+`stube upgrade` SHALL leave what became of an update that changes the schema in `update.json` next to the master key file, and `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return it as `last_update`, `null` when there is none. It SHALL NOT be a value of `alert`, which shipped clients decode strictly.
 
-#### Scenario: Window in the documentation
+#### Scenario: What the record holds
 
-- **WHEN** `docs/operations/upgrade.md` is read
-- **THEN** it states the window and names `blobs.gc_grace` as its bound
+- **WHEN** an update that changes the schema ran `stube upgrade`
+- **THEN** the record holds when it ran, `copied`, `no_destination` or `without_copy` (with the cause for the last), replaces the record of the update before, and needs no setting that an older server would refuse
+- **AND** a record that cannot be read is no record
+
+#### Scenario: The switch was needed
+
+- **WHEN** the destination could not take the copy and `STUBE_UPGRADE__WITHOUT_COPY=true` let the update go on
+- **THEN** `last_update.outcome` is `without_copy` and `reason` says why
+
+#### Scenario: No destination
+
+- **WHEN** no destination is configured
+- **THEN** `last_update.outcome` is `no_destination`
+
+#### Scenario: Nothing was recorded
+
+- **WHEN** no update has run `stube upgrade`, or the install has no such step
+- **THEN** `last_update` is `null`
 
 ### Requirement: Stack components move together
 

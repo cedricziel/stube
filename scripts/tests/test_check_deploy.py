@@ -255,6 +255,50 @@ class ComposeTest(unittest.TestCase):
         self.assertFalse(destination.get("bind", {}).get("create_host_path", False))
         self.assertEqual(check_deploy.check_compose(config), [])
 
+    def test_upgrade_service_runs_the_copy_step(self) -> None:
+        # Provisioning first, then the copy step, with the backup login's folder named for that
+        # command alone: the recovery overlay runs `restore` and `verify` on the same service
+        # with the application login, so the folder is not a service-wide setting.
+        upgrade = self.config["services"]["upgrade"]
+        command = " ".join(upgrade["entrypoint"])
+        self.assertRegex(command, r"provision\.sh\s*&&\s*STUBE_OPS__SECRETS_DIR=/backups/db exec stube upgrade$")
+        self.assertNotIn("STUBE_OPS__SECRETS_DIR", upgrade["environment"])
+        # No overlay, no destination: the step says so and the update goes on.
+        self.assertNotIn("STUBE_BACKUP__DIR", upgrade["environment"])
+        self.assertNotIn("/destination", {v["target"] for v in upgrade["volumes"]})
+        self.assertIn("STUBE_UPGRADE__WITHOUT_COPY", upgrade["environment"])
+        # What it decides reaches the server as `update.json` next to the master key, on the keys
+        # volume both mount writable. It is no setting: an older server refuses one it does not know.
+        for name in ("upgrade", "stube"):
+            keys = next(v for v in self.config["services"][name]["volumes"] if v["target"] == "/keys")
+            self.assertEqual(keys["source"], "keys")
+            self.assertFalse(keys.get("read_only", False), name)
+            self.assertNotIn("STUBE_SERVER__UPDATE_RECORD_FILE", self.config["services"][name]["environment"])
+        # The step needs the backup login and nothing of the server's.
+        sources = {v["source"] for v in upgrade["volumes"]}
+        self.assertIn("backup_keys", sources)
+
+    def test_backup_overlay_gives_the_copy_step_the_destination(self) -> None:
+        config = check_deploy.render_compose({
+            "STUBE_SERVER__PUBLIC_URL": PUBLIC_URL,
+            "STUBE_BACKUP_PATH": "/mnt/offsite/stube",
+            "COMPOSE_FILE": "compose.yaml:compose.backup.yaml",
+        })
+        upgrade = config["services"]["upgrade"]
+        self.assertEqual(upgrade["environment"]["STUBE_BACKUP__DIR"], "/destination")
+        destination = next(v for v in upgrade["volumes"] if v["target"] == "/destination")
+        self.assertEqual(destination["source"], "/mnt/offsite/stube")
+        self.assertFalse(destination.get("read_only", False))
+        self.assertFalse(destination.get("bind", {}).get("create_host_path", False))
+        self.assertEqual(check_deploy.check_compose(config), [])
+
+    def test_the_switch_reaches_the_copy_step(self) -> None:
+        config = check_deploy.render_compose({
+            "STUBE_SERVER__PUBLIC_URL": PUBLIC_URL,
+            "STUBE_UPGRADE__WITHOUT_COPY": "true",
+        })
+        self.assertEqual(config["services"]["upgrade"]["environment"]["STUBE_UPGRADE__WITHOUT_COPY"], "true")
+
     def test_backup_credential_is_isolated(self) -> None:
         services = self.config["services"]
         readers = {name for name, service in services.items()

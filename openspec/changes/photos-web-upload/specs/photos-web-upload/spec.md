@@ -173,6 +173,29 @@ The upload panel SHALL keep this in Photos and in Files. While a file is read be
 - **WHEN** a file with a long name fails at a width of 390 px
 - **THEN** the name is shown, the reason is below it and the page does not scroll sideways
 
+### Requirement: One-line upload list in Photos
+
+In Photos the upload list SHALL be one line at the bottom, with the overall count and, while files upload, one overall progress bar. It SHALL open and close from that line by pointer and keyboard, SHALL open by itself when a file fails, SHALL list failed files first, and open SHALL take at most a third of the window's height.
+
+#### Scenario: Six files, one fails
+
+- **WHEN** 6 files upload and 1 fails
+- **THEN** the list opens with the failure, and its line reads "5 of 6 uploaded, 1 failed"
+
+#### Scenario: Closed again
+
+- **WHEN** the member closes the list and the remaining files finish
+- **THEN** it stays one line until another file fails
+
+### Requirement: Empty files are refused
+
+Photos SHALL refuse a file of 0 bytes before anything is sent, saying "This file is empty", without a retry.
+
+#### Scenario: Empty photo
+
+- **WHEN** a member chooses an `a.jpg` of 0 bytes with another photo
+- **THEN** the other uploads, and `a.jpg` is listed as empty and nothing is sent for it
+
 ### Requirement: Named upload failures
 
 A 413 SHALL fail only its file, named as too large. A 507 SHALL fail its file and every file still queued with the reason that storage is full, without sending the queued ones. Failed files SHALL be retryable and SHALL stay listed when more files are added. A retry after the create answered 404 SHALL send the bytes again. A file cancelled after it was saved SHALL say that it is in the library and not in the album.

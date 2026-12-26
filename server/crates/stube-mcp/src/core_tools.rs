@@ -334,7 +334,7 @@ fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
     ToolSpec::builder(
         BACKUP_STATUS,
         "Backup status",
-        "Reports the last backup attempt and success for instance admins in Stube clients. A recorded success cannot confirm a copy still exists.",
+        "Reports the last backup attempt and success, and whether the last update that changed the schema had a copy made first, for instance admins in Stube clients. A recorded success cannot confirm a copy still exists.",
     )
     .input_schema(no_arguments())
     .output_schema(serde_json::json!({
@@ -350,9 +350,19 @@ fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
                 "required": ["last_attempt_at", "last_success_at", "last_outcome"],
                 "additionalProperties": false
             },
-            "alert": {"enum": ["full", "failing", "stopped", null]}
+            "alert": {"enum": ["full", "failing", "stopped", null]},
+            "last_update": {
+                "type": ["object", "null"],
+                "properties": {
+                    "at": {"type": "string", "format": "date-time"},
+                    "outcome": {"enum": ["copied", "no_destination", "without_copy"]},
+                    "reason": {"type": ["string", "null"]}
+                },
+                "required": ["at", "outcome", "reason"],
+                "additionalProperties": false
+            }
         },
-        "required": ["backup", "alert"],
+        "required": ["backup", "alert", "last_update"],
         "additionalProperties": false
     }))
     .annotations(annotations)

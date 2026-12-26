@@ -8,7 +8,7 @@ use axum::Extension;
 use axum::Json;
 use axum::http::Method;
 use axum::routing::get;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use stube_db::backups;
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, WEB_CLIENT_ID};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
@@ -31,6 +31,40 @@ pub struct BackupReport {
     pub backup: Option<BackupStatus>,
     /// Why to tell the admin unasked; `null` while there is nothing to tell.
     pub alert: Option<BackupAlert>,
+    /// What became of the last update that changed the schema, as `stube upgrade` left it;
+    /// `null` when none is recorded (a new instance, or an install that has no such step).
+    pub last_update: Option<LastUpdate>,
+}
+
+/// What became of the last update that changed the schema.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct LastUpdate {
+    /// When the update step ran (RFC 3339).
+    #[schema(format = DateTime)]
+    pub at: String,
+    /// Whether a copy of the database was made first.
+    pub outcome: UpdateOutcome,
+    /// Why no copy was made when a destination was set; `null` otherwise.
+    pub reason: Option<String>,
+}
+
+/// Whether the update had a copy made first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateOutcome {
+    /// A database-only copy was made and checked before the update.
+    Copied,
+    /// No backup destination is configured, so the update went on without a copy.
+    NoDestination,
+    /// A destination is configured but could not take the copy, and the update went on
+    /// because the administrator allowed it.
+    WithoutCopy,
+}
+
+/// The record `stube upgrade` left, or `None` when there is none or it cannot be read.
+async fn last_update(handle: &InstanceApiHandle) -> Option<LastUpdate> {
+    let bytes = tokio::fs::read(handle.update_record()?).await.ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Why an instance admin should hear about the backups without looking.
@@ -170,6 +204,7 @@ pub(crate) async fn report(
     let mut report = BackupReport {
         backup: None,
         alert: None,
+        last_update: last_update(handle).await,
     };
     if let Some(status) = status {
         let outcome = match status.last_outcome.as_str() {
@@ -211,6 +246,12 @@ fn route(handle: &InstanceApiHandle) -> RouteSpec {
     components
         .schemas
         .insert("BackupAlert".to_owned(), BackupAlert::schema());
+    components
+        .schemas
+        .insert("LastUpdate".to_owned(), LastUpdate::schema());
+    components
+        .schemas
+        .insert("UpdateOutcome".to_owned(), UpdateOutcome::schema());
     RouteSpec::new(
         1,
         Method::GET,

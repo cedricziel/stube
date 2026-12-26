@@ -132,18 +132,13 @@ The scenario SHALL start the stack from the previous release's images (`SMOKE_PR
 - **WHEN** `deploy/upgrade-from.txt` names an oldest supported release that differs from the previous one
 - **THEN** the same upgrade scenario runs from it on the nightly schedule
 
-### Requirement: The upgrade guard and rollback are exercised
+### Requirement: Going back is exercised
 
-A second pass SHALL start the images under test alone against the old database and expect the server to refuse with the guard error. A third pass SHALL restore the pre-upgrade set, start the previous images and confirm the data written before the upgrade is intact.
-
-#### Scenario: Guard
-
-- **WHEN** `stube` is started alone on the new image against the old database
-- **THEN** it exits 1 with the message naming `stube upgrade` and applies no migration
+A second pass SHALL restore the newest `pre-upgrade` set with `stube restore --keep-files` into a new empty database, start the previous images on the untouched file store and confirm the data written before the upgrade is intact.
 
 #### Scenario: Rollback
 
-- **WHEN** the pre-upgrade set is restored and the previous images started
+- **WHEN** the pre-upgrade set is restored with `--keep-files` and the previous images started
 - **THEN** the previous release is healthy and data written before the upgrade downloads unchanged
 
 ### Requirement: Key loss and misconfiguration fail loudly

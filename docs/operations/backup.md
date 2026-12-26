@@ -159,6 +159,36 @@ and redo those changes before you let others in.
    contents and shared file, and confirm the private document remains hidden.
    Record the date and set you restored separately from the last backup time.
 
+## Going back to an older version
+
+An older server refuses to start on a database that a newer one has already
+changed. It stops before it writes anything, and its log says that the database
+was migrated by a newer version of Stube. This is deliberate: the older server
+cannot know what the newer one changed, so it does not guess. Do not edit the
+database to make it start.
+
+The way back is a copy made **before** the update, together with the older
+image. Starting the new image does not make that copy for you, so take it first.
+
+1. Before you change `STUBE_IMAGE`, run `copies exec -T backup stube backup
+   create --with-blobs` and check the set with `backup verify`. Write down the
+   set name and the image you ran. The date in the set name tells you which
+   sets predate the update. A set made after the update was written by the
+   newer server, and an older one refuses it.
+2. Update as usual. If it goes wrong, stop the newer stack.
+3. Restore that set with the older image: follow
+   [Recover on an empty replacement](#recover-on-an-empty-replacement) with
+   `STUBE_IMAGE` set to the older image and your separate master key. On the
+   same machine, use a second copy of the Compose folder with its own
+   `COMPOSE_PROJECT_NAME`, a new `STUBE_DB_VOLUME_NAME` and the same public
+   origin, and keep the newer stack stopped, not deleted, until you have
+   checked the result.
+
+What you get is the server as it was at the moment of the copy, with the same
+sign-in methods, files, photos and albums. Everything added after the copy is
+gone with it, as in any restore (see the notes above). A change that you want
+to keep has to be made again by hand once the older server runs.
+
 ## After a restore: phones and computers
 
 Phones and computers may have to sign in again.

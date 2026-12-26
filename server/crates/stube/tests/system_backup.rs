@@ -99,7 +99,10 @@ async fn an_instance_admin_reads_how_the_backups_went_in_an_ordinary_web_session
         assert_eq!(reply.status, 200, "{}", reply.text);
         serde_json::from_str::<Value>(&reply.text).unwrap()
     };
-    assert_eq!(read(), serde_json::json!({"backup": null, "alert": null}));
+    assert_eq!(
+        read(),
+        serde_json::json!({"backup": null, "alert": null, "last_update": null})
+    );
     let read = || read()["backup"].clone();
 
     // A failure before any success has no good backup to date.
@@ -291,4 +294,48 @@ async fn private_redirect_and_its_handoff_are_refused() {
     }
     let denied = f.mcp_call(&agent, "core_backup_status", &serde_json::json!({}));
     assert_eq!(denied.tool_problem()["status"], 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_without_a_copy_is_reported() {
+    let f = fixture().await;
+    // `stube upgrade` leaves its record next to the master key file; there is no setting for it.
+    let file = f.data_dir().join("update.json");
+    set_instance_admin(&f, true).await;
+    let token = web(&f, f.account).await;
+    let last_update = || {
+        let reply = f.rest(&token, "GET", PATH, None);
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        serde_json::from_str::<Value>(&reply.text).unwrap()["last_update"].clone()
+    };
+
+    // No update has left a record yet.
+    assert_eq!(last_update(), Value::Null);
+
+    let write = |outcome: &str, reason: Value| {
+        let record =
+            serde_json::json!({"at": "2026-12-26T10:30:00Z", "outcome": outcome, "reason": reason});
+        std::fs::write(&file, record.to_string()).unwrap();
+    };
+    write("copied", Value::Null);
+    assert_eq!(
+        last_update(),
+        serde_json::json!({"at": "2026-12-26T10:30:00Z", "outcome": "copied", "reason": null})
+    );
+    write("without_copy", "the backup destination is full".into());
+    assert_eq!(last_update()["outcome"], "without_copy");
+    assert_eq!(last_update()["reason"], "the backup destination is full");
+    write("no_destination", Value::Null);
+    assert_eq!(last_update()["outcome"], "no_destination");
+
+    // A file this server cannot read is no news, not an error for the overview.
+    std::fs::write(&file, "not json").unwrap();
+    assert_eq!(last_update(), Value::Null);
+
+    // MCP gives the same answer from the same service.
+    write("without_copy", "the backup destination is full".into());
+    f.approve_client(f.account, "stube-app").await;
+    let agent = session(&f, f.account, "stube-app", true, None).await.0;
+    let said = f.mcp_call(&agent, "core_backup_status", &serde_json::json!({}));
+    assert_eq!(said.structured()["last_update"]["outcome"], "without_copy");
 }

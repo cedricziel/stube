@@ -36,6 +36,15 @@ pub(super) async fn install(
     sync_directories(stage)?;
     fs::rename(stage, blobs)?;
     sync_parent(blobs)?;
+    place_key(admin, key, backup_taken_at).await
+}
+
+/// The same for a restore that keeps the files where they are.
+pub(super) async fn place_key(
+    admin: &Url,
+    key: Option<(&Path, &str)>,
+    backup_taken_at: &str,
+) -> Result<()> {
     if let Some((target, key)) = key {
         let mut file = private(target)?;
         file.write_all(key.as_bytes())?;

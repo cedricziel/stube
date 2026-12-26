@@ -29,3 +29,29 @@ describe("UploadPanel at phone width", () => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 });
+
+describe("UploadPanel as one line in a window", () => {
+  it("opens_to_at_most_a_third_of_the_window", async () => {
+    await page.viewport(390, 600);
+    const host = document.createElement("div");
+    host.style.cssText = "display:flex;flex-direction:column;height:600px";
+    document.body.append(host);
+    const rows: UploadRow[] = Array.from({ length: 20 }, (_, i) => ({
+      id: String(i),
+      name: `${String(i)}.jpg`,
+      fraction: 1,
+      state: "failed",
+      error: "Too large",
+    }));
+    render(UploadPanel, {
+      target: host,
+      props: { rows, onretry: vi.fn(), oncancel: vi.fn(), collapsible: true },
+    });
+    const panel = screen.getByRole("region", { name: "Uploads" });
+    await expect
+      .poll(() => panel.getBoundingClientRect().height)
+      .toBeGreaterThan(100);
+    expect(panel.getBoundingClientRect().height).toBeLessThanOrEqual(200);
+    host.remove();
+  });
+});
