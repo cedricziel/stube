@@ -84,6 +84,7 @@ stube-contacts = { path = "server/crates/stube-contacts" }
 stube-db = { path = "server/crates/stube-db" }
 stube-ops = { path = "server/crates/stube-ops" }
 stube-files = { path = "server/crates/stube-files" }
+stube-geo = { path = "server/crates/stube-geo" }
 stube-gateway = { path = "server/crates/stube-gateway" }
 stube-identity = { path = "server/crates/stube-identity" }
 stube-jobs = { path = "server/crates/stube-jobs" }
