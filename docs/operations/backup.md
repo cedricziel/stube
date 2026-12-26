@@ -196,3 +196,5 @@ supported PostgreSQL major change.
 Developers can repeat the synthetic local drill from the repository root
 with `bash deploy/tests/recovery.sh` after building the server and Photos
 sandbox, with PostgreSQL tools, pgvector and the server's media tools installed.
+CI runs it in the release's PostgreSQL image through
+`deploy/tests/recovery_ci.sh`, which says how to do the same.

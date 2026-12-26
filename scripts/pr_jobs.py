@@ -5,12 +5,25 @@ import os
 import re
 import subprocess
 
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
 SERVER = {"rust", "architecture", "api", "image"}
 WEB = {"web", "architecture", "image"}
 
 
+def drills(path: str) -> bool:
+    """Whether a change can alter what the restore drill proves."""
+    if path.endswith(".md"):
+        return False
+    return path.startswith(("deploy/", "server/crates/stube-ops/", "server/crates/stube-db/")) or bool(
+        re.match(r"server/crates/[^/]+/migrations/", path)
+    )
+
+
 def affected(path: str) -> set[str]:
+    return jobs_for(path) | ({"restore-drill"} if drills(path) else set())
+
+
+def jobs_for(path: str) -> set[str]:
     if path.startswith("openspec/") or path == "scripts/check-requires.py":
         return {"specs"}
     if path == "docs/design/tokens.json":
