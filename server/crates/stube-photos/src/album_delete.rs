@@ -56,6 +56,7 @@ pub(crate) async fn delete_row(
     .await
     .map_err(|error| Problem::internal(&error))?;
     let global = global_id(id)?;
+    crate::album_search::remove(ctx, tx, &global, revision).await?;
     let data = serde_json::json!({ "revision": revision });
     ctx.events()
         .map_err(|error| Problem::internal(&error))?

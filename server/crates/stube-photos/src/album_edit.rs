@@ -261,6 +261,7 @@ pub(crate) async fn update(
         .fetch_one(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
+        crate::album_search::sync(ctx, tx, id).await?;
         record(ctx, tx, id, account, revision).await?;
     }
     albums::get(ctx, tx, principal, id).await
