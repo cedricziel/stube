@@ -111,6 +111,6 @@ Answer in order; stop at the first match.
 
 ## Linux Files pilot
 
-From `clients/apps/desktop`, run `dart run bin/stube.dart https://your-server` with a desktop browser and xdg-open. Run `dart test` there. The command uses browser PKCE and keeps tokens in memory. Use the managed flag on FilesNode to exclude external storage.
+From `clients/apps/desktop`, run `dart run bin/stube.dart https://your-server` with a desktop browser and xdg-open. Run `flutter test` there for the engine and graphical window. The command uses browser PKCE and keeps tokens in memory. Use the managed flag on FilesNode to exclude external storage.
 
 Use the desktop package’s `lockHome` before `signIn`. Keep the lock alive through all transfers. The window and terminal share one private journal, browser PKCE session setup and `Pair` engine. Pass a progress callback to receive item results in a window.
