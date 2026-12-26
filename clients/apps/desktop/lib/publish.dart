@@ -27,6 +27,7 @@ extension _Publication on Pair {
         );
     if (result is UploadFailure) {
       if (result.kind == UploadFailureKind.signInRequired ||
+          result.kind == UploadFailureKind.forbidden ||
           result.kind == UploadFailureKind.authRetry ||
           result is UploadServerFailure &&
               [401, 403, 404].contains(result.status)) {

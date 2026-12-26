@@ -190,7 +190,7 @@ class _SyncAppState extends State<SyncApp> {
             SelectableText('On this computer\n${session.local.path}'),
             if (disconnecting)
               const Text(
-                'Both copies stay. Pending edits will no longer be sent.',
+                'Both copies stay. Queued drafts are saved in Unsent- folders under ~/.stube-linux and will no longer be sent.',
               )
             else ...[
               if (!stopped && message.isEmpty)

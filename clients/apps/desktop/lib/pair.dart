@@ -58,11 +58,28 @@ final class Pair {
     _flush(home);
   }
 
-  /// Forget this pairing, including any queued requests.
+  /// Forget queued requests only after saving their immutable drafts.
   static void disconnect(Directory home) {
+    final journal = File('${home.path}/pair.json');
+    final data = jsonDecode(journal.readAsStringSync()) as _Json;
+    void retain(String path, _Json pending) {
+      final bytes = base64Decode(pending['bytes'] as String);
+      final copy = home.createTempSync('Unsent-');
+      install(copy, path.split('/').last, bytes);
+    }
+
+    for (final entry in (data['entries'] as _Json).entries) {
+      final pending = (entry.value as _Json)['pending'] as _Json?;
+      if (pending != null) retain(entry.key, pending);
+    }
+    final creating = data['creating'] as _Json?;
+    if (creating != null && creating['bytes'] != null) {
+      retain(creating['path'] as String, creating);
+    }
+    _flush(home);
     final temp = File('${home.path}/pair.tmp');
     if (temp.existsSync()) temp.deleteSync();
-    File('${home.path}/pair.json').deleteSync();
+    journal.deleteSync();
     _flush(home);
   }
 
