@@ -20,10 +20,11 @@ ModuleItem _module(
   String? name,
   String icon = 'folder',
   bool nav = true,
+  List<String> protocols = const [],
 }) => ModuleItem(
   enabled: enabled,
   id: id,
-  protocols: const <String>[],
+  protocols: protocols,
   surface: enabled && nav && name != null
       ? <String, Object?>{
           'nav': <String, Object?>{'name': name, 'icon': icon},
@@ -360,7 +361,7 @@ void main() {
     await _pump(
       tester,
       modules: [
-        _module('photos', version: '0.4.2', name: 'Photos', icon: 'image'),
+        _module('photos', version: '0.4.2', name: 'Photos', icon: 'photos'),
         _module('files', version: '1.2.0', name: 'Files'),
       ],
       hostModeOf: (module) =>
@@ -379,7 +380,7 @@ void main() {
       lessThan(tester.getTopLeft(find.text('Photos')).dy),
     );
     expect(
-      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'image'),
+      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'photos'),
       findsOneWidget,
     );
   });
@@ -396,6 +397,24 @@ void main() {
     expect(find.text('Browser · Version 1.0.0'), findsOneWidget);
     expect(find.textContaining('Native'), findsNothing);
     expect(find.textContaining('Web'), findsNothing);
+  });
+
+  testWidgets('protocol_modules_have_distinct_icons', (tester) async {
+    await _pump(
+      tester,
+      modules: [
+        _module('calendar', protocols: ['caldav']),
+        _module('contacts', protocols: ['carddav']),
+      ],
+    );
+    final names = tester
+        .widgetList<StubeIcon>(find.byType(StubeIcon))
+        .map((icon) => icon.name);
+    expect(names, ['calendar', 'contacts']);
+    expect({
+      ...names.map(StubeIcon.sourceOf),
+      StubeIcon.sourceOf(StubeIcon.fallback),
+    }, hasLength(3));
   });
 
   testWidgets('a_module_without_a_nav_entry_is_listed_by_its_id', (
@@ -596,7 +615,7 @@ void main() {
         textScale: 2,
         modules: [
           _module('files', name: 'Files', version: '12.34.56-beta.1'),
-          _module('photos', name: 'Photos', icon: 'image'),
+          _module('photos', name: 'Photos', icon: 'photos'),
         ],
         launch: (url) async => false,
       );
