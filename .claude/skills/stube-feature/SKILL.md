@@ -114,3 +114,5 @@ Answer in order; stop at the first match.
 From `clients/apps/desktop`, run `dart run bin/stube.dart https://your-server` with a desktop browser and xdg-open. Run `flutter test` there for the engine and graphical window. The command uses browser PKCE and keeps tokens in memory. Use the managed flag on FilesNode to exclude external storage.
 
 Use the desktop package’s `lockHome` before `signIn`. Keep the lock alive through all transfers. The window and terminal share one private journal, browser PKCE session setup and `Pair` engine. Pass a progress callback to receive item results in a window.
+
+For desktop offline copies, use `stube_core/desktop_folder.dart` for direct Home choices, eligibility, verified downloads and Hub's receive-only pass. Bind Hub calls to the current session, household and page. Keep platform-specific file installation local to each host.
