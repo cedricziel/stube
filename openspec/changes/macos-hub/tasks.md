@@ -1,0 +1,7 @@
+# Tasks
+
+## 1. Buildable macOS Hub shell
+
+- [x] 1.1 First add failing tests `macos_account_storage_requests_native_exclusion`, `macos_account_storage_refuses_unconfirmed_exclusion`, and `macos_runner_answers_the_shared_storage_channel`. Add the Flutter macOS runner to `clients/apps/general`, register the shared storage method channel, and confirm backup exclusion before account storage is granted.
+- [x] 1.2 First add failing tests `macos_uses_shared_browser_authenticator` and `macos_launch_shows_server_entry`. Ensure the shared Hub sign-in, account restore and module shell build for macOS without changing iOS or Android behavior. Export the approved house mark into the macOS icon catalog using the existing brand exporter.
+- [x] 1.3 Run the full General app test suite, macOS debug and release builds, Dart analysis, `make check-dart-visuals`, strict OpenSpec validation and the verify skill. Record host process startup and widget-screen evidence separately; do not use a personal account or data.

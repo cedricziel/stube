@@ -47,9 +47,12 @@ void main() {
     );
   }
 
-  /// An iPhone whose Runner counts the backup-exclusion checks and answers [answer].
-  int Function() runner(bool Function() answer) {
-    platform(TargetPlatform.iOS);
+  /// An Apple Runner that counts backup-exclusion checks and answers [answer].
+  int Function() runner(
+    bool Function() answer, {
+    TargetPlatform targetPlatform = TargetPlatform.iOS,
+  }) {
+    platform(targetPlatform);
     var checks = 0;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -73,6 +76,55 @@ void main() {
       tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
       'Stube Hub',
     );
+  });
+
+  testWidgets('macos_launch_shows_server_entry', (tester) async {
+    final checks = runner(() => true, targetPlatform: TargetPlatform.macOS);
+
+    await launch(
+      tester,
+      waitFor: find.text('Find your Stube'),
+      what: 'the macOS Hub connect page',
+    );
+
+    expect(checks(), 1);
+    expect(find.text('Find your Stube'), findsOneWidget);
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
+      'Stube Hub',
+    );
+  });
+
+  testWidgets('macos_account_storage_requests_native_exclusion', (
+    tester,
+  ) async {
+    final checks = runner(() => true, targetPlatform: TargetPlatform.macOS);
+
+    await launch(
+      tester,
+      waitFor: find.text('Find your Stube'),
+      what: 'the macOS Hub connect page',
+    );
+
+    expect(checks(), 1);
+    expect(phone.accounts.existsSync(), isTrue);
+  });
+
+  testWidgets('macos_account_storage_refuses_unconfirmed_exclusion', (
+    tester,
+  ) async {
+    final checks = runner(() => false, targetPlatform: TargetPlatform.macOS);
+
+    await launch(
+      tester,
+      waitFor: find.text('Try again'),
+      what: 'the retry page',
+    );
+
+    expect(checks(), 1);
+    expect(phone.accountsFile.existsSync(), isFalse);
+    expect(phone.accounts.existsSync(), isFalse);
+    expect(phone.secrets.reads, 0);
   });
 
   testWidgets('a_live_session_opens_the_signed_in_page', (tester) async {

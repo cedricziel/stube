@@ -11,6 +11,8 @@ from typing import Any, Callable
 
 from scripts.brand_assets import ApprovalError, require_approved_brand_assets
 from scripts.brand_export import (
+    ICON_FILL,
+    MACOS_ICON_SLOTS,
     PHOTOS_SOURCE,
     STUBE_SOURCE,
     differs,
@@ -171,6 +173,20 @@ class BrandExportTest(unittest.TestCase):
 
     def test_generated_assets_match_pinned_regeneration(self) -> None:
         self.assertEqual(stale_files(REPOSITORY), [])
+
+    def test_macos_hub_icon_catalog_uses_the_approved_house_with_safe_margins(self) -> None:
+        catalog = REPOSITORY / "clients/apps/general/macos/Runner/Assets.xcassets/AppIcon.appiconset"
+        images = json.loads((catalog / "Contents.json").read_text(encoding="utf-8"))["images"]
+        self.assertEqual(len(images), len(MACOS_ICON_SLOTS))
+        self.assertEqual(
+            {(entry["size"], entry["scale"], entry["filename"]) for entry in images},
+            {(f"{size}x{size}", f"{scale}x", name) for size, scale, name in MACOS_ICON_SLOTS},
+        )
+        for size, scale, name in MACOS_ICON_SLOTS:
+            image = decode_png((catalog / name).read_bytes())
+            self.assertEqual((image.width, image.height), (size * scale, size * scale))
+            self.assertTrue(image.opaque)
+        self.assertEqual(ICON_FILL, 0.62)
 
     def test_export_without_approval_opens_no_output_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
