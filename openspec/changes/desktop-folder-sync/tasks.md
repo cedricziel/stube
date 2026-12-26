@@ -22,3 +22,32 @@
 
 - [x] 4.1 Start with `concurrent_edits_keep_both_drafts`, `edit_during_download_survives` and `late_remote_edit_reopens_conflict`. Let the member compare drafts and confirm the chosen result. Document setup, limits and recovery in the user guide.
 - [ ] 4.2 Verify `concurrent_edits_keep_both_drafts` on a Linux laptop with a second editor in Files. Run focused Flutter tests, analysis, `make check-dart-visuals`, `make spec-check` and the verify skill. Require all applicable PR checks to pass.
+
+## 5. Share the signed-in Linux session with the window
+
+- [x] 5.1 Fail `concurrent_edits_keep_both_drafts`, `window_receives_verified_results`, `loopback_redirect_survives_callback` and `wrong_household_stops_before_request` first. Share one login, exclusive lock and progress reporting so the graphical client can resume an existing pairing without a second sync engine. Run Dart tests, analysis, spec checks, verify and required CI.
+
+## 6. Pair and check from a Linux window
+
+- [x] 6.1 Fail `pair_in_window_and_stop_on_denial`, `different_home_cannot_resume` and `cancelled_login_returns_to_setup` first. Offer graphical setup, automatic checks, progress and safe disconnect. Run Flutter tests, analysis, visual and spec checks and verify before PR. Require all applicable CI checks.
+
+## 7. Launch the window from a Linux bundle
+
+- [x] 7.1 Start with `flutter build linux --debug` failing without a Linux target. Add the Flutter Linux runner for the tested window, document the bundle and check the build, focused tests and verify before PR. Require all applicable CI.
+
+## 8. Protect queued edits on revocation and disconnect
+
+- [x] 8.1 Fail `forbidden_upload_stops_the_pass` and `disconnect_retains_superseded_upload`. Stop checks on a denied upload. Preserve queued document snapshots outside the pairing before forgetting it. Run focused tests, verify and required CI.
+
+## 9. Choose a visible local folder
+
+- [x] 9.1 Fail `pair_in_window_and_stop_on_denial`, `never_adopt_a_destination`, `replaced_destination_stops_before_transfer` and `hidden_folder_creates_no_pairing` first. Offer a private new folder directly inside the member's Linux home and a local file manager action. Verify Flutter tests, Linux build, analysis, visuals, spec checks, verify and required CI.
+- [x] 9.2 Fail `replacement_before_install_cannot_receive_bytes` and `missing_upload_stops_the_pass` first. Validate the paired root on the same descriptor traversal as each read and install. Stop if upload presence is hidden. Run focused tests, verify and required CI.
+
+## 10. Compare conflicting drafts in the window
+
+- [x] 10.1 Fail `pending_publication_hides_compare`, `save_other_copy_and_review_again_after_race` and `denied_comparison_stops_checks` first. Offer a separate Files copy and explicit publication after review. Run Linux build, Flutter tests, analysis, visual and spec checks, verify and required CI.
+
+## 11. Opt into new documents and subfolders
+
+- [x] 11.1 Fail `nested_sync_requires_local_confirmation` and `denied_expansion_does_not_send_local_files` first. Offer the existing two-way creation mode with a local warning about existing files, clear persistence and the same disconnect. Run Flutter tests, Linux build, analysis, visual and spec checks, verify and required CI.

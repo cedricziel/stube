@@ -82,8 +82,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 16,
+        name: "place-version",
+        sql: include_str!("../migrations/0016_place_version.sql"),
+    },
+    Migration {
+        version: 17,
         name: "phone-backups",
-        sql: include_str!("../migrations/0016_phone_backups.sql"),
+        sql: include_str!("../migrations/0017_phone_backups.sql"),
     },
 ];
 

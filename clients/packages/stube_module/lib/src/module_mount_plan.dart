@@ -107,6 +107,7 @@ final class ModuleMountPlan {
     String route = '/',
     HostTheme theme = const HostTheme(),
     bool uploadsPending = false,
+    bool folderArchives = false,
   }) => HostPageConfig(
     moduleId: moduleId,
     moduleVersion: moduleVersion,
@@ -116,6 +117,7 @@ final class ModuleMountPlan {
     route: route,
     theme: theme,
     uploadsPending: uploadsPending,
+    folderArchives: folderArchives,
   );
 
   static String _path(String path) {

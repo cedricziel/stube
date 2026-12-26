@@ -209,6 +209,12 @@ class CoreApi {
   Future<void> generateRecoveryCodes() =>
       _client.post<void>('/api/v1/me/recovery-codes');
 
+  /// getBackupStatus
+  Future<BackupReport> getBackupStatus() => _client.get<BackupReport>(
+    '/api/v1/system/backup',
+    decode: (json) => BackupReport.fromJson(json as Map<String, dynamic>),
+  );
+
   /// getBlob
   Future<void> getBlob({required String blake3}) =>
       _client.get<void>('/api/v1/blobs/${blake3}');

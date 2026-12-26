@@ -2,6 +2,9 @@
 
 use stube_sdk::mcp::{OutputTrust, ToolAnnotations, ToolSpec};
 
+/// Reads the last recorded backup attempt for an instance administrator.
+pub const BACKUP_STATUS: &str = "backup_status";
+
 /// The tool that reports the caller's session.
 pub const WHOAMI: &str = "whoami";
 
@@ -19,6 +22,12 @@ pub const ACTIVITY: &str = "activity";
 
 /// Lists the caller's live links without bearer credentials.
 pub const LIST_MY_LINKS: &str = "list_my_links";
+
+/// Stops access through an existing link without handling its bearer.
+pub const REVOKE_SHARE_LINK: &str = "revoke_share_link";
+
+/// Full name used by the consent page and the confirmation gate.
+pub(crate) const REVOKE_LINK_NAME: &str = "core_revoke_share_link";
 
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
@@ -148,7 +157,9 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
+        backup_tool(annotations)?,
         links_tool(annotations)?,
+        revoke_link_tool()?,
         search_tool(annotations)?,
         activity_tool(annotations)?,
     ])
@@ -254,4 +265,57 @@ fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET", "/share-links")
         .build()
+}
+
+fn revoke_link_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        REVOKE_SHARE_LINK,
+        "Revoke share link",
+        "Stop guest access through one link. Use its ID from core_list_my_links, never a URL. Requires write access to the linked module.",
+    )
+    .input_schema(serde_json::json!({
+        "type":"object",
+        "properties":{"id":{"type":"string","pattern":"^stube:core:link:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}},
+        "required":["id"], "additionalProperties":false
+    }))
+    .output_schema(serde_json::json!({
+        "type":"object","properties":{"revoked":{"type":"boolean","const":true}},
+        "required":["revoked"],"additionalProperties":false
+    }))
+    .transactional_replay()
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("DELETE", "/share-links/{id}")
+    .build()
+}
+
+fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        BACKUP_STATUS,
+        "Backup status",
+        "Reports the last backup attempt and success for instance admins in Stube clients. A recorded success cannot confirm a copy still exists.",
+    )
+    .input_schema(no_arguments())
+    .output_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "backup": {
+                "type": ["object", "null"],
+                "properties": {
+                    "last_attempt_at": {"type": "string", "format": "date-time"},
+                    "last_success_at": {"type": ["string", "null"], "format": "date-time"},
+                    "last_outcome": {"enum": ["ok", "failed", "full"]}
+                },
+                "required": ["last_attempt_at", "last_success_at", "last_outcome"],
+                "additionalProperties": false
+            },
+            "alert": {"enum": ["full", "failing", "stopped", null]}
+        },
+        "required": ["backup", "alert"],
+        "additionalProperties": false
+    }))
+    .annotations(annotations)
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("GET", "/system/backup")
+    .build()
 }

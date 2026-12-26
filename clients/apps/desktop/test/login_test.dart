@@ -49,7 +49,7 @@ void main() {
     final browser = LoopbackBrowser(server, 'id');
     final uri = browser.redirectUri;
     final callback = browser.callback();
-    await http.get(uri);
+    expect((await http.get(uri)).body, 'Return to Stube Files.');
     expect(await callback, uri);
     expect(browser.redirectUri, uri);
   });

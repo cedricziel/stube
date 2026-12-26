@@ -34,7 +34,7 @@ impl InstanceApiHandle {
         let _ = self.0.set(db);
     }
 
-    fn db(&self) -> Result<&stube_db::Db, Problem> {
+    pub(crate) fn db(&self) -> Result<&stube_db::Db, Problem> {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))

@@ -1,7 +1,56 @@
 # Take directions offline
 
-Use a phone browser without a directory picker that can download a ZIP, a file manager that extracts it
-and a text editor that can save UTF-8 Markdown. Try this before leaving coverage.
+## Start from a shared note
+
+In Files on the web or in Hub, open the shared folder while online.
+Select a `.md` or `.markdown` file and choose **Edit note**. On iPhone
+or iPad, touch and hold the row to find **Edit note**. The editor reads
+UTF-8 Markdown up to 1 MiB from managed storage. External disks stay read-only.
+
+Wait for the text to appear before disconnecting. You can add a downloaded
+map for reference using **Map or photo**. Keep the window open. On reconnect,
+check the destination and choose **Upload copy**. Files keeps the original
+even when nobody else edited it. Compare the returned copy with the original.
+
+Each Files window holds one draft. **Resume note** brings it back even when
+you select another note. To start another, first check your upload, then
+choose **Discard draft** and confirm. This clears only the local draft.
+
+## Open downloaded directions while offline
+
+In a web browser or Hub, open the shared **Trip** folder while
+online. Open `directions.md` and choose **Download**, then do the same for
+`map.png`. Save both on the device where you can find them without network
+access. Keep the originals together so relative links still work.
+
+1. Leave **Trip** open and turn on airplane mode. Choose **Upload → Edit
+   offline note**. Choose the local Markdown file (UTF-8, up to 1 MiB).
+2. Choose **Map or photo** to see a local image up to 16 MiB. Edit the
+   Markdown directly. Links are plain text. The map stays on the device.
+3. **Close** hides the draft. **Upload → Resume note** brings it back.
+   Keep the Files window open. Reloading, leaving the module or the phone
+   stopping the app can lose the draft. The downloaded originals stay intact.
+4. Reconnect. Check the destination shown in the editor and choose
+   **Upload copy** once. Check **Uploads** for completion. If the name
+   exists, Files tells you the new name. Compare both notes before discarding
+   the draft. Use **Retry** on a failed upload.
+5. To test with another traveler, have them edit the original on another
+   device during step 2. Verify both texts and the map after step 4.
+   Repeat with access revoked before reconnecting. Check that the upload
+   fails and the owner sees no new file. If the folder becomes unavailable,
+   choose **Resume note** above the error to copy your draft. Delete device
+   copies when finished.
+
+The Chromium tests exercise the Hub host page with a simulated device picker,
+touch input at phone and tablet widths, and a synthetic API. Run `make web` then
+`pnpm exec vitest run clients/packages/stube_module/web/e2e/{files,files-link}.test.ts`.
+Physical phone picker and app suspension checks remain outstanding.
+
+## Take a ZIP for use with another editor
+
+Use Hub on Android or iOS, or a phone browser without a directory picker
+that can download a ZIP. Have a file manager that extracts ZIPs and a
+text editor that can save UTF-8 Markdown. Try this before leaving coverage.
 
 1. In Files, create a small folder called **Trip**. Give the other traveler
    edit access. Everyone who can read the folder can take a copy.
@@ -15,8 +64,12 @@ and a text editor that can save UTF-8 Markdown. Try this before leaving coverage
    ```
 
 3. Open **Trip** in Files. With no file selected, open **Details**, check
-   the folder name and choose **Download ZIP**. The ZIP can include
+   the folder name and choose **Download ZIP**. In Hub, choose a local
+   destination for `Trip.zip` in the system save dialog. Cancel to leave
+   Files open without saving. The ZIP can include
    other readable files in this folder and its subfolders, even hidden files.
+   Check `_stube-skipped.txt` if present for unreadable external files.
+   Files you lack permission to read are omitted without a list.
 4. Extract the ZIP into a new folder on your own device. Turn on airplane
    mode. Open `directions.md` in your text editor and `map.png` in your
    image viewer. Check both before leaving. Keep them together so the

@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/pr_jobs.py"
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
 
 
 class PullRequestJobs(unittest.TestCase):
@@ -44,7 +44,13 @@ class PullRequestJobs(unittest.TestCase):
             "web/shell/src/page.svelte": "web architecture image",
             "server/crates/stube-files/web/src/App.svelte": "web architecture image",
             "design/icons/icons.json": "web dart",
-            "deploy/compose/init.sh": "image architecture",
+            "deploy/compose/init.sh": "image architecture restore-drill",
+            "deploy/tests/recovery.sh": "image architecture restore-drill",
+            "server/crates/stube-ops/src/lib.rs": "rust architecture api machete image restore-drill",
+            "server/crates/stube-db/tests/backups.rs": "rust machete restore-drill",
+            "server/crates/stube-db/Cargo.toml": "rust architecture api deny semver image machete restore-drill",
+            "server/crates/stube-files/migrations/0001_init.sql": "rust architecture api machete image restore-drill",
+            "deploy/compose/README.md": "",
             "scripts/check-requires.py": "specs",
         }.items():
             with self.subTest(path=path):

@@ -12,9 +12,11 @@
   import { Button, EmptyState, IconButton } from "@stube/ui";
   import AccountMenu from "./dock/AccountMenu.svelte";
   import BottomBar from "./dock/BottomBar.svelte";
+  import BackupNotice from "./notice/BackupNotice.svelte";
   import Dock from "./dock/Dock.svelte";
   import ProgressTray from "./dock/ProgressTray.svelte";
   import { compactQuery } from "./desktop/compact.ts";
+  import { qualify } from "./context/windows.ts";
   import { syncLocation } from "./desktop/deeplink.ts";
   import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
   import Launcher from "./launcher/Launcher.svelte";
@@ -121,6 +123,14 @@
     if (module) shell.windows.open(module);
     else shell.toasts.show(`${app.name} is not available yet.`);
   }
+  function openBackups(): void {
+    const app = apps.find((a) => a.id === "system:admin");
+    const module = app && systemModule(app);
+    if (module)
+      shell.windows.open(module, {
+        route: qualify(module.id, "/overview"),
+      });
+  }
   const settings = $derived(apps.find((app) => app.id === "system:settings"));
 
   const loader = new ModuleLoader(untrack(() => loaderOptions));
@@ -136,45 +146,55 @@
 
 <div class="shell dock-{position}">
   <div class="area">
-    <Desktop
-      windows={shell.windows}
-      label="Desktop of {booted.manifest.household.name}"
-      compact={compact.current}
-    >
-      {#snippet empty()}
-        <EmptyDesktop
-          {apps}
-          onlauncher={() => {
-            launcher = true;
-          }}
-          onopen={openApp}
-        />
-      {/snippet}
-      {#snippet content(entry: WindowEntry)}
-        {#if entry.turnedOff}
-          <div class="turned-off">
-            <EmptyState
-              icon="info"
-              title="This app was turned off"
-              description="It is no longer enabled for this household. The window closes when you use it."
-            >
-              {#snippet actions()}
-                <Button onclick={() => void shell.windows.close(entry.id)}>
-                  Close window
-                </Button>
-              {/snippet}
-            </EmptyState>
-          </div>
-        {:else}
-          <ModuleView
-            module={entry.module}
-            {loader}
-            context={(signal: AbortSignal) => shell.context(entry.id, signal)}
-            onclose={() => void shell.windows.close(entry.id)}
+    <!-- Only those offered Admin can administer the instance; the server still decides. -->
+    {#if booted.manifest.system_apps.includes("admin")}
+      <BackupNotice
+        api={shell.api}
+        account={booted.session.account_id}
+        onopen={openBackups}
+      />
+    {/if}
+    <div class="desk">
+      <Desktop
+        windows={shell.windows}
+        label="Desktop of {booted.manifest.household.name}"
+        compact={compact.current}
+      >
+        {#snippet empty()}
+          <EmptyDesktop
+            {apps}
+            onlauncher={() => {
+              launcher = true;
+            }}
+            onopen={openApp}
           />
-        {/if}
-      {/snippet}
-    </Desktop>
+        {/snippet}
+        {#snippet content(entry: WindowEntry)}
+          {#if entry.turnedOff}
+            <div class="turned-off">
+              <EmptyState
+                icon="info"
+                title="This app was turned off"
+                description="It is no longer enabled for this household. The window closes when you use it."
+              >
+                {#snippet actions()}
+                  <Button onclick={() => void shell.windows.close(entry.id)}>
+                    Close window
+                  </Button>
+                {/snippet}
+              </EmptyState>
+            </div>
+          {:else}
+            <ModuleView
+              module={entry.module}
+              {loader}
+              context={(signal: AbortSignal) => shell.context(entry.id, signal)}
+              onclose={() => void shell.windows.close(entry.id)}
+            />
+          {/if}
+        {/snippet}
+      </Desktop>
+    </div>
   </div>
   {#snippet end()}
     <ProgressTray progress={shell.progress} {moduleName} />
@@ -257,9 +277,16 @@
   }
 
   .area {
-    position: relative;
+    display: flex;
+    flex-direction: column;
     grid-area: area;
     min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .desk {
+    position: relative;
+    flex: 1;
     min-block-size: 0;
   }
 </style>

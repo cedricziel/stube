@@ -1,0 +1,26 @@
+## Context
+
+General already hosts Files and supports device file selection and saving
+authorized objects. Use that same web module and the existing upload queue.
+
+## Decisions
+
+Keep the session open. After saving originals with Download, the traveler
+can disconnect and open local files with the system picker. A single local
+multiline editor treats Markdown as inert source. Limit notes to 1 MiB and
+images to 16 MiB. Never follow links or upload the map. Show the destination
+and freeze its ID when opening. Retain the draft on dialog dismissal in the
+current window until discarded or replaced explicitly. No persistent cache,
+tokens or cross-session drafts. Closing the window loses unsaved edits.
+
+For direct editing fetch a selected managed note through authorized content
+before going offline. Use the same editor. Keep the existing download path
+for originals and upload retry for a queued copy. Recheck access on create.
+MCP defaults to fail on collision. Allow explicit rename only for ordinary
+writes and retain the private home guard. Binary transfers retain existing
+transport exemptions. No schema, tables, events, migration or SDK changes.
+
+## Risks
+
+Device exports survive revocation. Tell travelers to remove them. A suspended
+webview can be evicted, so keep local originals and verify saved copies.

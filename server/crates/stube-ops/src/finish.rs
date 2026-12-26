@@ -9,7 +9,7 @@ use std::path::Path;
 
 use sqlx::{Connection, Executor, PgConnection};
 use stube_db::invariants::RESTORE_MARKER;
-use stube_db::{restores, versions};
+use stube_db::{backups, restores, versions};
 use url::Url;
 
 use super::{Error, Result, private};
@@ -87,6 +87,7 @@ pub(super) async fn finish(admin: &Url, backup_taken_at: &str) -> Result<()> {
     .await?;
     restores::record(&mut tx, backup_taken_at).await?;
     versions::record_floor(&mut tx).await?;
+    backups::forget(&mut tx).await?;
     tx.execute(sqlx::AssertSqlSafe(format!("DROP SCHEMA {RESTORE_MARKER}")))
         .await?;
     tx.commit().await?;
@@ -193,6 +194,11 @@ mod tests {
         .await?;
         conn.execute("SELECT setval('core.authz_revision_seq', 50)")
             .await?;
+        // As the backup carried it, and as a restore without privileges leaves the function.
+        conn.execute("SELECT core.record_backup_outcome('ok')")
+            .await?;
+        conn.execute("GRANT EXECUTE ON FUNCTION core.record_backup_outcome(text) TO PUBLIC")
+            .await?;
 
         mark(&admin).await.map_err(|_| "mark")?;
         // A restore checks the schema while the marker stands.
@@ -206,6 +212,13 @@ mod tests {
             .await
             .map_err(|_| "finish")?;
         check_restore_finished(db.db()).await?;
+        let (rows, public): (i64, bool) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM core.backup_status), \
+                    has_function_privilege('public', 'core.record_backup_outcome(text)', 'EXECUTE')",
+        )
+        .fetch_one(&mut conn)
+        .await?;
+        assert_eq!((rows, public), (0, false));
         let first = epochs(&mut conn).await.map_err(|_| "epochs")?;
         assert_eq!(first.len(), 2);
         // Far past anything the old server, which counts up from 50, hands out.

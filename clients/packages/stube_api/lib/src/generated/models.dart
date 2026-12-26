@@ -818,6 +818,96 @@ class AuditPage {
   };
 }
 
+/// Why an instance admin should hear about the backups without looking.
+enum BackupAlert {
+  full('full'),
+  failing('failing'),
+  stopped('stopped');
+
+  const BackupAlert(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static BackupAlert fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown BackupAlert: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// How a backup attempt ended.
+enum BackupOutcome {
+  ok('ok'),
+  full('full'),
+  failed('failed');
+
+  const BackupOutcome(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static BackupOutcome fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown BackupOutcome: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What `GET /api/v1/system/backup` returns.
+class BackupReport {
+  const BackupReport({this.alert, this.backup});
+
+  factory BackupReport.fromJson(Map<String, dynamic> json) => BackupReport(
+    alert: json['alert'] == null
+        ? null
+        : BackupAlert.fromJson(json['alert'] as String),
+    backup: json['backup'] == null
+        ? null
+        : BackupStatus.fromJson(json['backup'] as Map<String, dynamic>),
+  );
+
+  final BackupAlert? alert;
+  final BackupStatus? backup;
+  Map<String, dynamic> toJson() => {
+    if (alert != null) 'alert': alert!.toJson(),
+    if (backup != null) 'backup': backup!.toJson(),
+  };
+}
+
+/// How the backups went.
+class BackupStatus {
+  const BackupStatus({
+    required this.lastAttemptAt,
+    required this.lastOutcome,
+    this.lastSuccessAt,
+  });
+
+  factory BackupStatus.fromJson(Map<String, dynamic> json) => BackupStatus(
+    lastAttemptAt: DateTime.parse(json['last_attempt_at'] as String),
+    lastOutcome: BackupOutcome.fromJson(json['last_outcome'] as String),
+    lastSuccessAt: json['last_success_at'] == null
+        ? null
+        : DateTime.parse(json['last_success_at'] as String),
+  );
+
+  final DateTime lastAttemptAt;
+  final BackupOutcome lastOutcome;
+  final DateTime? lastSuccessAt;
+  Map<String, dynamic> toJson() => {
+    'last_attempt_at': lastAttemptAt.toUtc().toIso8601String(),
+    'last_outcome': lastOutcome.toJson(),
+    if (lastSuccessAt != null)
+      'last_success_at': lastSuccessAt!.toUtc().toIso8601String(),
+  };
+}
+
 /// `{ "hashes": ["<blake3>", …] }`.
 class BlobCheckRequest {
   const BlobCheckRequest({required this.hashes});
@@ -1527,6 +1617,42 @@ class FilesSearchResponse {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
     'truncated': truncated,
+  };
+}
+
+class FolderObservation {
+  const FolderObservation({required this.state});
+
+  factory FolderObservation.fromJson(Map<String, dynamic> json) =>
+      FolderObservation(state: json['state'] as String);
+
+  final String state;
+  Map<String, dynamic> toJson() => {'state': state};
+}
+
+class FolderSyncReport {
+  const FolderSyncReport({
+    this.receivedAt,
+    required this.stale,
+    required this.state,
+  });
+
+  factory FolderSyncReport.fromJson(Map<String, dynamic> json) =>
+      FolderSyncReport(
+        receivedAt: json['received_at'] == null
+            ? null
+            : json['received_at'] as String,
+        stale: json['stale'] as bool,
+        state: json['state'] as String,
+      );
+
+  final String? receivedAt;
+  final bool stale;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    if (receivedAt != null) 'received_at': receivedAt!,
+    'stale': stale,
+    'state': state,
   };
 }
 
@@ -2880,21 +3006,31 @@ class PhotosAssetLocation {
 }
 
 class PhotosAssetPlace {
-  const PhotosAssetPlace({this.city, this.country, this.region});
+  const PhotosAssetPlace({
+    this.city,
+    this.country,
+    this.countryName,
+    this.region,
+  });
 
   factory PhotosAssetPlace.fromJson(Map<String, dynamic> json) =>
       PhotosAssetPlace(
         city: json['city'] == null ? null : json['city'] as String,
         country: json['country'] == null ? null : json['country'] as String,
+        countryName: json['country_name'] == null
+            ? null
+            : json['country_name'] as String,
         region: json['region'] == null ? null : json['region'] as String,
       );
 
   final String? city;
   final String? country;
+  final String? countryName;
   final String? region;
   Map<String, dynamic> toJson() => {
     if (city != null) 'city': city!,
     if (country != null) 'country': country!,
+    if (countryName != null) 'country_name': countryName!,
     if (region != null) 'region': region!,
   };
 }

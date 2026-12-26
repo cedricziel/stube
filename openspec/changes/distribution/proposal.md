@@ -31,7 +31,9 @@ REST endpoints added:
 - `GET /api/v1/admin/system` (`instance:admin`).
 - `POST /api/v1/admin/system/key-backup-acknowledgement` (`instance:admin`, step-up, `Idempotency-Key`).
 
-MCP tools or resources: none. `instance:admin` is never granted to MCP clients (mcp-host's `mcp-auth` spec), so these endpoints are REST-only, the same precedent core-foundation sets for module toggling and exports. Parity is stated as an explicit non-goal in the capability spec.
+For backup health, Hub and web instance administrators can repeat the read-only GET `/api/v1/system/backup` or use an approved Hub MCP grant for `core_backup_status` to check the last success without touching host storage. Web Admin → Backups and Hub Settings → Backups show this report with offline recovery guidance. [#1826](https://github.com/cedricziel/stube/issues/1826) tracks the cross-client drill and remaining device evidence.
+
+The admin endpoints above remain separate. `instance:admin` is never granted to MCP clients (mcp-host's `mcp-auth` spec), so these endpoints are REST-only, the same precedent core-foundation sets for module toggling and exports. Parity is stated as an explicit non-goal in the capability spec.
 
 CLI added to the `stube` binary: `healthcheck`, `upgrade`, `backup {create,list,verify,prune,schedule}`, `restore`, `key {fingerprint,verify,print}`. `stube serve` stays the default when no subcommand is given.
 

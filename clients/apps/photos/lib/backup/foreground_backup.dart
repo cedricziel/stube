@@ -542,10 +542,20 @@ final class ForegroundBackup {
           withVideos: withVideos,
           stopped: stopped,
         );
-        if (!stopped() &&
-            isCurrent() &&
-            ended.stopReason != 'choice-changed' &&
-            ended.stopReason != 'automatic-off') {
+        // A refused destination or session must not cause a network request.
+        // Publish only completed scans and known interruptions during scanning.
+        final reportable = switch (ended.stopReason) {
+          null ||
+          'no-library-access' ||
+          'library-scan-failed' ||
+          'waiting-for-original' ||
+          'waiting-for-location' ||
+          'waiting-for-space' ||
+          'cannot-open' ||
+          'system-full' => true,
+          _ => false,
+        };
+        if (reportable && !stopped() && isCurrent()) {
           await _report(origin, ledger, deviceId, stopped);
         }
         if (ended.stopReason != null || stopped()) return;

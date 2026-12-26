@@ -26,7 +26,7 @@ import 'web_session_cleanup.dart';
 /// the modules it hosts.
 const generalOAuthApp = OAuthApp(
   callbackPath: '/oauth/app-callback/general',
-  modules: ['files', 'photos', 'music'],
+  modules: ['files', 'photos', 'music', 'tasks'],
 );
 
 sealed class _Page {

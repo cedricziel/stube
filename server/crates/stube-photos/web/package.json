@@ -12,6 +12,7 @@
   "dependencies": {
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
+    "@stube/upload": "workspace:*",
     "svelte": "catalog:",
     "thumbhash": "0.1.1"
   },

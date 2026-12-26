@@ -2781,8 +2781,8 @@ async fn phone_backup_reports_are_private_and_monotone() {
     );
     assert_eq!(f.rest(&guest, "GET", PATH, None).status, 403);
     assert_eq!(f.rest(&writer, "POST", PATH, Some(wrong)).status, 403);
-    let sent = send(report.clone(), "phone-1");
-    assert_eq!(sent.status, 204, "{}", sent.text);
+    let response = send(report.clone(), "phone-1");
+    assert_eq!(response.status, 204, "{}", response.text);
     assert_eq!(send(report.clone(), "phone-1").status, 204);
     let mut older = report.clone();
     older["observed_ms"] = json!(1500);

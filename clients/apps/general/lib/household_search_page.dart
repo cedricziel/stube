@@ -1,0 +1,198 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// One query across the viewers hosted by this household.
+class HouseholdSearchPage extends StatefulWidget {
+  /// Creates the search view for one signed-in household.
+  const HouseholdSearchPage({
+    required this.initialQuery,
+    required this.search,
+    required this.source,
+    required this.open,
+    required this.remember,
+    super.key,
+  });
+
+  /// The last submission, reloaded on entry.
+  final String initialQuery;
+
+  /// Loads a page while this request remains current.
+  final Future<SearchResponse> Function(String, String?, bool Function())
+  search;
+
+  /// The local viewer name, or null for unsupported objects.
+  final String? Function(SearchItem) source;
+
+  /// Opens a verified object and closes this page on success.
+  final Future<bool> Function(SearchItem, bool Function()) open;
+
+  /// Saves only the submitted words until the household changes.
+  final ValueChanged<String> remember;
+
+  @override
+  State<HouseholdSearchPage> createState() => _HouseholdSearchPageState();
+}
+
+class _HouseholdSearchPageState extends State<HouseholdSearchPage>
+    with WidgetsBindingObserver {
+  late final _field = TextEditingController(text: widget.initialQuery);
+  int _run = 0;
+  bool _busy = false;
+  bool _opening = false;
+  StubeProblem? _problem;
+  late String _submitted = widget.initialQuery;
+  bool _visible = false;
+  bool _foreground = true;
+  SearchResponse? _page;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = ModalRoute.isCurrentOf(context) == true;
+    if (visible == _visible) return;
+    _visible = visible;
+    _refreshVisibility();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _refreshVisibility();
+  }
+
+  void _refreshVisibility() {
+    if (_submitted.isEmpty) return;
+    if (_visible && _foreground) {
+      unawaited(_search());
+    } else {
+      setState(_reset);
+    }
+  }
+
+  void _reset() {
+    _run++;
+    _busy = _opening = false;
+    _problem = null;
+    _page = null;
+  }
+
+  Future<void> _search([String? cursor]) async {
+    _submitted = _field.text.trim();
+    widget.remember(_submitted);
+    setState(() {
+      _reset();
+      _busy = _submitted.isNotEmpty;
+    });
+    if (!_busy) return;
+    final run = _run;
+    bool current() =>
+        mounted && run == _run && ModalRoute.of(context)!.isCurrent;
+    try {
+      final page = await widget.search(_submitted, cursor, current);
+      if (current()) setState(() => _page = page);
+    } on Object catch (error) {
+      if (current()) {
+        setState(
+          () => _problem = error is StubeProblem
+              ? error
+              : const StubeProblem(
+                  type: 'about:blank',
+                  status: 503,
+                  title: "Couldn't search this household",
+                ),
+        );
+      }
+    } finally {
+      if (current()) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _open(SearchItem item) async {
+    if (_opening) return;
+    final run = ++_run;
+    bool current() =>
+        mounted && run == _run && ModalRoute.of(context)!.isCurrent;
+    setState(() => _opening = true);
+    if (!await widget.open(item, current) && current()) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text("Couldn't open this item.")));
+      await _search();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final rows = [
+      for (final item in _page?.items ?? const <SearchItem>[])
+        if (widget.source(item) case final source?)
+          StubeValueTile(
+            title: item.title,
+            value: source,
+            icon: source == 'Files' ? 'file' : 'photos',
+            onTap: _opening ? null : () => unawaited(_open(item)),
+          ),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Search household')),
+      body: SafeArea(
+        child: ListView(
+          padding: EdgeInsets.all(tokens.space4),
+          children: [
+            TextField(
+              controller: _field,
+              readOnly: _opening,
+              autofocus: widget.initialQuery.isEmpty,
+              textInputAction: TextInputAction.search,
+              onChanged: (_) {
+                widget.remember('');
+                _submitted = '';
+                setState(_reset);
+              },
+              onSubmitted: (_) => unawaited(_search()),
+              decoration: InputDecoration(
+                labelText: 'Search words',
+                suffixIcon: IconButton(
+                  tooltip: 'Search',
+                  icon: const StubeIcon('search'),
+                  onPressed: _opening || _busy
+                      ? null
+                      : () => unawaited(_search()),
+                ),
+              ),
+            ),
+            SizedBox(height: tokens.space3),
+            if (_busy || _opening) const StubeLoading(),
+            if (_problem case final problem?)
+              StubeProblemView(problem: problem, onRetry: _search),
+            ...rows,
+            if (_page?.nextCursor case final cursor?)
+              TextButton(
+                onPressed: _opening ? null : () => unawaited(_search(cursor)),
+                child: const Text('Next results'),
+              )
+            else if (_page != null && rows.isEmpty)
+              const StubeEmptyState(icon: 'search', title: 'No matches'),
+          ],
+        ),
+      ),
+    );
+  }
+}

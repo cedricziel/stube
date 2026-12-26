@@ -23,7 +23,22 @@
     sessions = await listAll<SessionItem>(ctx.api, "/me/sessions", ctx.signal);
   }
 
+  let selected = $state<SessionItem | null>(null);
+
+  function details(session: SessionItem): string {
+    return [
+      session.household,
+      session.ip,
+      `signed in ${dateTime(ctx.session, session.created_at)}`,
+      session.last_used_at &&
+        `last used ${dateTime(ctx.session, session.last_used_at)}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
   async function end(session: SessionItem): Promise<void> {
+    selected = null;
     ending = new Set([...ending, session.id]);
     failure = null;
     try {
@@ -92,22 +107,16 @@
             <span class="badge type-label">This device</span>
           {/if}
           <span class="type-meta muted">
-            {[
-              session.household,
-              session.ip,
-              `signed in ${dateTime(ctx.session, session.created_at)}`,
-              session.last_used_at &&
-                `last used ${dateTime(ctx.session, session.last_used_at)}`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            {details(session)}
           </span>
         </div>
         {#if !session.current}
           <Button
             loading={ending.has(session.id)}
             aria-label="Sign out {session.client}"
-            onclick={() => void end(session)}
+            onclick={() => {
+              selected = session;
+            }}
           >
             Sign out
           </Button>
@@ -116,6 +125,31 @@
     {/each}
   </ul>
 </Loaded>
+
+{#if selected}
+  {@const session = selected}
+  <Dialog
+    open
+    title={`Sign out ${session.client}?`}
+    description={details(session)}
+    onclose={() => {
+      selected = null;
+    }}
+  >
+    {#snippet actions()}
+      <Button
+        onclick={() => {
+          selected = null;
+        }}
+      >
+        Cancel
+      </Button>
+      <Button variant="danger" onclick={() => void end(session)}>
+        Sign out
+      </Button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 <Dialog
   bind:open={asking}
