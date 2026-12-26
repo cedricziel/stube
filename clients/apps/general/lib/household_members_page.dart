@@ -26,6 +26,7 @@ class HouseholdMembersPage extends StatefulWidget {
 class _HouseholdMembersPageState extends State<HouseholdMembersPage> {
   List<HouseholdMember>? _members;
   String? _error;
+  bool _loading = false;
 
   @override
   void initState() {
@@ -34,21 +35,23 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage> {
   }
 
   Future<void> _load() async {
+    if (_loading) return;
     setState(() {
+      _loading = true;
       _members = null;
       _error = null;
     });
     try {
       final members = await widget.client.listMembers();
-      if (mounted) setState(() => _members = members);
+      if (mounted) _members = members;
     } on Object catch (error) {
       if (!mounted) return;
-      setState(() {
-        _error = switch (error) {
-          StubeProblem(status: 403) => 'Access denied. Check your household.',
-          _ => 'Could not load household members.',
-        };
-      });
+      _error = switch (error) {
+        StubeProblem(status: 403) => 'Access denied. Check your household.',
+        _ => 'Could not load household members.',
+      };
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -65,7 +68,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage> {
     final members = _members;
     return Scaffold(
       appBar: AppBar(title: const Text('Household members')),
-      body: members == null && _error == null
+      body: _loading
           ? const StubeLoading(label: 'Loading members')
           : StubeActionPage(
               body: members == null

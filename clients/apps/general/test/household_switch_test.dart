@@ -102,6 +102,26 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('roster_reload_is_single_flight', (tester) async {
+    await openRoster(tester);
+    final gate = server.holdRoster = Completer<void>();
+    final reload = tester
+        .widget<TextButton>(find.widgetWithText(TextButton, 'Reload'))
+        .onPressed!;
+    reload();
+    reload();
+    await tester.pump();
+    expect(find.text('Alex Lake'), findsNothing);
+    server.rosterStatus = 403;
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(
+      server.requests.where((r) => r.path.endsWith('/members')),
+      hasLength(2),
+    );
+    expect(find.textContaining('Access denied'), findsOneWidget);
+  });
+
   testWidgets('household_roster_clears_on_denial', (tester) async {
     await openRoster(tester);
     expect(find.text('Flat'), findsOneWidget);

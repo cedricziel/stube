@@ -84,6 +84,9 @@ class HouseholdServer {
   /// Optional refusal of the current household roster.
   int? rosterStatus;
 
+  /// Hold a roster read across repeated reload gestures.
+  Completer<void>? holdRoster;
+
   /// Optional refusal of the session list.
   int? listSessionsStatus;
 
@@ -279,6 +282,7 @@ class HouseholdServer {
         return http.Response('', 204);
       case '/api/v1/household/members':
         if (household != homeId) return _problem(403);
+        if (holdRoster case final gate?) await gate.future;
         if (rosterStatus case final status?) return _problem(status);
         return _json({
           'items': [
