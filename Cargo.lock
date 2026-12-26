@@ -5690,6 +5690,7 @@ dependencies = [
  "stube-gateway",
  "stube-geo",
  "stube-identity",
+ "stube-sandbox",
  "stube-sdk",
  "stube-testkit",
  "stube-web-embed",
@@ -5715,6 +5716,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thumbhash",
+]
+
+[[package]]
+name = "stube-sandbox"
+version = "0.1.0"
+dependencies = [
+ "nix 0.32.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
