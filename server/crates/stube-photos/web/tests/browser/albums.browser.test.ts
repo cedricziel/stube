@@ -137,7 +137,7 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 2");
     });
 
-    for (const label of ["Timeline", "Favourites", "Archive", "All albums", "+ New album", "Phone backups"]) {
+    for (const label of ["Timeline", "Favourites", "Archive", "+", "All albums", "Phone backups"]) {
       await userEvent.tab();
       expect(document.activeElement?.textContent.trim()).toBe(label);
     }
@@ -337,7 +337,7 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("No albums yet");
     });
-    await userEvent.click(page.getByRole("button", { name: "New album" }));
+    await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
@@ -385,7 +385,7 @@ describe("Albums at desktop width", () => {
       await waitFor(() => {
         expect(document.body.textContent).toContain("Album 2");
       });
-      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });
@@ -449,7 +449,7 @@ describe("Albums at desktop width", () => {
       expect(document.activeElement?.matches("[data-album-id]")).toBe(false);
 
       // The next dialog closed by Cancel gives focus back to its opener, not to that old tile.
-      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });
@@ -465,7 +465,7 @@ describe("Albums at desktop width", () => {
       const mock = held();
       const app = await submitAndForceClose(mock.create);
 
-      await userEvent.click(page.getByRole("button", { name: "New album" }));
+      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });

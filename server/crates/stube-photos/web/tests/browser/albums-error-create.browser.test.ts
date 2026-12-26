@@ -83,7 +83,8 @@ async function openAlbums(
   return { lists, posts };
 }
 
-const newAlbumButton = () => page.getByRole("button", { name: "New album", exact: true });
+const newAlbumButton = () =>
+  page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album", exact: true });
 
 async function createHoliday(): Promise<void> {
   await userEvent.click(newAlbumButton());

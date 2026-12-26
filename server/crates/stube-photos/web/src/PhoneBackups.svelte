@@ -55,8 +55,10 @@
   let summary = $state(untrack(() => last?.summary ?? "Phone backups"));
   let attention = $state(untrack(() => last?.attention ?? false));
   // A change can move the line, which would close its open list; it is told after closing.
+  /** Whether the line has had an answer; it is not shown before, so it never moves under a finger. */
+  let known = $state(untrack(() => last !== undefined));
   $effect(() => {
-    if (!open) onstatus?.({ summary, attention });
+    if (known && !open) onstatus?.({ summary, attention });
   });
   const fine = (report: Report): boolean =>
     report.completed &&
@@ -87,11 +89,13 @@
     const check = async (): Promise<boolean> => {
       try {
         summarize(await read(signal));
+        known = true;
         return true;
       } catch {
         // Nothing is claimed about phones that could not be asked about.
         summary = "Phone backups";
         attention = false;
+        known = true;
         return signal.aborted;
       }
     };
@@ -138,7 +142,7 @@
   }
 </script>
 
-{#if variant === "line"}
+{#if variant === "line" && known}
   <button
     type="button"
     class="line"
@@ -146,7 +150,7 @@
       open = true;
     }}>{summary}</button
   >
-{:else}
+{:else if variant === "button"}
   <Button
     onclick={() => {
       open = true;

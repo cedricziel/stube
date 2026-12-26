@@ -32,7 +32,7 @@ describe("Shared with me", () => {
     const tile = await screen.findByRole("button", { name: /Album 2/ });
     expect(tile.textContent).toContain("Shared by Sam · 3 items");
     expect(app.requests.some((request) => request.includes("filter=shared"))).toBe(true);
-    expect(screen.queryByRole("button", { name: "New album" })).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Albums" })).queryByRole("button", { name: "New album" })).toBeNull();
   });
 
   it("a_tile_opens_the_album_route", async () => {

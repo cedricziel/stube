@@ -146,8 +146,8 @@
     untrack(() => (changes += 1));
   });
   /** What the phone backup line last said; it moves on the Albums tab when a phone needs a look. */
-  let phoneStatus = $state.raw({ summary: "Phone backups", attention: false });
-  function tellPhones(status: typeof phoneStatus): void {
+  let phoneStatus: { summary: string; attention: boolean } | undefined = $state.raw();
+  function tellPhones(status: { summary: string; attention: boolean }): void {
     phoneStatus = status;
   }
   /** The New album dialog of the sidebar, and how many albums it has made. */
@@ -1408,7 +1408,7 @@
         changes += 1;
       }}
       phones={compact ? phoneLine : undefined}
-      phonesFirst={phoneStatus.attention}
+      phonesFirst={phoneStatus?.attention ?? false}
     />
     {/key}
   {/if}
