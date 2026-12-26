@@ -54,7 +54,7 @@
 
 ## 12. Verify a first Mac copy using shared desktop rules
 
-- [ ] 12.1 Fail `receive_verified_home`, `denial_stops_receive`, `stop_during_download` and `different_copy_is_retained` first. Share desktop eligibility and download checks with Hub, recheck Home before creating files and submit only a bounded report. Run core and Linux tests and analysis, spec checks, verify and required CI.
+- [x] 12.1 Fail `receive_verified_home`, `denial_stops_receive`, `stop_during_download` and `different_copy_is_retained` first. Share desktop eligibility and download checks with Hub, recheck Home before creating files and submit only a bounded report. Run core and Linux tests and analysis, spec checks, verify and required CI.
 
 ## 13. Pair inside Mac Hub
 

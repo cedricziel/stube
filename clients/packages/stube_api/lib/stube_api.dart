@@ -2,6 +2,7 @@
 library;
 
 export 'src/generated/core.dart';
+export 'src/generated/files.dart';
 export 'src/generated/models.dart';
 export 'src/generated/music.dart';
 export 'src/generated/photos.dart';

@@ -1,0 +1,215 @@
+/// Verified desktop downloads shared by the standalone client and Hub.
+library;
+
+import 'package:http/http.dart' as http;
+import 'package:stube_api/stube_api.dart'
+    show FilesApi, FolderObservation, StubeClient;
+
+import 'hashing.dart';
+import 'stube_core.dart';
+
+/// BLAKE3, in the same form as Files listings.
+String digest(List<int> bytes) => (Blake3Hasher()..update(bytes)).finalizeHex();
+
+/// Exclude hidden editor state, path separators and confusing display names.
+bool safeName(String name) =>
+    name.isNotEmpty &&
+    !name.startsWith('.') &&
+    name.trim() == name &&
+    !RegExp(r'[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufffd]')
+        .hasMatch(name);
+
+/// Direct children only. Read every page before displaying the choices.
+Future<List<FilesNode>> choices(
+  StubeClient client, {
+  void Function()? guard,
+}) async {
+  final files = FilesBackupClient(client);
+  final home = await files.homeRoot();
+  return (await children(
+    files,
+    home,
+    guard: guard,
+  )).where((item) => item.kind == 'folder' && item.managed).toList();
+}
+
+/// Fetches a complete listing, refusing misplaced nodes or repeated cursors.
+Future<List<FilesNode>> children(
+  FilesBackupClient files,
+  String parent, {
+  void Function()? guard,
+}) async {
+  final items = <FilesNode>[];
+  final seen = <String>{};
+  String? cursor;
+  do {
+    guard?.call();
+    final page = await files.listChildren(parent, cursor: cursor);
+    for (final item in page.items) {
+      if (item.parent != parent) throw const FilesAnswerMalformed('parent');
+      items.add(item);
+    }
+    cursor = page.nextCursor;
+    if (cursor != null && !seen.add(cursor)) {
+      throw const FilesAnswerMalformed('cursor');
+    }
+  } while (cursor != null);
+  return items;
+}
+
+/// An eligible, unambiguous direct document.
+bool eligibleDocument(FilesNode node, List<FilesNode> items) =>
+    node.managed &&
+    node.kind == 'file' &&
+    node.blake3 != null &&
+    (node.size ?? 0) <= 16 * 1024 * 1024 &&
+    safeName(node.name) &&
+    items
+            .where((n) => n.name.toLowerCase() == node.name.toLowerCase())
+            .length ==
+        1;
+
+/// Verify the actual stream regardless of its advertised length.
+Future<List<int>> verifiedDownload(
+  StubeClient client,
+  FilesNode node, {
+  bool Function()? active,
+}) async {
+  final stream = await client.getStream(
+    '/api/files/v1/files/${node.id.split(':').last}/content',
+  );
+  final bytes = <int>[];
+  await for (final chunk in stream) {
+    if (active?.call() == false) throw StateError('Stopped');
+    if (bytes.length + chunk.length > 16 * 1024 * 1024) {
+      throw StateError('Document over 16 MiB');
+    }
+    bytes.addAll(chunk);
+  }
+  if (digest(bytes) != node.blake3) {
+    throw StateError('Changed during download');
+  }
+  return bytes;
+}
+
+/// Counts from one receive-only pass. No local edit is sent to Files.
+typedef CopyResult = ({
+  int verified,
+  int different,
+  int skipped,
+  bool reported,
+});
+
+/// The signed-in household's managed desktop folders.
+final class DesktopFolder {
+  /// Bind to one account and screen lifetime.
+  DesktopFolder(this._client, {required bool Function() isCurrent})
+    : _active = isCurrent;
+
+  /// Use the same credentials and revocation path as the rest of Hub.
+  DesktopFolder.forSession(
+    AccountSession session, {
+    required http.Client httpClient,
+    required bool Function() isCurrent,
+    required Future<void> Function(AccountSession) onAuthenticationFailure,
+  }) : this(
+         StubeClient(
+           baseUrl: session.server.origin,
+           httpClient: httpClient,
+           auth: AccountSessionAuthHandler(
+             session,
+             isCurrent: isCurrent,
+             onAuthenticationFailure: onAuthenticationFailure,
+           ),
+         ),
+         isCurrent: isCurrent,
+       );
+
+  final StubeClient _client;
+  final bool Function() _active;
+  void _check() {
+    if (!_active()) throw StateError('Stopped');
+  }
+
+  /// List direct managed folders in Home.
+  Future<List<FilesNode>> folders() async {
+    _check();
+    final result = await choices(_client, guard: _check);
+    _check();
+    return result.where((node) => safeName(node.name)).toList();
+  }
+
+  /// The caller must install exclusively and return false for different local bytes.
+  Future<CopyResult> receive(
+    String folder, {
+    required Future<void> Function() prepare,
+    required Future<bool> Function(String, List<int>) install,
+    required void Function(int, int) progress,
+  }) async {
+    if (!(await folders()).any((node) => node.id == folder)) {
+      throw const StubeProblem(
+        type: 'urn:stube:problem:not-found',
+        title: 'Folder unavailable',
+        status: 404,
+      );
+    }
+    final items = await children(
+      FilesBackupClient(_client),
+      folder,
+      guard: _check,
+    );
+    _check();
+    await prepare();
+    var verified = 0, different = 0, skipped = 0;
+    for (final item in items) {
+      _check();
+      if (!eligibleDocument(item, items)) {
+        skipped++;
+      } else {
+        final bytes = await verifiedDownload(_client, item, active: _active);
+        _check();
+        if (await install(item.name, bytes)) {
+          verified++;
+        } else {
+          different++;
+        }
+      }
+      _check();
+      progress(verified + different + skipped, items.length);
+    }
+    _check();
+    final reported = await _report(
+      folder,
+      different > 0
+          ? 'conflict'
+          : skipped > 0
+          ? 'pending'
+          : 'checked',
+    );
+    return (
+      verified: verified,
+      different: different,
+      skipped: skipped,
+      reported: reported,
+    );
+  }
+
+  /// Forgetting a local binding never depends on server availability.
+  Future<bool> disconnected(String folder) => _report(folder, 'disconnected');
+
+  Future<bool> _report(String folder, String state) async {
+    if (!_active()) return false;
+    try {
+      await FilesApi(_client).reportFolderSync(
+        id: folder.split(':').last,
+        body: FolderObservation(state: state),
+      );
+      return true;
+    } on StubeProblem catch (e) {
+      if ([401, 403, 404].contains(e.status)) rethrow;
+      return false;
+    } on Exception {
+      return false;
+    }
+  }
+}
