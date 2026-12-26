@@ -159,4 +159,15 @@ describe("clock", () => {
     expect(text).toContain("26. Dez");
     expect(text).not.toMatch(/[AP]M/);
   });
+
+  it("writes_english_time_without_a_leading_zero", () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 26, 14, 5) });
+    views.push(
+      mount(Clock, { target: document.body, props: { locale: "en-US" } }),
+    );
+    flushSync();
+    const text = document.querySelector(".time")?.textContent ?? "";
+    vi.useRealTimers();
+    expect(text).toMatch(/^2:05\sPM$/);
+  });
 });

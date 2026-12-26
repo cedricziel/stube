@@ -23,7 +23,7 @@
 
   const time = $derived(
     new Intl.DateTimeFormat(locale, {
-      hour: "2-digit",
+      hour: "numeric",
       minute: "2-digit",
     }),
   );
