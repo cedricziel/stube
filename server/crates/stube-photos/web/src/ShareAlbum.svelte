@@ -70,6 +70,7 @@
     {#key id}
       <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} confirmRemove={question} onchange={() => onchange?.(openedFor)} />
     {/key}
+    <p class="backup">If a phone’s backup fills this album, new photos are added and shared too, with their location.</p>
     <div aria-live="polite">
       {#if count}<p class="count">{count}</p>{/if}
     </div>
@@ -85,6 +86,12 @@
 </Dialog>
 
 <style>
+  .backup {
+    margin: var(--space-3) 0 0;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+  }
   .count {
     margin: var(--space-3) 0 0;
     color: var(--ink);

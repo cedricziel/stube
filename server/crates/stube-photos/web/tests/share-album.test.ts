@@ -140,6 +140,18 @@ describe("The share screen of an album", () => {
     ).not.toBeNull();
   });
 
+  it("says_that_a_phones_backup_may_add_and_share", async () => {
+    server({});
+
+    const dialog = await openShare();
+
+    expect(
+      within(dialog).getByText(
+        "If a phone’s backup fills this album, new photos are added and shared too, with their location.",
+      ),
+    ).not.toBeNull();
+  });
+
   it("when_others_see_every_photo_it_says_so", async () => {
     server({ not_shown_to_others: 0 });
 
