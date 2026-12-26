@@ -149,3 +149,11 @@ the module's REST event path and the complete ID for MCP.
 ### Phone backup reports
 
 Photos reads the caller's latest per-enrollment summaries through GET `/api/photos/v1/phone-backups` and `photos_list_phone_backups`. POST is a device observation restricted to a user session and the ledger's household. Keep it free of names, media identifiers and permission state. An agent can read counts but cannot attest to a scan or start one.
+
+### Reading a Files original
+
+Pass the global file ID to `files_read` with Files read access. Encode
+`content` as UTF-8 or decode `content_base64` and compare the bytes with
+the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
+Larger downloads use the authorized REST content path in the 413 problem.
+Leave encrypted bytes intact and keep the key on the member's device.
