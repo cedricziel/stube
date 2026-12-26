@@ -518,7 +518,7 @@ mod tests {
             );
         }
         assert!(
-            check_contract(&WithContract("^1.19").manifest(), &MODULE_CONTRACT_VERSION).is_err()
+            check_contract(&WithContract("^1.20").manifest(), &MODULE_CONTRACT_VERSION).is_err()
         );
     }
 
