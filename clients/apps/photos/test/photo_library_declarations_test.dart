@@ -538,7 +538,7 @@ void main() {
                   .readAsBytesSync(),
             )
             .toString(),
-        '6e345ffa7ff1006f8b784b261f86389a5c30c7c85552b8ae085ab053a77d1125',
+        '4cb6d42fffe599347e448da172314ef5b89a09f0e3954b8e1ed7ec193463af7e',
         reason: 'the General app\'s share_targets reader is not part of 4.1',
       );
     });

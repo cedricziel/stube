@@ -574,5 +574,6 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 
 - [x] 48.1 Generate the shared icons, distinguish Open a link from Modules and Files, keep All apps reachable at large text sizes and dismiss it when access changes. Failing tests `settings_is_the_account_page_with_sign_out`, `module_icons_follow_navigation_across_widths` and `refresh_closes_stale_app_choices`.
 - [x] 48.2 Show the same module icons when choosing where to send a share. Failing test `several_targets_ask_the_person`.
+- [x] 48.2a Refresh the Photos guard for the reviewed Hub icon field, retaining the manifest and share-target checks. Failing test `general_app_manifest_and_share_targets_are_unchanged`.
 - [x] 48.3 Recognize CalDAV and CardDAV rows without tabs. Failing test `protocol_modules_have_distinct_icons`.
 - [x] 48.4 Run focused checks and the verify skill. Require passing CI before merge.
