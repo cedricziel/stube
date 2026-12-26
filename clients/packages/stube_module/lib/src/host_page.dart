@@ -61,6 +61,7 @@ final class HostPageConfig {
     this.route = '/',
     this.theme = const HostTheme(),
     this.uploadsPending = false,
+    this.folderArchives = false,
   });
 
   /// The module id, such as `files`.
@@ -88,9 +89,13 @@ final class HostPageConfig {
   /// (`uploads.take`). Only this marker is in the page; the claims never are.
   final bool uploadsPending;
 
+  /// Whether this mount can save folder ZIPs in the platform dialog.
+  final bool folderArchives;
+
   /// The JSON the page reads: nothing in it is a secret.
   Map<String, Object?> toJson() => {
     'contractVersion': webContractVersion,
+    if (folderArchives) 'folderArchives': true,
     'module': {'id': moduleId, 'version': moduleVersion},
     'bundle': {
       'entry': bundleEntry,

@@ -292,8 +292,8 @@ pub(crate) async fn get(
             let others = album_viewer::from_others(tx, id, account).await?;
             (cover_among(tx, id, own, &others).await?, not_shown)
         } else {
-            let granted = album_viewer::granted(tx, id).await?;
-            (album_viewer::visible(tx, id, &granted).await?.cover(), None)
+            let seen = album_viewer::from_others(tx, id, account).await?;
+            (seen.first().copied(), None)
         };
     let role = role(ctx, tx, principal, id, account, readable.owner).await?;
     Ok(Album {
@@ -750,7 +750,7 @@ async fn summaries_of(
     let visits = crate::album_visits::visits(tx, account, &ids).await?;
     // The photos of the whole page at once: album by album is seconds with many albums.
     let mut shown = album_viewer::shown_in(tx, &reads, account, listed.as_deref()).await?;
-    let mut passed = album_viewer::passed(tx, &others_only).await?;
+    let mut viewed = album_viewer::from_others_in(tx, &others_only, account).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let mine = row.owner_account == account;
@@ -765,12 +765,12 @@ async fn summaries_of(
                 || crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
             (Held { count, cover }, shared, others.to_vec())
         } else {
-            let visible = passed.remove(&row.id).unwrap_or_default();
+            let seen = viewed.remove(&row.id).unwrap_or_default();
             let held = Held {
-                count: visible.count(),
-                cover: visible.cover(),
+                count: i64::try_from(seen.len()).unwrap_or(i64::MAX),
+                cover: seen.first().copied(),
             };
-            (held, true, visible.ids)
+            (held, true, seen)
         };
         let never_opened = !mine && looked_at.is_none();
         let new_count = if never_opened || !shared {
@@ -3754,6 +3754,41 @@ pub(crate) mod tests {
 
         assert_eq!(marker(&w, &w.carol).await, (true, 0));
     }
+    /// A photo the viewer hid is not listed, so the card neither counts nor shows it.
+    #[tokio::test]
+    async fn a_card_counts_and_covers_what_its_viewer_sees() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let carol = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let older = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-01 10:00:00").await;
+        let hidden = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-02 10:00:00").await;
+        let trip = album_of(&h, &mut tx, &owner, "Trip").await;
+        item(&mut tx, trip, older, &owner).await;
+        item(&mut tx, trip, hidden, &owner).await;
+        share_album(&mut tx, &owner, trip, &carol, &[older, hidden]).await;
+        hide(&mut tx, hidden, &carol).await;
+        tx.commit().await.unwrap();
+
+        let scope = TxScope::for_job(home, "test");
+        let every = AlbumsQuery {
+            filter: Some("all".to_owned()),
+            ..AlbumsQuery::default()
+        };
+        let page = super::list_albums(&h.ctx, &scope, &carol, &every)
+            .await
+            .unwrap();
+        let card = &page.items[0];
+        assert_eq!(card.count, 1);
+        assert_eq!(card.cover.as_deref(), Some(global_asset(older).as_str()));
+
+        let mut tx = begin(db, home).await;
+        let album = get(&h.ctx, &mut tx, &carol, trip).await.unwrap();
+        assert_eq!(album.cover.as_deref(), Some(global_asset(older).as_str()));
+    }
 
     /// Every card and photo list of a household with all the kinds of album the list treats
     /// differently. The expected lines were recorded from the list read album by album, so
@@ -3971,6 +4006,6 @@ pub(crate) mod tests {
         carol Empty: count 0 cover - shared true viewer never true new 0 []\n\
         carol Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]\n\
         carol Motion: count 2 cover p13 shared true viewer never true new 0 [p13 p10]\n\
-        carol Trip: count 5 cover p4 shared true viewer never false new 4 [p7 p5 p4 p3]\n\
+        carol Trip: count 4 cover p4 shared true viewer never false new 4 [p7 p5 p4 p3]\n\
         dave Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]";
 }

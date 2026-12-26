@@ -63,9 +63,10 @@ export default defineConfig({
 - `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
 - Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`. A host (shell, share page, webview) checks its context shape with `assertHostConformance` (only `dnd.draggable` and `dnd.dropTarget` may be unsupported; `contractVersion` is a version string) and proves `dnd.offer` with `assertHostBehavior` against a controlled fixture, never a real dialog. A passing shape check does not show a member works.
 
-Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download with `ctx.objects.save?.(id)` when the host has it (the Hub app, which opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page), else with `ctx.api.fetch`.
+Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download individual files and managed folder ZIPs with `ctx.objects.save?.(id)` when the host has it (folder ZIPs also require `ctx.objects.folderArchives` from web contract 1.4). The Hub app opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page. A browser without a save host uses `ctx.api.fetch`.
 
 A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
+For a retry with a saved idempotency key, use `startUpload` and check its `completion` before sending bytes again.
 
 ## Native module in the General app
 
@@ -183,7 +184,11 @@ The Tasks web window uses the shell session. Show confirmed rows only, refresh o
 
 The Tasks Chores view reads eligible names from the authorized household roster. Keep full dates as calendar dates on the client and send the displayed date on completion. Use the same refresh and denial handling as Shopping.
 
-Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
+Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. Keep purchases and weekly chores in one list. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
+
+## Hub account sessions
+
+Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the current phone on the existing local sign-out and cleanup path. Confirm another sign-in by client and time, then reload because ending a grant can also end its linked web sessions.
 
 ### Photos phone reports
 

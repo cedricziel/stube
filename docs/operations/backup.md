@@ -68,8 +68,11 @@ It prints a path under `manual`. Manual sets are never pruned automatically.
 
 ## When was the last good backup?
 
-An instance admin who also manages the household sees it under **Admin**, **Overview**, with the cause when the last attempt failed.
-It says when the backup was made, not that the set still exists.
+As an instance admin, open **Admin → Overview → Backups** on the web or **Settings → Backups** in Stube Hub.
+You do not need to manage the household. Select **Check again** after a repair.
+Look for a new successful backup. A failed attempt can leave an older success on screen.
+Choose **How to recover** to review the offline steps before asking the host operator to proceed.
+A recorded success tells you when the backup was made. Only verification can tell you whether the set is still usable.
 The web app also tells instance admins unasked when the destination is full or no good backup is recent.
 
 ## When the destination is full
@@ -213,3 +216,18 @@ with `bash deploy/tests/recovery.sh` after building the server and Photos
 sandbox, with PostgreSQL tools, pgvector and the server's media tools installed.
 CI runs it in the release's PostgreSQL image through
 `deploy/tests/recovery_ci.sh`, which says how to do the same.
+
+### Check the report on a phone
+
+Use a test instance and synthetic accounts. Sign in as an instance admin in Hub
+and on the web. Compare **Settings → Backups** with **Admin → Backups**
+after a scheduled run. The web view shows elapsed time and Hub shows local
+time. After the disconnected-storage drill above, select **Check again**
+in each client. Confirm that a recorded failure leaves the earlier success
+visible. Open **How to recover** without leaving either client.
+
+Repeat with an ordinary member and confirm that no report appears. Remove
+the first account’s instance-admin role, return to its existing sessions
+and select **Check again**. Neither client should retain the previous report.
+This check exercises the signed-in clients. Only the separate restore drill
+tests whether the saved set and key work together.
