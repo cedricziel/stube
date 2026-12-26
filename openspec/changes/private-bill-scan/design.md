@@ -23,3 +23,11 @@ Two writes are not atomic. Report the folder on failure so the member can inspec
 ## Migration Plan
 
 No migration. Remove the client to roll back. Standard age files remain readable with the key outside Stube.
+
+## Files window
+
+A member explicitly selects a dedicated age identity and starts a local search in a trusted Files window. Anyone controlling that installation's scripts could access the chosen key. Warn before selection. Use the existing Files API with the signed-in session and Home root. Read only bounded encrypted transcripts during search. Recheck access by fetching the encrypted original on export. Discard results on failure, close or session end. No persistent key cache or SDK change.
+
+## Import from a device scanner
+
+Use the system photo picker and a user-edited transcript from offline recognition. The page never reads the clipboard itself. Make receipt of a scan separate from confirmation of the reviewed text. Require a dedicated key file, encrypt both parts before writing, check the private Home capability and send private_home_only on each creation. Use fresh idempotency keys and fail on conflict. Stop on any failure and report a potential partial folder. A new confirmation uses a fresh folder. No SDK, table or event changes.

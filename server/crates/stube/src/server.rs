@@ -879,6 +879,7 @@ pub(crate) fn core_module(
                 crate::household_jobs::contribute(contributions, &handle)
             }
         })
+        .with_part("system", crate::system::contribute(household_jobs))
         .with_part(
             "module-purge",
             crate::module_purge::contribute(module_purge),
@@ -898,6 +899,7 @@ pub(crate) fn core_module(
             identity_api.clone(),
             objects.clone(),
             search.clone(),
+            household_jobs.clone(),
             activity_public_url,
         ))
 }

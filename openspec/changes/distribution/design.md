@@ -303,20 +303,11 @@ Routes contributed by `stube-ops` through `CoreModule`, registered with api-gate
       "fingerprint": "v1:3fa9c2d10b7e44a1"
     }
   },
-  "backups": {
-    "directory_readable": true,
-    "last_pre_upgrade": {
-      "created_at": "…",
-      "status": "complete",
-      "from_version": "0.2.1"
-    },
-    "last_scheduled": { "created_at": "…", "status": "complete" }
-  },
   "rollback_window_ends_at": "2026-12-13T03:15:00Z"
 }
 ```
 
-Fields come from `core.schema_migrations`, `core.instance_state`, `core.sealing_keys` and the manifests in `/backups` (mounted read-only). `POST` body `{"fingerprint": "v1:…"}`; the handler reads the current highest-version fingerprint, compares in constant time, upserts the `key_backup` row in an `InstanceTx`, answers the stored state. Same fingerprint twice is a no-op with the original `acknowledged_at`. Principals: instance admin tokens carry no household, so the handlers never ask for one (the gateway's `household-required` rule is waived for `instance:admin` routes, as identity's admin routes already need).
+Fields come from `core.schema_migrations`, `core.instance_state` and `core.sealing_keys`. How the backups went is `GET /api/v1/system/backup` instead, outside `/admin/` so that an instance admin reads it in an ordinary web session, without an admin sign-in; the account's flag decides, and only first-party web and app sessions are admitted (web or Hub user for REST, approved Hub agent for MCP `core_backup_status`, with the transport enforcing the audience). Both use the same live account check and report. Check the live token family. An app family, including a web handoff parent, needs the consumed authorization code for Hub’s claimed HTTPS redirect. Identity retains used codes for the lifetime of their family. This grants no admin scope or host operations. The server has no access to the destination, which may be off the host: `stube backup` records each attempt through `core.record_backup_outcome`, the one thing its read-only login may change, and a restore clears the row. The server also decides the `alert` member, so that every client follows the same rules: the web shell words it, keeps the closed alert, and no other, away for a day in the browser, and asks again every 15 minutes until a 403 says the account is no instance admin. The `backup` member of that answer holds `last_attempt_at`, `last_success_at` and `last_outcome` (`ok`, `full`, `failed`); it is `null` before the first attempt. `POST` body `{"fingerprint": "v1:…"}`; the handler reads the current highest-version fingerprint, compares in constant time, upserts the `key_backup` row in an `InstanceTx`, answers the stored state. Same fingerprint twice is a no-op with the original `acknowledged_at`. Principals: instance admin tokens carry no household, so the handlers never ask for one (the gateway's `household-required` rule is waived for `instance:admin` routes, as identity's admin routes already need).
 
 Problem types (all core registry; no new slug): `validation` 400 (malformed fingerprint, pointer `/fingerprint`), `unauthenticated` 401, `step-up-required` 401, `forbidden` 403 (household admin, member, link principal, MCP-style client without `instance:admin`), `conflict` 409 (stale fingerprint), `not-ready` 503 during startup, `internal` 500.
 

@@ -161,6 +161,26 @@ jobs:
           cat "$compat_output"
           grep -Fq 'postgres compatibility cleanup: ok' "$compat_output"
 
+  # A real backup set, restored onto a new cluster (distribution group 26 on). Builds its own
+  # server: the rust job does not run for a change to deploy/ alone.
+  restore-drill:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'restore-drill')
+    # An older glibc than the container's, so that the binary runs in it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked -p stube -p stube-photos-sandbox
+      - run: >-
+          docker run --rm -v "$PWD:/src:ro" -w /src
+          pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08
+          bash deploy/tests/recovery_ci.sh
+
   architecture:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'architecture')
@@ -298,7 +318,7 @@ jobs:
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [changes, rust, release-db, release-restore, postgres-restore, architecture, deny, machete, dart, api, web, specs, semver, image]
+    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, api, web, specs, semver, image]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

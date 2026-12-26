@@ -346,17 +346,21 @@ final class WebModuleMount extends ChangeNotifier {
       isCurrent: () => _live(run),
       onAuthenticationFailure: endAccount,
     );
+    Future<Stream<List<int>>> Function(String) opener({bool archive = false}) =>
+        sessionContentOpener(
+          session,
+          httpClient: httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: endAccount,
+          archive: archive,
+        );
     final dialog = saveDialog;
     final saver = dialog == null
         ? null
         : ObjectSaver(
             resolve: resolve,
-            openContent: sessionContentOpener(
-              session,
-              httpClient: httpClient,
-              isCurrent: () => _live(run),
-              onAuthenticationFailure: endAccount,
-            ),
+            openContent: opener(),
+            openArchive: opener(archive: true),
             dialog: dialog,
             isCurrent: current,
           );
@@ -389,6 +393,7 @@ final class WebModuleMount extends ChangeNotifier {
       },
       resolveObjects: resolve,
       saveObject: saver?.save,
+      folderArchives: saver?.openArchive != null,
       progress: openProgress?.call(moduleId, household),
       uploads: _pendingUploads,
     );
