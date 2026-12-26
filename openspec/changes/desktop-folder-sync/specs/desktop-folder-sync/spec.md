@@ -114,3 +114,17 @@ The Linux window SHALL let the member save the current Files draft separately an
 #### Scenario: Access revoked during review
 - **WHEN** comparison returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden`
 - **THEN** the window clears the comparison action and stops checks without downloading another copy
+
+### Requirement: Expand a pairing only after local consent
+
+The window SHALL leave new files and folders outside a new pairing until the member confirms that eligible existing local documents and future additions will be sent. It SHALL show when this mode persists and explain how to stop it.
+
+#### Scenario: Approve additions
+- **WHEN** a member opens the choice and cancels
+- **THEN** the pairing remains unchanged
+- **WHEN** the member confirms on the laptop
+- **THEN** new eligible documents and folders sync in both directions after a fresh authorized listing
+
+#### Scenario: Denied while confirming
+- **WHEN** Files refuses the check with HTTP 403 and RFC 9457 type `urn:stube:problem:forbidden`
+- **THEN** the window stops without sending local additions

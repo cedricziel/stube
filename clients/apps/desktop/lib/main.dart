@@ -63,6 +63,8 @@ class SyncApp extends StatefulWidget {
   State<SyncApp> createState() => _SyncAppState();
 }
 
+enum _Prompt { disconnect, expand }
+
 class _SyncAppState extends State<SyncApp> {
   final destination = TextEditingController();
   final address = TextEditingController();
@@ -73,7 +75,7 @@ class _SyncAppState extends State<SyncApp> {
   Timer? timer;
   bool busy = false;
   bool stopped = false;
-  bool disconnecting = false;
+  _Prompt? prompt;
   (String, File)? review;
   String message = '';
 
@@ -142,7 +144,7 @@ class _SyncAppState extends State<SyncApp> {
         setState(() => busy = false);
         if (!stopped &&
             pair?.folder != null &&
-            !disconnecting &&
+            prompt == null &&
             review == null) {
           timer = Timer(const Duration(seconds: 30), () => run(pair!.check));
         }
@@ -198,7 +200,7 @@ class _SyncAppState extends State<SyncApp> {
             ),
           ] else if (paired) ...[
             SelectableText('On this computer\n${session.localPath}'),
-            if (!disconnecting)
+            if (prompt == null)
               TextButton(
                 onPressed: () async {
                   try {
@@ -214,7 +216,11 @@ class _SyncAppState extends State<SyncApp> {
                 },
                 child: const Text('Open local folder'),
               ),
-            if (disconnecting)
+            if (prompt == _Prompt.expand)
+              const Text(
+                'Send eligible documents and subfolders already in this folder and any you add later. Receive new documents and folders from Files. Move private files out first. This continues until you disconnect.',
+              )
+            else if (prompt == _Prompt.disconnect)
               const Text(
                 'Both copies stay. Queued drafts are saved in Unsent- folders under ~/.stube-linux and will no longer be sent.',
               )
@@ -241,6 +247,18 @@ class _SyncAppState extends State<SyncApp> {
                     }),
                     child: Text('Save Files copy of $name'),
                   ),
+              if (session.sendsAdditions)
+                const Text(
+                  'Two-way creation is on. Disconnect to stop sending new files.',
+                )
+              else if (!busy && !stopped && message.isEmpty)
+                TextButton(
+                  onPressed: () {
+                    timer?.cancel();
+                    setState(() => prompt = _Prompt.expand);
+                  },
+                  child: const Text('Include new files and subfolders'),
+                ),
               for (final line in results) SelectableText(line),
             ],
           ] else if (chosen == null) ...[
@@ -280,22 +298,35 @@ class _SyncAppState extends State<SyncApp> {
             onPressed: busy ? null : () => run(connect),
             child: const Text('Sign in'),
           )
-        else if (disconnecting) ...[
-          FilledButton(
-            onPressed: busy
-                ? null
-                : () => run(() async {
-                    Pair.disconnect(widget.home);
-                    pair = null;
-                    folders = [];
-                    selected = null;
-                    disconnecting = stopped = false;
-                  }),
-            child: const Text('Keep copies and disconnect'),
-          ),
+        else if (prompt != null) ...[
+          if (prompt == _Prompt.expand)
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                      prompt = null;
+                      session.includeAdditions();
+                      await session.check();
+                    }),
+              child: const Text('Send and receive new files'),
+            )
+          else
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() async {
+                      Pair.disconnect(widget.home);
+                      pair = null;
+                      folders = [];
+                      selected = null;
+                      prompt = null;
+                      stopped = false;
+                    }),
+              child: const Text('Keep copies and disconnect'),
+            ),
           TextButton(
             onPressed: () {
-              setState(() => disconnecting = false);
+              setState(() => prompt = null);
               if (!stopped) unawaited(run(session.check));
             },
             child: const Text('Cancel'),
@@ -341,7 +372,7 @@ class _SyncAppState extends State<SyncApp> {
                 ? null
                 : () {
                     timer?.cancel();
-                    setState(() => disconnecting = true);
+                    setState(() => prompt = _Prompt.disconnect);
                   },
             child: const Text('Disconnect'),
           ),

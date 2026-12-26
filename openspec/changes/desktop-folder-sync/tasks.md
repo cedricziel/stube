@@ -47,3 +47,7 @@
 ## 10. Compare conflicting drafts in the window
 
 - [x] 10.1 Fail `pending_publication_hides_compare`, `save_other_copy_and_review_again_after_race` and `denied_comparison_stops_checks` first. Offer a separate Files copy and explicit publication after review. Run Linux build, Flutter tests, analysis, visual and spec checks, verify and required CI.
+
+## 11. Opt into new documents and subfolders
+
+- [x] 11.1 Fail `nested_sync_requires_local_confirmation` and `denied_expansion_does_not_send_local_files` first. Offer the existing two-way creation mode with a local warning about existing files, clear persistence and the same disconnect. Run Flutter tests, Linux build, analysis, visual and spec checks, verify and required CI.

@@ -30,3 +30,5 @@ On disconnect, save immutable pending upload bytes, including new documents, in 
 For the window, create a new private child directly inside the Linux home by recording the identity of a new private staging directory and publishing it with RENAME_NOREPLACE on a pinned parent. Keep the staging area and journal separate in the existing private directory. Record the new directory's device and inode in the journal and reject changed identity or widened permissions on subsequent checks. Old terminal journals continue to use their existing paths. No arbitrary tree is imported.
 
 Compare the paired directory's identity on the same descriptor walk used for each local operation. A path check before staging cannot protect a later install. The uploader already handles expired resumable sessions internally. If it returns uploadGone, including a hidden presence check, stop the pass instead of proceeding to other documents.
+
+The Linux window asks separately before enabling the pilot's existing two-way creation mode. Suspend automatic checks during that choice and resume with a fresh listing. A remote action cannot expand the pairing.
