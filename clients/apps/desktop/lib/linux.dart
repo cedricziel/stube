@@ -154,3 +154,35 @@ String _unicode(String name, {bool fold = false}) => using((arena) {
   return _unicode(folded.toDartString());
 });
 String _nameKey(String name) => _unicode(name, fold: true);
+
+final _mkdir = _libc
+    .lookupFunction<
+      Int32 Function(Int32, Pointer<Utf8>, Uint32),
+      int Function(int, Pointer<Utf8>, int)
+    >('mkdirat');
+
+Directory _newDestination(Directory parent, String name) {
+  if (!safeName(name) || name != _unicode(name)) {
+    throw StateError('Invalid local name');
+  }
+  _pinned(parent, (fd, arena) {
+    // mkdirat fails on every existing entry, including dangling links.
+    const ownerOnly = 0x1c0; // 0700
+    if (_mkdir(fd, name.toNativeUtf8(allocator: arena), ownerOnly) != 0) {
+      throw StateError('Cannot create a new private folder');
+    }
+  });
+  _flush(parent);
+  return Directory('${parent.path}/$name');
+}
+
+String _identity(Directory dir) => _pinned(dir, (fd, arena) {
+  final stat = arena<Uint8>(256);
+  if (_stat(fd, ''.toNativeUtf8(allocator: arena), 0x1000, 0x7ff, stat) != 0 ||
+      stat.cast<Uint16>()[14] & 63 != 0) {
+    throw StateError('Private folder required');
+  }
+  // statx device major/minor and inode identify this directory across restarts.
+  final words = stat.cast<Uint32>();
+  return '${words[34]}:${words[35]}:${stat.cast<Uint64>()[4]}';
+});

@@ -47,8 +47,27 @@ final class Pair {
   /// Null until the first listing succeeds.
   String? get folder => _data['folder'] as String?;
 
-  /// Ordinary documents remain here after disconnect.
-  Directory get local => Directory(_data['path'] as String);
+  /// Original path for recovery, even when the folder has moved.
+  String get localPath => _data['path'] as String;
+
+  /// Refuse to adopt a different folder at the same path.
+  Directory get local {
+    final dir = Directory(localPath);
+    final expected = _data['directory'];
+    if (expected != null && _identity(dir) != expected) {
+      throw StateError('Local folder replaced');
+    }
+    return dir;
+  }
+
+  /// Open only the locally paired directory at the member's request.
+  Future<void> openLocal() async {
+    final dir = local;
+    _directory(dir);
+    final result = await Process.run('xdg-open', [dir.path]);
+    if (result.exitCode != 0) throw StateError('File manager unavailable');
+  }
+
   _Json get _entries => _data['entries'] as _Json;
 
   void _save() {
@@ -84,14 +103,17 @@ final class Pair {
   }
 
   /// Authorize before creating any local state.
-  Future<void> start(String id) async {
+  Future<void> start(String id, {String? localName}) async {
     if (folder != null) throw StateError('Already paired');
     final items = await children(FilesBackupClient(client), id);
-    final docs = home.createTempSync('Documents-');
+    final docs = localName == null
+        ? home.createTempSync('Documents-')
+        : _newDestination(home.parent, localName);
     _data = {
       'owner': owner,
       'folder': id,
       'path': docs.path,
+      if (localName != null) 'directory': _identity(docs),
       'entries': <String, dynamic>{},
     };
     for (final node in items) {
@@ -189,7 +211,9 @@ final class Pair {
               FileSystemEntityType.notFound) {
         return 'Missing, moved, linked or too large locally';
       }
-      install(dir, name, await _download(node), staging: home);
+      final download = await _download(node);
+      _directory(local);
+      install(dir, name, download, staging: home);
     } else if (digest(bytes) != node.blake3) {
       if (digest(bytes) != baseline) {
         return node.blake3 == baseline
@@ -197,6 +221,7 @@ final class Pair {
             : _conflict(entry);
       }
       final updated = await _download(node);
+      _directory(local);
       final latest = _read(dir, name);
       if (latest == null || digest(latest) != baseline) {
         return 'Edited during download, both drafts kept';
