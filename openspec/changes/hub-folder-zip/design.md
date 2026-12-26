@@ -1,0 +1,3 @@
+Use the existing user-activated objects.save call with a folder global ID. Hub resolves its type and title in the current household and streams GET /api/files/v1/folders/{id}/archive through the account session into the same private scratch directory as file downloads. Only the result crosses back. Keep the existing cancellation, cleanup and current-page checks. Never fall back to a browser after a refusal.
+
+The optional archive reader is additive for Dart callers. The web contract is unchanged. No schema, events or server storage change. The external ZIP survives revocation like any downloaded copy.
