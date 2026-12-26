@@ -85,7 +85,7 @@ const album: Kind = {
     const found = items.find((item) => item.id === hit.id);
     if (found?.count === undefined) return {};
     const parts = [
-      `${String(found.count)} ${found.count === 1 ? "photo" : "photos"}`,
+      `${String(found.count)} ${found.count === 1 ? "item" : "items"}`,
     ];
     if (found.role !== "owner" && found.owner) {
       const members = (await ask.get("/api/v1/household/members")) as {

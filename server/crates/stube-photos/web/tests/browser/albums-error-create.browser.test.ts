@@ -58,6 +58,8 @@ async function openAlbums(
   const posts: unknown[] = [];
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
+    // The switch's number reads the shared list beside every visit; these tests are about the own one.
+    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [] }));
     if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST") {

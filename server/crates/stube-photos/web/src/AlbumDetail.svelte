@@ -14,7 +14,7 @@
   import { callerId, memberNames } from "./members.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
-  import { getAlbum, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import { getAlbum, markSeen, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -34,6 +34,7 @@
     onremovalsettled,
     onsharechange,
     onadded,
+    onseen,
   }: {
     ctx: ModuleContext;
     api: ApiAccess;
@@ -57,7 +58,20 @@
     onsharechange?: (albumId: string) => void;
     /** Photos were added to the album, also after the screen was left: its entry is out of date. */
     onadded?: (albumId: string) => void;
+    /** The server took note that the member saw the album. */
+    onseen?: (albumId: string) => void;
   } = $props();
+
+  /** The album's photos are on screen. A failure only leaves the album marked as new. */
+  async function shown(): Promise<void> {
+    const at = album;
+    if (!at?.read_at) return;
+    try {
+      if (await markSeen(api, at.id, at.read_at, signal)) onseen?.(at.id);
+    } catch {
+      // The next visit says it again.
+    }
+  }
 
   let section: HTMLElement | undefined = $state();
   let heading: HTMLElement | undefined = $state();
@@ -381,6 +395,7 @@
         ontitle={() => {
           heading?.focus();
         }}
+        onshown={shown}
         onstale={stale}
         {onremovalstart}
         {onremovalsettled}
