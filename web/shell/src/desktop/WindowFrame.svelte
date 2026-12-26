@@ -11,6 +11,8 @@
   import * as wm from "../wm/index.ts";
   import { pointerDrag } from "./pointer.ts";
   import { movingFocus, remember } from "../keys/regions.ts";
+  import AppTile from "../apps/AppTile.svelte";
+  import { iconOf } from "../dock/dock.ts";
 
   let {
     windows,
@@ -206,8 +208,19 @@
         if (!compact && !onControl(event)) windows.toggleMaximise(state.id);
       })}
   >
-    {#if !compact}
-      <MenuButton label="Window menu" icon="menu" size="sm" items={menuItems} />
+    {#snippet tile()}
+      <AppTile app={entry.module.id} icon={iconOf(entry.module)} small />
+    {/snippet}
+    {#if compact}
+      {@render tile()}
+    {:else}
+      <MenuButton
+        label="Window menu"
+        icon="menu"
+        face={tile}
+        size="sm"
+        items={menuItems}
+      />
     {/if}
     <h2 id="{uid}-title" class="title">{entry.title}</h2>
     <div class="controls">

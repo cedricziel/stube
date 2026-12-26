@@ -27,7 +27,17 @@ The server SHALL serve the shell document for `GET /` and for every `GET /app/{p
 
 ### Requirement: Windows open, focus and stack
 
-Opening an app SHALL create a window with the app's default size placed in a cascade inside the desktop area. Focusing a window SHALL raise it above all others and move keyboard focus into it. The shell SHALL keep a most-recently-used order of windows.
+Opening an app SHALL create a window inside the desktop area: large and centred for an app that asks for 800 px or more, or for nothing, and at the app's size in a cascade for a narrower one. An app with no window open SHALL get back the size and position it last closed with on this device, kept inside the screen. Focusing a window SHALL raise it above all others and move keyboard focus into it. The shell SHALL keep a most-recently-used order of windows.
+
+#### Scenario: Large by default
+
+- **WHEN** a member opens Files for the first time on a 1440×900 screen
+- **THEN** its window is about 1050×790 and centred
+
+#### Scenario: The place comes back
+
+- **WHEN** a member moves and resizes Files, closes it and opens it again, also after a reload
+- **THEN** it opens where and as large as it was, or as much of that as the screen holds
 
 #### Scenario: Open two apps
 

@@ -10,6 +10,7 @@ import type {
 import { toModulePath, toQualifiedPath } from "@stube/sdk";
 import { createSubscriber } from "svelte/reactivity";
 import type { ManifestModule } from "../boot/types.ts";
+import type { Places } from "../desktop/places.ts";
 import * as wm from "../wm/index.ts";
 import type { Toasts } from "./toasts.ts";
 
@@ -42,6 +43,8 @@ export interface WindowsOptions {
   /** `w_<uuidv7>`. */
   newId(): string;
   readonly toasts: Toasts;
+  /** Where closed windows were, so an app comes back there. */
+  readonly places?: Places | undefined;
 }
 
 type Guard = () => boolean | Promise<boolean>;
@@ -171,6 +174,7 @@ export class Windows {
         multi,
         defaultSize: size(module.bundle?.windows.default_size),
         minSize: size(module.bundle?.windows.min_size),
+        remembered: this.#options.places?.get(module.id),
       },
       this.#options.newId(),
     );
@@ -324,12 +328,23 @@ export class Windows {
   async close(id: string): Promise<boolean> {
     if (!this.#entries.get(id)?.turnedOff && !(await this.#guardsAllow(id)))
       return false;
+    this.#keepPlace(id);
     if (!this.#entries.delete(id)) return true;
     if (this.#adjust?.id === id) this.#adjust = null;
     this.#listeners.delete(id);
     this.#states.delete(id);
     this.#setDesktop(wm.close(this.#desktop, id));
     return true;
+  }
+
+  /** A phone's screen says nothing about where a window belongs. */
+  #keepPlace(id: string): void {
+    const window = this.layoutDesktop.windows.find((w) => w.id === id);
+    if (window && !this.#compact)
+      this.#options.places?.set(
+        window.app,
+        window.snapped?.restore ?? window.rect,
+      );
   }
 
   /** Asks every window's close guards before the page goes away; false when one refuses. */
