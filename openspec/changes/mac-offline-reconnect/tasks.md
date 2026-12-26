@@ -9,7 +9,7 @@ Each group is a separate reviewed PR. Start each task with the named failing tes
 
 ## 2. Prevent publication to a moved document
 
-- [ ] 2.1 Fail `guarded_replace_races_parent_move`, `revoked_write_precedes_mismatch` and `legacy_server_rejects_guarded_body`. Add the destination check to Files replacement, preserve legacy clients, test idempotent retry, regenerate with make api-client and run make api-check. This unblocks safe writes without new grants.
+- [x] 2.1 Fail `guarded_replace_races_parent_move`, `revoked_write_precedes_mismatch` and `legacy_server_rejects_guarded_body`. Prove fresh unkeyed preflight, keyed refusal and no mutation through the gateway in `gateway_checks_destination_without_publishing`. Add the destination check to Files replacement, preserve legacy clients, test idempotent retry, regenerate with make api-client and run make api-check. This unblocks safe writes without new grants.
 
 ## 3. Recover interrupted edits before exposing upload
 
@@ -17,7 +17,31 @@ Each group is a separate reviewed PR. Start each task with the named failing tes
 
 ## 4. Send reviewed edits from Hub
 
-- [ ] 4.1 Fail `only_confirmed_documents_publish`, `check_now_verifies_both_copies` and `unsupported_server_stays_receive_only`, `legacy_refusal_never_downgrades_or_drops_draft`, `readable_revoked_write_sends_zero_bytes`, `missing_ambiguous_stale_or_unsupported_check_sends_zero_bytes`, `resume_requires_fresh_204_and_final_guard` and `substituted_file_requires_consent`. Add local consent, guarded manual publication, progress and stop. No local additions or privileges by default.
+Land each subsection in its own PR. Keep the screen disconnected until the Files guard lands and the authenticated Hub path passes its checks.
+
+### 4.1 Review one existing document
+
+- [x] 4.1 Fail `only_confirmed_documents_publish`, `malformed_intent_is_retained_without_requests`, `unsupported_server_stays_receive_only`, `legacy_refusal_never_downgrades_or_drops_draft`, `readable_revoked_write_sends_zero_bytes`, `missing_ambiguous_stale_or_unsupported_check_sends_zero_bytes` and `substituted_file_requires_consent`. Require a fresh check and guarded replacement. Retain uncertain drafts.
+
+### 4.2 Read the exact Mac entry
+
+- [ ] 4.2 Fail `same_bytes_do_not_hide_atomic_replacement` and `case_and_unicode_aliases_are_unavailable`. Read identity and bytes together from the sandboxed folder.
+
+### 4.3 Transfer once and stop promptly
+
+- [ ] 4.3 Fail `resume_requires_fresh_204_and_final_guard`, `interrupted_append_needs_new_consent_and_check_before_head` and `stop_during_check_returns_before_late_response`. Report confirmed offsets and stop without automatically resending bytes.
+
+### 4.4 Show the consent decision
+
+- [ ] 4.4 Fail `enter_defaults_to_cancel_without_consent`, `changed_identity_requires_fresh_consent` and `narrow_evening_at_double_text_keeps_accessible_actions`. Show the destination, replacement visibility, progress, Stop and uncertain outcomes in a widget harness.
+
+### 4.5 Bind the decision to the current account and destination
+
+- [ ] 4.5 Fail `mac_consent_to_controller_household`, `mac_consent_to_controller_rename`, `mac_consent_to_controller_stop` and `mac_consent_to_controller_send`. Exercise the real controller through the screen and recheck the Home listing. Verify success, move and permission loss against the disposable gateway.
+
+### 4.6 Open the reviewed edit from Hub
+
+- [ ] 4.6 Fail `hub_review_verified_document`, `hub_denied_review_keeps_draft` and `hub_stop_keeps_pending_edit`. Connect the account-scoped offline folder to review, persist verified history and document manual publication. Repeat `check_now_verifies_both_copies` against the integrated path. No local additions or privileges by default.
 
 ## 5. Bring back remote edits and keep both drafts
 
