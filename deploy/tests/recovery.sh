@@ -76,6 +76,12 @@ grep -q 'TABLE DATA m_files ' toc
 grep -q 'TABLE DATA m_photos ' toc
 # A server with trigram support carries its near-title index in the dump.
 grep -q 'INDEX core search_documents_title_trgm' toc
+# A backup from before the near-title index, with no extension in its database; it is
+# verified with the other sets below.
+psql -v ON_ERROR_STOP=1 -c "DROP EXTENSION pg_trgm CASCADE"
+old_set=$("$bin" backup create --with-blobs)
+! pg_restore --list "$old_set/database.dump" | grep -q search_documents_title_trgm
+psql -v ON_ERROR_STOP=1 -c "SET search_path = core, public" -c "SELECT core.search_ensure_trigram()"
 mv data/blobs/v1/README.txt readme
 ln -s "$work/reader/db/backup.url" data/blobs/v1/README.txt
 sets=$(ls offsite/manual)
@@ -147,6 +153,8 @@ chmod +x check-client/pg_restore
 original_path=$PATH
 export PATH="$PWD/check-client:$PATH"
 "$bin" backup verify "$set_path" --deep
+test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
+"$bin" backup verify "$old_set" --deep
 test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
 cp "$set_path/manifest.json" good.json
 python3 - "$set_path/manifest.json" <<'PY'
