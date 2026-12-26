@@ -142,3 +142,12 @@ format. Check the time zone before saving. Choose Berlin, New York or UTC
 and enter 2 to 52 weekly occurrences. **Share with household** makes the
 series visible and editable by household members except guests. If the
 connection drops, **Retry save** sends the same request again.
+
+### Change a pickup
+
+Choose **Move** under the occurrence you want to change. Edit the date or
+times in the event's time zone and select **Move this occurrence**. Refresh
+the other client. If a newer revision wins, refresh and check it before
+editing again. The supported profile allows one exception per series. Once
+moved, only that occurrence can move again. Imported overnight events or
+times with seconds remain view-only in this editor.
