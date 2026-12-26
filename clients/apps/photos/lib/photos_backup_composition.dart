@@ -41,6 +41,7 @@ import 'backup/library_source.dart';
 import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
 import 'backup/phone_albums.dart';
+import 'backup/phone_albums_run.dart';
 import 'backup/restore_check.dart';
 import 'backup/restore_run.dart';
 import 'backup/run_keeper.dart';
@@ -530,6 +531,43 @@ base class PhotosBackup {
     _attached?.call(progress);
   }
 
+  /// The albums backup fills that are shared, with who sees each.
+  Future<List<SharedPhoneAlbum>> _sharedPhoneAlbums(Directory durable) async {
+    final fed = await albumsFedByBackup(durable, scope);
+    if (fed.isEmpty) return const [];
+    final albums = PhotosAlbumsClient.forSession(
+      session,
+      httpClient: _httpClient,
+      isCurrent: _isCurrent,
+      onAuthenticationFailure: _onAuthenticationFailure,
+    );
+    final sharing = SharingClient.forSession(
+      session,
+      httpClient: _httpClient,
+      isCurrent: _isCurrent,
+      onAuthenticationFailure: _onAuthenticationFailure,
+    );
+    final shared = <SharedPhoneAlbum>[];
+    String? cursor;
+    do {
+      final page = await albums.listPage(cursor: cursor);
+      for (final album in page.items) {
+        if (!album.shared || !fed.contains(album.id)) continue;
+        final shares = await sharing.shares(album.id);
+        if (shares.isEmpty) continue;
+        shared.add((
+          title: album.title,
+          people: shares.length,
+          household: shares.any(
+            (share) => share.subject.startsWith('stube:core:household:'),
+          ),
+        ));
+      }
+      cursor = page.nextCursor;
+    } while (cursor != null);
+    return shared;
+  }
+
   /// The settings of this phone's backup, or null where there are none to offer. [ledger] and
   /// [deviceId] are those of the enrolled device; the caller keeps the ledger.
   PhotosBackupSettings? settings(BackupLedger ledger, String deviceId) {
@@ -568,6 +606,7 @@ base class PhotosBackup {
 
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
+      sharedWith: () => _sharedPhoneAlbums(durable),
       albums: albums.withUnread(() => ledger.unreadSharedByAlbum(deviceId)),
       read: () async {
         final saved = await setup();

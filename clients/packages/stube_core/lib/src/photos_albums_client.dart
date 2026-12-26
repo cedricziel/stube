@@ -103,8 +103,7 @@ final class OwnedAlbum {
   /// The caller's role, as the server states it (`owner` today); never interpreted here.
   final String role;
 
-  /// Whether the server says the album is shared (always `false` while albums are
-  /// owner-only: a constant, not a measurement).
+  /// Whether anyone but the owner can see the album.
   final bool shared;
 }
 

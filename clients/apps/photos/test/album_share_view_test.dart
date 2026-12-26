@@ -201,6 +201,7 @@ void main() {
     WidgetTester tester, {
     AlbumSharing? sharing,
     http.Client? client,
+    Future<bool> Function(String album)? filledByBackup,
   }) async {
     final session = await albumSession(
       tester,
@@ -232,6 +233,7 @@ void main() {
             onBack: () {},
             fillsPage: true,
             sharing: sharing,
+            filledByBackup: filledByBackup,
           ),
         ),
       ),
@@ -259,6 +261,33 @@ void main() {
     await tap(tester, role(name, from));
     await tap(tester, find.widgetWithText(ListTile, to.label).last);
   }
+
+  testWidgets('says_that_backup_shares_new_photos_by_itself', (tester) async {
+    final asked = <String>[];
+    await open(
+      tester,
+      sharing: roles,
+      filledByBackup: (album) async {
+        asked.add(album);
+        return true;
+      },
+    );
+    expect(asked, [_album]);
+    final notice = find.text(
+      'Backup adds new photos from your phone’s album to this album. '
+      'Everyone it is shared with sees them, with the location they carry.',
+    );
+    expect(notice, findsOneWidget);
+    expect(
+      tester.getTopLeft(notice).dy,
+      lessThan(tester.getTopLeft(find.text('Share with')).dy),
+    );
+  });
+
+  testWidgets('says_nothing_about_backup_for_another_album', (tester) async {
+    await open(tester, sharing: roles, filledByBackup: (_) async => false);
+    expect(find.textContaining('Backup adds'), findsNothing);
+  });
 
   testWidgets('changes_who_may_add', (tester) async {
     await open(tester, sharing: roles);

@@ -157,6 +157,48 @@ void main() {
   Future<void> choose({required bool on}) =>
       PhoneAlbumRecord.of(dir).setEnabled(on: on);
 
+  test('names the albums that backup fills', () async {
+    void made() => File('${dir.path}/phone-albums.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'albums': {
+          for (final (phone, album, gone) in [
+            ('camera', 'stube:photos:album:1', false),
+            ('trips', 'stube:photos:album:2', false),
+            ('lost', 'stube:photos:album:3', true),
+          ])
+            phone: {
+              'key': phone,
+              'title': phone,
+              'album': album,
+              'gone': gone,
+              'added': <String>[],
+              'assets': <String>[],
+            },
+        },
+      }),
+    );
+    Future<Set<String>> fed() => albumsFedByBackup(dir, _scope);
+
+    made();
+    expect(await fed(), isEmpty, reason: 'no backup set up');
+
+    chosen(['camera', 'lost']);
+    expect(await fed(), {'stube:photos:album:1'});
+
+    chosen(null);
+    expect(await fed(), isEmpty, reason: 'all photos: off unless chosen');
+    await choose(on: true);
+    expect(await fed(), {'stube:photos:album:1', 'stube:photos:album:2'});
+
+    chosen(null, off: true);
+    expect(await fed(), isEmpty, reason: 'backup is off');
+
+    chosen(null);
+    File('${dir.path}/phone-albums.json').writeAsStringSync('not json');
+    expect(await fed(), isEmpty, reason: 'nothing is filled then');
+  });
+
   test('only the selected albums appear', () async {
     chosen(['camera']);
 

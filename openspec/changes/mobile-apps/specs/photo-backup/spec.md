@@ -572,6 +572,30 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 - **WHEN** an uploaded photo is not yet in the Stube library
 - **THEN** a later run adds it, and the backup of the file does not wait for this
 
+### Requirement: The person is told when backup shares photos
+
+While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with the location they carry. Nothing is blocked. A phone SHALL say this only of the albums its own backup fills.
+
+#### Scenario: Sharing an album that backup fills
+
+- **WHEN** the person opens the share screen of an album this phone's backup fills, shared or not
+- **THEN** the screen says that backup adds new photos from the phone's album and that everyone the album is shared with sees them, with the location they carry
+
+#### Scenario: Another album
+
+- **WHEN** backup is off, the phone albums setting is off, the phone album is not covered, or this phone did not make the album
+- **THEN** the share screen says nothing about backup
+
+#### Scenario: A shared album in the backup settings
+
+- **WHEN** the person opens the backup settings and an album backup fills is shared
+- **THEN** the settings name it with "your household" or the number of people, and say that new photos are shared by themselves, with the location they carry
+
+#### Scenario: Who sees it cannot be read
+
+- **WHEN** the server cannot be asked
+- **THEN** the settings say that the app could not check whether the albums are shared
+
 ### Requirement: A restored server is checked before anything is called backed up
 
 When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, at the start of a run before it uploads, and SHALL not say anything is backed up until it was answered for. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.

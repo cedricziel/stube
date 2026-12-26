@@ -4,6 +4,7 @@
 // Nothing here touches a platform, a prompt, a device or a real photo.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -26,6 +27,7 @@ import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/overdue_backup.dart';
 import 'package:photos/backup/pending_continue.dart';
+import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_onboarding.dart';
@@ -355,6 +357,69 @@ void main() {
     addTearDown(ledger.close);
     return (backup, backup.settings(ledger, setup.deviceId)!);
   }
+
+  test('the settings name the albums backup fills that are shared', () async {
+    const camera = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d1';
+    const trips = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d2';
+    const other = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d3';
+    final (_, settings) = await setUpPhone();
+    File('${durableOfAccount().path}/phone-albums.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'albums': {
+          for (final (phone, album) in [('camera', camera), ('trips', trips)])
+            phone: {
+              'key': phone,
+              'title': phone,
+              'album': album,
+              'gone': false,
+              'added': <String>[],
+              'assets': <String>[],
+            },
+        },
+      }),
+    );
+    await PhoneAlbumRecord.of(durableOfAccount()).setEnabled(on: true);
+    w.routes = (url) => switch (url.path) {
+      '/api/photos/v1/albums' => {
+        'items': [
+          for (final (id, title, shared) in [
+            (camera, 'Camera', true),
+            (trips, 'Trips', false),
+            // Shared, but not one this phone fills.
+            (other, 'Old', true),
+          ])
+            {'id': id, 'title': title, 'role': 'owner', 'shared': shared},
+        ],
+        'next_cursor': null,
+      },
+      '/api/v1/shares' => {
+        'items': [
+          {
+            'id': 's1',
+            'object': {
+              'id': url.queryParameters['object'],
+              'type': 'photos/album',
+              'title': 'Camera',
+              'icon': 'album',
+              'updated_at': '2026-01-01T00:00:00Z',
+              'deep_link': '/photos/albums/x',
+            },
+            'subject':
+                'stube:core:household:00000000-0000-7000-8000-0000000000ff',
+            'role': 'viewer',
+            'created_at': '2026-01-01T00:00:00Z',
+          },
+        ],
+        'next_cursor': null,
+      },
+      _ => null,
+    };
+
+    expect(await settings.sharedWith!(), [
+      (title: 'Camera', people: 1, household: true),
+    ]);
+  });
 
   Future<void> automaticOn() =>
       AutomaticBackupSwitch(durableOfAccount(), w.scope).write(on: true);

@@ -34,6 +34,7 @@ void main() {
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
     ScheduleFailure? scheduleFailure,
+    Future<List<SharedPhoneAlbum>> Function()? sharedWith,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -60,6 +61,7 @@ void main() {
                     return true;
                   },
               scheduleFailure: () => scheduleFailure,
+              sharedWith: sharedWith,
               turnOff: () async {
                 turned.add('off');
                 return true;
@@ -90,6 +92,46 @@ void main() {
     await tester.tap(find.text('Selected albums'));
     await tester.pumpAndSettle();
     expect(switchedOn(tester), isTrue);
+  });
+
+  testWidgets('shared phone albums are named with who sees them', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      sharedWith: () async => const [
+        (title: 'Camera', people: 0, household: true),
+        (title: 'Trips', people: 2, household: false),
+        (title: 'Pets', people: 1, household: false),
+      ],
+    );
+    final notice = find.text(
+      '“Camera” is shared with your household.\n'
+      '“Trips” is shared with 2 people.\n'
+      '“Pets” is shared with 1 person.\n'
+      'New photos from these albums are shared automatically, with the '
+      'location they carry.',
+    );
+    expect(notice, findsOneWidget);
+
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+    expect(notice, findsNothing);
+  });
+
+  testWidgets('says when it could not check who sees the albums', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      sharedWith: () async => throw StateError('offline'),
+    );
+    expect(
+      find.text('Stube couldn’t check whether these albums are shared.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the phone albums switch is saved as chosen', (tester) async {

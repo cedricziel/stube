@@ -84,6 +84,9 @@ final class PhotosBackupChoices {
   );
 }
 
+/// An album backup fills that others see: with the household, or with [people] people.
+typedef SharedPhoneAlbum = ({String title, int people, bool household});
+
 /// What the settings of a set-up backup read and change.
 final class PhotosBackupSettings {
   /// Settings over the phone's [albums].
@@ -94,6 +97,7 @@ final class PhotosBackupSettings {
     required this.turnOff,
     required this.turnOn,
     this.scheduleFailure,
+    this.sharedWith,
   });
 
   /// The phone's albums to pick from.
@@ -108,6 +112,9 @@ final class PhotosBackupSettings {
 
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;
+
+  /// The albums backup fills that are shared. Null where there is no way to ask.
+  final Future<List<SharedPhoneAlbum>> Function()? sharedWith;
 
   /// The last scheduling error, independent of uploads in progress.
   final ScheduleFailure? Function()? scheduleFailure;
@@ -136,6 +143,7 @@ class PhotosBackupSettingsPage extends StatefulWidget {
 }
 
 class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
+  Future<List<SharedPhoneAlbum>>? _shared;
   PhotosBackupChoices? _saved;
   var _choices = const PhotosBackupChoices();
   var _unreadable = false;
@@ -148,6 +156,8 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
   }
 
   Future<void> _read() async {
+    final sharedWith = widget.settings.sharedWith;
+    _shared = sharedWith == null ? null : (Future.sync(sharedWith)..ignore());
     setState(() {
       _saved = null;
       _unreadable = false;
@@ -165,6 +175,39 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       if (saved != null) _choices = saved;
     });
   }
+
+  Widget? _sharedNotice(StubeTokens tokens) {
+    if (_shared == null) return null;
+    return FutureBuilder<List<SharedPhoneAlbum>>(
+      future: _shared,
+      builder: (context, read) {
+        final albums = read.data ?? const [];
+        if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+          child: read.hasError
+              ? const StubeMessageBlock.error(
+                  message:
+                      'Stube couldn’t check whether these albums are shared.',
+                )
+              : StubeMessageBlock.info(
+                  message: [
+                    for (final album in albums)
+                      '“${album.title}” is shared with ${_who(album)}.',
+                    'New photos from these albums are shared automatically, '
+                        'with the location they carry.',
+                  ].join('\n'),
+                ),
+        );
+      },
+    );
+  }
+
+  static String _who(SharedPhoneAlbum album) => album.household
+      ? 'your household'
+      : album.people == 1
+      ? '1 person'
+      : '${album.people} people';
 
   bool get _noAlbum =>
       (_choices.albums?.isEmpty ?? false) && _choices.sharedAlbums.isEmpty;
@@ -295,6 +338,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
                     ? null
                     : (on) => _change(_choices.copyWith(phoneAlbums: on)),
               ),
+              if (_choices.phoneAlbumsOn) ?_sharedNotice(tokens),
             ],
           ),
           PhotosBackupNetworkChoice(

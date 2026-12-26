@@ -79,6 +79,32 @@ Future<Set<String>> appearPhoneAlbums({
   ).sync(albums, await uploaded());
 }
 
+/// The albums of Stube that backup on this phone puts new photos into, by their ids. Another
+/// phone's are not known here.
+Future<Set<String>> albumsFedByBackup(
+  Directory durable,
+  AccountScope scope,
+) async {
+  final setup = await readBackupSetup(durable, scope);
+  if (setup == null || setup.off) return const {};
+  final chosen = setup.albums;
+  final record = PhoneAlbumRecord.of(durable);
+  try {
+    if (!await record.enabled(selected: chosen != null)) return const {};
+    return {
+      for (final MapEntry(key: phone, value: album)
+          in (await record.made()).entries)
+        if (chosen == null ||
+            chosen.contains(phone) ||
+            (setup.sharedAlbums?.contains(phone) ?? false))
+          album,
+    };
+  } on PhoneAlbumsUnreadable {
+    // Nothing is put into any album then.
+    return const {};
+  }
+}
+
 /// The waits before each further look for what the server had not processed yet.
 const phoneAlbumWaits = [
   Duration(seconds: 5),
