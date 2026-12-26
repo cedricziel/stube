@@ -9,6 +9,7 @@ import 'package:stube_core/stube_core.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'background_backup.dart' show HeadlessBackupParts;
+import 'backup/account_scope.dart' show AccountScope;
 import 'backup/backup_enrollment.dart' show backupScopeFor;
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
