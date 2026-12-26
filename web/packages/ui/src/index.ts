@@ -26,6 +26,7 @@ export { default as Tabs } from "./Tabs.svelte";
 export { default as TextField } from "./TextField.svelte";
 export { default as Toolbar } from "./Toolbar.svelte";
 export { default as Tooltip } from "./Tooltip.svelte";
+export { default as UploadPanel } from "./UploadPanel.svelte";
 export {
   mergePatch,
   type Field as SchemaField,
@@ -59,4 +60,5 @@ export type {
   TableColumn,
   TableSort,
   TriggerProps,
+  UploadRow,
 } from "./types.ts";
