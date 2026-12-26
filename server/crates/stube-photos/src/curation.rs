@@ -483,6 +483,7 @@ pub(crate) async fn check_album(
     }
     let (writes, keys) = mirror(tx, album, &add, &remove).await?;
     authz.write_scoped(tx, scope, &writes, &keys).await?;
+    crate::album_visits::first_shown(tx, album, &add).await?;
     Ok(remove.len() + add.len())
 }
 
@@ -505,7 +506,7 @@ async fn judge_again(
     for chunk in writes.chunks(BUDGET) {
         authz.write(tx, principal, chunk, &[]).await?;
     }
-    Ok(())
+    crate::album_visits::first_shown(tx, album, &add).await
 }
 
 /// The grants `album` is to lose and to gain.

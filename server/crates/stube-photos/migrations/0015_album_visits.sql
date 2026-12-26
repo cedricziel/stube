@@ -1,6 +1,11 @@
 -- photos migration 15: when each person last looked at an album, so that what others added
--- since can be marked (photos-album-new-markers 1.1). Forward-only; rollback:
+-- since can be marked (photos-album-new-markers 1.1). `first_shown_at` is when the album first
+-- passed a photo on: null until then, and the epoch for photos from before this migration, so
+-- none of those turns new. Forward-only; rollback:
 --   DROP TABLE m_photos.album_visits;
+--   ALTER TABLE m_photos.album_items DROP COLUMN first_shown_at;
+ALTER TABLE album_items ADD COLUMN first_shown_at timestamptz DEFAULT 'epoch';
+ALTER TABLE album_items ALTER COLUMN first_shown_at DROP DEFAULT;
 CREATE TABLE album_visits (
   household_id uuid NOT NULL,
   account_id uuid NOT NULL,

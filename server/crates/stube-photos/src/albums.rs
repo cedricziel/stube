@@ -2951,6 +2951,9 @@ pub(crate) mod tests {
                 SubjectRef::new("photos/album", album),
             )));
         }
+        crate::album_visits::first_shown(tx, album, passed)
+            .await
+            .unwrap();
         crate::test_support::engine()
             .write(tx, owner, &add, &[])
             .await
@@ -3620,6 +3623,83 @@ pub(crate) mod tests {
         owner_adds(&w, 103).await;
 
         assert_eq!(marker(&w, &w.carol).await, (false, 100));
+    }
+
+    async fn check(w: &Contributed) {
+        let scope = TxScope::for_job(w.home, "test");
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::curation::check_album(&w.h.ctx, &mut tx, &scope, w.album, 1000)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Lets the owner pass `photo` on, as the curation check asks.
+    async fn may_pass_on(w: &Contributed, tx: &mut HouseholdTx, photo: Uuid) {
+        let file: Uuid = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+            .bind(photo)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        let editor = TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "editor",
+            SubjectRef::new("core/account", w.owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(tx, &w.owner, &[TupleWrite::permanent(editor)], &[])
+            .await
+            .unwrap();
+    }
+
+    async fn granted_to_viewers(w: &Contributed) -> Vec<Uuid> {
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::album_viewer::granted(&mut tx, w.album)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_photo_shown_only_after_the_look_counts() {
+        let w = contributed().await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let photo = held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await;
+        may_pass_on(&w, &mut tx, photo).await;
+        tx.commit().await.unwrap();
+        // Carol looks before the curation check passes the photo on.
+        seen(&w, &w.carol, later()).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+
+        check(&w).await;
+
+        assert!(granted_to_viewers(&w).await.contains(&photo));
+        assert_eq!(marker(&w, &w.carol).await, (false, 1));
+    }
+
+    #[tokio::test]
+    async fn a_seen_photo_passed_on_again_is_not_new() {
+        let w = contributed().await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        may_pass_on(&w, &mut tx, w.owners).await;
+        tx.commit().await.unwrap();
+        check(&w).await;
+        seen(&w, &w.carol, later()).await;
+        for trashed in [true, false] {
+            let mut tx = begin(w.test_db.db(), w.home).await;
+            sqlx::query(
+                "UPDATE m_photos.assets SET trashed_at = CASE WHEN $2 THEN now() END WHERE id = $1",
+            )
+            .bind(w.owners)
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            check(&w).await;
+            assert_eq!(granted_to_viewers(&w).await.contains(&w.owners), !trashed);
+        }
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
     }
 
     #[tokio::test]

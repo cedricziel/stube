@@ -72,9 +72,31 @@ pub(crate) async fn visits(
     Ok(rows.into_iter().collect())
 }
 
-/// How many of `shown`, the photos `album` shows `account`, somebody else added after `since`
-/// (ever, when `None`), counted up to [`COUNT_CAP`]. A photo the account added or hid is not
-/// new to them.
+/// Keeps when `album` first passed `assets` on, which is when others can first see them: a
+/// photo seen then stays seen, also when its grant is removed and written again.
+pub(crate) async fn first_shown(
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    assets: &[Uuid],
+) -> Result<(), Problem> {
+    // Not `now()`: the check's transaction may have started before somebody looked.
+    sqlx::query(
+        "UPDATE m_photos.album_items i SET first_shown_at = COALESCE( \
+           (SELECT min(o.first_shown_at) FROM m_photos.album_items o \
+             WHERE o.album_id = i.album_id AND o.asset_id = i.asset_id), clock_timestamp()) \
+         WHERE i.album_id = $1 AND i.asset_id = ANY($2) AND i.first_shown_at IS NULL",
+    )
+    .bind(album)
+    .bind(assets)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(())
+}
+
+/// How many of `shown`, the photos `album` shows `account`, somebody else added and the album
+/// first passed on after `since` (ever, when `None`), counted up to [`COUNT_CAP`]. A photo the
+/// account added or hid is not new to them.
 pub(crate) async fn added_since(
     tx: &mut HouseholdTx,
     album: Uuid,
@@ -85,7 +107,8 @@ pub(crate) async fn added_since(
     sqlx::query_scalar(
         "SELECT count(*) FROM (SELECT DISTINCT i.asset_id FROM m_photos.album_items i \
            WHERE i.album_id = $1 AND i.added_by <> $2 AND i.asset_id = ANY($4) \
-             AND ($3::timestamptz IS NULL OR i.added_at > $3) \
+             AND i.first_shown_at IS NOT NULL \
+             AND ($3::timestamptz IS NULL OR i.first_shown_at > $3) \
              AND NOT EXISTS (SELECT 1 FROM m_photos.album_items mine \
                    WHERE mine.album_id = i.album_id AND mine.asset_id = i.asset_id \
                      AND mine.added_by = $2) \

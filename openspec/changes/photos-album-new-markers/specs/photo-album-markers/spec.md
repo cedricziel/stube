@@ -2,7 +2,7 @@
 
 ### Requirement: What is new in an album
 
-The album list SHALL tell the caller whether an album shared with them was never opened and how many photos they can see that others added since they last looked, up to 100. A photo they added or hid, or one removed or trashed, SHALL NOT count. Only the caller SHALL learn when they looked.
+The album list SHALL tell the caller whether an album shared with them was never opened and how many photos others added that the album first passed on to viewers since they last looked, up to 100. A photo they added or hid, or one removed or trashed, SHALL NOT count. Only the caller SHALL learn when they looked.
 
 #### Scenario: A shared album not yet opened
 
@@ -13,6 +13,16 @@ The album list SHALL tell the caller whether an album shared with them was never
 
 - **WHEN** a person marked an album seen and others then add two photos it shows them
 - **THEN** the list reports two new photos, and none to who added them
+
+#### Scenario: Looked before a photo was passed on
+
+- **WHEN** a person marks an album seen after a photo was added but before viewers can see it
+- **THEN** the photo counts as new once they can
+
+#### Scenario: Passed on again
+
+- **WHEN** a photo a person has seen is trashed and restored, or the album is unshared and shared again for others
+- **THEN** it does not count as new again
 
 #### Scenario: The owner of a shared album
 
