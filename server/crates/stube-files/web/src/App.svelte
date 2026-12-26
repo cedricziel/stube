@@ -44,6 +44,7 @@
   import ActionSheet from "./ActionSheet.svelte";
   import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
+  import SyncReport from "./SyncReport.svelte";
   import PreviousSave from "./PreviousSave.svelte";
   import {
     Formats,
@@ -1586,6 +1587,11 @@
       }}
     >
       {#snippet history(item: FileNode)}
+        {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+          {#key item.id}
+            <SyncReport {ctx} {formats} id={item.id} />
+          {/key}
+        {/if}
         {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
           {#key item.id}
             <PreviousSave

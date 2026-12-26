@@ -635,3 +635,18 @@ export async function restoreVersion(
   );
   return (await response.json()) as FileVersions;
 }
+
+export interface FolderSyncReport {
+  readonly state:
+    "unknown" | "checked" | "pending" | "conflict" | "disconnected";
+  readonly received_at: string | null;
+  readonly stale: boolean;
+}
+
+export function syncReport(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<FolderSyncReport> {
+  return get(api, `${BASE}/folders/${pathId(id)}/sync-report`, signal);
+}
