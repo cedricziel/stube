@@ -908,6 +908,15 @@
         ],
         "type": "object"
       },
+      "BackupAlert": {
+        "description": "Why an instance admin should hear about the backups without looking.",
+        "enum": [
+          "full",
+          "failing",
+          "stopped"
+        ],
+        "type": "string"
+      },
       "BackupOutcome": {
         "description": "How a backup attempt ended.",
         "enum": [
@@ -920,6 +929,17 @@
       "BackupReport": {
         "description": "What `GET /api/v1/system/backup` returns.",
         "properties": {
+          "alert": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupAlert",
+                "description": "Why to tell the admin unasked; `null` while there is nothing to tell."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "backup": {
             "oneOf": [
               {

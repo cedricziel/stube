@@ -53,6 +53,35 @@ When a backup fails for lack of room, the command SHALL say that the destination
 - **WHEN** the outcome cannot be recorded
 - **THEN** the backup still succeeds and the log says so
 
+### Requirement: An instance admin is told when backups stop
+
+The answer SHALL name an `alert`: `full` at once; `failing` when the last attempt failed and no backup was made for more than 48 hours, or ever; `stopped` when the last success is older than 8 days. With no recorded attempt it SHALL name none. The web shell SHALL show it to instance admins on every page, each closable for a day, and link to the backups, which they reach without managing the household.
+
+#### Scenario: One failed attempt
+
+- **WHEN** an attempt fails a day after a good backup
+- **THEN** there is no alert
+
+#### Scenario: The service stops
+
+- **WHEN** the last success is nine days old
+- **THEN** the alert is `stopped`, whatever the last outcome
+
+#### Scenario: An install without backups
+
+- **WHEN** no attempt was ever recorded
+- **THEN** nothing is shown
+
+#### Scenario: A closed notice
+
+- **WHEN** the admin closed it and the problem lasts a day longer
+- **THEN** it shows again, and it goes after a good backup
+
+#### Scenario: Another alert
+
+- **WHEN** the admin closed `failing` and the destination then becomes full
+- **THEN** the `full` notice shows at once
+
 ### Requirement: A damaged set is named
 
 When a set or a restore does not match what the manifest records, the command SHALL exit 3 and name the file or table that differs.

@@ -70,6 +70,7 @@ It prints a path under `manual`. Manual sets are never pruned automatically.
 
 An instance admin who also manages the household sees it under **Admin**, **Overview**, with the cause when the last attempt failed.
 It says when the backup was made, not that the set still exists.
+The web app also tells instance admins unasked when the destination is full or no good backup is recent.
 
 ## When the destination is full
 

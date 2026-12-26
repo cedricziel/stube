@@ -16,8 +16,8 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::{Components, Content, Ref};
 use stube_sdk::openapi::{PartialSchema as _, ToSchema};
-use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
+use stube_sdk::time::{Duration, OffsetDateTime};
 use stube_sdk::{
     Contributions, CoreProblem, ModuleError, Principal, PrincipalKind, Problem, RouteMeta,
     RouteSpec,
@@ -30,6 +30,44 @@ use crate::household_jobs::InstanceApiHandle;
 pub struct BackupReport {
     /// How the backups went; `null` while no attempt is recorded.
     pub backup: Option<BackupStatus>,
+    /// Why to tell the admin unasked; `null` while there is nothing to tell.
+    pub alert: Option<BackupAlert>,
+}
+
+/// Why an instance admin should hear about the backups without looking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum BackupAlert {
+    /// The destination had no room left.
+    Full,
+    /// Attempts fail, and no backup was made for over two days.
+    Failing,
+    /// No backup was made for over eight days, and nothing says why.
+    Stopped,
+}
+
+/// How long after the last good backup a failed attempt is worth telling: one failure
+/// that the next retry fixes should alarm nobody.
+const FAILING_AFTER: Duration = Duration::hours(48);
+/// How long without a good backup means they stopped, with a daily or weekly schedule.
+const STOPPED_AFTER: Duration = Duration::days(8);
+
+/// What to tell at `now` about a recorded attempt.
+fn alert(
+    outcome: BackupOutcome,
+    last_success: Option<OffsetDateTime>,
+    now: OffsetDateTime,
+) -> Option<BackupAlert> {
+    let age = last_success.map(|at| now - at);
+    match outcome {
+        BackupOutcome::Full => Some(BackupAlert::Full),
+        BackupOutcome::Failed if age.is_none_or(|age| age > FAILING_AFTER) => {
+            Some(BackupAlert::Failing)
+        }
+        _ => age
+            .is_some_and(|age| age > STOPPED_AFTER)
+            .then_some(BackupAlert::Stopped),
+    }
 }
 
 /// How the backups went.
@@ -47,7 +85,7 @@ pub struct BackupStatus {
 }
 
 /// How a backup attempt ended.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum BackupOutcome {
     /// A complete set was made.
@@ -99,20 +137,24 @@ async fn read(
     let status = backups::status(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-    let backup = status
-        .map(|status| {
-            Ok::<_, Problem>(BackupStatus {
-                last_attempt_at: rfc3339(status.last_attempt_at)?,
-                last_success_at: status.last_success_at.map(rfc3339).transpose()?,
-                last_outcome: match status.last_outcome.as_str() {
-                    "ok" => BackupOutcome::Ok,
-                    "full" => BackupOutcome::Full,
-                    _ => BackupOutcome::Failed,
-                },
-            })
-        })
-        .transpose()?;
-    Ok(Json(BackupReport { backup }))
+    let mut report = BackupReport {
+        backup: None,
+        alert: None,
+    };
+    if let Some(status) = status {
+        let outcome = match status.last_outcome.as_str() {
+            "ok" => BackupOutcome::Ok,
+            "full" => BackupOutcome::Full,
+            _ => BackupOutcome::Failed,
+        };
+        report.alert = alert(outcome, status.last_success_at, OffsetDateTime::now_utc());
+        report.backup = Some(BackupStatus {
+            last_attempt_at: rfc3339(status.last_attempt_at)?,
+            last_success_at: status.last_success_at.map(rfc3339).transpose()?,
+            last_outcome: outcome,
+        });
+    }
+    Ok(Json(report))
 }
 
 fn route(handle: &InstanceApiHandle) -> RouteSpec {
@@ -136,6 +178,9 @@ fn route(handle: &InstanceApiHandle) -> RouteSpec {
     components
         .schemas
         .insert("BackupOutcome".to_owned(), BackupOutcome::schema());
+    components
+        .schemas
+        .insert("BackupAlert".to_owned(), BackupAlert::schema());
     RouteSpec::new(
         1,
         Method::GET,
@@ -155,5 +200,53 @@ pub fn contribute(
     move |contributions| {
         contributions.add(route(&handle));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: OffsetDateTime = stube_sdk::time::macros::datetime!(2026-06-15 12:00 UTC);
+
+    fn at(outcome: BackupOutcome, age: Duration) -> Option<BackupAlert> {
+        alert(outcome, Some(NOW - age), NOW)
+    }
+
+    #[test]
+    fn a_full_destination_is_told_at_once() {
+        assert_eq!(
+            at(BackupOutcome::Full, Duration::ZERO),
+            Some(BackupAlert::Full)
+        );
+        assert_eq!(
+            alert(BackupOutcome::Full, None, NOW),
+            Some(BackupAlert::Full)
+        );
+    }
+
+    #[test]
+    fn a_failure_is_told_after_48_hours_without_a_good_backup() {
+        let edge = Duration::hours(48);
+        assert_eq!(at(BackupOutcome::Failed, edge), None);
+        assert_eq!(
+            at(BackupOutcome::Failed, edge + Duration::SECOND),
+            Some(BackupAlert::Failing)
+        );
+        assert_eq!(
+            alert(BackupOutcome::Failed, None, NOW),
+            Some(BackupAlert::Failing)
+        );
+    }
+
+    #[test]
+    fn eight_days_without_a_good_backup_means_they_stopped() {
+        let edge = Duration::days(8);
+        assert_eq!(at(BackupOutcome::Ok, edge), None);
+        assert_eq!(
+            at(BackupOutcome::Ok, edge + Duration::SECOND),
+            Some(BackupAlert::Stopped)
+        );
+        assert_eq!(at(BackupOutcome::Ok, Duration::hours(49)), None);
     }
 }
