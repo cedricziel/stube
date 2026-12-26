@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
@@ -10,12 +10,23 @@
     api,
     signal,
     variant = "button",
+    last,
+    onstatus,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
     /** `line`: a quiet line that says how the phones are, for the foot of the sidebar. */
     variant?: "button" | "line";
+    /** What the line said before it moved; it starts from this. */
+    last?: PhoneStatus | undefined;
+    /** Told what the line says, and whether a phone needs a look; never while the list is open. */
+    onstatus?: ((status: PhoneStatus) => void) | undefined;
   } = $props();
+
+  interface PhoneStatus {
+    readonly summary: string;
+    readonly attention: boolean;
+  }
 
   interface Report {
     device_id: string;
@@ -41,7 +52,12 @@
     });
 
   /** What can be said of the phones without opening the list; "Phone backups" when nothing can. */
-  let summary = $state("Phone backups");
+  let summary = $state(untrack(() => last?.summary ?? "Phone backups"));
+  let attention = $state(untrack(() => last?.attention ?? false));
+  // A change can move the line, which would close its open list; it is told after closing.
+  $effect(() => {
+    if (!open) onstatus?.({ summary, attention });
+  });
   const fine = (report: Report): boolean =>
     report.completed &&
     !!report.last_completed_ms &&
@@ -51,6 +67,7 @@
   const phones = (n: number): string => (n === 1 ? "1 phone" : `${String(n)} phones`);
   function summarize(all: readonly Report[]): void {
     const behind = all.filter((report) => !fine(report)).length;
+    attention = behind > 0;
     summary =
       all.length === 0
         ? "Phone backups"
@@ -74,6 +91,7 @@
       } catch {
         // Nothing is claimed about phones that could not be asked about.
         summary = "Phone backups";
+        attention = false;
         return signal.aborted;
       }
     };

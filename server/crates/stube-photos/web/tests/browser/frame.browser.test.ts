@@ -42,12 +42,16 @@ const json = (body: unknown, etag: string) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
 
 /** A library the server filters by `kind`, as it does. */
-function start(items: Tile[], route = "/") {
+type Extra = (url: URL) => unknown;
+
+function start(items: Tile[], route = "/", extra: Extra = () => undefined) {
   const element = document.createElement("div");
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
+    const answer = extra(url);
+    if (answer) return Promise.resolve(json(answer, '"e"'));
     const kind = url.searchParams.get("kind");
     const shown = items.filter((item) => !kind || item.kind === kind);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
@@ -98,6 +102,52 @@ describe("The Photos frame", () => {
     expect((tiles()[0]?.getBoundingClientRect().top ?? 999) - (app?.top ?? 0)).toBeLessThanOrEqual(160);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
+
+  it("the_grid_uses_the_width_of_a_phone", async () => {
+    await openAt(390);
+    const title = document.querySelector("header.topbar h1")?.getBoundingClientRect();
+    const month = document.querySelector(".month h2")?.getBoundingClientRect();
+    const rail = document.querySelector(".rail")?.getBoundingClientRect();
+
+    expect(month?.left).toBe(title?.left);
+    expect(rail?.right).toBe(390);
+  });
+
+  for (const [failed, place] of [
+    [0, "below the albums"],
+    [1, "above them"],
+  ] as const)
+    it(`phone_backups_sit_${place.replaceAll(" ", "_")}_on_a_phone`, async () => {
+      await page.viewport(390, 844);
+      start([], "/albums", (url) => {
+        if (url.pathname === "/api/photos/v1/albums")
+          return {
+            items:
+              url.searchParams.get("filter") === "shared"
+                ? []
+                : [{ id: `stube:photos:album:${tile(1, "photo").id.split(":").pop() ?? ""}`, title: "Holiday", description: "", count: 0, cover: null, role: "owner", shared: false, updated_at: "2026-07-12T10:00:00Z" }],
+            next_cursor: null,
+          };
+        if (url.pathname === "/api/photos/v1/phone-backups")
+          return {
+            reports: [
+              { device_id: "a", observed_ms: Date.now(), last_completed_ms: Date.now(), completed: true, done: 1, failed, queued: 0, skipped: 0, unread_shared: 0 },
+            ],
+          };
+        return undefined;
+      });
+      const text = failed ? "1 of 1 phone needs a look" : "1 phone up to date";
+      await waitFor(() => {
+        const line = [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent.trim() === text);
+        const cover = document.querySelector(".grid .cover");
+        const title = document.querySelector(".grid .title");
+        if (!line || !cover || !title) throw new Error("not shown yet");
+        const box = line.getBoundingClientRect();
+        expect(box.left).toBe(title.getBoundingClientRect().left);
+        if (failed) expect(box.bottom).toBeLessThan(cover.getBoundingClientRect().top);
+        else expect(box.top).toBeGreaterThan(title.getBoundingClientRect().bottom);
+      });
+    });
 
   it("the_sidebar_leaves_with_the_width", async () => {
     await openAt(1440);

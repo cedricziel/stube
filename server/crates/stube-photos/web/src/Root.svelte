@@ -135,11 +135,16 @@
   const assetRoute = $derived(parseAssetRoute(current.path));
   /** Whether the single asset is up; the timeline stays hidden until then. */
   let assetStatus: "loading" | "ready" | "unavailable" | "error" = $state("loading");
-  /** Counts what may have changed the sidebar's lists: every move, and what the section reports. */
+  /** Counts what may have changed the sidebar's lists: entering or leaving an album, and what the
+   * section reports. Stepping through photos moves the path and changes no list. */
   let changes = $state(0);
+  const openAlbum = $derived(albumRoute?.kind === "detail" ? albumRoute.id : null);
   $effect(() => {
-    if (current.path) untrack(() => (changes += 1));
+    void openAlbum;
+    untrack(() => (changes += 1));
   });
+  /** What the phone backup line last said; it moves on the Albums tab when a phone needs a look. */
+  let phoneStatus = $state.raw({ summary: "Phone backups", attention: false });
   /** The New album dialog of the sidebar, and how many albums it has made. */
   let creating = $state(false);
   let created = $state(0);
@@ -1337,7 +1342,13 @@
 {/snippet}
 
 {#snippet phoneLine()}
-  <PhoneBackups api={ctx.api} signal={ctx.signal} variant="line" />
+  <PhoneBackups
+    api={ctx.api}
+    signal={ctx.signal}
+    variant="line"
+    last={phoneStatus}
+    onstatus={(status) => (phoneStatus = status)}
+  />
 {/snippet}
 
 <!-- The button does by keyboard what a drop does. -->
@@ -1392,6 +1403,7 @@
         changes += 1;
       }}
       phones={compact ? phoneLine : undefined}
+      phonesFirst={phoneStatus.attention}
     />
     {/key}
   {/if}
@@ -1704,7 +1716,7 @@
     padding: var(--space-2) var(--space-6);
     border-bottom: 1px solid var(--line);
   }
-  .narrow {
+  .topbar.narrow {
     gap: var(--space-1) var(--space-2);
     min-block-size: 0;
     padding: var(--space-2) var(--space-3);

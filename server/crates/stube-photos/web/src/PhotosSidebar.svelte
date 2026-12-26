@@ -2,7 +2,7 @@
   import { onMount, untrack, type Snippet } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { Icon, type IconName } from "@stube/ui";
-  import { coverUrl, listEvery, newLabel, type AlbumSummary } from "./albums.ts";
+  import { coverUrl, listAlbums, listEvery, newLabel, type AlbumSummary } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
 
   let {
@@ -38,7 +38,9 @@
     { id: "archive", label: "Archive", icon: "archive" },
   ] as const satisfies readonly { id: string; label: string; icon: IconName }[];
 
-  /** The most the server gives at once; a page of the Albums screen is smaller. */
+  /** The most of each list shown here; "All albums" leads to the rest. */
+  const SHOWN = 12;
+  /** The most the server gives at once. */
   const PAGE = 200;
   let own: readonly AlbumSummary[] = $state.raw([]);
   let shared: readonly AlbumSummary[] = $state.raw([]);
@@ -50,11 +52,12 @@
     const mine = ++reads;
     try {
       const [first, second] = await Promise.all([
-        listEvery(api, signal, "owned", PAGE),
+        listAlbums(api, null, signal, "owned", SHOWN),
+        // Every page: the server orders by the last change, so a new share can be on any of them.
         listEvery(api, signal, "shared", PAGE),
       ]);
       if (mine !== reads) return true;
-      own = first;
+      own = first.items;
       shared = second;
       failed = false;
       return true;
@@ -65,11 +68,24 @@
     }
   }
 
-  /** An open album that is not on either list still has a place to be marked. */
+  /** Shared albums with something new first, each part in the server's order. */
+  const sharedShown = $derived.by(() => {
+    const first = [
+      ...shared.filter((item) => newLabel(item) !== null),
+      ...shared.filter((item) => newLabel(item) === null),
+    ];
+    const shown = first.slice(0, SHOWN);
+    // The open album keeps its row when looking at it takes it out of the new ones.
+    const open = first.find((item) => item.id === current);
+    if (open && !shown.includes(open)) shown[SHOWN - 1] = open;
+    return shown;
+  });
+
+  /** An open album with no row here is marked at "All albums". */
   const unlisted = $derived(
     !["timeline", "favourites", "archive", "albums"].includes(current) &&
       !own.some((item) => item.id === current) &&
-      !shared.some((item) => item.id === current),
+      !sharedShown.some((item) => item.id === current),
   );
 
   onMount(() => keepFresh(read, LIST_MS));
@@ -118,7 +134,10 @@
       })}
     {/each}
     {#if albums}
-      <h2>Albums</h2>
+      <div class="albums-head">
+        <h2>Albums</h2>
+        <button type="button" class="add" aria-label="New album" title="New album" onclick={onnew}>+</button>
+      </div>
       {@render place("albums", "All albums", "grid", onallalbums, unlisted)}
       <ul>
         {#each own as item (item.id)}
@@ -128,7 +147,7 @@
       {#if shared.length > 0}
         <h2>Shared with me</h2>
         <ul>
-          {#each shared as item (item.id)}
+          {#each sharedShown as item (item.id)}
             {@render album(item, current === item.id ? null : newLabel(item))}
           {/each}
         </ul>
@@ -136,7 +155,6 @@
       {#if failed && own.length + shared.length === 0}
         <p class="failed">The albums could not be loaded.</p>
       {/if}
-      <button type="button" class="row new" onclick={onnew}>+ New album</button>
     {/if}
   </div>
   {#if foot}<div class="foot">{@render foot()}</div>{/if}
@@ -234,8 +252,30 @@
     letter-spacing: var(--type-meta-tracking);
     font-variant-numeric: tabular-nums;
   }
-  .new {
+  .albums-head {
+    display: flex;
+    flex: none;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+  .add {
+    flex: none;
+    inline-size: var(--control-sm);
+    block-size: var(--control-sm);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
     color: var(--ink-muted);
+    font: var(--type-heading);
+    cursor: pointer;
+  }
+  .add:hover {
+    background: var(--surface-hover);
+  }
+  .add:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
   .failed {
     margin: 0;

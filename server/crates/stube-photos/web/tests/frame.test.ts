@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { tick } from "svelte";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { album, detailOf, json, open, pageOf } from "./albums-helpers.ts";
+import { album, asset, detailOf, json, open, pageOf } from "./albums-helpers.ts";
+import { albumPath } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 
 beforeAll(polyfillDialog);
@@ -81,4 +83,46 @@ describe("The Photos sidebar", () => {
 
     expect(await row(/1 of 3 phones needs a look/)).toBeTruthy();
   });
+
+  it("shows_at_most_twelve_of_each_with_new_shared_ones_first", async () => {
+    const many = (from: number, extra: (n: number) => object = () => ({})) =>
+      Array.from({ length: 15 }, (_, i) => ({
+        ...album(from + i),
+        never_opened: false,
+        new_count: 0,
+        ...extra(i),
+      }));
+    const app = open("/", {
+      sidebar: (url) => {
+        const all =
+          url.searchParams.get("filter") === "shared" ? many(40, (i) => (i === 14 ? { new_count: 2 } : {})) : many(10);
+        return json({ items: all.slice(0, Number(url.searchParams.get("limit"))), next_cursor: null });
+      },
+    });
+
+    await row(/Album 54/);
+    const names = [...document.querySelectorAll(".sidebar [data-album-row] .name")].map((el) => el.textContent);
+    const numbered = (from: number, count: number) => Array.from({ length: count }, (_, i) => `Album ${String(from + i)}`);
+    expect(names).toEqual([...numbered(10, 12), "Album 54", ...numbered(40, 11)]);
+    expect(app.requests).toContain("/api/photos/v1/albums?filter=owned&limit=12");
+  });
+
+  it("does_not_read_the_albums_for_each_photo_step", async () => {
+    const app = open("/", { sidebar: lists });
+    await row(/Album 2/);
+    const reads = () => app.requests.filter((request) => request.startsWith("/api/photos/v1/albums?")).length;
+    const before = reads();
+
+    app.ctx.navigate(`/asset/${encodeURIComponent(asset(1))}`);
+    app.ctx.navigate(`/asset/${encodeURIComponent(asset(2))}`);
+    app.ctx.navigate("/");
+    await tick();
+    expect(reads()).toBe(before);
+
+    app.ctx.navigate(albumPath(album(2).id));
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+  });
 });
+

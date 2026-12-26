@@ -37,6 +37,7 @@
     onannounce,
     onchange,
     phones,
+    phonesFirst = false,
   }: {
     /** The window's context, for what the shared components need of it. */
     ctx: ModuleContext;
@@ -54,6 +55,8 @@
     onchange?: () => void;
     /** The way to the phone backups, where the window has no sidebar to hold it. */
     phones?: Snippet | undefined;
+    /** Puts `phones` above the covers instead of after them. */
+    phonesFirst?: boolean;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -633,7 +636,7 @@
         <span class="new">{newSharedCount}<span class="spoken"> new</span></span>{/if}</Button
     >
   </div>
-  {@render phones?.()}
+  {#if phones && phonesFirst}<div class="phones">{@render phones()}</div>{/if}
 
   {#if listing === "shared"}
     <SharedAlbums
@@ -698,6 +701,7 @@
       >
     </div>
   {/if}
+  {#if phones && !phonesFirst}<div class="phones">{@render phones()}</div>{/if}
   {/if}
 </section>
 {/if}
@@ -729,6 +733,10 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
+  }
+  /* Flush with the album titles. */
+  .phones :global(.line) {
+    padding-inline: 0;
   }
   .switch {
     display: flex;
