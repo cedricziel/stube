@@ -296,6 +296,9 @@ void main() {
     await open(tester, sharing: roles, filledByBackup: (_) => pending.future);
 
     await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+    expect(find.text('Stop sharing with Bea?'), findsOneWidget);
+    expect(roles.list.single.subject, _bea);
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
     expect(roles.list, isEmpty);
     expect(find.bySemanticsLabel('Share: Bea'), findsNothing);
     pending.complete(false);
@@ -321,6 +324,9 @@ void main() {
     );
     expect(find.bySemanticsLabel('Share: $_everyone'), findsNothing);
     await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+    expect(find.text('Stop sharing with Bea?'), findsOneWidget);
+    expect(roles.list.single.subject, _bea);
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
     expect(roles.list, isEmpty);
     expect(find.bySemanticsLabel('Share: Bea'), findsNothing);
     await tap(tester, find.text('Retry backup check'));
