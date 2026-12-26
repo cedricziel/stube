@@ -409,7 +409,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),
             // Known from this phone, so said even when who has access could not be read.
-            if (_backup == _BackupCheck.clear || _backup == _BackupCheck.failed)
+            if (_backup == _BackupCheck.clear)
               Padding(
                 padding: inset.add(
                   EdgeInsets.only(

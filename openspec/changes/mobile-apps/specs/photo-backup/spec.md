@@ -585,12 +585,14 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 
 - **WHEN** the share list is ready and the phone is still checking backup
 - **THEN** the owner can remove access but cannot grant a person or the household access
+- **AND** the screen does not yet say that a phone's backup may fill the album
 - **AND** if backup fills this album, the warning appears before the new recipient actions in reading order when they become available
 
 #### Scenario: Backup cannot be checked
 
 - **WHEN** the phone cannot read its backup record
 - **THEN** the owner sees that the check failed and can retry or remove access, without new recipients being offered until the check succeeds
+- **AND** that error stands alone, without the quiet line about a phone's backup
 
 #### Scenario: Who has access cannot be read
 

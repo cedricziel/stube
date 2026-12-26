@@ -295,6 +295,7 @@ void main() {
     roles.list.add((id: 'b', subject: _bea, role: AlbumRole.view, etag: null));
     await open(tester, sharing: roles, filledByBackup: (_) => pending.future);
 
+    expect(find.textContaining('If a phone'), findsNothing);
     await tap(tester, find.bySemanticsLabel('Remove: Bea'));
     expect(find.text('Stop sharing with Bea?'), findsOneWidget);
     expect(roles.list.single.subject, _bea);
@@ -323,6 +324,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.bySemanticsLabel('Share: $_everyone'), findsNothing);
+    expect(find.textContaining('If a phone'), findsNothing);
     await tap(tester, find.bySemanticsLabel('Remove: Bea'));
     expect(find.text('Stop sharing with Bea?'), findsOneWidget);
     expect(roles.list.single.subject, _bea);
