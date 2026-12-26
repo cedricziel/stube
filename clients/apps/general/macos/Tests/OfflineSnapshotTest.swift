@@ -38,9 +38,9 @@ struct OfflineSnapshotTest {
     let next = try OfflineSnapshot.read(directory, name)!
     precondition(next.data == incoming)
     let edit = Data("late edit".utf8)
-    let raced = try OfflineSnapshot.update(directory, archive, name, next.identity, incoming, bytes) {
+    let raced = try OfflineSnapshot.update(directory, archive, name, next.identity, incoming, bytes, beforeExchange: {
       try edit.write(to: path, options: .atomic)
-    }
+    })
     precondition(!raced)
     let saved = try FileManager.default.contentsOfDirectory(at: archiveURL, includingPropertiesForKeys: nil)
       .map { try Data(contentsOf: $0.appendingPathComponent(name)) }
@@ -48,9 +48,9 @@ struct OfflineSnapshotTest {
 
     let beforeCase = try OfflineSnapshot.read(directory, name)!
     let previousSlots = Set(try FileManager.default.contentsOfDirectory(atPath: archiveURL.path))
-    let changedCase = try OfflineSnapshot.update(directory, archive, name, beforeCase.identity, bytes, incoming) {
+    let changedCase = try OfflineSnapshot.update(directory, archive, name, beforeCase.identity, bytes, incoming, beforeExchange: {
       precondition(renameat(directory, name, directory, "trip.txt") == 0)
-    }
+    })
     let lower = try OfflineSnapshot.read(directory, "trip.txt")
     precondition(!changedCase && lower?.identity == beforeCase.identity && lower?.data == bytes)
     let slots = Set(try FileManager.default.contentsOfDirectory(atPath: archiveURL.path))
@@ -62,10 +62,10 @@ struct OfflineSnapshotTest {
     precondition(renameat(directory, "trip.txt", directory, name) == 0)
 
     let beforeLink = try OfflineSnapshot.read(directory, name)!
-    let refused = try OfflineSnapshot.update(directory, archive, name, beforeLink.identity, bytes, incoming) {
+    let refused = try OfflineSnapshot.update(directory, archive, name, beforeLink.identity, bytes, incoming, beforeExchange: {
       try FileManager.default.removeItem(at: path)
       precondition(symlinkat("other", directory, name) == 0)
-    }
+    })
     precondition(!refused)
     let target = try FileManager.default.destinationOfSymbolicLink(atPath: path.path)
     precondition(target == "other")
@@ -73,13 +73,25 @@ struct OfflineSnapshotTest {
     try bytes.write(to: path)
 
     let beforeHardLink = try OfflineSnapshot.read(directory, name)!
-    let hardLinked = try OfflineSnapshot.update(directory, archive, name, beforeHardLink.identity, bytes, incoming) {
+    let hardLinked = try OfflineSnapshot.update(directory, archive, name, beforeHardLink.identity, bytes, incoming, beforeExchange: {
       precondition(linkat(directory, name, directory, "late-link", 0) == 0)
-    }
+    })
     precondition(!hardLinked)
     let stillOriginal = try Data(contentsOf: path)
     precondition(stillOriginal == bytes)
     precondition(unlinkat(directory, "late-link", 0) == 0)
+
+    let latest = Data("second save".utf8)
+    let restored = try OfflineSnapshot.update(
+      directory, archive, name, beforeHardLink.identity, bytes, incoming,
+      beforeRestore: { try latest.write(to: path, options: .atomic) },
+      beforeExchange: {
+        precondition(linkat(directory, name, directory, "rollback-link", 0) == 0)
+      })
+    let winner = try Data(contentsOf: path)
+    let earlier = try Data(contentsOf: root.appendingPathComponent("rollback-link"))
+    precondition(!restored && winner == latest && earlier == bytes)
+    precondition(unlinkat(directory, "rollback-link", 0) == 0)
 
     let composed = "Caf\u{e9}.txt"
     let decomposed = "Cafe\u{301}.txt"

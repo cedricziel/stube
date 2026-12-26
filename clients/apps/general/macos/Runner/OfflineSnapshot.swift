@@ -39,7 +39,7 @@ struct OfflineSnapshot {
   // the displaced inode: an editor can still have it open after the exchange.
   static func update(
     _ directory: Int32, _ archive: Int32, _ file: String, _ entry: String,
-    _ original: Data, _ incoming: Data, beforeExchange: () throws -> Void = {}
+    _ original: Data, _ incoming: Data, beforeRestore: () throws -> Void = {}, beforeExchange: () throws -> Void = {}
   ) throws -> Bool {
     guard incoming.count <= 16 * 1024 * 1024,
       let first = try read(directory, file), first.identity == entry, first.data == original
@@ -66,12 +66,24 @@ struct OfflineSnapshot {
     else { return false }
     let displaced = try read(recovery, file)
     guard exactName(output, file) != nil, let displaced else {
-      // Restore a late alias only while our staged inode still occupies the
-      // paired path. A second editor save must stay in place.
+      // Withdraw the candidate first. Verify what actually moved, then
+      // restore exclusively: a second save must win even during rollback.
       var live = stat()
-      if fstatat(directory, file, &live, AT_SYMLINK_NOFOLLOW) == 0,
-        live.st_dev == stagedInfo.st_dev, live.st_ino == stagedInfo.st_ino {
-        _ = renameatx_np(directory, file, recovery, file, UInt32(RENAME_SWAP))
+      guard let spelling = entryName(output),
+        fstatat(directory, spelling, &live, AT_SYMLINK_NOFOLLOW) == 0,
+        live.st_dev == stagedInfo.st_dev, live.st_ino == stagedInfo.st_ino
+      else { return false }
+      let withdrawn = "Incoming-" + UUID().uuidString
+      try beforeRestore()
+      guard renameatx_np(directory, spelling, recovery, withdrawn, UInt32(RENAME_EXCL)) == 0
+      else { return false }
+      if let moved = try read(recovery, withdrawn),
+        moved.identity == staged.identity, moved.data == incoming {
+        if renameatx_np(recovery, file, directory, spelling, UInt32(RENAME_EXCL)) == 0 {
+          _ = renameatx_np(recovery, withdrawn, recovery, file, UInt32(RENAME_EXCL))
+        }
+      } else {
+        _ = renameatx_np(recovery, withdrawn, directory, spelling, UInt32(RENAME_EXCL))
       }
       return false
     }
@@ -83,10 +95,15 @@ struct OfflineSnapshot {
 
   // Swift String equality accepts canonical equivalents. Consent requires exact bytes.
   private static func exactName(_ descriptor: Int32, _ requested: String) -> String? {
+    guard let actual = entryName(descriptor), actual.utf8.elementsEqual(requested.utf8)
+    else { return nil }
+    return actual
+  }
+
+  private static func entryName(_ descriptor: Int32) -> String? {
     var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
     guard fcntl(descriptor, F_GETPATH, &path) == 0,
-      let actual = String(validatingUTF8: path)?.split(separator: "/").last,
-      actual.utf8.elementsEqual(requested.utf8)
+      let actual = String(validatingUTF8: path)?.split(separator: "/").last
     else { return nil }
     return String(actual)
   }
