@@ -10,8 +10,8 @@ can disconnect and open local files with the system picker. A single local
 multiline editor treats Markdown as inert source. Limit notes to 1 MiB and
 images to 16 MiB. Never follow links or upload the map. Show the destination
 and freeze its ID when opening. Retain the draft on dialog dismissal in the
-current window until discarded or replaced explicitly. No persistent cache,
-tokens or cross-session drafts. Closing the window loses unsaved edits.
+current window until discarded or replaced explicitly. By default there is no persistent cache,
+token storage or cross-session draft. Closing the window loses unsaved edits.
 
 For direct editing fetch a selected managed note through authorized content
 before going offline. Use the same editor. Keep the existing download path
@@ -33,3 +33,13 @@ account, household or file details. Check again on history restoration.
 With storage blocked use a live channel. Unmount the previous desktop even
 when navigation cannot complete offline. Warn members to save work in other
 tabs first. No remote session polling or new authorization.
+
+## Device recovery
+
+Keep one optional age-encrypted snapshot per account, household and folder.
+Use the Files bundle’s existing age library and local storage with a Web
+Lock, comparing the saved value before changes. Bind the scope inside the
+encrypted payload too. Store only the note name and source with that binding.
+A new window must unlock the copy. A closed or switched session cannot
+complete a pending operation. Clearing site data or forgetting the passphrase
+can lose the copy. This does not enable offline login or replace exports.

@@ -19,6 +19,24 @@ Each Files window holds one draft. **Resume note** brings it back even when
 you select another note. To start another, first check your upload, then
 choose **Discard draft** and confirm. This clears only the local draft.
 
+## Keep a locked copy on this device
+
+Choose **Keep on device**, enter a long passphrase different from your
+account password and choose **Lock draft**. Wait for confirmation before
+closing Files. This saves one snapshot per folder for your account and
+household. Later edits and the map are excluded. If the controls are
+unavailable, keep Files open and reconnect before leaving.
+
+To recover, reopen the same folder online in the same browser or app.
+Choose **Upload → Edit offline note**, enter the passphrase and choose
+**Unlock draft**. Uploading still requires a separate action and permission.
+
+**Remove locked copy** deletes the snapshot after confirmation. Use it
+before saving a newer snapshot or leaving a shared device. Discarding the
+editor draft, signing out or losing folder access does not erase the locked
+copy. Keep the originals. Clearing site data or losing your passphrase can
+make recovery impossible.
+
 ## Open downloaded directions while offline
 
 In a web browser or Hub, open the shared **Trip** folder while

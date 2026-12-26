@@ -24,3 +24,8 @@
 - [x] 4.1 Fail `ends_other_tab` for account-menu sign-out and household switch in Chromium. Keep the second page on failed requests. Test restored pages. Run shell checks, spec checks and verify.
 - [x] 4.2 Fail `warns_before_restart`, fresh history restore and blocked-storage tests. Keep work on cancel or unchanged history. Hide the previous desktop even if navigation stalls.
 - [x] 4.3 Fail `restarts a cached page after a failed marker write`. Invalidate the stored baseline even when a live broadcast is missed.
+
+## 5. Recover a draft after closing Files
+
+- [x] 5.1 Fail `recovers_encrypted_draft` in the Hub host after reload and `isolates_draft` in Chromium. Save a private snapshot explicitly, unlock only within its original scope, refuse stale replacement and allow confirmed removal.
+- [ ] 5.2 Run the focused browser, module and spec checks and verify. Keep physical iPhone and iPad proof separate from simulated touch input and require green CI.
