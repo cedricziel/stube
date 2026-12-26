@@ -319,18 +319,38 @@ async fn members(
     Extension(handle): Extension<ApiHandle>,
     principal: Principal,
 ) -> Result<Json<Value>, Problem> {
-    let household = authorize(&ctx, &principal, "view_members").await?;
-    let (_, show_email) = permitted(&ctx, &principal, "manage_members").await?;
-    let items: Vec<MemberBody> = handle
-        .get()?
-        .households
-        .members(household)
-        .await
-        .map_err(account_problem)?
-        .into_iter()
-        .map(|m| MemberBody::new(m, show_email))
-        .collect();
-    Ok(Json(json!({ "items": items, "next_cursor": null })))
+    handle.household_members(&ctx, &principal).await.map(Json)
+}
+
+impl ApiHandle {
+    /// Returns the current household roster for REST and MCP.
+    ///
+    /// # Errors
+    ///
+    /// Denies callers without core read scope or household membership and
+    /// propagates failures reading the roster.
+    pub async fn household_members(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+    ) -> Result<Value, Problem> {
+        // The MCP catalog accepts write for reads, but this route requires read.
+        if !principal.scopes().has("core:read") {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let household = authorize(ctx, principal, "view_members").await?;
+        let (_, show_email) = permitted(ctx, principal, "manage_members").await?;
+        let items: Vec<MemberBody> = self
+            .get()?
+            .households
+            .members(household)
+            .await
+            .map_err(account_problem)?
+            .into_iter()
+            .map(|m| MemberBody::new(m, show_email))
+            .collect();
+        Ok(json!({ "items": items, "next_cursor": null }))
+    }
 }
 
 /// `GET /household/former-members`: the accounts that left this household or were removed,

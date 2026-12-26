@@ -4,6 +4,8 @@ Stube Hub shows the apps your household has turned on. **Files** and **Photos** 
 
 To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes. On the web, open **Settings → Households** and choose **Members of** followed by the current household name.
 
+An assistant you approve for **List household members** can also show the current roster. If you manage members, the assistant can see their email addresses.
+
 If you own or administer the household, choose **Invite a member**. Check the household name and choose **Create invitation**. Tap the share icon and choose the recipient privately. Anyone with the link can join once as a member within seven days. **Done** hides the link and leaves it valid. If Hub loses the response, choose **Retry invitation** to recover the same link.
 
 If someone just added you to a household, tap **Refresh households** beside your household name in Settings. You stay in your current household until you choose another one.
