@@ -12,6 +12,7 @@ import { mount } from "../../src/index.ts";
 import { pathId } from "../../src/api.ts";
 import {
   HOME,
+  childrenPath,
   SPACES,
   fileId,
   filesContext,
@@ -32,7 +33,12 @@ const content = (n: number) =>
   `GET /api/files/v1/files/${pathId(fileId(n))}/content`;
 const bytes = new Uint8Array([255, 216, 255, 1, 2, 3]);
 
-async function search(denied = false, wrongKey = false) {
+async function search({
+  denied = false,
+  wrongKey = false,
+  phrase = "SERVICE charge",
+  denyNext = false,
+} = {}) {
   const identity = await generateIdentity();
   const encrypt = new Encrypter();
   encrypt.addRecipient(await identityToRecipient(identity));
@@ -50,7 +56,12 @@ async function search(denied = false, wrongKey = false) {
   const ctx = filesContext({
     api: {
       ...SPACES,
-      ...folder(node(HOME, ""), [bill]),
+      ...folder(
+        node(HOME, ""),
+        denyNext ? [bill, node(folderId(3), "Bill-" + "b".repeat(32))] : [bill],
+      ),
+      [childrenPath(folderId(3))]: () =>
+        problem(403, "urn:stube:problem:forbidden"),
       ...folder(bill, [
         node(fileId(1), "bill.txt.age"),
         node(fileId(2), "original.jpg.age"),
@@ -71,7 +82,7 @@ async function search(denied = false, wrongKey = false) {
     new File(["# key\n" + key + "\n"], "bill.key"),
   );
   fireEvent.input(screen.getByLabelText("Printed phrase"), {
-    target: { value: "SERVICE charge" },
+    target: { value: phrase },
   });
   expect(transcript).not.toHaveBeenCalled();
   (await screen.findByRole("button", { name: "Find on this device" })).click();
@@ -101,7 +112,7 @@ it("finds a printed phrase locally and exports the original", async () => {
 });
 
 it("clears matches when export is denied", async () => {
-  await search(true);
+  await search({ denied: true });
   const click = vi
     .spyOn(HTMLAnchorElement.prototype, "click")
     .mockImplementation(() => undefined);
@@ -114,7 +125,18 @@ it("clears matches when export is denied", async () => {
 });
 
 it("keeps a Home viewer with another key from seeing the supplier", async () => {
-  await search(false, true);
+  await search({ wrongKey: true });
   await screen.findByText(/Search incomplete/);
+  expect(document.body.textContent).not.toContain("Grid Co");
+});
+
+it("excludes the generated supplier header from printed phrases", async () => {
+  await search({ phrase: "supplier" });
+  await screen.findByText("No matches in readable bills.");
+});
+
+it("discards earlier matches when the next folder is denied", async () => {
+  await search({ denyNext: true });
+  await screen.findByRole("alert");
   expect(document.body.textContent).not.toContain("Grid Co");
 });

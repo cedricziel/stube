@@ -87,9 +87,10 @@ export async function findBills(
       incomplete = true;
       continue;
     }
-    if (normalize(text).includes(query)) {
+    const split = text.indexOf("\n");
+    if (normalize(text.slice(split + 1)).includes(query)) {
       matches.push({
-        supplier: text.slice(10, text.indexOf("\n")),
+        supplier: text.slice("Supplier: ".length, split),
         folder: folder.name,
         original,
       });
