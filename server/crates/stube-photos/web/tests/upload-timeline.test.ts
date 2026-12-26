@@ -236,6 +236,26 @@ describe("Upload on the timeline", () => {
     });
   });
 
+  it("focus_after_a_switch_keeps_the_page_home", async () => {
+    const { server, element } = open();
+    await found(element, "Upload");
+    const rest = server.answer.on.bind(server.answer);
+    server.answer.on = (call) =>
+      call.route === "GET /api/files/v1/spaces"
+        ? Response.json({
+            items: [{ kind: "home", root: "stube:files:folder:other" }],
+          })
+        : rest(call);
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    await choose(element, [photo()]);
+    await uploads.idle();
+    await waitFor(() => {
+      expect(element.textContent).toContain("Reload this page");
+    });
+    expect(server.routes("POST ")).toEqual([]);
+  });
+
   it("drop_uploads_files", async () => {
     const { server, element } = open();
     await found(element, "Upload");

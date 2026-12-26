@@ -9,7 +9,7 @@
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
   import Uploads from "./Uploads.svelte";
-  import { ACCEPT, homeRoot } from "./upload-destination.ts";
+  import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, canUseAlbums, parseAlbumRoute } from "./albums.ts";
@@ -93,7 +93,11 @@
   async function checkHome(): Promise<void> {
     if (canUpload || ctx.session.kind === "link") return;
     try {
-      canUpload = (await homeRoot(ctx.api, ctx.signal)) !== undefined;
+      const home = await homeRoot(ctx.api, ctx.signal);
+      // Read after the home space, so a switch between the two is seen.
+      const here = await inSessionHousehold(ctx.api, ctx.session.householdId, ctx.signal);
+      uploads.usePageHome(here ? home : null);
+      canUpload = home !== undefined;
     } catch (error) {
       // Asked again when the window gets the focus.
       if (!ctx.signal.aborted) console.warn(error);

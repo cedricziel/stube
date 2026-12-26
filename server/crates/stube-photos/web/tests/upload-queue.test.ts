@@ -27,6 +27,7 @@ function setup(
     retryDelay: () => 0,
   });
   queue.attach({ api: server.api, progress });
+  queue.usePageHome(ROOT);
   const states = () => queue.items.map((item) => item.state);
   return { server, queue, progress, states };
 }
@@ -217,6 +218,7 @@ describe("UploadQueue", () => {
       },
     });
     queue.attach({ api: server.api, progress: vi.fn() });
+    queue.usePageHome(ROOT);
     queue.add([photo()], { album: ALBUM });
     await queue.idle();
     expect(busy).toBe(true);
@@ -269,6 +271,7 @@ describe("UploadQueue", () => {
       },
     });
     queue.attach({ api: server.api, progress: vi.fn() });
+    queue.usePageHome(ROOT);
     queue.add([photo()], { album: ALBUM });
     await queue.idle();
     expect(queue.items[0]).toMatchObject({
@@ -438,6 +441,7 @@ describe("after a batch", () => {
       retryDelay: () => 0,
     });
     queue.attach({ api: server.api, progress: vi.fn() });
+    queue.usePageHome(ROOT);
     const landed = vi.fn();
     queue.onLanded(landed);
     const lookups = () => server.routes("POST /api/photos/v1/assets/lookup");
@@ -499,7 +503,7 @@ describe("a household switch under the queue", () => {
         : rest(call);
   }
   const SWITCHED =
-    "You switched to another account or household. Choose the files again.";
+    "You switched to another account or household. Reload this page, then choose the files again.";
   const switched = { state: "failed", note: SWITCHED, retryable: false };
   const ADD = "POST /api/photos/v1/albums/";
 
@@ -594,6 +598,48 @@ describe("a household switch under the queue", () => {
     await queue.idle();
     expect(queue.items[0]).toMatchObject(switched);
     expect(server.routes("POST ")).toEqual([]);
+  });
+
+  it("files_chosen_after_the_switch_in_a_stale_tab_are_refused", async () => {
+    const server = fakeServer();
+    const { queue } = setup(server);
+    switchHousehold(server);
+    queue.add([photo()]);
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject(switched);
+    expect(server.routes("POST ")).toEqual([]);
+  });
+
+  it("a_page_of_another_household_than_its_session_takes_nothing", async () => {
+    const server = fakeServer();
+    const queue = new UploadQueue({ hash: () => Promise.resolve(HASH) });
+    queue.attach({ api: server.api, progress: vi.fn() });
+    queue.usePageHome(null);
+    queue.add([photo()]);
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject(switched);
+    expect(server.routes("POST ")).toEqual([]);
+  });
+
+  it("an_unknown_home_space_refuses_the_files_instead_of_adopting_one", async () => {
+    const server = fakeServer();
+    const queue = new UploadQueue({ hash: () => Promise.resolve(HASH) });
+    queue.attach({ api: server.api, progress: vi.fn() });
+    queue.add([photo()]);
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({
+      state: "failed",
+      note: "Could not check where to upload. Try again.",
+      retryable: true,
+    });
+    expect(server.calls).toEqual([]);
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(queue.items[0]?.state).toBe("failed");
+    queue.usePageHome(ROOT);
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(queue.items[0]?.state).toBe("done");
   });
 
   it("nothing_is_added_to_an_album_after_a_switch", async () => {

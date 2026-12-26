@@ -46,8 +46,13 @@ The client SHALL accept the media types Photos indexes. When the browser gives n
 
 #### Scenario: Denied after a household switch
 
-- **WHEN** a member switches account or household in another tab while chosen files wait, upload, or wait for "Upload anyway" or Retry
-- **THEN** those files fail with "You switched to another account or household. Choose the files again.", no file is created and nothing is added to an album
+- **WHEN** a member switches account or household in another tab, before choosing files or while chosen files wait, upload, or wait for "Upload anyway" or Retry
+- **THEN** those files fail with "You switched to another account or household. Reload this page, then choose the files again.", no file is created and nothing is added to an album
+
+#### Scenario: Unknown home space
+
+- **WHEN** files are chosen before the page knows its home space
+- **THEN** they fail with "Could not check where to upload. Try again." and nothing is sent
 
 ### Requirement: Identical content is sent once
 
