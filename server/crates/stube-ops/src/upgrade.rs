@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sqlx::PgConnection;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use super::schedule::{complete, destination};
-use super::{Error, FULL, KnownMigrations, Result, root, snapshot};
+use super::{Error, FULL, KnownMigrations, Result, root, setting, snapshot};
 
 /// The states of the schema whose newest `pre-upgrade` set is kept.
 const KEEP: usize = 2;
@@ -75,18 +77,61 @@ fn decide(destination_configured: bool) -> Action {
 }
 
 /// What a copy that failed means for the update.
-fn after_failure(error: &Error, switch: bool) -> Result<()> {
+fn after_failure(error: &Error, switch: bool) -> Result<Outcome> {
     let cause = cause(error);
     if switch {
         say(&format!(
             "updating without a copy because {WITHOUT_COPY} is set: {cause}"
         ));
-        return Ok(());
+        return Ok(Outcome::WithoutCopy(cause));
     }
     Err(Error::Upgrade(format!(
         "the update was stopped before anything was changed, because no copy could be made: \
          {cause}. Fix that and update again, or set {WITHOUT_COPY}=true to update without a copy"
     )))
+}
+
+/// How an update that was going to change the schema went on, as the server shows it.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Copied,
+    /// No destination is configured.
+    NoDestination,
+    /// A destination is configured, could not take the copy, and the switch let the update go on.
+    WithoutCopy(String),
+}
+
+/// `update.json` next to the master key file, where the server looks. It is no setting of its
+/// own: an older server refuses one it does not know, and both already know the key file.
+fn record_file(master_key_file: &Path) -> PathBuf {
+    master_key_file.with_file_name("update.json")
+}
+
+/// Leaves the outcome where the server reads it, replacing the record of the update before. It
+/// is a courtesy: a failure to write it never stops an update.
+fn leave_record(outcome: &Outcome) {
+    let file = record_file(&setting(
+        "STUBE_SERVER__MASTER_KEY_FILE",
+        "/keys/master.key",
+    ));
+    if let Err(error) = write_record(&file, outcome, OffsetDateTime::now_utc()) {
+        say(&format!(
+            "could not leave the record of this update for the server: {error}"
+        ));
+    }
+}
+
+fn write_record(file: &Path, outcome: &Outcome, at: OffsetDateTime) -> io::Result<()> {
+    let (name, reason) = match outcome {
+        Outcome::Copied => ("copied", None),
+        Outcome::NoDestination => ("no_destination", None),
+        Outcome::WithoutCopy(reason) => ("without_copy", Some(reason.as_str())),
+    };
+    let at = at.format(&Rfc3339).map_err(io::Error::other)?;
+    let record = serde_json::json!({"at": at, "outcome": name, "reason": reason});
+    let staged = file.with_extension("json.tmp");
+    fs::write(&staged, record.to_string())?;
+    fs::rename(&staged, file)
 }
 
 fn cause(error: &Error) -> String {
@@ -191,18 +236,22 @@ pub(super) async fn run(known: &KnownMigrations, plan_only: bool) -> Result<Opti
                 return Ok(None);
             }
             match action {
-                Action::WithoutCopy => say(
-                    "the update runs without a copy: no backup destination is configured (set \
-                     STUBE_BACKUP_PATH, see docs/operations/backup.md)",
-                ),
+                Action::WithoutCopy => {
+                    say(
+                        "the update runs without a copy: no backup destination is configured \
+                         (set STUBE_BACKUP_PATH, see docs/operations/backup.md)",
+                    );
+                    leave_record(&Outcome::NoDestination);
+                }
                 Action::Copy => {
                     let switch = std::env::var(WITHOUT_COPY).is_ok_and(|v| v == "true");
                     match copy().await {
                         Ok(set) => {
                             say(&format!("copy made and checked: {}", set.display()));
+                            leave_record(&Outcome::Copied);
                             return Ok(Some(set));
                         }
-                        Err(error) => after_failure(&error, switch)?,
+                        Err(error) => leave_record(&after_failure(&error, switch)?),
                     }
                 }
             }
@@ -277,7 +326,10 @@ mod tests {
             };
             assert!(message.contains("before anything was changed"), "{message}");
             assert!(message.contains(WITHOUT_COPY), "{message}");
-            assert!(after_failure(&error, true).is_ok());
+            assert!(matches!(
+                after_failure(&error, true),
+                Ok(Outcome::WithoutCopy(_))
+            ));
         }
         let Err(Error::Upgrade(message)) = after_failure(&Error::Full, false) else {
             panic!("a full destination must stop the update");
@@ -366,6 +418,45 @@ mod tests {
         let text = fs::read_to_string(&path)?.replace("\"pre-upgrade\"", "\"manual\"");
         fs::write(&path, text)?;
         assert!(super::super::verify::inventory(&dir.path().join("a")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_record_lies_next_to_the_master_key() {
+        assert_eq!(
+            record_file(Path::new("/keys/master.key")),
+            Path::new("/keys/update.json")
+        );
+    }
+
+    #[test]
+    fn what_became_of_an_update_is_left_for_the_server() -> io::Result<()> {
+        let dir = crate::temp()?;
+        let file = dir.path().join("update.json");
+        let at = time::macros::datetime!(2026-12-26 10:30:00 UTC);
+        write_record(&file, &Outcome::Copied, at)?;
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+        assert_eq!(
+            record,
+            serde_json::json!({"at": "2026-12-26T10:30:00Z", "outcome": "copied", "reason": null})
+        );
+        // The newest update replaces the one before it.
+        write_record(
+            &file,
+            &Outcome::WithoutCopy("the backup destination is full".into()),
+            at,
+        )?;
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+        assert_eq!(record["outcome"], "without_copy");
+        assert_eq!(record["reason"], "the backup destination is full");
+        write_record(&file, &Outcome::NoDestination, at)?;
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+        assert_eq!(record["outcome"], "no_destination");
+        assert_eq!(
+            fs::read_dir(dir.path())?.count(),
+            1,
+            "no temporary file is left"
+        );
         Ok(())
     }
 }
