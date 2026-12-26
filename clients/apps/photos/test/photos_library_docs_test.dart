@@ -89,7 +89,7 @@ void main() {
     final start = text.indexOf('## Browse by month and day');
     final section = text.substring(start, text.indexOf('\n## ', start + 1));
 
-    expect(section, contains('A **heart** at the top left'));
+    expect(section, contains('A **heart** at the top right'));
     expect(section, contains('marked as a favourite'));
     expect(section, contains('the length sits beside the glyph'));
     expect(section, contains('**1:23**'));

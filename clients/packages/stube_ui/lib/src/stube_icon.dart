@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:stube_tokens/stube_tokens.dart';
@@ -13,6 +15,7 @@ class StubeIcon extends StatelessWidget {
     super.key,
     this.size,
     this.color,
+    this.shadow,
     this.semanticLabel,
   });
 
@@ -24,6 +27,12 @@ class StubeIcon extends StatelessWidget {
 
   /// The tint; defaults to the ambient icon colour.
   final Color? color;
+
+  /// A soft glow of this colour under the icon, for one that sits on a picture.
+  final Color? shadow;
+
+  /// How far the glow spreads.
+  static const shadowBlur = 2.0;
 
   /// What the icon means. Without it the icon is decorative and screen readers skip it.
   final String? semanticLabel;
@@ -39,14 +48,30 @@ class StubeIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final side = size ?? StubeDimensions.iconMd;
     final tint = color ?? IconTheme.of(context).color;
-    final picture = SvgPicture.string(
+    Widget draw(Color? colour) => SvgPicture.string(
       sourceOf(name),
       width: side,
       height: side,
-      colorFilter: tint == null
+      colorFilter: colour == null
           ? null
-          : ColorFilter.mode(tint, BlendMode.srcIn),
+          : ColorFilter.mode(colour, BlendMode.srcIn),
     );
+    Widget picture = draw(tint);
+    final under = shadow;
+    if (under != null) {
+      picture = Stack(
+        children: <Widget>[
+          ImageFiltered(
+            imageFilter: ImageFilter.blur(
+              sigmaX: shadowBlur,
+              sigmaY: shadowBlur,
+            ),
+            child: draw(under),
+          ),
+          picture,
+        ],
+      );
+    }
     if (semanticLabel == null) return ExcludeSemantics(child: picture);
     return Semantics(label: semanticLabel, child: picture);
   }

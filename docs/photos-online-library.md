@@ -18,9 +18,9 @@ Library is the first tab when you open Photos. The bar at the top says **Library
 
 A tile can carry small marks on a contrasting background, so they read on any picture:
 
-- A **heart** at the top left means the server has that photo or video marked as a favourite.
+- A **heart** at the top right means the server has that photo or video marked as a favourite.
 - A **motion photo** has a circular badge at the bottom left. The second photo in the first row shows this badge and a favourite heart. Opening it shows the still image; choose **Play motion** to play its short clip.
-- A video shows a play glyph at the bottom left. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
+- A video shows a play glyph at the bottom right. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
 - The marks are not buttons and do not take keyboard focus. Tapping a tile does what it always did: a photo opens its still preview, and a video plays.
 - A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
 - A screen reader reads each tile once, as its date, then "motion photo" for a photo with a paired clip or "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.

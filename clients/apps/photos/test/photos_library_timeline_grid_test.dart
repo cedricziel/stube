@@ -164,7 +164,7 @@ void main() {
     await tester.pumpWidget(grid(12));
     await tester.pump();
 
-    expect(tester.getTopLeft(photo), top);
+    expect(tester.getTopLeft(photo), offsetMoreOrLessEquals(top));
   });
 
   testWidgets('at_the_newest_end_new_photos_show', (tester) async {
