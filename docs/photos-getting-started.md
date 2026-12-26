@@ -174,13 +174,13 @@ Current `main`, unreleased: you can also add photos and videos from Photos on th
 
 1. Open the Photos timeline.
 2. Choose **Upload** and pick your files, or drop them on the page.
-3. Follow each file under **Uploads**. A large file shows **Preparing…** while the browser reads it, before anything is sent. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
+3. Follow the progress on the **Uploads** line at the bottom. Choose it to see each file; it opens by itself if one fails. A large file shows **Preparing…** while the browser reads it, before anything is sent. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
 
 To upload into an album, open it, choose **Add photos**, then **Choose from your computer**, or drop the files on the album. Read who can see the album, then choose **Upload and add**. This works in your own albums and in shared albums you may add to.
 
 You need a home space of your own in Files. Without one, for example as a guest, you do not see **Upload**. It is also missing when you open Photos through a shared link.
 
-A file that says **Already in your library** is not sent again. A file type Photos does not support is skipped and named in the list, and the other files continue.
+A file that says **Already in your library** is not sent again. An empty file, or a file type Photos does not support, is skipped and named in the list, and the other files continue.
 
 Uploads go to the folder **Uploaded to Photos** in your home space. If you have shared that folder, Photos uses **Uploaded to Photos (2)** instead, and so on, so that new uploads stay private. If your whole home space is shared, Photos asks first: choose **Upload anyway** if others may see the files, or **Cancel uploads**.
 

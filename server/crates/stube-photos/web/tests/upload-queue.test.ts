@@ -63,6 +63,19 @@ describe("UploadQueue", () => {
     expect(server.calls).toEqual([]);
   });
 
+  it("an_empty_file_is_refused_and_not_sent", async () => {
+    const { server, queue } = setup();
+    queue.add([photo("empty.jpg", 0)]);
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({
+      name: "empty.jpg",
+      state: "failed",
+      retryable: false,
+      note: "This file is empty",
+    });
+    expect(server.calls).toEqual([]);
+  });
+
   it("check_runs_for_every_batch", async () => {
     const { server, queue } = setup();
     queue.add([photo()]);

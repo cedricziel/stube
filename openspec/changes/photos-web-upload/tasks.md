@@ -45,3 +45,8 @@ A member uploads straight into an album. Tests in `server/crates/stube-photos/we
 - [x] 5.2 Show "Preparing…" while a file is read; prove with the hash tests in `server/crates/stube-files/web/test/`, `preparing a file` in `upload-queue.test.ts` and `upload-panel.test.ts`.
 - [x] 5.3 Count failed files in the overall line; prove with `web/packages/ui/test/upload-panel.test.ts`.
 - [x] 5.4 Keep no "no home space" answer; prove with `server/crates/stube-photos/web/tests/upload-home-gained.test.ts`.
+
+## 6. A list that leaves the photos visible (scope `ui`, `photos`)
+
+- [x] 6.1 Keep the list to one line in Photos, opening on a failure and to at most a third of the window; prove with `web/packages/ui/test/upload-panel.test.ts` (`is_one_line_until_it_is_opened`, `opens_by_itself_for_a_failure_and_stays_closed_once_closed`) and `test/browser/upload-panel.test.ts` (`opens_to_at_most_a_third_of_the_window`).
+- [x] 6.2 Refuse a file of 0 bytes; prove with `server/crates/stube-photos/web/tests/upload-queue.test.ts` (`an_empty_file_is_refused_and_not_sent`).
