@@ -423,10 +423,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
-  void _selectDestination(String next) {
+  void _refreshOnEntry(String next) {
     if (next == 'music' && next != _open) {
       unawaited(_mounts[next]?.refreshRoute());
     }
+  }
+
+  void _selectDestination(String next) {
+    _refreshOnEntry(next);
     setState(() => _open = next);
   }
 
@@ -641,6 +645,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (current() && !_selectIncomingTab(module)) {
           message = 'That app has no tab in Hub. Check Settings → Modules.';
         }
+      } else if (musicTrackPath(web, widget.session.server.origin)
+          case final path?) {
+        if (current()) message = await _openIncomingTrack(path);
       } else if (_photosPath(web) case final path?) {
         if (current()) _showPhotos(path);
       } else if (widget.loadHostPage == null) {
@@ -684,6 +691,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
     final module = _appForAddress(link);
     if (module != null && current() && _selectIncomingTab(module)) return null;
+    if (musicTrackPath(link, widget.session.server.origin) case final path?) {
+      if (!current()) return null;
+      return _openIncomingTrack(path);
+    }
     if (_photosPath(link) case final path?) {
       if (current()) _showPhotos(path);
       return null;
@@ -798,6 +809,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _closeModules();
     setState(() => _open = _photosId);
     _nativeMountFor(_photosId).openRoute(path);
+  }
+
+  Future<String?> _openIncomingTrack(String path) async {
+    if (_hostsMusic) {
+      _closeModules();
+      if (await _showWebRoute('music', path)) return null;
+    }
+    return 'Music is unavailable in this household.';
   }
 
   bool get _hostsMusic =>
@@ -1145,6 +1164,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       },
       notify: false,
     );
+    _refreshOnEntry(open);
     setState(() {
       _problem = null;
       _open = open;

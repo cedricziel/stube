@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/open_link_page.dart';
 import 'package:general/private_link.dart';
@@ -83,6 +84,7 @@ void main() {
     double textScale = 1,
     bool hosted = true,
     SharedLinkInbox? shared,
+    IncomingLinks? incoming,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -99,6 +101,7 @@ void main() {
           webSession: cleanup,
           loadHostPage: hosted ? () async => assets : null,
           sharedLinks: shared,
+          incomingLinks: incoming,
           openInBrowser: (url) async {
             launched.add(url);
             return true;
@@ -260,8 +263,53 @@ void main() {
       hasLength(2),
       reason: 'Returning to Music must recheck the selected track',
     );
+    await tester.tap(inBar('Files'));
+    await idle(tester);
+    server.modules[homeId]!.removeWhere((module) => module['id'] == 'files');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester, done: () => inBar('Files').evaluate().isEmpty);
+    await idle(tester);
+    expect(
+      music.scripts.where((script) => script.contains('/track/$track')),
+      hasLength(3),
+    );
     expect(launched, isEmpty);
   });
+
+  for (final authorized in [true, false]) {
+    for (final wrapped in [true, false]) {
+      testWidgets(
+        'music_track_system_link authorized=$authorized wrapped=$wrapped',
+        (tester) async {
+          musicOnly(authorized: authorized);
+          final links = IncomingLinks();
+          await openShell(tester, incoming: links);
+          if (authorized) {
+            await mountModule(tester, name: 'Music');
+          } else {
+            await settle(
+              tester,
+              done: () => find.text('No access to Music').evaluate().isNotEmpty,
+            );
+          }
+          await tester.tap(inBar('Settings'));
+          await idle(tester);
+          final address = '$home/app/music/track/$track';
+          links.offer(
+            wrapped ? PrivateLink.shortcut(Uri.parse(address))! : address,
+          );
+          await idle(tester);
+          expect(launched, isEmpty);
+          if (authorized) {
+            expect(routePushes().last, contains('/track/$track'));
+          } else {
+            expect(find.text('No access to Music'), findsOneWidget);
+            expect(page().pages.where((p) => p.baseUrl != null), isEmpty);
+          }
+        },
+      );
+    }
+  }
 
   testWidgets('music_track_denied_loads_no_bundle', (tester) async {
     musicOnly(authorized: false);
