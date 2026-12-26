@@ -382,7 +382,9 @@ describe("launcher panel", () => {
 
   it("clears_the_words_with_its_own_button_and_keeps_the_keyboard", async () => {
     showLauncher();
-    expect(page.getByRole("button", { name: "Clear search" }).query()).toBeNull();
+    expect(
+      page.getByRole("button", { name: "Clear search" }).query(),
+    ).toBeNull();
     typeQuery("zzz");
     await userEvent.click(page.getByRole("button", { name: "Clear search" }));
     const input = document.querySelector<HTMLInputElement>("[role=combobox]");
