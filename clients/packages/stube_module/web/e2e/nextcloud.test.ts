@@ -3,9 +3,9 @@ import { expect, it } from "vitest";
 import { SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost } from "./files-host.ts";
 
-// Stored ZIP with a single Holiday/One.txt containing "abc".
+// Deflated ZIP with a single Holiday/One.txt containing "abc".
 const archive = Buffer.from(
-  "UEsDBBQAAAAAAAAAIVrCQSQ1AwAAAAMAAAAPAAAASG9saWRheS9PbmUudHh0YWJjUEsBAhQDFAAAAAAAAAAhWsJBJDUDAAAAAwAAAA8AAAAAAAAAAAAAAIABAAAAAEhvbGlkYXkvT25lLnR4dFBLBQYAAAAAAQABAD0AAAAwAAAAAAA=",
+  "UEsDBBQAAAAIAAAAIVrCQSQ1BQAAAAMAAAAPAAAASG9saWRheS9PbmUudHh0S0xKBgBQSwECFAMUAAAACAAAACFawkEkNQUAAAADAAAADwAAAAAAAAAAAAAAgAEAAAAASG9saWRheS9PbmUudHh0UEsFBgAAAAABAAEAPQAAADIAAAAAAA==",
   "base64",
 );
 
