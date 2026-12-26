@@ -1070,7 +1070,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Albums stays mounted in the tab stack. Never present Files over another tab.
-    if (!TickerMode.of(context) || ModalRoute.isCurrentOf(context) == false) {
+    if (!TickerMode.valuesOf(context).enabled ||
+        ModalRoute.isCurrentOf(context) == false) {
       _savingGeneration = null;
     }
   }
