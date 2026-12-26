@@ -1,0 +1,86 @@
+import { createTestContext } from "@stube/sdk/testing";
+import { render, fireEvent, cleanup } from "@testing-library/svelte";
+import { afterEach, test, expect } from "vitest";
+import Root from "../src/Root.svelte";
+afterEach(cleanup);
+
+test("named lists mix tasks and survive rename", async () => {
+  const ctx = createTestContext();
+  const lists: {
+    name: string;
+    id: string;
+    legacy: string | null;
+    revision: number;
+  }[] = [{ id: "one", name: "Shopping", legacy: "shopping", revision: 1 }];
+  const tasks: unknown[] = [];
+  function respond(path: string, init?: RequestInit) {
+    const body =
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as { name: string })
+        : { name: "" };
+    if (path.endsWith("/lists") && init?.method === "POST") {
+      const list = { ...body, id: "two", legacy: null, revision: 1 };
+      lists.push(list);
+      return Response.json(list);
+    }
+    if (path.endsWith("/lists/two") && init?.method === "PUT") {
+      expect(body).toEqual({ name: "Summer", revision: 1 });
+      const list = lists[1];
+      if (!list) throw new Error("Missing list");
+      return Response.json(
+        Object.assign(list, { name: body.name, revision: 2 }),
+      );
+    }
+    if (path.endsWith("/shopping") && init?.method === "POST") {
+      expect(body).toEqual({ label: "Pack", list_id: "two" });
+      tasks.push({ ...body, id: "a", revision: 1, checked: false });
+      return Response.json(tasks[0]);
+    }
+    const items = path.endsWith("/lists")
+      ? lists
+      : path.endsWith("shopping?list_id=two")
+        ? tasks
+        : path.endsWith("chores?list_id=two")
+          ? [
+              {
+                title: "Water plants",
+                due_on: "2026-12-29",
+                assignee: null,
+                id: "b",
+              },
+            ]
+          : [];
+    return Response.json({ items, next_cursor: null });
+  }
+  const view = render(Root, {
+    ctx: {
+      ...ctx,
+      api: {
+        ...ctx.api,
+        fetch: (path: string, init?: RequestInit) =>
+          Promise.resolve(respond(path, init)),
+      },
+    },
+  });
+  const click = async (name: string) =>
+    fireEvent.click(await view.findByRole("button", { name }));
+  const fill = async (label: string, value: string) =>
+    fireEvent.input(await view.findByLabelText(label), { target: { value } });
+  await view.findByText("Your list is empty.");
+  await click("New list");
+  await fill("List name", "Trip");
+  await click("Create");
+  await view.findByText("Water plants");
+  await fill("Task", "Pack");
+  await click("Add");
+  await view.findByText("Pack");
+  await click("Rename");
+  await fill("List name", "Summer");
+  await click("Save");
+  await view.findByRole("heading", { name: "Summer" });
+  expect(view.getByText("Water plants")).toBeTruthy();
+  expect(view.getByText("Pack")).toBeTruthy();
+  ctx.navigate("/shopping");
+  await view.findByText("Your list is empty.");
+  expect(view.queryByText("Pack")).toBeNull();
+});

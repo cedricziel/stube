@@ -1,22 +1,23 @@
-# Shop together
+# Organize household tasks
 
-Sign in to the same household on each phone and open **Tasks** in the web app. Everyone in the household except guests can read and change the list.
+Open **Tasks** on the web. Everyone in the household except guests can read and edit all lists. Shopping and Chores keep their existing tasks. You can rename either one.
 
-1. Enter **Milk** in **Item** and tap **Add**. Wait for Milk to appear.
-2. On the other phone, open **Tasks** or tap **Refresh**. Tap **Buy** beside Milk when you put it in the basket. Look for **Bought**.
-3. On the first phone, come back to the tab or tap **Refresh** to confirm the purchase. Tap **Undo** to correct a mistake. Bought items stay on the list.
+1. Choose **New list**, type a name such as **Summer trip** and select **Create**.
+2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
+3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**.
+4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Rename** to change the current list’s name.
 
-The list doesn’t update continuously. If a change is uncertain, use **Retry** in the same tab so the request keeps its original key. If someone else changed the item, check the refreshed list before acting again. If refresh fails, reconnect and tap **Refresh** before relying on the list.
+## Finish a task
 
-## Synthetic check
+Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
 
-Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. In a 360 × 740 Chromium viewport, two mounted sessions with distinct test accounts shared a simulated list. Alex added Milk, Sam marked it bought and Alex saw **Undo** after refreshing. Separate tests exercised a lost reply and denied access. This check uses synthetic responses. Physical phones and a live household remain unverified.
+A weekly task stays on the list. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you.
 
-## Assign a weekly chore
+Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed the task, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
 
-In **Tasks**, choose **Chores**. Enter the chore, choose the first due date and select a household member under **Assigned to**. Tap **Assign weekly**. Check the name and date beside the chore.
+## Browser checks
 
-Tap **Complete** when the work is done. The due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the chore says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you. Refresh on the other phone to confirm.
+Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, and retrying after a lost reply.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
 

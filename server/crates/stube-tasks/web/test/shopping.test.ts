@@ -1,3 +1,4 @@
+import { lists } from "./fixtures.ts";
 import { createTestContext } from "@stube/sdk/testing";
 import {
   render,
@@ -19,7 +20,18 @@ function phone(
 ) {
   const ctx = createTestContext({ session: { accountId } });
   const { container } = render(Root, {
-    ctx: { ...ctx, api: { ...ctx.api, fetch } },
+    ctx: {
+      ...ctx,
+      api: {
+        ...ctx.api,
+        fetch: (path: string, init?: RequestInit) =>
+          path.endsWith("/lists")
+            ? Promise.resolve(lists())
+            : path.includes("/chores?") || path.endsWith("/members")
+              ? Promise.resolve(page([]))
+              : fetch(path, init),
+      },
+    },
   });
   return within(container);
 }
@@ -35,12 +47,14 @@ test("shopping_phone_shows_confirmed_state", async () => {
     .mockResolvedValueOnce(page([{ ...milk, checked: true, revision: 1 }]));
   const view = phone(fetch);
   expect(view.getByText(/except guests/i)).toBeTruthy();
-  await fireEvent.click(await view.findByRole("button", { name: "Buy Milk" }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: "Complete Milk" }),
+  );
   const retry = await view.findByText("Retry");
-  expect(view.queryByText("Bought")).toBeNull();
+  expect(view.queryByText("Completed (1)")).toBeNull();
   await fireEvent.click(retry);
   await fireEvent.click(await view.findByText("Retry"));
-  await view.findByText("Bought");
+  await view.findByText("Completed (1)");
   const key = (i: number) =>
     new Headers(fetch.mock.calls[i]?.[1]?.headers).get("Idempotency-Key");
   expect(key(1)).toBeTruthy();
@@ -61,6 +75,7 @@ test("denial_discards_late_response", async () => {
   const view = phone(fetch);
   await view.findByText("Milk");
   await fireEvent.click(view.getByText("Refresh"));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   await fireEvent(document, new Event("visibilitychange"));
   await view.findByText(/access/i);
   finish(page([milk]));
@@ -74,7 +89,9 @@ test("two_members_confirm_purchase", async () => {
   let items: (typeof milk)[] = [];
   function fetch(path: string, init?: RequestInit) {
     if (init?.method === "POST") {
-      expect(init.body).toBe(JSON.stringify({ label: "Milk" }));
+      expect(init.body).toBe(
+        JSON.stringify({ label: "Milk", list_id: "shopping" }),
+      );
       items = [milk];
     } else if (init?.method === "PUT") {
       expect(path).toBe("/api/tasks/v1/shopping/one/checked");
@@ -85,15 +102,17 @@ test("two_members_confirm_purchase", async () => {
   }
   const alex = phone(fetch);
   await alex.findByText("Your list is empty.");
-  await fireEvent.input(alex.getByLabelText("Item"), {
+  await fireEvent.input(alex.getByLabelText("Task"), {
     target: { value: "Milk" },
   });
   await fireEvent.click(alex.getByText("Add"));
   await alex.findByText("Milk");
   const sam = phone(fetch, "sam");
-  await fireEvent.click(await sam.findByRole("button", { name: "Buy Milk" }));
-  await sam.findByText("Bought");
-  expect(alex.queryByText("Bought")).toBeNull();
+  await fireEvent.click(
+    await sam.findByRole("button", { name: "Complete Milk" }),
+  );
+  await sam.findByText("Completed (1)");
+  expect(alex.queryByText("Completed (1)")).toBeNull();
   await fireEvent.click(alex.getByText("Refresh"));
   await alex.findByRole("button", { name: "Undo Milk" });
 });
@@ -109,7 +128,7 @@ test("in-flight add retains its key through a failed refresh", async () => {
     .mockResolvedValueOnce(page([milk]));
   const view = phone(fetch);
   await view.findByText("Your list is empty.");
-  await fireEvent.input(view.getByLabelText("Item"), {
+  await fireEvent.input(view.getByLabelText("Task"), {
     target: { value: "Milk" },
   });
   await fireEvent.click(view.getByText("Add"));
@@ -135,7 +154,15 @@ test("shell focus refreshes purchases and discards revoked access", async () => 
   const view = render(Root, {
     ctx: {
       ...ctx,
-      api: { ...ctx.api, fetch },
+      api: {
+        ...ctx.api,
+        fetch: (path: string, init?: RequestInit) =>
+          path.endsWith("/lists")
+            ? Promise.resolve(lists())
+            : path.includes("/chores?") || path.endsWith("/members")
+              ? Promise.resolve(page([]))
+              : fetch(path, init),
+      },
       window: {
         ...ctx.window,
         onStateChange(cb: typeof change) {
@@ -151,7 +178,7 @@ test("shell focus refreshes purchases and discards revoked access", async () => 
     change(ctx.window);
   }
   resume();
-  await view.findByText("Bought");
+  await view.findByText("Completed (1)");
   resume();
   await view.findByText(/access/i);
   expect(view.queryByText("Milk")).toBeNull();

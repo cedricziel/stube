@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, TextField, Select } from "@stube/ui";
+  import { Button, TextField, Select, Icon, Checkbox } from "@stube/ui";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   interface Item {
@@ -28,10 +28,30 @@
     init: RequestInit;
     item: Row | undefined;
   }
-  let weekly = $state(untrack(() => ctx.route.path === "/chores"));
-  const base = $derived(
-    weekly ? "/api/tasks/v1/chores" : "/api/tasks/v1/shopping",
+  interface List {
+    id: string;
+    name: string;
+    legacy: string | null;
+    revision: number;
+  }
+  const api = "/api/tasks/v1/";
+  let route = $state(untrack(() => ctx.route.path));
+  let lists = $state<List[]>([]);
+  const selected = $derived(
+    route.startsWith("/lists/")
+      ? lists.find(
+          (l) => l.id === route.slice(7).replace(/^stube:tasks:list:/, ""),
+        )
+      : lists.find(
+          (l) => l.legacy === (route === "/chores" ? "chores" : "shopping"),
+        ),
   );
+  let editing = $state<List | "new">();
+  let title = $state("");
+  let weekly = $state(false);
+  function openList(id: string) {
+    ctx.navigate("/lists/stube:tasks:list:" + id);
+  }
   let members = $state<Member[]>([]);
   let due = $state("");
   let assignee = $state<string>();
@@ -51,6 +71,9 @@
   }
   function reset() {
     rows = undefined;
+    editing = undefined;
+    title = "";
+    weekly = false;
     members = [];
     due = "";
     assignee = undefined;
@@ -66,6 +89,7 @@
   let conflict = $state(false);
   let saving = $state(false);
   let retry = $state.raw<Write>();
+  const locked = $derived(saving || !!retry);
   let reading = $state(false);
   let generation = 0;
   const blocked = $derived(!rows || reading || saving || !!retry || stale);
@@ -73,6 +97,7 @@
   function clear() {
     generation++;
     denied = true;
+    lists = [];
     reset();
     retry = undefined;
   }
@@ -85,43 +110,58 @@
       throw new Error(response.statusText, { cause: response.status });
     return response;
   }
+  async function pages<T>(base: string, current: number) {
+    const items: T[] = [];
+    let path = base;
+    while (path) {
+      const response = await request(path, undefined, current);
+      const page = (await response.json()) as {
+        items: T[];
+        next_cursor: string | null;
+      };
+      if (current !== generation) throw new Error("Superseded read");
+      items.push(...page.items);
+      path = page.next_cursor
+        ? base +
+          (base.includes("?") ? "&" : "?") +
+          "cursor=" +
+          encodeURIComponent(page.next_cursor)
+        : "";
+    }
+    return items;
+  }
   async function refresh() {
     if (denied) return;
     const current = ++generation;
     reading = true;
-    const items: Row[] = [];
     try {
-      let path = base;
-      while (path) {
-        const response = await request(path, undefined, current);
-        const page = (await response.json()) as {
-          items: Row[];
-          next_cursor: string | null;
-        };
-        if (current !== generation) return;
-        items.push(...page.items);
-        path = page.next_cursor
-          ? base + "?cursor=" + encodeURIComponent(page.next_cursor)
-          : "";
+      const loaded = await pages<List>(api + "lists", current);
+      if (current !== generation) return;
+      lists = loaded;
+      if (!selected) {
+        rows = undefined;
+        stale = false;
+        return;
       }
-      if (weekly) {
-        const response = await request(
-          "/api/v1/household/members",
-          undefined,
-          current,
-        );
-        const roster = (await response.json()) as { items: Member[] };
-        if (current !== generation) return;
-        members = roster.items.filter((m) =>
-          ["owner", "admin", "member"].includes(m.role),
-        );
-        const eligible = new Set(members.map((m) => m.id));
-        if (assignee && !eligible.has(assignee)) assignee = undefined;
-        // A member may have left between the chore and roster reads.
-        for (const row of items) {
-          if ("assignee" in row && row.assignee && !eligible.has(row.assignee))
-            row.assignee = null;
-        }
+      const filter = "?list_id=" + encodeURIComponent(selected.id);
+      const [simple, recurring, roster] = await Promise.all([
+        pages<Item>(api + "shopping" + filter, current),
+        pages<Chore>(api + "chores" + filter, current),
+        request("/api/v1/household/members", undefined, current).then(
+          async (response) => (await response.json()) as { items: Member[] },
+        ),
+      ]);
+      if (current !== generation) return;
+      const items = [...simple, ...recurring];
+      members = roster.items.filter((m) =>
+        ["owner", "admin", "member"].includes(m.role),
+      );
+      const eligible = new Set(members.map((m) => m.id));
+      if (assignee && !eligible.has(assignee)) assignee = undefined;
+      // A member may have left between the chore and roster reads.
+      for (const row of items) {
+        if ("assignee" in row && row.assignee && !eligible.has(row.assignee))
+          row.assignee = null;
       }
       rows = items;
       stale = false;
@@ -141,7 +181,9 @@
     );
   }
   function submit(item?: Row) {
-    if (blocked) return;
+    if (blocked || !selected) return;
+    const base =
+      api + ((item ? "title" in item : weekly) ? "chores" : "shopping");
     if (!item && (!label.trim() || (weekly && (!due || !assignee)))) return;
     invalid = false;
     const purchase = item && "checked" in item;
@@ -153,16 +195,35 @@
           : { due_on: item.due_on, take_over: item.assignee === null };
     } else {
       body = weekly
-        ? { title: label.trim(), due_on: due, assignee }
-        : { label: label.trim() };
+        ? { title: label.trim(), due_on: due, assignee, list_id: selected.id }
+        : { label: label.trim(), list_id: selected.id };
     }
-    void save({
-      item,
-      path: item
+    send(
+      item
         ? base + "/" + item.id + (purchase ? "/checked" : "/complete")
         : base,
+      purchase ? "PUT" : "POST",
+      body,
+      item,
+    );
+  }
+  function saveName() {
+    if (!editing || locked || reading || stale || !title.trim()) return;
+    const name = title.trim();
+    if (editing === "new") send(api + "lists", "POST", { name });
+    else
+      send(api + "lists/" + editing.id, "PUT", {
+        name,
+        revision: editing.revision,
+      });
+  }
+  function send(path: string, method: string, body: unknown, item?: Row) {
+    invalid = false;
+    void save({
+      item,
+      path,
       init: {
-        method: purchase ? "PUT" : "POST",
+        method,
         headers: {
           "Content-Type": "application/json",
           "Idempotency-Key": '"' + crypto.randomUUID() + '"',
@@ -176,8 +237,17 @@
     retry = undefined;
     conflict = false;
     try {
-      await request(write.path, write.init);
-      if (write.path === base) {
+      const response = await request(write.path, write.init);
+      if (write.path === api + "lists") {
+        const created = (await response.json()) as List;
+        if (denied) return;
+        saving = false;
+        openList(created.id);
+        return;
+      }
+      if (write.path.startsWith(api + "lists/")) editing = undefined;
+      else if (!write.item) {
+        weekly = false;
         label = "";
         due = "";
         assignee = undefined;
@@ -190,7 +260,7 @@
         return;
       }
       if (
-        write.path === base ||
+        (!write.item && !write.path.startsWith(api + "lists/")) ||
         !(error instanceof Error && error.cause === 409)
       ) {
         retry = write;
@@ -199,6 +269,17 @@
       // A keyed request still in flight and a stale revision both return 409.
       retry = write;
       await refresh();
+      if (
+        editing &&
+        editing !== "new" &&
+        selected &&
+        selected.revision !== editing.revision
+      ) {
+        editing = undefined;
+        retry = undefined;
+        conflict = true;
+        return;
+      }
       const original = write.item;
       if (
         !stale &&
@@ -216,15 +297,15 @@
     await refresh();
   }
   onMount(() => {
-    const stop = ctx.onRouteChange((route) => {
-      const next = route.path === "/chores";
-      if (next === weekly || denied) return;
+    const stop = ctx.onRouteChange((nextRoute) => {
+      const next = nextRoute.path;
+      if (next === route || denied) return;
       if (saving || retry) {
-        ctx.navigate(weekly ? "/chores" : "/shopping", { replace: true });
+        ctx.navigate(route, { replace: true });
         return;
       }
       reset();
-      weekly = next;
+      route = next;
       void refresh();
     });
     ctx.signal.addEventListener("abort", clear);
@@ -249,166 +330,304 @@
   }}
 />
 <section aria-label="Household tasks">
-  <header>
-    <h2>{weekly ? "Chores" : "Shopping"}</h2>
-    {#if !denied}
-      <Button
-        disabled={saving || !!retry}
-        onclick={() => {
-          ctx.navigate(weekly ? "/shopping" : "/chores");
-        }}
-      >
-        {weekly ? "Shopping" : "Chores"}
-      </Button>
-    {/if}
-    {#if !denied}<Button onclick={() => void refresh()}>Refresh</Button>{/if}
-  </header>
   {#if denied}
     <p role="alert">You no longer have access to this list.</p>
   {:else}
-    <p>Everyone in this household except guests can see and edit this list.</p>
-    {#snippet entry()}
-      <form
-        class:weekly
-        onsubmit={(event) => {
-          event.preventDefault();
-          if (label.trim()) submit();
-        }}
-      >
-        <TextField
-          label={weekly ? "Chore" : "Item"}
-          maxlength={200}
-          disabled={blocked}
-          bind:value={label}
-        />
-        {#if weekly}
-          <TextField
-            type="date"
-            label="Due date"
-            min="0001-01-01"
-            max="9999-12-31"
-            required
-            disabled={blocked}
-            bind:value={due}
-          />
-          <Select
-            label="Assigned to"
-            {options}
-            disabled={blocked}
-            bind:value={assignee}
-          />
-        {/if}
+    <div class="workspace">
+      <nav aria-label="Household lists">
+        <div class="wide">
+          <h3>Lists</h3>
+          {#each lists as list (list.id)}
+            <Button
+              variant="quiet"
+              aria-current={list.id === selected?.id ? "page" : undefined}
+              disabled={locked}
+              onclick={() => {
+                openList(list.id);
+              }}
+            >
+              <Icon name="list" /><span>{list.name}</span>
+            </Button>
+          {/each}
+        </div>
+        <div class="compact">
+          {#key route}
+            <Select
+              label="Lists"
+              hideLabel
+              options={lists.map((l) => ({ value: l.id, label: l.name }))}
+              value={selected?.id}
+              disabled={locked}
+              onchange={openList}
+            />
+          {/key}
+        </div>
         <Button
-          type="submit"
-          variant="primary"
-          disabled={blocked || !label.trim() || (weekly && (!due || !assignee))}
-        >
-          {weekly ? "Assign weekly" : "Add"}
-        </Button>
-      </form>
-    {/snippet}
-    {#if !weekly}{@render entry()}{/if}
-    <div role="status">
-      {#if retry && !saving}Couldn’t confirm the change. <Button
+          variant="quiet"
+          disabled={locked || reading || stale || !!editing}
           onclick={() => {
-            if (retry) void save(retry);
+            editing = "new";
+            title = "";
           }}
         >
-          Retry
+          New list
         </Button>
-      {:else if saving}Saving…{:else if reading}Refreshing…
-      {:else if invalid}Check the details and try again.
-      {:else if conflict}This item changed. Check the latest list before trying
-        again.
-      {:else if rows?.length === 0}Your list is empty.{/if}
-    </div>
-    {#if stale}<p role="alert">
-        Couldn’t refresh. The list may be out of date.
-      </p>{/if}
-    <ul>
-      {#each rows ?? [] as item (item.id)}
-        {#if "title" in item}
-          {@const action =
-            item.assignee === null ? "Complete and take over" : "Complete"}
-          <li class="chore">
-            <span>
-              {item.title}<small>{name(item.assignee)} · {item.due_on}</small>
-            </span>
-            <Button
-              disabled={blocked}
-              aria-label={action + " " + item.title}
+      </nav>
+      <article>
+        <header>
+          <h2>{selected?.name ?? "Tasks"}</h2>
+          {#if selected}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing}
               onclick={() => {
-                submit(item);
+                editing = selected;
+                title = selected.name;
               }}
             >
-              {action}
+              Rename
+            </Button>{/if}
+          <Button
+            variant="quiet"
+            size="sm"
+            disabled={saving}
+            onclick={() => void refresh()}
+          >
+            Refresh
+          </Button>
+        </header>
+        <p>
+          <Icon name="household" size="sm" /> Everyone in this household except guests
+          can see and edit these lists.
+        </p>
+        {#if editing}
+          <form
+            onsubmit={(e) => {
+              e.preventDefault();
+              saveName();
+            }}
+          >
+            <div class="grow">
+              <TextField
+                label="List name"
+                maxlength={80}
+                disabled={locked}
+                bind:value={title}
+              />
+            </div>
+            <Button disabled={locked} onclick={() => (editing = undefined)}>
+              Cancel
             </Button>
-          </li>
-        {:else}
-          {@const action = item.checked ? "Undo" : "Buy"}
-          <li>
-            <span>{item.label}</span>
-            {#if item.checked}<strong>Bought</strong>{/if}
             <Button
-              disabled={blocked}
-              aria-label={action + " " + item.label}
-              onclick={() => {
-                submit(item);
-              }}
+              type="submit"
+              variant="primary"
+              disabled={locked || reading || stale || !title.trim()}
             >
-              {action}
+              {editing === "new" ? "Create" : "Save"}
             </Button>
-          </li>
+          </form>
+        {:else if selected}
+          <form
+            onsubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            <div class="grow">
+              <TextField
+                label="Task"
+                placeholder="What needs doing?"
+                maxlength={200}
+                disabled={blocked}
+                bind:value={label}
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={blocked ||
+                !label.trim() ||
+                (weekly && (!due || !assignee))}
+            >
+              Add
+            </Button>
+            <div class="details">
+              <Checkbox
+                label="Repeat weekly"
+                disabled={blocked}
+                bind:checked={weekly}
+              />
+              {#if weekly}
+                <TextField
+                  type="date"
+                  label="Due date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  required
+                  disabled={blocked}
+                  bind:value={due}
+                />
+                <Select
+                  label="Assigned to"
+                  {options}
+                  disabled={blocked}
+                  bind:value={assignee}
+                />
+              {/if}
+            </div>
+          </form>
+        {:else if !reading && !stale}
+          <p>Choose a list to see its tasks.</p>
         {/if}
-      {/each}
-    </ul>
-    {#if weekly}{@render entry()}{/if}
+        <div role="status">
+          {#if retry && !saving}Couldn’t confirm the change. <Button
+              onclick={() => {
+                if (retry) void save(retry);
+              }}
+            >
+              Retry
+            </Button>
+          {:else if saving}Saving…{:else if reading}Refreshing…
+          {:else if invalid}Check the details and try again.
+          {:else if conflict}This list changed. Check the latest version before
+            trying again.
+          {:else if rows?.length === 0 && !editing}Your list is empty.{/if}
+        </div>
+        {#if stale}<p role="alert">
+            Couldn’t refresh. The list may be out of date.
+          </p>{/if}
+        {#each [false, true] as done (done)}
+          {@const group =
+            rows?.filter((row) => ("checked" in row && row.checked) === done) ??
+            []}
+          {#if group.length}
+            {#if done}<h3>Completed ({group.length})</h3>{/if}
+            <ul>
+              {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
+                {@const title = "title" in item ? item.title : item.label}
+                {@const action = done
+                  ? "Undo"
+                  : "assignee" in item && item.assignee === null
+                    ? "Complete and take over"
+                    : "Complete"}
+                <li>
+                  <span class:done>
+                    {title}
+                    {#if "title" in item}<small>
+                        Weekly · {name(item.assignee)} · {item.due_on}
+                      </small>{/if}
+                  </span>
+                  <Button
+                    variant="quiet"
+                    disabled={blocked || !!editing}
+                    aria-label={action + " " + title}
+                    onclick={() => {
+                      submit(item);
+                    }}
+                  >
+                    <Icon name={done ? "restore" : "check"} size="sm" />{action}
+                  </Button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {/each}
+      </article>
+    </div>
   {/if}
 </section>
 
 <style>
   section {
-    box-sizing: border-box;
     height: 100%;
-    overflow: auto;
-    padding: var(--space-4);
+    container-type: inline-size;
     color: var(--ink);
     font: var(--type-body);
     overflow-wrap: anywhere;
+    overflow: auto;
+    background: var(--surface);
+  }
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(12rem, 24%) minmax(0, 1fr);
+    height: 100%;
+  }
+  nav {
+    padding: var(--space-3);
+    background: var(--surface-sunken);
+    overflow: auto;
+  }
+  .wide {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    margin-bottom: var(--space-3);
+  }
+  .wide :global(button) {
+    justify-content: start;
+    height: auto;
+    min-height: var(--control-md);
+    text-align: left;
+  }
+  .wide :global([aria-current]) {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+  .compact {
+    display: none;
+  }
+  article {
+    padding: var(--space-6);
+    overflow: auto;
   }
   header,
+  form,
   li,
-  form {
+  .details,
+  p {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-2);
+  }
+  header,
+  form,
+  .details {
+    flex-wrap: wrap;
+  }
+  h2,
+  h3,
+  p,
+  ul {
+    margin: 0;
+  }
+  h2 {
+    font: var(--type-title);
+    flex: 1;
+  }
+  h3 {
+    font: var(--type-label);
+    padding: var(--space-3);
+    color: var(--ink-muted);
+  }
+  p,
+  small,
+  [role="status"] {
+    font: var(--type-label);
+    color: var(--ink-muted);
+    margin-block: var(--space-2);
   }
   form {
     align-items: end;
-    margin-block: var(--space-4);
+    margin-block: var(--space-5);
   }
-  .weekly {
-    display: grid;
-    align-items: stretch;
-    grid-template-columns: minmax(0, 1fr);
+  .grow {
+    flex: 1 1 9rem;
+    min-width: 0;
   }
-  .chore {
-    flex-wrap: wrap;
-  }
-  .chore span {
-    flex-basis: 50%;
-  }
-  small {
-    display: block;
-    font: var(--type-label);
-  }
-  header {
-    flex-wrap: wrap;
-  }
-  h2 {
-    margin: 0;
-    font: var(--type-title);
+  .details {
+    flex-basis: 100%;
+    gap: var(--space-3);
+    margin-top: var(--space-1);
   }
   ul {
     list-style: none;
@@ -422,7 +641,37 @@
     flex: 1;
     min-width: 0;
   }
-  strong {
-    font: var(--type-label);
+  small {
+    display: block;
+  }
+  .done {
+    text-decoration: line-through;
+    color: var(--ink-muted);
+  }
+  @container (max-width: 40rem) {
+    .workspace {
+      display: block;
+    }
+    .wide {
+      display: none;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      overflow: visible;
+    }
+    .compact {
+      display: block;
+      flex: 1;
+      min-width: 0;
+    }
+    article {
+      padding: var(--space-4);
+      overflow: visible;
+    }
+    li {
+      flex-wrap: wrap;
+    }
   }
 </style>
