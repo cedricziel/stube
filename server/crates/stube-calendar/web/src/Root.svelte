@@ -7,12 +7,12 @@
   import type { write } from "./write.ts";
   let { ctx }: { ctx: ModuleContext } = $props();
   type Write = ReturnType<typeof write>;
-  let editing = $state(false);
+  let editing = $state.raw<true | Pickup>();
   let saving = $state(false);
   let retry = $state.raw<Write>();
   async function save(change: Write) {
     const current = ++generation;
-    editing = false;
+    editing = undefined;
     retry = undefined;
     saving = true;
     try {
@@ -31,7 +31,8 @@
     } finally {
       if (current === generation) saving = false;
     }
-    if (current === generation) await refresh();
+    if (current === generation)
+      await refresh(change.init.headers["If-Match"] ? offset : 0);
   }
   let rows = $state.raw<Pickup[]>();
   let problem = $state.raw<ProblemError>();
@@ -69,7 +70,7 @@
         if (current !== generation) return;
         const path = base + "/" + id.slice("stube:calendar:event:".length);
         const series = (await (await request(ctx, path)).json()) as Series;
-        result.push(...expand(series));
+        result.push(...expand(series, path));
       }
       if (current === generation) {
         count = ids.length;
@@ -79,7 +80,7 @@
       }
     } catch (error) {
       if (current !== generation) return;
-      editing = false;
+      editing = undefined;
       if (
         error instanceof ProblemError &&
         [401, 403, 404].includes(error.status)
@@ -103,7 +104,7 @@
     function clear() {
       generation++;
       retry = undefined;
-      editing = false;
+      editing = undefined;
       saving = false;
       rows = undefined;
       count = 0;
@@ -136,8 +137,9 @@
   </header>
   {#if editing}
     <Editor
+      selected={editing === true ? undefined : editing}
       submit={(change: Write) => void save(change)}
-      cancel={() => (editing = false)}
+      cancel={() => (editing = undefined)}
     />
   {:else if saving}
     <Spinner label="Saving event" />
@@ -202,6 +204,18 @@
                 : format.format(row.end)}
             </time>
             {#if row.moved}<span>Moved</span>{/if}
+            {#if row.edit}
+              <Button
+                variant="quiet"
+                aria-label={"Move " +
+                  row.title +
+                  " on " +
+                  format.format(row.start)}
+                onclick={() => (editing = row)}
+              >
+                Move
+              </Button>
+            {/if}
           </li>
         {/each}
       </ol>
@@ -244,6 +258,7 @@
   }
   li {
     display: grid;
+    justify-items: start;
     gap: var(--space-1);
     padding-block: var(--space-3);
     border-top: 1px solid var(--line);

@@ -13,7 +13,7 @@
 
 ## 4. Move one occurrence
 
-- [ ] 4.1 Start with “moves only the selected pickup”. Save a conditional exception, test denial and conflicts and document cross-client verification.
+- [x] 4.1 Start with “moves only the selected pickup”. Save a conditional exception, test denial and conflicts and document cross-client verification.
 
 ## 5. Finish inside Hub
 
