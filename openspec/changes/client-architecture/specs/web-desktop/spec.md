@@ -106,12 +106,21 @@ The shell SHALL keep at most 24 windows open. Opening another SHALL show a messa
 
 ### Requirement: The dock lists apps and windows
 
-The dock SHALL show the launcher, the pinned apps, apps with open windows that are not pinned, the notification tray, the mini-player host and the account menu. Its apps SHALL come from the household's UI manifest; badges set by windows SHALL show on their app's item. The launcher button SHALL be the Stube mark and each app a tile in its own colour. The dock SHALL offer search with its shortcut, and show the time and date as the person's language and region write them. However many apps are shown, search SHALL stay reachable, as an icon where there is no room for the field. Compact mode SHALL keep the mark, search, the open windows and the account.
+The dock SHALL show the launcher, the pinned apps, apps with open windows that are not pinned, the notification tray, the mini-player host and the account menu. Its apps SHALL come from the household's UI manifest; badges set by windows SHALL show on their app's item.
 
 #### Scenario: Running app not pinned
 
 - **WHEN** a member opens Search from the launcher while Search is not pinned
 - **THEN** a Search item with a running indicator appears in the dock until its last window closes
+
+#### Scenario: Badge
+
+- **WHEN** a Files window sets its badge to 3
+- **THEN** the Files dock item shows 3
+
+### Requirement: The dock offers the mark, search and the time
+
+The launcher button SHALL be the Stube mark and each app a tile in its own colour. The dock SHALL offer search with its shortcut, and show the time and date as the person's language and region write them. However many apps are shown, search SHALL stay reachable, as an icon where there is no room for the field. Compact mode SHALL keep the mark, search, the open windows and the account.
 
 #### Scenario: Many apps
 
@@ -127,11 +136,6 @@ The dock SHALL show the launcher, the pinned apps, apps with open windows that a
 
 - **WHEN** the person's browser is set to German
 - **THEN** the clock shows a 24-hour time and a German date
-
-#### Scenario: Badge
-
-- **WHEN** a Files window sets its badge to 3
-- **THEN** the Files dock item shows 3
 
 ### Requirement: The launcher opens apps
 
