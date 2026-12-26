@@ -116,3 +116,4 @@ From `clients/apps/desktop`, run `dart run bin/stube.dart https://your-server` w
 Use the desktop package’s `lockHome` before `signIn`. Keep the lock alive through all transfers. The window and terminal share one private journal, browser PKCE session setup and `Pair` engine. Pass a progress callback to receive item results in a window.
 
 For desktop offline copies, use `stube_core/desktop_folder.dart` for direct Home choices, eligibility, verified downloads and Hub's receive-only pass. Bind Hub calls to the current session, household and page. Keep platform-specific file installation local to each host.
+For an explicitly approved edit, isolate OfflineDraft per binding and serialize access. Check current consent, local identity and server access on each attempt. Only a fresh unkeyed 204 can precede bytes. Never downgrade a guarded request. Keep unsent recovery outside the paired directory.
