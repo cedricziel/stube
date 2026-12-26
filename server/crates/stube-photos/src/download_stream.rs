@@ -2,6 +2,7 @@
 //! address made by `POST /downloads` and streams the originals as one ZIP64, with every photo
 //! checked as its bytes are read.
 
+use std::collections::HashSet;
 use std::io;
 use std::time::Instant;
 
@@ -108,10 +109,11 @@ async fn open_route(
         tx.rollback().await?;
         plan?
     };
+    let planned_now: HashSet<Uuid> = plan.items.iter().map(|item| item.asset).collect();
     let gone = grant
         .planned
         .iter()
-        .filter(|id| !plan.items.iter().any(|item| item.asset == **id))
+        .filter(|id| !planned_now.contains(id))
         .count();
     let principal: Principal = (*principal).clone();
     let body = stube_zip_stream::stream(move |zip| async move {
@@ -185,10 +187,18 @@ async fn open(
     Ok((read.meta.etag == etag).then_some(read))
 }
 
-fn extension(file_name: &str) -> &str {
-    file_name
-        .rsplit_once('.')
-        .map_or("", |(_, extension)| extension)
+/// The extension for a clip's name: the owner's own for someone who holds the photo, otherwise
+/// only a plain one in lower case, as `download_name` keeps it, so nothing of the owner's file
+/// name gets through.
+fn clip_extension(library: bool, file_name: &str) -> String {
+    if library {
+        file_name
+            .rsplit_once('.')
+            .map_or("", |(_, extension)| extension)
+            .to_owned()
+    } else {
+        assets::plain_extension(file_name).map_or_else(String::new, str::to_ascii_lowercase)
+    }
 }
 
 /// Writes the ZIP: each item of `plan` in order, then the report of what was left out.
@@ -268,7 +278,10 @@ async fn write_item(
     };
     let (still_name, clip_name) = match &clip {
         Some(clip) => {
-            let (still, clip) = names.claim_pair(&source.name, extension(&clip.file_name));
+            let (still, clip) = names.claim_pair(
+                &source.name,
+                &clip_extension(source.library, &clip.file_name),
+            );
             (still, Some(clip))
         }
         None => (names.claim(&source.name), None),
@@ -862,6 +875,90 @@ mod tests {
         let mut by_album = names(&whole);
         by_album.sort_unstable();
         assert_eq!(by_album, ["2026-07-12_100000.jpg", "2026-07-12_100000.mov"]);
+    }
+
+    #[tokio::test]
+    async fn an_entry_name_is_one_safe_component() {
+        let w = world("Stream unsafe names").await;
+        let owner = w.member().await;
+        let mut tx = w.tx().await;
+        let given = [
+            "..\\..\\x.jpg",
+            "a/b.jpg",
+            "a%2Fb.jpg",
+            "..",
+            "bell\u{7}.jpg",
+            "../../etc/passwd",
+        ];
+        let mut photos = Vec::new();
+        for at in 0..given.len() {
+            photos.push(
+                asset(
+                    &mut tx,
+                    &owner,
+                    Uuid::now_v7(),
+                    &format!("2026-07-12 1{at}:00:00"),
+                )
+                .await,
+            );
+        }
+        let named: Vec<(Uuid, &str)> = photos.iter().copied().zip(given).collect();
+        prepare(&mut tx, &named).await;
+        tx.commit().await.unwrap();
+
+        let ids: Vec<String> = photos.iter().map(|id| global(*id)).collect();
+        let all = download(&w.app(&owner), serde_json::json!({"assets": ids})).await;
+
+        assert_eq!(
+            names(&all),
+            [
+                "..%5C..%5Cx.jpg",
+                "a%2Fb.jpg",
+                // Equal to the one before once made safe, so numbered.
+                "a%2Fb (2).jpg",
+                "%2E%2E",
+                "bell%07.jpg",
+                "..%2F..%2Fetc%2Fpasswd",
+            ]
+        );
+        for (name, _) in &all {
+            assert!(!name.contains(['/', '\\']) && !name.chars().any(char::is_control));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_clip_gives_a_viewer_nothing_of_the_owners_file_name() {
+        let w = world("Stream clip name").await;
+        let owner = w.member().await;
+        let viewer = w.member().await;
+        let (still, clip, ..) = live(&w, &owner, "IMG_1.heic", "IMG_1.private note").await;
+        let mut tx = w.tx().await;
+        let album = album_of(&w.h, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, still, &owner).await;
+        item(&mut tx, album, clip, &owner).await;
+        share_album(&mut tx, &owner, album, &viewer, &[still, clip]).await;
+        tx.commit().await.unwrap();
+
+        let seen = download(
+            &w.app(&viewer),
+            serde_json::json!({"album": album_global(album)}),
+        )
+        .await;
+        let own = download(
+            &w.app(&owner),
+            serde_json::json!({"assets": [global(still)]}),
+        )
+        .await;
+
+        // The clip is there, named like the still, without an extension: ".private note" is
+        // not plainly one.
+        assert_eq!(seen.len(), 2, "{:?}", names(&seen));
+        let (still_name, clip_name) = (&seen[0].0, &seen[1].0);
+        assert_eq!(still_name.rsplit_once('.').map(|(_, e)| e), Some("heic"));
+        assert_eq!(clip_name, still_name.strip_suffix(".heic").unwrap());
+        assert!(seen.iter().all(|(name, _)| !name.contains("private")));
+        // What the owner holds keeps its own name.
+        assert_eq!(names(&own), ["IMG_1.heic", "IMG_1.private note"]);
     }
 
     #[tokio::test]

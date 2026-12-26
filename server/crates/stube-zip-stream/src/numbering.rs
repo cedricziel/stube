@@ -1,6 +1,7 @@
 //! Unique names inside one archive, and the name of the report of what was left out.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 const REPORT: &str = "_stube-skipped";
 
@@ -38,11 +39,13 @@ impl Names {
         Self::default()
     }
 
-    /// Takes `name`, or the first ` (2)`, ` (3)` … variant before its extension that is free, and
-    /// returns what was taken.
+    /// Takes `name` made [safe](safe_component), or the first ` (2)`, ` (3)` … variant before
+    /// its extension that is free, and returns what was taken. Names that only become equal
+    /// once made safe are numbered like any others.
     pub fn claim(&mut self, name: &str) -> String {
-        let (stem, extension) = split(name);
-        let mut candidate = name.to_owned();
+        let name = safe_component(name);
+        let (stem, extension) = split(&name);
+        let mut candidate = name.clone();
         let mut number = 1_u64;
         while !self.taken.insert(candidate.to_lowercase()) {
             number = number.saturating_add(1);
@@ -56,14 +59,15 @@ impl Names {
     /// that the two always share one name: `IMG_1 (2).jpg` goes with `IMG_1 (2).mov`, never
     /// with `IMG_1.mov`. A clip whose name would equal its still's is named on its own.
     pub fn claim_pair(&mut self, name: &str, clip_extension: &str) -> (String, String) {
-        let (stem, extension) = split(name);
+        let name = safe_component(name);
+        let (stem, extension) = split(&name);
         let clip_extension = if clip_extension.is_empty() {
             String::new()
         } else {
-            format!(".{clip_extension}")
+            format!(".{}", escape(clip_extension))
         };
         if extension.eq_ignore_ascii_case(&clip_extension) {
-            let still = self.claim(name);
+            let still = self.claim(&name);
             let (stem, _) = split(&still);
             let clip = self.claim(&format!("{stem}{clip_extension}"));
             return (still, clip);
@@ -71,7 +75,7 @@ impl Names {
         let mut number = 1_u64;
         loop {
             let (still, clip) = if number == 1 {
-                (name.to_owned(), format!("{stem}{clip_extension}"))
+                (name.clone(), format!("{stem}{clip_extension}"))
             } else {
                 (
                     format!("{stem} ({number}){extension}"),
@@ -94,6 +98,34 @@ impl Names {
     pub fn report_path(&self) -> Option<String> {
         skipped_report_path(&self.taken)
     }
+}
+
+/// `name` as one path component that cannot leave the folder it is unpacked into: `/`, `\`
+/// and control characters become `%XX` (as in Files' archives), `.` and `..` become `%2E` and
+/// `%2E%2E`, and an empty name becomes `Photo`.
+#[must_use]
+pub fn safe_component(name: &str) -> String {
+    match name {
+        "" => "Photo".to_owned(),
+        "." => "%2E".to_owned(),
+        ".." => "%2E%2E".to_owned(),
+        _ => escape(name),
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(character, '/' | '\\') || character.is_control() {
+            let mut buffer = [0_u8; 4];
+            for byte in character.encode_utf8(&mut buffer).bytes() {
+                let _ = write!(out, "%{byte:02X}");
+            }
+        } else {
+            out.push(character);
+        }
+    }
+    out
 }
 
 /// The name without its extension, and the extension with its dot. A leading dot (`.hidden`) is a
@@ -192,6 +224,41 @@ mod tests {
         assert_eq!(
             skipped_report_path(&existing),
             Some("_stube-skipped-1.txt".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_name_is_one_safe_component() {
+        let mut names = Names::new();
+        assert_eq!(names.claim("..\\..\\x.jpg"), "..%5C..%5Cx.jpg");
+        assert_eq!(names.claim("a/b.jpg"), "a%2Fb.jpg");
+        assert_eq!(names.claim("../x.jpg"), "..%2Fx.jpg");
+        assert_eq!(names.claim("tab\there\u{85}.jpg"), "tab%09here%C2%85.jpg");
+        assert_eq!(names.claim(".."), "%2E%2E");
+        assert_eq!(names.claim("."), "%2E");
+        assert_eq!(names.claim(""), "Photo");
+        assert_eq!(names.claim(""), "Photo (2)");
+    }
+
+    #[test]
+    fn names_that_become_equal_once_safe_are_numbered() {
+        let mut names = Names::new();
+        assert_eq!(names.claim("a/b.jpg"), "a%2Fb.jpg");
+        assert_eq!(names.claim("a%2Fb.jpg"), "a%2Fb (2).jpg");
+        assert_eq!(names.claim("a\\b.jpg"), "a%5Cb.jpg");
+        assert_eq!(names.claim("a%5Cb.JPG"), "a%5Cb (2).JPG");
+    }
+
+    #[test]
+    fn a_pair_is_safe_too() {
+        let mut names = Names::new();
+        assert_eq!(
+            names.claim_pair("x/y.jpg", "mo/v"),
+            ("x%2Fy.jpg".to_owned(), "x%2Fy.mo%2Fv".to_owned())
+        );
+        assert_eq!(
+            names.claim_pair("..", "mov"),
+            ("%2E%2E".to_owned(), "%2E%2E.mov".to_owned())
         );
     }
 }
