@@ -47,9 +47,9 @@ pub async fn ensure_trigram(db: &stube_db::Db) {
     match prepare_trigram(db).await {
         Ok(true) => {}
         Ok(false) => tracing::warn!(
-            "near-title search is off: the trigram extension is not available to the database role"
+            "near-title search is off: the pg_trgm extension is not available; allow the database role to create it (CREATE EXTENSION pg_trgm) or install it, then restart"
         ),
-        Err(error) => tracing::warn!(%error, "near-title search could not be prepared"),
+        Err(error) => tracing::warn!(%error, "near-title search could not be prepared (pg_trgm)"),
     }
 }
 

@@ -623,6 +623,31 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn a_similar_title_is_left_out_when_a_title_contains_the_query() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.pdf", "");
+            let talk = create_markdown(&f, &token, &root, "Vortrag.pdf", "");
+            for (name, id) in [("Mietvertrag", contract), ("Vortrag", talk)] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+
+            // No word hit, one title that contains the query: that title alone, not the
+            // one that is merely similar.
+            assert_eq!(
+                hit_ids(&f, &token, "vertrag"),
+                [format!("stube:files:file:{contract}")]
+            );
+            // Nothing contains the slip, so the similar title is looked for.
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertag"),
+                [format!("stube:files:file:{contract}")]
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn enough_word_hits_add_nothing() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);

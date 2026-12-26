@@ -20,9 +20,14 @@ For a query of at least four letters the core SHALL add titles after the word hi
 - **WHEN** ein Mitglied `Rechnug` oder `Kuendigung` eingibt und Dateien `Rechnung.pdf` und `Kündigung.pdf` heißen
 - **THEN** werden beide Dateien gefunden
 
-#### Scenario: A similar title only without a word hit
+#### Scenario: A similar title only without a word hit or a containing title
 
 - **WHEN** a member searches `mietver` or `mietver ` and files are named `Mietvertrag.pdf` and `Mietspiegel.pdf`
+- **THEN** only `Mietvertrag.pdf` is found
+
+#### Scenario: A containing title, not a similar one
+
+- **WHEN** a member searches `vertrag` and files are named `Mietvertrag.pdf` and `Vortrag.pdf`
 - **THEN** only `Mietvertrag.pdf` is found
 
 #### Scenario: Enough hits, no contained titles
@@ -37,8 +42,13 @@ For a query of at least four letters the core SHALL add titles after the word hi
 
 #### Scenario: Hits the member may not see change nothing
 
-- **WHEN** five word hits exist that the member may not see, and one visible title contains the query or is similar to it
+- **WHEN** five word hits, or five titles that contain the query, exist that the member may not see, and one visible title contains the query or is similar to it
 - **THEN** the member finds that title, exactly as when the hidden documents did not exist
+
+#### Scenario: Ein enthaltener Titel statt eines ähnlichen
+
+- **WHEN** ein Mitglied `vertrag` sucht und die Dateien `Mietvertrag.pdf` und `Vortrag.pdf` heißen
+- **THEN** wird nur `Mietvertrag.pdf` gefunden
 
 ### Requirement: Search works without trigram support
 
