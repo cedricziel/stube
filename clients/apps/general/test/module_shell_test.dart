@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
@@ -282,6 +284,27 @@ void main() {
       expect(inBar('Music'), findsNothing);
     },
   );
+
+  testWidgets('quick_resume_rechecks_after_cancelled_lookup', (tester) async {
+    final lookup = Completer<void>();
+    var calls = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('dev.stube.general/offline'),
+      (call) async {
+        calls++;
+        await lookup.future;
+        return null;
+      },
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await open(tester);
+    expect(calls, 1);
+    await backgroundAndBack(tester);
+    expect(calls, 1);
+    lookup.complete();
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('foreground_checks_paired_folder_outside_settings', (
     tester,

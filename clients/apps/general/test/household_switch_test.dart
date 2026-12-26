@@ -499,6 +499,45 @@ void main() {
     expect(find.text('Files'), findsNothing);
   });
 
+  for (final refused in [false, true]) {
+    testWidgets('resume_during_switch_checks_settled_home_refused_$refused', (
+      tester,
+    ) async {
+      final homes = <String?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('dev.stube.general/offline'),
+        (call) async {
+          homes.add(session.tokens.household);
+          return null;
+        },
+      );
+      await open(tester);
+      await openSettings(tester);
+      final gate = server.holdExchange = Completer<void>();
+      await openChooser(tester);
+      if (refused) server.members.remove(cabinId);
+      await choose(tester, 'Cabin');
+      await settleOrFail(
+        tester,
+        done: () => find.text('Switching to Cabin…').evaluate().isNotEmpty,
+        what: 'switch',
+      );
+      homes.clear();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(homes, isEmpty);
+      gate.complete();
+      await settleOrFail(
+        tester,
+        done: () => find.text('Switching to Cabin…').evaluate().isEmpty,
+        what: 'settled switch',
+      );
+      await tester.pumpAndSettle();
+      expect(homes, [refused ? homeId : cabinId]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
   testWidgets('the_old_household_is_hidden_while_the_switch_runs', (
     tester,
   ) async {

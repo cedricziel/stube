@@ -214,8 +214,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   final _mac = defaultTargetPlatform == TargetPlatform.macOS;
   MacReconnect? _reconnect;
   bool _ended = false;
+  bool _checking = false;
+  bool _checkPending = false;
 
   void _stopChecks() {
+    _checkPending = false;
     _reconnect?.stop();
     _reconnect = null;
   }
@@ -227,6 +230,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       return;
     }
+    // A cancelled pass still owns the journal until its last native call
+    // returns. Remember one signal for the newly active household.
+    if (_switching != null || (_checking && _reconnect == null)) {
+      _checkPending = true;
+      return;
+    }
+    if (_checking) return;
     final session = widget.session;
     final home = session.tokens.household;
     if (home == null || !_isCurrentHousehold(home)) return;
@@ -239,7 +249,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _isCurrentHousehold(home) && identical(widget.session, session),
       onAuthenticationFailure: _endSession,
     );
-    unawaited(pass.check());
+    _checking = true;
+    unawaited(
+      pass.check().whenComplete(() {
+        _checking = false;
+        _resumePendingCheck();
+      }),
+    );
+  }
+
+  void _resumePendingCheck() {
+    if (!_checkPending) return;
+    _checkPending = false;
+    _checkFolder();
   }
 
   @override
@@ -1343,6 +1365,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           return outcome;
         }
     }
+    _resumePendingCheck();
     // Resume any missed foreground refresh against the household that is active now.
     if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
       unawaited(_refresh());
