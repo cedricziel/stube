@@ -36,10 +36,22 @@ export async function createUpload(
   blake3: string | null,
   signal: AbortSignal,
 ): Promise<string> {
+  return (await startUpload(api, length, blake3, signal)).location;
+}
+
+/** A keyed retry may already have completed even if the last PATCH reply was lost. */
+export async function startUpload(
+  api: ApiAccess,
+  length: number,
+  blake3: string | null,
+  signal: AbortSignal,
+  key?: string,
+) {
   const response = await send(api, "/api/v1/uploads", {
     method: "POST",
     headers: {
       "upload-complete": "?0",
+      ...(key ? { "Idempotency-Key": key } : {}),
       "upload-length": String(length),
       ...(blake3 ? { "stube-blake3": blake3 } : {}),
     },
@@ -47,7 +59,11 @@ export async function createUpload(
   });
   const location = response.headers.get("location");
   if (!location) throw new Error("the upload has no location");
-  return location;
+  const completion =
+    key && response.headers.get("Upload-Complete") === "?1"
+      ? ((await response.json()) as { blake3: string })
+      : null;
+  return { location, completion };
 }
 
 /** Appends `chunk` at `offset`; answers the new offset, or the blob's BLAKE3 once complete. */

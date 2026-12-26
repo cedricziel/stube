@@ -42,6 +42,8 @@ export interface Page<T> extends Paged<T> {
 
 export {
   appendUpload,
+  send,
+  startUpload,
   createUpload,
   deleteUpload,
   uploadOffset,
@@ -77,7 +79,7 @@ async function get<T>(
   return (await (await send(api, path, { signal })).json()) as T;
 }
 
-async function post(
+export async function post(
   api: ApiAccess,
   path: string,
   body: unknown,

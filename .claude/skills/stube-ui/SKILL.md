@@ -66,6 +66,7 @@ export default defineConfig({
 Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download with `ctx.objects.save?.(id)` when the host has it (the Hub app, which opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page), else with `ctx.api.fetch`.
 
 A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
+For a retry with a saved idempotency key, use `startUpload` and check its `completion` before sending bytes again.
 
 ## Native module in the General app
 

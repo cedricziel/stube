@@ -11,7 +11,15 @@ export const picker = window as Window & {
   showDirectoryPicker?: (options: { mode: "read" }) => Promise<Directory>;
 };
 
+export interface Source {
+  path: string;
+  handle?: FileSystemFileHandle;
+  file?: File;
+}
+
 export interface Preview {
+  root: Directory;
+  entries: Source[];
   name: string;
   files: number;
   folders: number;
@@ -24,8 +32,9 @@ function key(name: string) {
   return caseFold(name.normalize()).normalize();
 }
 
-function supported(name: string) {
+export function supported(name: string) {
   return (
+    name.length > 0 &&
     name !== "." &&
     name !== ".." &&
     name.trim() === name &&
@@ -38,7 +47,9 @@ export async function inspect(
   root: Directory,
   signal: AbortSignal,
 ): Promise<Preview> {
-  const result = {
+  const result: Preview = {
+    root,
+    entries: [],
     name: root.name,
     files: 0,
     folders: 0,
@@ -63,6 +74,7 @@ export async function inspect(
       result.gaps.push(`${path} — unreadable folder`);
       continue;
     }
+    result.entries.push({ path });
     result.folders++;
     for (const entry of entries) {
       signal.throwIfAborted();
@@ -76,6 +88,7 @@ export async function inspect(
       } else {
         try {
           const file = await entry.getFile();
+          result.entries.push({ path: child, file, handle: entry });
           result.files++;
           result.bytes += file.size;
         } catch {
@@ -87,4 +100,15 @@ export async function inspect(
   }
   signal.throwIfAborted();
   return result;
+}
+
+export function manifest(preview: Preview) {
+  const entries = preview.entries.map(({ path, file }) =>
+    JSON.stringify([path, file?.size, file?.lastModified]),
+  );
+  return JSON.stringify([
+    preview.name,
+    entries.sort(),
+    [...preview.gaps].sort(),
+  ]);
 }
