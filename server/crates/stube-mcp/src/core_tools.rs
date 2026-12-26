@@ -355,7 +355,7 @@ fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
                 "type": ["object", "null"],
                 "properties": {
                     "at": {"type": "string", "format": "date-time"},
-                    "outcome": {"enum": ["copied", "no_destination", "without_copy"]},
+                    "outcome": {"enum": ["copied", "no_destination", "without_copy", "no_step"]},
                     "reason": {"type": ["string", "null"]}
                 },
                 "required": ["at", "outcome", "reason"],

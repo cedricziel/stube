@@ -22,6 +22,7 @@ use stube_db::{Db, DbError, DbSettings};
 use stube_sdk::{CoreProblem, Problem};
 
 use crate::config::CoreConfig;
+use crate::update_record;
 
 const STARTING: u8 = 0;
 const READY: u8 = 1;
@@ -253,7 +254,15 @@ pub async fn start(
     let db = connect(core, health).await?;
     let mut sources = core_migration_sources();
     sources.extend(module_sources);
-    migrate::migrate(&db, &sources).await?;
+    let ledger = update_record::before(&db).await.ok();
+    let report = migrate::migrate(&db, &sources).await?;
+    if let Some(ledger) = ledger {
+        update_record::settle(
+            &core.server.update_record_file(),
+            ledger,
+            report.applied.len(),
+        );
+    }
     health.migrations_current();
     invariants::check_schema(&db).await?;
     // Before anything serves or runs a job.
