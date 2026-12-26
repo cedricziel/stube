@@ -35,7 +35,7 @@ The words are stored next to the file, at most 256 KiB per distinct PDF and only
 
 The server hands each PDF to the `pdftotext` program from `poppler-utils`, inside the same sandbox that decodes photos: no network, a read-only view of the file, a temporary folder for the output, and limits on time (30 seconds), memory and output size. One PDF is read at a time on the whole server, and reading never holds up the decoding of a photo or a video. A PDF that crashes or exceeds its limits is stopped and marked unreadable.
 
-The `stube_files_pdf_text_total{status}` counter on the metrics listener counts the files read by outcome: `text`, `no-text` (scans), `protected`, `too-big`, `failed` and `later` (to be tried again). It carries no household label.
+The `stube_files_pdf_text_total{status}` counter on the metrics listener counts the files read by outcome: `text`, `no-text` (scans), `protected`, `not-pdf` (the content is not a PDF, whatever the name says), `too-big` (a read that hit its time, memory or output limit), `failed` and `later` (to be tried again). A PDF over 100 MiB is never given to the reader, so it is not counted at all. The counter carries no household label.
 
 To turn this off, remove `poppler-utils` or the sandbox launcher from the image; the job pauses and says so once in the log. Search by name keeps working.
 
