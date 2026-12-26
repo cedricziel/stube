@@ -58,7 +58,7 @@ describe("compact mode", () => {
     });
     const contents = [...document.querySelectorAll("[data-window] p")];
 
-    await page.viewport(900, 800);
+    await page.viewport(1200, 800);
     await vi.waitFor(() => {
       expect(visible()).toHaveLength(2);
     });
@@ -68,6 +68,6 @@ describe("compact mode", () => {
       "same content",
     ).toBe(true);
     const widths = frames().map((f) => f.getBoundingClientRect().width);
-    expect(Math.max(...widths), "placed as windows").toBeLessThan(900);
+    expect(Math.max(...widths), "placed as windows").toBeLessThan(1200);
   });
 });

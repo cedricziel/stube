@@ -24,6 +24,8 @@ export interface IconButtonProps extends Omit<
   label: string;
   icon: IconName;
   size?: ControlSize;
+  /** Drawn in place of the icon, such as a person's initial. It must not be read aloud. */
+  face?: Snippet | undefined;
 }
 
 /** Attributes an overlay hands its trigger snippet; spread them on a `Button` or `IconButton`. */

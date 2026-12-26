@@ -51,7 +51,7 @@
   <Toolbar label="Apps">
     <IconButton
       label="Home"
-      icon="search"
+      icon="household"
       size="lg"
       aria-haspopup="dialog"
       onclick={onhome}

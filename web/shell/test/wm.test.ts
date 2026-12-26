@@ -7,6 +7,7 @@ import {
   createDesktop,
   desktopArea,
   grabAt,
+  initialArea,
   focus,
   focused,
   minimise,
@@ -73,6 +74,53 @@ describe("window manager", () => {
     });
   });
 
+  it("the_area_before_it_is_measured_already_leaves_out_the_dock", () => {
+    expect(initialArea({ width: 1440, height: 900 })).toEqual({
+      width: 1440,
+      height: 836,
+    });
+  });
+
+  it("a_new_window_opens_large_and_centred", () => {
+    const wide: AppSpec = {
+      ...files,
+      defaultSize: { width: 880, height: 600 },
+    };
+    const desktop = opened(
+      createDesktop({ width: 1440, height: 836 }),
+      wide,
+      "a",
+    );
+    expect(win(desktop, "a").rect).toEqual({
+      x: 195,
+      y: 23,
+      width: 1050,
+      height: 790,
+    });
+  });
+
+  it("a_new_window_takes_most_of_a_small_screen", () => {
+    const desktop = opened(
+      createDesktop({ width: 1280, height: 736 }),
+      settings,
+      "a",
+    );
+    expect(win(desktop, "a").rect).toMatchObject({ width: 1050, height: 704 });
+  });
+
+  it("an_app_that_asks_for_a_narrow_window_keeps_its_size", () => {
+    const narrow: AppSpec = {
+      ...files,
+      defaultSize: { width: 480, height: 600 },
+    };
+    const desktop = opened(
+      createDesktop({ width: 1440, height: 836 }),
+      narrow,
+      "a",
+    );
+    expect(win(desktop, "a").rect).toMatchObject({ width: 480, height: 600 });
+  });
+
   it("default_size_is_clamped_to_the_area", () => {
     const desktop = opened(
       createDesktop({ width: 500, height: 300 }),
@@ -80,10 +128,10 @@ describe("window manager", () => {
       "s",
     );
     expect(win(desktop, "s").rect).toMatchObject({
-      x: 0,
-      y: 0,
-      width: 500,
-      height: 300,
+      x: 16,
+      y: 16,
+      width: 468,
+      height: 268,
     });
   });
 

@@ -225,11 +225,14 @@
       {position}
       {apple}
       {end}
+      onsearch={() => {
+        launcher = true;
+      }}
     >
       {#snippet start()}
         <IconButton
           label="Launcher"
-          icon="search"
+          icon="household"
           size="lg"
           aria-haspopup="dialog"
           onclick={() => {
@@ -256,6 +259,11 @@
     position: fixed;
     inset: 0;
     display: grid;
+    background:
+      linear-gradient(var(--desktop-tile) 1px, transparent 1px),
+      linear-gradient(90deg, var(--desktop-tile) 1px, transparent 1px),
+      var(--desktop);
+    background-size: var(--space-8) var(--space-8);
   }
 
   .dock-bottom {

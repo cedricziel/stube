@@ -85,7 +85,11 @@ export const CASCADE = 32;
 export const MIN_VISIBLE = 64;
 export const TITLE_BAR_HEIGHT = px("titlebar");
 export const SNAP_THRESHOLD = px("snap-threshold");
-export const DEFAULT_SIZE: Size = { width: 800, height: 560 };
+/** An app that asks for at least this width, or for nothing, gets the large window. */
+export const FULL_APP_WIDTH = 800;
+/** A large window's size where the area has room for it, and its margin where it has not. */
+export const LARGE_SIZE: Size = { width: 1050, height: 790 };
+export const LARGE_MARGIN = 16;
 export const DEFAULT_MIN_SIZE: Size = {
   width: px("window-min-width"),
   height: px("window-min-height"),
@@ -112,6 +116,13 @@ export function desktopArea(
     : { width: Math.max(0, viewport.width - band), height: viewport.height };
 }
 
+/**
+ * The area a window can be sized for before the desktop has been measured, such as one a link
+ * opens. The saved dock position is not known yet, and the usual one is the bottom.
+ */
+export const initialArea = (viewport: Size): Size =>
+  desktopArea(viewport, "bottom", px("dock"));
+
 export function focused(desktop: Desktop): WindowState | undefined {
   return desktop.windows.find((w) => !w.minimised);
 }
@@ -135,19 +146,36 @@ export function open(desktop: Desktop, spec: AppSpec, id: string): OpenResult {
 
   const { area } = desktop;
   const minSize = spec.minSize ?? DEFAULT_MIN_SIZE;
+  const asked = spec.defaultSize;
+  const large = !asked || asked.width >= FULL_APP_WIDTH;
   const { width, height } = fitSize(
-    spec.defaultSize ?? DEFAULT_SIZE,
+    large
+      ? {
+          width: Math.min(LARGE_SIZE.width, area.width - 2 * LARGE_MARGIN),
+          height: Math.min(LARGE_SIZE.height, area.height - 2 * LARGE_MARGIN),
+        }
+      : asked,
     minSize,
     area,
   );
   const previous = (
     desktop.windows.find((w) => w.id === desktop.lastOpened) ?? focused(desktop)
   )?.rect;
-  let at: Point = previous
-    ? { x: previous.x + CASCADE, y: previous.y + CASCADE }
+  // A large window starts in the middle, a smaller one near the top left.
+  const home: Point = large
+    ? {
+        x: Math.round((area.width - width) / 2),
+        y: Math.round((area.height - height) / 2),
+      }
     : { x: CASCADE, y: CASCADE };
-  if (at.x + width > area.width || at.y + height > area.height) {
-    at = { x: CASCADE, y: CASCADE };
+  let at = home;
+  if (previous) {
+    const next = { x: previous.x + CASCADE, y: previous.y + CASCADE };
+    const fitsX = next.x + width <= area.width;
+    const fitsY = next.y + height <= area.height;
+    // A large window has little room below it, so it can step sideways only.
+    if (large) at = { x: fitsX ? next.x : home.x, y: fitsY ? next.y : home.y };
+    else if (fitsX && fitsY) at = next;
   }
   const rect = {
     x: clamp(at.x, 0, Math.max(0, area.width - width)),

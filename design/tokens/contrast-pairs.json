@@ -17,7 +17,7 @@
     {"fg": "line-strong", "bg": ["surface", "surface-raised", "surface-sunken", "surface-hover"], "kind": "non-text"},
     {"fg": "focus", "bg": ["surface", "surface-raised", "surface-sunken", "surface-hover", "accent-soft"], "kind": "non-text"},
     {"fg": "glow", "bg": ["surface", "surface-raised", "surface-sunken"], "kind": "non-text"},
-    {"fg": "#ffffff", "bg": ["app-files", "app-photos", "app-music", "app-search", "app-settings"], "kind": "non-text"},
+    {"fg": "#ffffff", "bg": ["app-files", "app-photos", "app-music", "app-search", "app-settings", "app-tasks"], "kind": "non-text"},
     {"fg": "ink", "bg": ["snap-preview", "drop-target"], "kind": "text"},
     {"fg": "drop-target-line", "bg": ["drop-target", "surface", "surface-raised"], "kind": "non-text"}
   ]
