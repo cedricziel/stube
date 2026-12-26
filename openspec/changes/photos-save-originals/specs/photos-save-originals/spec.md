@@ -45,3 +45,15 @@ Hub on iPhone and iPad SHALL offer the same album export in its native Photos ta
 #### Scenario: Access changes during preparation
 - **WHEN** the household or session changes or the archive returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
 - **THEN** Hub offers no archive and removes staged data
+
+### Requirement: Save Photos originals from Hub on Mac
+
+Hub on macOS SHALL offer the same confirmed album and 2–500 item Library export through a native save panel, without a browser. The app SHALL retain its sandbox and use user-selected read/write access only for the chosen ZIP destination in this flow.
+
+#### Scenario: Confirm one destination
+- **WHEN** a signed-in viewer prepares a complete ZIP and confirms a file in the save panel
+- **THEN** Hub writes only that ZIP to the chosen file and retains no destination path or bookmark
+
+#### Scenario: Cancel, denial or stale access
+- **WHEN** the person cancels, the session becomes stale before publication, the destination is unsafe or the download returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** Hub reports no success, removes staging and leaves the destination unchanged
