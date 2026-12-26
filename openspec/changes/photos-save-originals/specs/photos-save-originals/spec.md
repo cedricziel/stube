@@ -20,7 +20,7 @@ Stube Photos on iOS SHALL let the signed-in person export a visible nonempty alb
 
 ### Requirement: Save selected originals in Files
 
-Standalone iOS Photos SHALL offer the same confirmed ZIP export for 2–500 distinct items explicitly selected in the signed-in Library. Only the current accepted selection may be requested, including the original motion component of a Live Photo.
+Stube Photos and the native Photos tab in Hub on iOS SHALL offer the same confirmed ZIP export for 2–500 distinct items explicitly selected in the signed-in Library. Only the current accepted selection may be requested, including the original motion component of a Live Photo.
 
 #### Scenario: Explicit selection across months
 - **WHEN** a person selects two or more items and confirms the location warning

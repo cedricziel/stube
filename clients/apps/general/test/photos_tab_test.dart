@@ -1567,13 +1567,22 @@ void main() {
     expect(find.byType(PhotosLibraryStillPreview), findsNothing);
   });
 
-  Future<void> selectPhotos(WidgetTester tester, {int count = 2}) async {
+  Future<void> selectPhotos(
+    WidgetTester tester, {
+    int count = 2,
+    PlatformSaveDialog? picker,
+  }) async {
     server.preview = preview;
     server.libraryIds = [
       for (var i = 0; i < count; i++)
         '${photosAsset.substring(0, photosAsset.length - 1)}${i.toRadixString(16)}',
     ];
-    await open(tester);
+    await open(
+      tester,
+      nativeModules: picker == null
+          ? hubNativeModules
+          : hubModulesFor(registry, saveDialog: picker),
+    );
     await openPhotos(tester);
     await tester.tap(find.text('Select'));
     await idle(tester);
@@ -1584,6 +1593,59 @@ void main() {
       await tester.pump();
     }
     expect(find.text('$count selected'), findsOneWidget);
+  }
+
+  for (final (name, result, planned, accepted) in [
+    ('hub_selection_zip_only_chosen_items', 'ZIP saved', 2, true),
+    ('hub_selection_cancel_cleans_scratch', 'Save cancelled', 2, false),
+    ('hub_selection_denied', 'Could not save', 1, false),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.downloadItems = planned;
+      final offered = <List<int>>[];
+      final picker = PlatformSaveDialog(
+        cacheDirectory: () async => phone.root,
+        showDialog: (params) async {
+          offered.add(File(params.sourceFilePath!).readAsBytesSync());
+          return accepted ? 'saved' : null;
+        },
+      );
+      await selectPhotos(tester, count: 3, picker: picker);
+      final ids = server.libraryIds;
+      await tester.tap(find.byKey(ValueKey('photos-library-item-${ids[1]}')));
+      await idle(tester);
+      await tester.tap(find.text('Save ZIP to Files'));
+      await idle(tester);
+      expect(find.textContaining('location'), findsOneWidget);
+      expect(server.downloadRequest, isNull);
+      await tester.tap(find.text('Prepare ZIP'));
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(server.downloadRequest, {
+        'assets': [ids.first, ids.last],
+      });
+      expect(
+        server.requests
+            .where((r) => r.path.contains('/downloads'))
+            .map((r) => (r.method, r.household)),
+        [('POST', homeId), if (planned == 2) ('GET', homeId)],
+      );
+      expect(offered, planned == 2 ? equals([NativeServer.zip]) : isEmpty);
+      expect(
+        phone.root.listSync().where((f) => f.path.contains('stube-save-')),
+        isEmpty,
+      );
+      expect(launched, isEmpty);
+      if (!accepted) {
+        expect(find.textContaining('ZIP saved'), findsNothing);
+        await tester.tap(find.text('Done'));
+        await idle(tester);
+        expect(find.text('2 selected'), findsOneWidget);
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   }
 
   Future<void> chooseDestination(WidgetTester tester) async {

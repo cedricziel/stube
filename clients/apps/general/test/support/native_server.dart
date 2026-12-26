@@ -24,6 +24,7 @@ class NativeServer extends http.BaseClient {
   /// A small synthetic payload with the ZIP end marker the client checks.
   static final zip = [80, 75, 3, 4, 80, 75, 5, 6, ...List.filled(18, 0)];
   bool revokeDownload = false;
+  int downloadItems = 1;
   Object? downloadRequest;
 
   /// Whether the manifest lists Photos for a household, and whether it authorizes the session.
@@ -152,7 +153,7 @@ class NativeServer extends http.BaseClient {
         201,
         jsonEncode({
           'download': address,
-          'items': 1,
+          'items': downloadItems,
           'bytes': zip.length,
           'name': 'Hillside.zip',
         }),
