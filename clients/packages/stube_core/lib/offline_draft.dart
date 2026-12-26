@@ -127,24 +127,30 @@ final class OfflineDraft {
   static Future<OfflineDraft?> restore(Directory base) async {
     final dir = Directory('${base.path}/pending');
     if (!await dir.exists()) return null;
-    final data =
-        jsonDecode(await File('${dir.path}/intent').readAsString()) as Map;
-    final draft = OfflineDraft._(
-      dir,
-      data['folder'] as String,
-      (
-        id: data['id'] as String,
-        name: data['name'] as String,
-        hash: data['hash'] as String,
-        version: data['version'] as int,
-      ),
-      data['key'] as String,
-      base64Decode(data['bytes'] as String),
+    final Object? data = jsonDecode(
+      await File('${dir.path}/intent').readAsString(),
     );
-    if (data['body'] != draft.body || data['checksum'] != draft._checksum) {
-      throw const FormatException('Damaged draft');
+    if (data case {
+      'folder': final String folder,
+      'id': final String id,
+      'name': final String name,
+      'hash': final String hash,
+      'version': final int version,
+      'key': final String key,
+      'bytes': final String bytes,
+      'body': final String body,
+      'checksum': final String checksum,
+    }) {
+      final draft = OfflineDraft._(
+        dir,
+        folder,
+        (id: id, name: name, hash: hash, version: version),
+        key,
+        base64Decode(bytes),
+      );
+      if (body == draft.body && checksum == draft._checksum) return draft;
     }
-    return draft;
+    throw const FormatException('Damaged draft');
   }
 
   /// Compare a reviewed local copy without releasing the staged bytes.

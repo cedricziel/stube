@@ -21,7 +21,7 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 
 ### 4.1 Review one existing document
 
-- [ ] 4.1 Fail `only_confirmed_documents_publish`, `malformed_intent_is_retained_without_requests`, `unsupported_server_stays_receive_only`, `legacy_refusal_never_downgrades_or_drops_draft`, `readable_revoked_write_sends_zero_bytes`, `missing_ambiguous_stale_or_unsupported_check_sends_zero_bytes` and `substituted_file_requires_consent`. Require a fresh check and guarded replacement. Retain uncertain drafts.
+- [x] 4.1 Fail `only_confirmed_documents_publish`, `malformed_intent_is_retained_without_requests`, `unsupported_server_stays_receive_only`, `legacy_refusal_never_downgrades_or_drops_draft`, `readable_revoked_write_sends_zero_bytes`, `missing_ambiguous_stale_or_unsupported_check_sends_zero_bytes` and `substituted_file_requires_consent`. Require a fresh check and guarded replacement. Retain uncertain drafts.
 
 ### 4.2 Read the exact Mac entry
 

@@ -118,6 +118,24 @@ void main() {
     ).attempt();
   }
 
+  test('malformed_intent_is_retained_without_requests', () async {
+    await OfflineDraft.stage(base, folder, doc, [2]);
+    final intent = File('${base.path}/pending/intent');
+    final fields =
+        jsonDecode(await intent.readAsString()) as Map<String, dynamic>;
+    for (final damaged in [
+      '{}',
+      '[]',
+      jsonEncode({...fields, 'version': '3'}),
+      jsonEncode({...fields, 'bytes': null}),
+    ]) {
+      await intent.writeAsString(damaged);
+      await expectLater(OfflineDraft.restore(base), throwsFormatException);
+      expect(await run(), EditOutcome.retained);
+      expect(await intent.readAsString(), damaged);
+      expect(events, isEmpty);
+    }
+  });
   test('only_confirmed_documents_publish', () async {
     allow = false;
     await run();
