@@ -25,6 +25,11 @@ A search source SHALL declare the version of its documents. When a household has
 - **WHEN** an upgrade adds a type and a household already has objects of it, none indexed and no version recorded
 - **THEN** one run of that type starts without anyone acting and records the version, and a second run of the job starts none
 
+#### Scenario: A source that fails
+
+- **WHEN** the source of one type fails to page while another type raised its version
+- **THEN** the other type is rebuilt, the failing type stays unrecorded, and the next poll asks its source again
+
 #### Scenario: Only the raised type, once
 
 - **WHEN** two types raised their version and a third did not, and the job runs again after a restart

@@ -25,8 +25,12 @@ pub(crate) const ALBUM_TYPE: &str = "photos/album";
 /// The permission a caller needs to find an album: to view it.
 const PERMISSION: &str = "view";
 
-/// The version of an album document: its title and description.
-const DOCUMENT_VERSION: u32 = 1;
+/// The version of an album document: its title and description. It starts at `2`, not `1`:
+/// the type was added to households that already have albums, and a household that has one
+/// document by the job's first run (an album made or edited within five minutes of the
+/// update) and no record counts as holding version `1`, so only a higher declared version
+/// rebuilds the albums made before. A household without albums is only recorded.
+const DOCUMENT_VERSION: u32 = 2;
 
 /// The most documents one reindex page carries.
 const PAGE: i64 = 200;

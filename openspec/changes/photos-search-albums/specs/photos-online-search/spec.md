@@ -30,6 +30,11 @@ Photos SHALL index each album as its own search result holding its title and des
 - **WHEN** a household with albums updates to the release that adds the source
 - **THEN** its albums are found by their titles after the first run of the core versions job, which starts no second run
 
+#### Scenario: An album made before the first run
+
+- **WHEN** a household with older albums, none indexed, creates or edits one album after the update and before the versions job first runs
+- **THEN** every album of the household is found after that run, and a second run starts nothing
+
 #### Scenario: Denied variant
 
 - **WHEN** a member without `view` on an album, a guest, or a member of another household searches for its title

@@ -343,6 +343,35 @@ async fn albums_made_before_the_source_existed_are_found_without_anyone_acting()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_album_made_before_the_first_run_does_not_hide_the_older_ones() {
+    let f = fixture().await;
+    let owner = token(&f, member(&f, "member").await);
+    let old: Vec<_> = ["Bergsee", "Almhütte", "Gipfelkreuz"]
+        .map(|title| create(&f, &owner, title, ""))
+        .into();
+    for (album, title) in old.iter().zip(["Bergsee", "Almhütte", "Gipfelkreuz"]) {
+        wait_for_hit(&f, &owner, title, album).await;
+    }
+    forget_the_albums(&f).await;
+
+    // The phone's album backup creates one more before the job's first run: the household
+    // now has a document of the type and no record.
+    let fresh = create(&f, &owner, "Talstation", "");
+    wait_for_hit(&f, &owner, "Talstation", &fresh).await;
+
+    wait_for_job(&f, enqueue_versions_job(&f).await).await;
+    for (album, title) in old.iter().zip(["Bergsee", "Almhütte", "Gipfelkreuz"]) {
+        wait_for_hit(&f, &owner, title, album).await;
+    }
+    wait_for_hit(&f, &owner, "Talstation", &fresh).await;
+    assert_eq!(automatic_runs(&f).await, ["photos/album"]);
+
+    wait_for_job(&f, enqueue_versions_job(&f).await).await;
+    assert_eq!(automatic_runs(&f).await, ["photos/album"]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hit_names_the_album_and_nothing_of_its_photos_or_people() {
     let f = fixture().await;
     let owner = token(&f, member(&f, "member").await);
