@@ -5685,6 +5685,7 @@ dependencies = [
  "stube-authz",
  "stube-db",
  "stube-gateway",
+ "stube-geo",
  "stube-identity",
  "stube-sdk",
  "stube-testkit",
