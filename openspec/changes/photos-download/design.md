@@ -1,0 +1,56 @@
+# Design
+
+## Context
+
+Already there: `GET /assets/{id}/original` and `/motion` check `view` on the asset and read the file through `Content::read_for` with the asset as `via`; Files streams a folder as ZIP64 without temporary files (`stube-files/src/archive.rs`); a Live Photo is a still and a clip asset whose `motion_of` points to the still; a person who only sees an album gets `YYYY-MM-DD_HHMMSS.ext` for a name, not the owner's file name.
+
+Missing: a way to take many originals at once, and one place for the ZIP plumbing that Photos can use, since modules never call each other.
+
+## Decisions
+
+### 1. Two steps, through the normal client
+
+A download is a native browser download, and a native download is a GET. A selection can hold 500 photos, which no query string carries safely, and a form POST would meet the same-origin protections of the normal client only by weakening them. So:
+
+1. `POST /api/photos/v1/downloads` through the normal client (idempotency off, read scope, as `assets/lookup`) with `{"assets": [...]}` (1 to 500 ids) or `{"album": "<id>"}`. It answers `201` with `{download, name, items, bytes}`.
+2. The browser opens `download`, `GET /api/photos/v1/downloads/{token}`, which streams the ZIP.
+
+The token is 32 random bytes, base64url. The server keeps it in memory with the account, the session, what to download, the name and a deadline of 60 seconds. The first `GET` that belongs to that account and session consumes it, so a copied address is dead. An unknown, expired, used or foreign token is the same `404`. At most 8 are kept for an account; the oldest goes first. A restart loses them all and the client says "try again". Nothing is stored in the database and nothing is logged with the token in it.
+
+### 2. The address grants nothing
+
+The token only says what was asked. When the bytes are read, each photo is checked as `original_source` checks it: `view` on the asset, not in the trash, not hidden. The principal of the `GET` must be the account and session that asked. Whatever the person may not read is not read.
+
+### 3. What goes in, in what order, under what name
+
+Selected photos go in the order of the request; an album's photos go in the order the album shows them. The name of an entry is what `original_source` gives the same person for the same photo: the file's name for a person who holds the photo in their library, `YYYY-MM-DD_HHMMSS.ext` otherwise. A name that is already taken gets ` (2)`, ` (3)` before the extension. The entry's time is the capture time. Entries are `Stored` (originals are compressed already) and the archive is ZIP64.
+
+### 4. Live Photos
+
+A still that has a paired clip, and that the caller may see with it (the rule of `/motion`), adds the clip next to it under the still's final name and the clip's own extension. A clip the person may not read is left out and counted in the report. A clip is never a photo of its own in a ZIP.
+
+### 5. What is no longer there
+
+The list is read when the stream starts, and each photo is checked just before its bytes are read. A photo that was trashed, hidden, taken out of the album or withdrawn since is left out. Left-out photos and clips are counted in one file at the end, `_stube-skipped.txt`, in plain words and without names or ids, because the person may not be allowed to know what they are: "3 photos and 1 motion clip could not be added. They were removed or are no longer available to you." The file is named `_stube-skipped-1.txt` and so on if an entry already has that name. A read that fails half-way ends the stream with an error, so a truncated ZIP never looks complete.
+
+### 6. What is coming
+
+`items` and `bytes` come from the same query that finds the photos: the sum of the stored sizes of the photos the person may see and of their clips. They describe the moment of the `POST`. The web says "223 items, 1.8 GB" before it starts, and says "about" because things can change until the bytes are read.
+
+### 7. The name of the ZIP
+
+The album's title with path separators, control characters and leading dots removed, cut at 100 characters (`Album` when nothing is left), or `Photos 2026-12-26` for a selection (the day of the request, UTC), plus `.zip`. It is sent in `Content-Disposition` with an ASCII fallback and the RFC 8187 form, as single originals are.
+
+### 8. Links, location, MCP
+
+A share-link principal gets `403` on both routes, as for originals. The bytes are the originals as stored: the people who can download them today also see coordinates and place names in the photo's record, and the web already tells people that an original carries its location. The routes have no MCP tool; the streaming route is a REST-only exemption like Files' folder archive.
+
+### 9. One shared ZIP helper
+
+The streaming writer, the producer that stops when the client leaves, the entry builder, the numbering of equal names and the report of left-out items move into a helper crate with no service access. `stube-files` uses it with unchanged behaviour and tests; Photos uses it for this change. No behaviour of the Files archive changes.
+
+## Risks
+
+- A download that is still running when the deadline of its address would have passed is fine: the deadline counts only until first use.
+- A very large album streams for a long time. The routes add no cap beyond what the gateway applies to any streaming route, as for Files.
+- The summary can be out of date by the time the bytes are read. The ZIP says what it left out.
