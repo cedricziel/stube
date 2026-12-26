@@ -20,11 +20,12 @@ use serde_json::json;
 use stube_sdk::time::OffsetDateTime;
 
 /// Every tool the parity cases drive.
-const CASES: [&str; 8] = [
+const CASES: &[&str] = &[
     "demo_get",
     "core_backup_status", // system_backup::backup_health_matches_across_first_party_sessions
     "core_whoami",
     "core_list_households",
+    "core_list_household_members",
     "core_resolve",
     "core_search",
     "core_activity",
@@ -163,6 +164,115 @@ async fn households_match_rest() {
         .clone();
 
     assert_eq!(mcp, rest);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn household_members_match_rest() {
+    use stube_sdk::db::sqlx;
+
+    let f = fixture().await;
+    let manager = f.new_member().await;
+    f.approve_account(manager).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET email = 'private@example.test' WHERE id = $1")
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role = 'admin' WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(f.home)
+    .bind(manager)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let rest = f.rest(&user(&f), "GET", "/api/v1/household/members", None);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let members = rest.body["items"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    assert!(members.iter().all(|member| member["email"].is_null()));
+    let mcp = f.mcp_call(&agent(&f), "core_list_household_members", &json!({}));
+    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(
+        mcp.body["result"]["_meta"]["dev.stube/provenance"]["trust"],
+        "untrusted"
+    );
+    // MCP grants the declared read to an approved core writer (mcp-auth).
+    let write = f.token("agent", "core:write", "/mcp", f.home);
+    let reply = f.mcp_call(&write, "core_list_household_members", &json!({}));
+    assert_eq!(reply.structured(), &rest.body);
+    let rest = f.rest(
+        &f.token_for(manager, "user", "core:read", "/api"),
+        "GET",
+        "/api/v1/household/members",
+        None,
+    );
+    assert!(
+        rest.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["email"] == "private@example.test")
+    );
+    let mcp = f.mcp_call(
+        &f.token_for(manager, "agent", "core:read", "/mcp"),
+        "core_list_household_members",
+        &json!({}),
+    );
+    assert_eq!(mcp.structured(), &rest.body);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn household_members_denied_matches_rest() {
+    let f = fixture().await;
+    let unapproved = f.new_member().await;
+    let reply = f.mcp_call(
+        &f.token_for(unapproved, "agent", "core:read", "/mcp"),
+        "core_list_household_members",
+        &json!({}),
+    );
+    assert_eq!(reply.status, 401, "{}", reply.text);
+    assert!(reply.body.get("result").is_none());
+    let user = f.token("user", "demo:read", "/api", f.home);
+    let agent = f.token("agent", "demo:read", "/mcp", f.home);
+    let rest = f.rest(&user, "GET", "/api/v1/household/members", None);
+    let mcp = f.mcp_call(&agent, "core_list_household_members", &json!({}));
+    for reply in [rest, mcp] {
+        assert_eq!(reply.status, 403, "{}", reply.text);
+        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn household_members_require_new_approval() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+
+    let f = fixture().await;
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "roster.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.mcp_approvals SET tool_snapshot = array_remove(tool_snapshot, $1)
+         WHERE household_id = $2 AND account_id = $3",
+    )
+    .bind("core_list_household_members")
+    .bind(f.home)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let reply = f.mcp_call(&agent(&f), "core_list_household_members", &json!({}));
+    assert_eq!(reply.body["error"]["code"], -32602, "{}", reply.text);
+    assert!(reply.body.get("result").is_none());
     f.stop().await;
 }
 

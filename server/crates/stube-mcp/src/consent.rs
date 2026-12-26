@@ -623,6 +623,9 @@ mod tests {
                 .iter()
                 .any(|item| item.label == "List households")
         );
+        assert!(sections[0].items.iter().any(|item| {
+            item.label == "List household members (includes email addresses if you manage members)"
+        }));
         assert!(
             sections[0]
                 .items

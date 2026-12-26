@@ -11,6 +11,9 @@ pub const WHOAMI: &str = "whoami";
 /// The tool that lists the caller's households.
 pub const LIST_HOUSEHOLDS: &str = "list_households";
 
+/// Lists the current household's members and their household roles.
+pub const LIST_HOUSEHOLD_MEMBERS: &str = "list_household_members";
+
 /// The tool that resolves global IDs into summaries.
 pub const RESOLVE: &str = "resolve";
 
@@ -151,11 +154,49 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
+        members_tool(annotations)?,
         backup_tool(annotations)?,
         links_tool(annotations)?,
         search_tool(annotations)?,
         activity_tool(annotations)?,
     ])
+}
+
+fn members_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        LIST_HOUSEHOLD_MEMBERS,
+        "List household members (includes email addresses if you manage members)",
+        "Lists members and roles in the current household. Only membership managers see email addresses.",
+    )
+    .input_schema(no_arguments())
+    .output_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "kind": {"type": "string"},
+                        "username": {"type": "string"},
+                        "display_name": {"type": "string"},
+                        "role": {"type": "string"},
+                        "email": {"type": ["string", "null"]}
+                    },
+                    "required": ["id", "kind", "username", "display_name", "role", "email"],
+                    "additionalProperties": false
+                }
+            },
+            "next_cursor": {"type": "null"}
+        },
+        "required": ["items", "next_cursor"],
+        "additionalProperties": false
+    }))
+    .annotations(annotations)
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/household/members")
+    .build()
 }
 
 fn activity_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
