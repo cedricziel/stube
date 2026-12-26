@@ -80,7 +80,7 @@ On a phone the month strip SHALL take less of the width than a touch target, and
 
 ### Requirement: One bar while selecting
 
-While a selection is being made in the timeline, one selection bar SHALL take the toolbar's place without moving the grid: a control to leave, the count, the actions on the selection and the month's selection. It SHALL keep one line, with what does not fit in "More". On a wide window the month jump SHALL stay. Escape and the leave control SHALL end the selection and give focus to Select.
+While a selection is being made in the timeline, one selection bar SHALL take the toolbar's place without moving the grid: a control to leave, the count, the actions on the selection and the month's selection. It SHALL keep one line, with what does not fit in "More"; "Add to album" SHALL move there only after the other actions. On a wide window the month jump SHALL stay. Escape and the leave control SHALL end the selection and give focus to Select.
 
 #### Scenario: A phone
 

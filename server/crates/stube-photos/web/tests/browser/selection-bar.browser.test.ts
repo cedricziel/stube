@@ -111,6 +111,19 @@ describe("The selection bar", () => {
     expect(bar()).not.toBeNull();
   });
 
+  it("a_narrow_bar_keeps_add_to_album_and_moves_the_less_used_actions_first", async () => {
+    await open(390);
+    await choose(2);
+
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+
+    const offered = [...document.querySelectorAll('[role="menu"]:popover-open [role="menuitem"]')];
+    const names = offered.map((each) => each.textContent.trim());
+    expect(names).toContain("Favourite");
+    expect(names).not.toContain("Add to album");
+    expect(inBar().map((each) => each.textContent.trim())).toContain("Add to album");
+  });
+
   it("escape_leaves_and_gives_focus_to_select", async () => {
     await open(1280);
     await choose(1);

@@ -8,13 +8,15 @@
     readonly onselect: () => void;
     readonly loading?: boolean;
     readonly disabled?: boolean;
+    /** A main action: it stays in the bar until all others are in "More". */
+    readonly keep?: boolean;
     /** Set for an action that is a state, such as a month that is all chosen. */
     readonly pressed?: "true" | "mixed" | "false";
   }
 
   /**
    * What stands in the toolbar's place while a selection is made. It keeps one line: the actions that
-   * do not fit, the last one first, are in "More".
+   * do not fit are in "More", the last one first and the main ones only after all others.
    */
   let {
     count,
@@ -30,7 +32,7 @@
   } = $props();
 
   let row: HTMLElement | undefined = $state();
-  /** How many of the last actions are in "More". */
+  /** How many actions are in "More". */
   let over = $state(0);
   let width = $state(0);
   let run = 0;
@@ -50,6 +52,13 @@
     if (mine === run && held && !held.isConnected)
       row?.querySelector<HTMLElement>(".more button")?.focus();
   }
+
+  /** The actions in the order they give up their place. */
+  const leaving = $derived([
+    ...actions.filter((action) => !action.keep).reverse(),
+    ...actions.filter((action) => action.keep).reverse(),
+  ]);
+  const gone = $derived(new Set(leaving.slice(0, over).map((action) => action.id)));
 
   const words = $derived(`${String(count)} ${actions.map((action) => action.label).join()}`);
   /** True once there is something to measure; reading it names what a new measure follows. */
@@ -83,7 +92,7 @@
   <Toolbar label="Selection">
     <IconButton label="Leave selection" icon="close" onclick={onleave} />
     <span class="count">{count} selected</span>
-    {#each actions.slice(0, actions.length - over) as action (action.id)}
+    {#each actions.filter((action) => !gone.has(action.id)) as action (action.id)}
       <Button
         loading={action.loading ?? false}
         disabled={action.disabled}
@@ -95,7 +104,9 @@
     <span class="more" hidden={over === 0}>
       <MenuButton
         label="More"
-        items={actions.slice(actions.length - over).map((action) => ({
+        items={actions
+          .filter((action) => gone.has(action.id))
+          .map((action) => ({
           id: action.id,
           label: action.label,
           disabled: (action.disabled ?? false) || (action.loading ?? false),

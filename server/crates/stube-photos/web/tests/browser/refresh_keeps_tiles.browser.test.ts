@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { screen, waitFor } from "@testing-library/svelte";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import { pageStatus } from "../status.ts";
@@ -33,7 +33,8 @@ const tile = (n: number): Tile => ({
 
 const mounted: (() => void)[] = [];
 
-afterEach(() => {
+afterEach(async () => {
+  await page.viewport(414, 896);
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
 });
@@ -103,6 +104,8 @@ const options = () => document.querySelectorAll('[role="option"]');
 
 describe("Photos refresh in a real browser", () => {
   it("bulk_favourite_keeps_tiles_during_refresh", async () => {
+    // Wide enough that the bar keeps Favourite out of "More".
+    await page.viewport(1280, 844);
     start([tile(1), tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
@@ -114,6 +117,8 @@ describe("Photos refresh in a real browser", () => {
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("1 selected");
     });
+    await userEvent.tab({ shift: true });
+    // Past the month jump, which stands after the bar on a wide window.
     await userEvent.tab({ shift: true });
     await userEvent.keyboard("{ArrowRight}");
     const favourite = screen.getByRole("button", { name: "Favourite" });

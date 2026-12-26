@@ -99,6 +99,8 @@ const options = () => document.querySelectorAll('[role="option"]');
 
 describe("Photos bulk state in a real browser", () => {
   it("bulk_favourite_by_keyboard", async () => {
+    // Wide enough that the bar keeps Favourite out of "More".
+    await page.viewport(1280, 844);
     start([tile(1), tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
@@ -111,6 +113,8 @@ describe("Photos bulk state in a real browser", () => {
       expect(pageStatus().textContent).toBe("2 selected");
     });
     // Back from the grid to the toolbar, whose one tab stop is its action.
+    await userEvent.tab({ shift: true });
+    // Past the month jump, which stands after the bar on a wide window.
     await userEvent.tab({ shift: true });
     await userEvent.keyboard("{ArrowRight}");
     const favourite = screen.getByRole("button", { name: "Favourite" });
@@ -153,6 +157,7 @@ describe("Photos bulk state in a real browser", () => {
     });
     // Back from the grid to the toolbar, then along it to Archive.
     await userEvent.tab({ shift: true });
+    // Past the month jump, which stands after the bar on a wide window.
     await userEvent.tab({ shift: true });
     await userEvent.keyboard("{ArrowRight}");
     const favourite = screen.getByRole("button", { name: "Favourite" });
@@ -197,12 +202,16 @@ describe("Photos bulk state in a real browser", () => {
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("3 selected");
     });
+    // Back to the toolbar, to its last control: on a phone Unfavourite is in "More".
     await userEvent.tab({ shift: true });
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{End}");
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Unfavourite" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "More" }));
     });
-
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.activeElement?.textContent.trim()).toBe("Unfavourite");
+    });
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {

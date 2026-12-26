@@ -274,7 +274,7 @@
           ]
         : []),
       ...(chosen && albumsAllowed
-        ? [{ id: "add", label: "Add to album", disabled: bulkBusy, onselect: () => {
+        ? [{ id: "add", label: "Add to album", keep: true, disabled: bulkBusy, onselect: () => {
             openAdd();
           } }]
         : []),
