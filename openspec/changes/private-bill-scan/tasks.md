@@ -18,4 +18,4 @@
 ## 4. File a reviewed scan from Files
 
 - [x] 4.1 Start with `files only the encrypted photo and confirmed transcript` and `does not upload when Home is shared`. Require an explicit action after local review.
-- [ ] 4.2 Run focused browser checks, spec validation and verify. Require CI and isolated review.
+- [x] 4.2 Run focused browser checks, spec validation and verify. Require CI and isolated review.
