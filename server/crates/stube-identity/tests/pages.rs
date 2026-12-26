@@ -942,11 +942,28 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
+    // There were no codes before, so none stopped working.
+    assert!(!shown.contains("old codes"), "{shown}");
 
     let security = body(get_page(&pages, "/account/security", &cookie).await).await;
     assert!(!security.contains("You have no recovery codes"));
     let again = get_page(&pages, OFFER, &cookie).await;
     assert_eq!(again.headers()[header::LOCATION], "/account/security");
+
+    let csrf = security_csrf(&pages, &cookie, "recovery-codes").await;
+    let replaced = pages
+        .clone()
+        .oneshot(with_cookie(
+            post_form("/account/security/recovery-codes", &format!("csrf={csrf}")),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    let replaced = body(replaced).await;
+    assert!(
+        replaced.contains("your old codes no longer work"),
+        "{replaced}"
+    );
 }
 
 /// The sign-in pages that also serve `/oauth/authorize`.

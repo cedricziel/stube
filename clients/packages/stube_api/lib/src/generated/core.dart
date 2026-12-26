@@ -235,6 +235,14 @@ class CoreApi {
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
 
+  /// getRecoveryCodeStatus
+  Future<RecoveryCodeStatus> getRecoveryCodeStatus() =>
+      _client.get<RecoveryCodeStatus>(
+        '/api/v1/me/recovery-codes',
+        decode: (json) =>
+            RecoveryCodeStatus.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getSearchReindex
   Future<ReindexRun> getSearchReindex({required String id}) =>
       _client.get<ReindexRun>(
