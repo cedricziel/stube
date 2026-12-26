@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Save recovery codes{% endblock %}
+{% block content %}
+<h1>Save recovery codes</h1>
+<p>A recovery code signs you in when you lose your passkey or authenticator. Keep them somewhere else than this device.</p>
+<form method="post" action="/account/security/recovery-codes">
+<input type="hidden" data-form="recovery-codes" name="csrf" value="{{ csrf }}">
+<button type="submit" class="primary">Show recovery codes</button>
+</form>
+<p><a href="{{ next }}">Later</a></p>
+{% endblock %}

@@ -56,7 +56,7 @@ a.button {
   font-weight: 600;
   text-decoration: none;
 }
-button.primary { width: 100%; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+button.primary, a.button.primary { width: 100%; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 /* A transparent outline stays visible in forced colours, where box-shadow is dropped. */
 input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: var(--focus-ring); }
 a { color: var(--accent); }
@@ -80,6 +80,7 @@ section + section { border-top: 1px solid var(--line); }
 .notice { padding: var(--space-3); border-radius: var(--radius-sm); background: var(--accent-soft); }
 code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .codes { font-size: 18px; }
+#copy-codes { width: 100%; }
 button:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .warning {
   padding: var(--space-3);

@@ -168,6 +168,8 @@ grep -q '^stube_build_info{version="' "$work/metrics"
 grep -q 'stube_http_server_request_duration_seconds_count{.*route="/.well-known/stube"' "$work/metrics"
 grep -q 'route="unmatched"' "$work/metrics"
 if grep -q 'does-not-exist' "$work/metrics"; then echo "raw path in metrics"; exit 1; fi
+# The offer to save recovery codes needs a session.
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$port/account/security/recovery-codes/offer" | grep -q '^303 .*/login$'
 # Identity: sign-in pages with a strict CSP, and the first-run setup token (0600)
 # that opens /setup while no admin exists.
 curl -sf -D "$work/login-headers" -o /dev/null "http://127.0.0.1:$port/login"
