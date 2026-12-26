@@ -307,6 +307,8 @@ struct QueryCandidates {
     visible_pairs: BTreeSet<(String, Uuid)>,
     facets_exact: bool,
     facet_ids: Vec<Uuid>,
+    /// The third list holds near titles.
+    near: bool,
 }
 
 struct QueryContext<'a> {
@@ -540,16 +542,44 @@ impl SearchService {
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
+        self.authorize_candidates_since(std::time::Instant::now(), tx, principal, lists)
+            .await
+    }
+
+    /// `authorize_candidates` for a request that began at `started`: the response floor
+    /// counts from there, so checks made earlier in the request do not lengthen it.
+    async fn authorize_candidates_since(
+        &self,
+        started: std::time::Instant,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        lists: &[Vec<Candidate>],
+    ) -> Result<Vec<Vec<Candidate>>, Problem> {
         let permissions = self.authorized_source_permissions(principal).await?;
+        let floor = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
+            .saturating_sub(started.elapsed());
         crate::authz::authorize_candidates(
             tx,
             self.authz.as_ref(),
             principal,
             &permissions,
             lists,
-            Duration::from_millis(u64::from(self.config.post_filter_floor_ms)),
+            floor,
         )
         .await
+    }
+
+    /// The `candidates` the principal may view, in order, without a response floor: the caller
+    /// pads the whole request once.
+    async fn viewable(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        candidates: &[Candidate],
+    ) -> Result<Vec<Candidate>, Problem> {
+        let permissions = self.authorized_source_permissions(principal).await?;
+        crate::authz::authorize_batch(tx, self.authz.as_ref(), principal, &permissions, candidates)
+            .await
     }
 
     /// Returns only sources covered by `core:read`, the module's `:read` scope and
@@ -596,6 +626,35 @@ impl SearchService {
             .into_iter()
             .map(|ranked| (ranked.candidate, ranked.score))
             .collect()
+    }
+
+    /// The word hits and semantic hits fused as they are, then the near titles taken out of the
+    /// result and put right after the last word hit: a near title never ranks above a word hit,
+    /// whichever list it is also in, and takes no rank from the others.
+    fn fuse_with_near_titles(
+        lists: &[Vec<Candidate>],
+        path: crate::rank::FusionPath,
+        cut: usize,
+    ) -> Vec<(Candidate, f32)> {
+        let [lexical, semantic, near] = lists else {
+            return Vec::new();
+        };
+        let near_ids: BTreeSet<_> = near.iter().map(|candidate| candidate.object_id).collect();
+        let mut fused =
+            Self::fuse_candidates(lexical, semantic, path, cut.saturating_add(near.len()));
+        fused.retain(|(candidate, _)| !near_ids.contains(&candidate.object_id));
+        let word_hits: BTreeSet<_> = lexical
+            .iter()
+            .map(|candidate| candidate.object_id)
+            .collect();
+        let after = fused
+            .iter()
+            .rposition(|(candidate, _)| word_hits.contains(&candidate.object_id))
+            .map_or(0, |index| index + 1);
+        let titles = near.iter().cloned().map(|candidate| (candidate, 0.0));
+        fused.splice(after..after, titles);
+        fused.truncate(cut);
+        fused
     }
 
     async fn execute_query(
@@ -646,6 +705,7 @@ impl SearchService {
         tx: &mut stube_sdk::HouseholdTx,
         context: &QueryContext<'_>,
     ) -> Result<QueryCandidates, Problem> {
+        let started = std::time::Instant::now();
         let principal = context.principal;
         let runtime = context.runtime;
         let query = context.query;
@@ -672,14 +732,12 @@ impl SearchService {
         } else {
             SearchMode::Lexical
         };
-        let (lists, browse) = if ranked {
-            (
-                self.ranked_candidates(tx, context, mode, embedder).await?,
-                None,
-            )
+        let (lists, browse, near) = if ranked {
+            let (lists, near) = self.ranked_candidates(tx, context, mode, embedder).await?;
+            (lists, None, near)
         } else {
             let (lists, continuation) = self.browse_candidates(tx, context).await?;
-            (lists, Some(continuation))
+            (lists, Some(continuation), false)
         };
         let already_authorized = !ranked && visible.is_none();
         let lists = if let Some(visible) = visible {
@@ -687,7 +745,8 @@ impl SearchService {
         } else if already_authorized {
             lists
         } else {
-            self.authorize_candidates(tx, principal, &lists).await?
+            self.authorize_candidates_since(started, tx, principal, &lists)
+                .await?
         };
         let facet_depth = if ranked && visible.is_some() {
             RANKED_SHOWN_CAP
@@ -707,7 +766,8 @@ impl SearchService {
                     .map(|candidate| (candidate.kind.clone(), candidate.object_id)),
             );
         }
-        let facets_exact = visible.is_some() && (!ranked || matches!(mode, SearchMode::Lexical));
+        let facets_exact =
+            visible.is_some() && !near && (!ranked || matches!(mode, SearchMode::Lexical));
         let facet_ids = if facets_exact {
             visible_ids.unwrap_or_default()
         } else {
@@ -727,6 +787,7 @@ impl SearchService {
             visible_pairs,
             facets_exact,
             facet_ids,
+            near,
         })
     }
 
@@ -736,13 +797,104 @@ impl SearchService {
             .saturating_add(usize::try_from(self.config.ranked_render_budget).unwrap_or(usize::MAX))
     }
 
+    /// The titles to add after the word hits `lexical`: one that contains the query while
+    /// fewer than five word hits are viewable, a similar one only when neither a word hit nor
+    /// a containing title is. Only what the caller may view counts: hits they may not see must
+    /// not decide what they are shown. A prefiltered list holds nothing else.
+    async fn near_titles(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        lexical: &[Candidate],
+        candidate_limit: usize,
+    ) -> Result<Vec<Candidate>, Problem> {
+        let post_filter = context.visible.is_none();
+        let word_hits = if post_filter {
+            self.viewable(tx, context.principal, lexical).await?.len()
+        } else {
+            lexical.len()
+        };
+        if word_hits >= crate::query::NEAR_BELOW {
+            return Ok(Vec::new());
+        }
+        let found: Vec<Uuid> = lexical
+            .iter()
+            .map(|candidate| candidate.object_id)
+            .collect();
+        // A post-filter search checks what it retrieved before it keeps the first
+        // `NEAR_LIMIT`, so titles the caller may not view never take a place from one they may.
+        // A misspelling is decided on the titles the index returns, so it looks at all of them.
+        let scan = if post_filter {
+            candidate_limit
+        } else {
+            candidate_limit.min(crate::query::NEAR_LIMIT)
+        };
+        let mut titles = self
+            .viewable_titles(
+                tx,
+                context,
+                crate::query::Near::Contained,
+                &found,
+                scan,
+                post_filter,
+            )
+            .await?;
+        if word_hits == 0 && titles.is_empty() {
+            titles = self
+                .viewable_titles(
+                    tx,
+                    context,
+                    crate::query::Near::Misspelled,
+                    &found,
+                    candidate_limit,
+                    post_filter,
+                )
+                .await?;
+        }
+        Ok(titles)
+    }
+
+    /// The first `NEAR_LIMIT` titles of one kind that the caller may view.
+    async fn viewable_titles(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        near: crate::query::Near,
+        found: &[Uuid],
+        scan: usize,
+        post_filter: bool,
+    ) -> Result<Vec<Candidate>, Problem> {
+        let visible_ids = context.visible.map(|objects| {
+            objects
+                .iter()
+                .map(|(_, object_id)| *object_id)
+                .collect::<Vec<_>>()
+        });
+        let mut titles = crate::query::fuzzy_titles(
+            tx,
+            near,
+            &context.query.text,
+            context.filters,
+            visible_ids.as_deref(),
+            found,
+            scan,
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        if post_filter {
+            titles = self.viewable(tx, context.principal, &titles).await?;
+        }
+        titles.truncate(crate::query::NEAR_LIMIT);
+        Ok(titles)
+    }
+
     async fn ranked_candidates(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
         context: &QueryContext<'_>,
         mode: SearchMode,
         embedder: Option<&dyn QueryEmbedder>,
-    ) -> Result<Vec<Vec<Candidate>>, Problem> {
+    ) -> Result<(Vec<Vec<Candidate>>, bool), Problem> {
         let query = context.query;
         let filters = context.filters;
         let language = context.language;
@@ -757,8 +909,9 @@ impl SearchService {
         } else {
             usize::try_from(self.config.scan_window).unwrap_or(usize::MAX)
         };
+        let mut near_titles = Vec::new();
         let lexical = if matches!(mode, SearchMode::Lexical | SearchMode::Hybrid) {
-            crate::query::lexical_candidates(
+            let lexical = crate::query::lexical_candidates(
                 tx,
                 language,
                 &query.text,
@@ -767,7 +920,11 @@ impl SearchService {
                 candidate_limit,
             )
             .await
-            .map_err(|error| Problem::internal(&error))?
+            .map_err(|error| Problem::internal(&error))?;
+            near_titles = self
+                .near_titles(tx, context, &lexical, candidate_limit)
+                .await?;
+            lexical
         } else {
             Vec::new()
         };
@@ -797,7 +954,8 @@ impl SearchService {
         } else {
             Vec::new()
         };
-        Ok(vec![lexical, semantic])
+        let near = !near_titles.is_empty();
+        Ok((vec![lexical, semantic, near_titles], near))
     }
 
     async fn browse_candidates(
@@ -1200,7 +1358,9 @@ impl SearchService {
         candidates: &QueryCandidates,
     ) -> Result<(Vec<stube_sdk::search::FacetValues>, bool), Problem> {
         let query = context.query;
-        let facet_query = if matches!(candidates.mode, SearchMode::Hybrid | SearchMode::Semantic) {
+        let facet_query = if candidates.near
+            || matches!(candidates.mode, SearchMode::Hybrid | SearchMode::Semantic)
+        {
             ""
         } else {
             query.text.as_str()
@@ -1254,7 +1414,7 @@ impl SearchService {
             } else {
                 (crate::rank::FusionPath::PostFilter, RANKED_SHOWN_CAP)
             };
-            Self::fuse_candidates(&results.lists[0], &results.lists[1], path, cut)
+            Self::fuse_with_near_titles(&results.lists, path, cut)
         } else {
             results
                 .candidates
@@ -4357,7 +4517,10 @@ mod tests {
             refill_grant(&fixture, 1..=100, false);
             refill_grant(&fixture, 101..=101, true);
 
-            let pages = refill_pages(&fixture, ListedObjects::all, refill_query(20, None)).await;
+            // A quoted word asks for exactly that: no near titles reach past the window.
+            let mut query = refill_query(20, None);
+            query.text = "\"alpha\"".to_owned();
+            let pages = refill_pages(&fixture, ListedObjects::all, query).await;
 
             assert_eq!(pages, [(expected, None)], "scan_window {window}");
         }
@@ -4377,6 +4540,139 @@ mod tests {
 
         assert_eq!(pages, [(refill_ids(301..=305), None)]);
         assert_eq!(*seen.lock().unwrap(), refill_ids(301..=305));
+    }
+
+    /// Indexes the note `object(n)` with `title`, in the current index version.
+    async fn titled_seed(fixture: &Fixture, n: u128, title: &str) {
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_documents \
+             (household_id, object_id, kind, revision, title, body, lang, facets, \
+              created_at, updated_at, generation, tsv, fold) \
+             VALUES ($1, $2, 'notes/note', 1, $3, '', 'simple', '{}', now(), now(), 1, \
+                     core.search_tsv3('simple', $3, ''), $4)",
+        )
+        .bind(fixture.household)
+        .bind(object(n))
+        .bind(title)
+        .bind(INDEX_FOLD)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// What `query` finds among five notes titled `hidden_title` the caller may not view
+    /// and the visible `visible_title` note, on the post-filter path (`prefilter` false) or
+    /// the pre-filter one. With `hidden` false the hidden notes are not indexed at all.
+    async fn titles_found(
+        query: &str,
+        hidden: Option<&str>,
+        visible_title: &str,
+        prefilter: bool,
+    ) -> Vec<Uuid> {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        if let Some(title) = hidden {
+            for n in 1..=5 {
+                titled_seed(&fixture, n, title).await;
+                fixture.authz.grant(object(n), false);
+            }
+        }
+        titled_seed(&fixture, 6, visible_title).await;
+        fixture.authz.grant(object(6), true);
+        let mut search = SearchQuery::new(query);
+        search.limit = Some(20);
+        let listing = if prefilter {
+            ListedObjects::page(vec![object(6)], None)
+        } else {
+            ListedObjects::all()
+        };
+        fixture.authz.listing(listing);
+        let page = fixture.search(search).await;
+        page.items.iter().map(|hit| hit.id.uuid()).collect()
+    }
+
+    #[tokio::test]
+    async fn hits_the_caller_may_not_view_do_not_decide_near_titles() {
+        for (query, hidden, visible) in [
+            // Five hidden word hits would hold back the title that contains the word ...
+            ("vertrag", "Vertrag", "Mietvertrag"),
+            // ... and one hidden word hit the misspelling.
+            ("Mietvertag", "Mietvertag", "Mietvertrag"),
+            // ... and five hidden titles that contain it do not hold back the misspelling.
+            ("mietvertag", "Altmietvertag", "Mietvertrag"),
+        ] {
+            for prefilter in [false, true] {
+                let with = titles_found(query, Some(hidden), visible, prefilter).await;
+                let without = titles_found(query, None, visible, prefilter).await;
+
+                assert_eq!(with, [object(6)], "`{query}`, prefilter {prefilter}");
+                assert_eq!(with, without, "`{query}`, prefilter {prefilter}");
+            }
+        }
+    }
+
+    #[test]
+    fn taking_a_near_title_out_leaves_the_order_of_the_word_hits() {
+        let at = |id: u128, updated: i64| Candidate {
+            object_id: object(id),
+            kind: "notes/note".to_owned(),
+            updated_at: OffsetDateTime::from_unix_timestamp(updated).unwrap(),
+        };
+        // Lexical [A, B], semantic [B, T, A]: B scores above A. A is the newer, so the two
+        // would tie, and A would come first, had T left the semantic list before the fusion.
+        let (a, b, t) = (at(1, 20), at(2, 10), at(3, 10));
+        let lists = [vec![a.clone(), b.clone()], vec![b, t.clone(), a], vec![t]];
+
+        let fused =
+            SearchService::fuse_with_near_titles(&lists, crate::rank::FusionPath::PostFilter, 50);
+
+        let order: Vec<_> = fused.iter().map(|(c, _)| c.object_id).collect();
+        assert_eq!(order, [object(2), object(1), object(3)]);
+    }
+
+    #[tokio::test]
+    async fn hidden_titles_do_not_use_up_the_near_titles_the_caller_may_view() {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        // The visible title is the oldest, so every hidden one ranks ahead of it.
+        titled_seed(&fixture, 1000, "Mietvertrag").await;
+        fixture.authz.grant(object(1000), true);
+        for n in 1..=55 {
+            titled_seed(&fixture, n, "Altvertrag").await;
+            fixture.authz.grant(object(n), false);
+        }
+        let mut search = SearchQuery::new("vertrag");
+        search.limit = Some(20);
+        fixture.authz.listing(ListedObjects::all());
+
+        let page = fixture.search(search).await;
+
+        let found: Vec<_> = page.items.iter().map(|hit| hit.id.uuid()).collect();
+        assert_eq!(found, [object(1000)]);
+    }
+
+    #[test]
+    fn a_near_title_ranks_after_every_word_hit_even_when_it_is_also_a_semantic_hit() {
+        let at = |id: u128| Candidate {
+            object_id: object(id),
+            kind: "notes/note".to_owned(),
+            updated_at: OffsetDateTime::from_unix_timestamp(1).unwrap(),
+        };
+        // Words 1 and 2 are lexical ranks 1 and 2; title 3 is semantic rank 1.
+        let lists = [vec![at(1), at(2)], vec![at(3), at(4)], vec![at(3)]];
+
+        let fused =
+            SearchService::fuse_with_near_titles(&lists, crate::rank::FusionPath::PostFilter, 50);
+
+        let order: Vec<_> = fused.iter().map(|(c, _)| c.object_id).collect();
+        let place = |id: u128| order.iter().position(|o| *o == object(id)).unwrap();
+        assert!(place(3) > place(1) && place(3) > place(2), "{order:?}");
+        assert_eq!(order.len(), 4);
+        // Without a word hit the near titles come first.
+        let lists = [vec![], vec![at(4)], vec![at(3)]];
+        let fused =
+            SearchService::fuse_with_near_titles(&lists, crate::rank::FusionPath::PostFilter, 50);
+        assert_eq!(fused[0].0.object_id, object(3));
     }
 
     // Prefilter and rank baselines (task 1.2). Every request lists the matching notes

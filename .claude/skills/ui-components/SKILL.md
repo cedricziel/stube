@@ -66,7 +66,7 @@ Keep Photo info inside the Library still preview’s session and paint gate. Bot
 
 In Library selection mode, keep the count in one live region. Give each still its capture day, selected state and next action (Select photo or Deselect photo).
 
-Use `showStubeChoiceSheet` for saved servers and households. It keeps choices above the keyboard and filters three or more by the supplied label. Leave `filterLabel` out for short lists such as years and months.
+Use `showStubeChoiceSheet` for saved servers and households. Keep the scrollable All apps sheet owned by the scaffold so a refresh or loss of access can dismiss that route. Use the module’s advertised navigation icon in All apps and Send to, leaving unknown names to the shared fallback. It keeps choices above the keyboard and filters three or more by the supplied label. Leave `filterLabel` out for short lists such as years and months.
 
 Use `StubeFilterField` for local filtering of loaded lists. The list owns the controller and matching rules. The field handles Clear and Escape. Supply `onSubmitted` only when the current results support a Go action, as in Hub’s Modules filter and the Albums list. Keep Add to album explicit. Wrap the list in `StubeFilterField.withEscape` when Escape should also clear the filter from a result action.
 

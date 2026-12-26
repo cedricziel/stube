@@ -44,6 +44,7 @@
   import ActionSheet from "./ActionSheet.svelte";
   import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
+  import SyncReport from "./SyncReport.svelte";
   import PreviousSave from "./PreviousSave.svelte";
   import {
     Formats,
@@ -92,6 +93,8 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
+  import NextcloudPreview from "./NextcloudPreview.svelte";
+  import { picker } from "./nextcloud.ts";
   import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
@@ -265,6 +268,8 @@
   // Each target loads afresh; leaving it cancels its requests.
   $effect(() => {
     const { at } = target;
+    acting = null;
+    sheetOpen = false;
     if (at.kind === "search") return;
     const leave = new AbortController();
     const { signal } = leave;
@@ -767,10 +772,28 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
-  let note = $state<{ parent: string; label: string } | null>(null);
+  let note = $state<{ parent: string; label: string; source?: FileNode } | null>(null);
   let editing = $state(false);
   let bills = $state(false);
   let requests = $state(false);
+
+  function noteAction(item: FileNode): MenuItem | null {
+    if (!uploadTarget.folder || !shown.some((entry) => entry.id === item.id) ||
+        item.kind !== "file" || item.origin !== "managed" ||
+        !item.available || !/\.(md|markdown)$/i.test(item.name)) return null;
+    const parent = uploadTarget.folder;
+    const label = dropLabel;
+    return {
+      id: "edit-note",
+      label: note ? "Resume note" : "Edit note",
+      icon: "file-text",
+      onselect: () => {
+        note ??= { parent, label, source: item };
+        editing = true;
+      },
+    };
+  }
+  const editAction = $derived(focus && selected.length === 1 ? noteAction(focus) : null);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
   async function newFolder(name: string): Promise<void> {
@@ -1054,7 +1077,7 @@
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
     // The folder under a search is not a place to paste into.
-    if (!data || editing || searching || leaveClipboardToBrowser(event)) return;
+    if (!data || inspecting || editing || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1161,7 +1184,7 @@
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
-    if (naming || renameOpen || previewing) return;
+    if (inspecting || naming || renameOpen || previewing) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
       event.preventDefault();
@@ -1206,6 +1229,7 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  let inspecting = $state(false);
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -1228,6 +1252,7 @@
     const item = acting;
     if (!item) return [];
     const managed = item.origin === "managed";
+    const edit = noteAction(item);
     return [
       {
         id: "open",
@@ -1237,6 +1262,7 @@
           open(item);
         },
       },
+      ...(edit ? [edit] : []),
       {
         id: "details",
         label: "Details",
@@ -1291,7 +1317,7 @@
   }}
   onpaste={pasted}
   ondragenter={(event: DragEvent) => {
-    if (editing || !carriesFiles(event)) return;
+    if (inspecting || editing || !carriesFiles(event)) return;
     depth += 1;
     dropping = uploadTarget.refusal === null;
   }}
@@ -1310,7 +1336,7 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
-    if (editing) return;
+    if (inspecting || editing) return;
     if (searching) {
       ctx.toast("Close the search to add files to a folder.", { kind: "error" });
       return;
@@ -1399,6 +1425,12 @@
                 pick(folderPicker);
               },
             },
+            ...(typeof picker.showDirectoryPicker === "function" && !ctx.objects.save ? [{
+              id: "nextcloud",
+              label: "Preview Nextcloud folder",
+              icon: "folder" as const,
+              onselect: () => { inspecting = true; },
+            }] : []),
             {
               id: "note",
               label: note ? "Resume note" : "Edit offline note",
@@ -1436,7 +1468,9 @@
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
       {/if}
-      {#if note && view.kind !== "folder"}
+      {#if editAction}
+        <Button onclick={editAction.onselect}>{editAction.label}</Button>
+      {:else if note && view.kind !== "folder"}
         <Button onclick={() => { editing = true; }}>Resume note</Button>
       {/if}
       {#if focus?.kind === "file" && openWith.length > 0}
@@ -1611,6 +1645,11 @@
       }}
     >
       {#snippet history(item: FileNode)}
+        {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+          {#key item.id}
+            <SyncReport {ctx} {formats} id={item.id} />
+          {/key}
+        {/if}
         {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
           {#key item.id}
             <PreviousSave
@@ -1641,7 +1680,7 @@
         {/key}
       {/snippet}
       {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") !== "function"}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && (typeof ctx.objects.save === "function" || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
           {#key item.id}
             <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
           {/key}
@@ -1656,7 +1695,7 @@
   {/if}
 </div>
 {#if note}
-  <NoteEditor bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+  <NoteEditor {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
 {/if}
 {#if requests}
   <Requests
@@ -1666,6 +1705,9 @@
     {formats}
     onclose={() => { requests = false; }}
   />
+{/if}
+{#if inspecting}
+  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { inspecting = false; }} />
 {/if}
 {#if exporting}
   <FolderExport

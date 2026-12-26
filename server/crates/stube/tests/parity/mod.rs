@@ -517,6 +517,7 @@ impl Fixture {
                     "files_create_folder".to_owned(),
                     "files_write".to_owned(),
                     "files_versions".to_owned(),
+                    "files_sync_report".to_owned(),
                     "files_restore_version".to_owned(),
                     "music_list_tracks".to_owned(),
                     "music_get_track".to_owned(),

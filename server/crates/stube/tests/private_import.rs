@@ -310,3 +310,121 @@ async fn resume_against_running_files() {
     assert_eq!(entries[2]["name"], "Two");
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_report_parity() {
+    let (f, user, agent, root) = setup().await;
+    let created = f.rest_with_idempotency(
+        &user,
+        "POST",
+        "/api/files/v1/folders",
+        Some(json!({"parent":root,"name":"Travel"})),
+        "create-travel",
+    );
+    assert_eq!(created.status, 201, "{}", created.text);
+    let root = created.body["id"].as_str().unwrap();
+    let id = root.rsplit(':').next().unwrap();
+    let path = format!("/api/files/v1/folders/{id}/sync-report");
+    let read = |token: &str| f.rest(token, "GET", &path, None);
+    let inspect = |token: &str| f.mcp_call(token, "files_sync_report", &json!({"id":root}));
+    let report = |token: &str, state: &str, key: &str| {
+        f.rest_with_idempotency(token, "POST", &path, Some(json!({"state":state})), key)
+    };
+    assert_eq!(read(&user).status, 200);
+    assert_eq!(
+        read(&user).body,
+        json!({"state":"unknown","received_at":null,"stale":true})
+    );
+    assert_eq!(inspect(&agent).structured(), &read(&user).body);
+    let first = report(&user, "checked", "first");
+    assert_eq!(first.status, 204, "{}", first.text);
+    let next = report(&user, "conflict", "second");
+    assert_eq!(next.status, 204, "{}", next.text);
+    assert_eq!(report(&user, "checked", "first").status, 204);
+    assert_eq!(report(&user, "/home/secret", "bad").status, 400);
+    assert_eq!(read(&user).headers["cache-control"], "no-store");
+    let fresh = read(&user).body;
+    assert_eq!(fresh["state"], "conflict");
+    assert_eq!(fresh["stale"], false);
+    assert!(fresh["received_at"].is_string());
+    assert_eq!(inspect(&agent).structured(), &fresh);
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let outsider = f.token_for(other, "user", SCOPES, "/api");
+    assert_eq!(read(&outsider).status, 404);
+    assert_eq!(report(&outsider, "checked", "other").status, 404);
+    assert_eq!(
+        inspect(&f.token_for(other, "agent", SCOPES, "/mcp")).tool_problem()["status"],
+        404
+    );
+    assert_eq!(
+        report(&f.token("agent", SCOPES, "/api", f.home), "checked", "fake").status,
+        404
+    );
+    let source = ModuleTxSource::core(f.db().clone());
+    let mut tx = source
+        .begin(&TxScope::for_job(f.home, "report.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query(
+        "UPDATE m_files.sync_reports SET received_at=now()-interval '3 minutes'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(read(&user).body["stale"], true);
+    assert_eq!(inspect(&agent).structured(), &read(&user).body);
+    let trashed = f.rest(&user, "DELETE", &format!("/api/files/v1/nodes/{id}"), None);
+    assert_eq!(trashed.status, 204, "{}", trashed.text);
+    assert_eq!(report(&user, "checked", "first").status, 404);
+    assert_eq!(read(&user).status, 404);
+    assert_eq!(inspect(&agent).tool_problem()["status"], 404);
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_report_rejects_former_member() {
+    let (f, _, _, _) = setup().await;
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let user = f.token_for(member, "user", SCOPES, "/api");
+    let agent = f.token_for(member, "agent", SCOPES, "/mcp");
+    let spaces = f.rest(&user, "GET", "/api/files/v1/spaces", None);
+    let home = spaces.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["kind"] == "home")
+        .unwrap();
+    let root = home["root"].as_str().unwrap();
+    let id = root.rsplit(':').next().unwrap();
+    let path = format!("/api/files/v1/folders/{id}/sync-report");
+    let post =
+        |key| f.rest_with_idempotency(&user, "POST", &path, Some(json!({"state":"pending"})), key);
+    assert_eq!(post("before").status, 204);
+    let mut tx = f.db().instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2",
+    )
+    .bind(f.home)
+    .bind(member)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for reply in [
+        f.rest(&user, "GET", &path, None),
+        post("before"),
+        post("after"),
+    ] {
+        assert_eq!(reply.status, 401, "{}", reply.text);
+        assert_eq!(reply.body["type"], "urn:stube:problem:unauthenticated");
+    }
+    assert_eq!(
+        f.mcp_call(&agent, "files_sync_report", &json!({"id":root}))
+            .status,
+        401
+    );
+    Arc::into_inner(f).unwrap().stop().await;
+}
