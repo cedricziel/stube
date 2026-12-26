@@ -184,3 +184,5 @@ The Tasks Chores view reads eligible names from the authorized household roster.
 ### Photos phone reports
 
 In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.
+
+On the web, Photos → Phone backups opens the same account reports in a dialog. Abort outstanding reads when the dialog closes or the module unmounts.
