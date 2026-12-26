@@ -2,9 +2,28 @@
 
 Start with households using Nextcloud for files and photos. After a month, would both the person running the server and another household member choose to keep using Stube?
 
-**P0 protects the trial.** Start with a verified backup and a clean restore. File history precedes two-way sync rollout. Phone checks and import previews can proceed independently. Run the pilot only after all other P0 outcomes pass. Keep the old service intact.
+## Finish core tasks on all four surfaces
 
-**P1 earns daily use.** Finish sharing first, then Calendar, Contacts, Tasks, Notes and searchable paperwork. **P2 extends to groups** after household demand is clear. Order within a priority indicates preference. These are proposed outcomes without delivery dates. Existing MVP commitments continue.
+[Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Existing safety checks and trial prerequisites still apply.
+
+| Priority | What a household can do | Work |
+| --- | --- | --- |
+| P0 | Check the last good backup, understand a failure and recover safely | [Backup and recovery](https://github.com/cedricziel/stube/issues/1826) |
+| P0 | Preview a move from Nextcloud, verify the copy and sync a laptop folder | [Import](https://github.com/cedricziel/stube/issues/1825) · [Folder sync](https://github.com/cedricziel/stube/issues/1824) |
+| P0 | Manage family events and contacts while keeping personal entries private | [Calendar](https://github.com/cedricziel/stube/issues/1829) · [Contacts](https://github.com/cedricziel/stube/issues/1828) |
+| P0 | Undo a save, share and export files, check phone backups and contribute photos | [Files](https://github.com/cedricziel/stube/issues/1834) · [Photos](https://github.com/cedricziel/stube/issues/1833) |
+| P1 | Edit notes offline, find scanned bills and complete shared chores | [Notes](https://github.com/cedricziel/stube/issues/1827) · [Documents](https://github.com/cedricziel/stube/issues/1831) · [Tasks](https://github.com/cedricziel/stube/issues/1830) |
+| P1 | Find items across apps, manage access and browse a music library | [Search](https://github.com/cedricziel/stube/issues/1832) · [Administration](https://github.com/cedricziel/stube/issues/1835) · [Music](https://github.com/cedricziel/stube/issues/1836) |
+
+### When a workflow is ready
+
+For each task, record the API operation, MCP tool or resource, web entry point and in-app entry point in its issue. Show that the same authorized person can finish on each surface and see the result from another. For example, complete a chore in Hub, see the next occurrence on the web and read the same due date through the API and MCP. Repeat with access revoked. Check failures and safe retries for changes.
+
+A screen that sends someone to a terminal, an external editor or a separate browser session leaves the task open. Keep local permissions and sensitive confirmations with the person who controls the device or server. For example, a phone grants camera access. All clients should explain a blocked backup and show when it resumes. Keep passwords and recovery secrets out of assistant inputs.
+
+Merge small steps independently. A completed server change, an older closed issue or a documented exception alone cannot establish four-surface coverage. Keep the work open until each path has evidence. Physical device checks and the household trial still require real participants and devices.
+
+P2 group collaboration follows evidence of household demand. Keep the original service intact during the trial.
 
 ## How to decide
 
@@ -12,7 +31,7 @@ Recruit ten consenting households whose devices and daily workflows are supporte
 
 Expand the trial only if at least eight of the original ten households complete import, recovery, private sharing, independent second-person use and verified exit, and both people in each of those households independently choose Stube, with no unresolved data loss or unauthorized access. Either safety failure pauses rollout immediately. If fewer would switch, address the most common blocker and repeat before expanding scope. Never ask anyone to delete the original.
 
-## Delivery order
+## Original household outcomes
 
 The first three new proposals cover one previous save for the owner of a Home file, offline edits to existing documents in one Linux folder and a verified copy of one Nextcloud folder. New files and nested folders must also sync before recruitment. The trial tests a limited move, so a successful month alone cannot establish that a household can retire its whole Nextcloud installation.
 
@@ -42,19 +61,19 @@ A household needs to try Stube while keeping the option to leave. Each participa
 - **P0 · Take new work and photos back out of Stube after a trial** [#1603](https://github.com/cedricziel/stube/issues/1603). Without admin help export additions and edits including phone photos, compare bytes and open them outside Stube. Keep both versions on name conflicts. Report omissions and leave Nextcloud unchanged. [OpenSpec](../openspec/changes/verified-folder-exit/proposal.md) · [Export guide](files-export.md)
 - **P0 · Run a 30-day switching trial with ten households** [#1604](https://github.com/cedricziel/stube/issues/1604). After all other P0 checks pass, record independent setup, assistance, missing data and day-30 decisions. Publish aggregate blockers only. Keep the original available. Count success only when both people independently choose Stube and the household completes import, recovery, private sharing, second-person use and exit. Require eight of ten and no unresolved loss or privacy incident to expand. [Pilot protocol](switching-trial.md) · [Household task cards](switching-trial-cards.md)
 
-### P1 · Share family memories and collect files privately [#1605](https://github.com/cedricziel/stube/issues/1605)
+### P0 · Share family memories and collect files privately [#1605](https://github.com/cedricziel/stube/issues/1605)
 
 Sharing a whole library to get a few holiday photos gives away too much. Participants contribute only what they choose and the owner can see and revoke access.
 
-- **P1 · Collect holiday photos from multiple family members** [#1606](https://github.com/cedricziel/stube/issues/1606). Invite a contributor, see their name beside a photo, let them remove it and verify an unrelated private photo stays hidden. [OpenSpec](../openspec/changes/photos-album-contributors/proposal.md)
-- **P1 · Request files from a guest and review active shares** [#1607](https://github.com/cedricziel/stube/issues/1607). Create an expiring upload-only request, collect two submissions and revoke it from a central list. Neither guest can list or retrieve submissions.
+- **P0 · Collect holiday photos from multiple family members** [#1606](https://github.com/cedricziel/stube/issues/1606). Invite a contributor, see their name beside a photo, let them remove it and verify an unrelated private photo stays hidden. [OpenSpec](../openspec/changes/photos-album-contributors/proposal.md)
+- **P0 · Request files from a guest and review active shares** [#1607](https://github.com/cedricziel/stube/issues/1607). Create an expiring upload-only request, collect two submissions and revoke it from a central list. Neither guest can list or retrieve submissions.
 
-### P1 · Coordinate household schedules and everyday work [#1608](https://github.com/cedricziel/stube/issues/1608)
+### P0 Calendar and Contacts · P1 Tasks and Notes [#1608](https://github.com/cedricziel/stube/issues/1608)
 
 Families coordinate across separate apps with different sharing rules. Two people coordinate a week using their usual phones and keep personal information private.
 
-- **P1 · Share a calendar with the phone apps people already use** [#1609](https://github.com/cedricziel/stube/issues/1609). Share a recurring event, edit one occurrence across time zones and verify it on a second phone. Keep personal events private. Include calendar import and export.
-- **P1 · Keep a shared address book alongside private contacts** [#1610](https://github.com/cedricziel/stube/issues/1610). [Two-phone drill](household-contacts.md). Import contacts, update one shared number, verify it on another phone and export it. Exclude personal contacts.
+- **P0 · Share a calendar with the phone apps people already use** [#1609](https://github.com/cedricziel/stube/issues/1609). Share a recurring event, edit one occurrence across time zones and verify it on a second phone. Keep personal events private. Include calendar import and export.
+- **P0 · Keep a shared address book alongside private contacts** [#1610](https://github.com/cedricziel/stube/issues/1610). [Two-phone drill](household-contacts.md). Import contacts, update one shared number, verify it on another phone and export it. Exclude personal contacts.
 - **P1 · Share shopping lists and assign recurring household chores** [#1611](https://github.com/cedricziel/stube/issues/1611). Check off an item on a second phone and verify both see it. Complete a recurring chore and show the next due date and assignee.
 - **P1 · Keep shared notes and attachments readable offline** [#1612](https://github.com/cedricziel/stube/issues/1612). Open a saved note offline, edit it and reconnect without losing another edit. Export readable Markdown and attachments. [OpenSpec](../openspec/specs/files-offline-notes/spec.md) · [Guide](offline-directions.md)
 
@@ -78,7 +97,7 @@ A club needs to edit documents without circulating copies. Two members can co-ed
 - **Recovery and portability.** Extend the first restore drill to guided upgrades, TrueNAS, storage limits and integrity checks, bulk undo, configurable history and a readable household export. Show the last verified restore separately from the last successful backup. Include originals, photo sidecars, calendars, contacts and notes as each becomes available.
 - **Everyday access.** Expand sync to Windows, macOS and Linux, multiple selected folders and on-demand files. Show people what remains local when access ends. Keep Music working while other apps are open.
 - **Household paperwork.** Test receipts, expiring contracts, duplicate detection and email intake after invoice retrieval works. Keep local intelligence optional. People must be able to complete the same work manually.
-- **Group coordination.** Consider bookmarks, polls and forms when a pilot group needs them. Use existing phone apps for calendars and contacts through CalDAV and CardDAV. Keep ordinary tasks in General and camera backup in Photos.
+- **Group coordination.** Consider bookmarks, polls and forms when a pilot group needs them. Keep CalDAV and CardDAV available alongside the Stube calendar and address book. Keep ordinary tasks in General and camera backup in Photos.
 - **Later bets.** Recipes, inventory, mail clients and calls need repeated demand. Revisit a marketplace when independent module authors need distribution. Defer custom office engines, mail hosting, password storage, enterprise compliance, broad automation and further shell customization.
 
 ## Planning boundaries

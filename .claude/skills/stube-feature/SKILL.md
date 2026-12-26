@@ -7,6 +7,10 @@ description: Route a new Stube capability to the right shape before writing code
 
 `openspec/config.yaml` is the constitution, `docs/implementation-playbook.md` is the PR loop, and `docs/mvp-reconciliation.md` is binding where changes overlap. This skill only routes you to the right path and says what that path must produce. The specialist skills hold the detail: `stube-module`, `stube-core-extension`, `stube-ui`, `ui-components`, `verify`.
 
+## Core workflow coverage
+
+For a core household or administration task, identify the API operation, MCP tool or resource, web entry point and in-app entry point. Follow the [roadmap](../../../docs/roadmap.md) completion criteria. Split delivery across small PRs and keep missing paths visible in the owning issue. Test an authorized result across clients, denied access and safe retries. Preserve local permission prompts and privileged approvals.
+
 ## Start here
 
 Answer in order; stop at the first match.
