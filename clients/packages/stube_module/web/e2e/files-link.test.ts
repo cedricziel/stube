@@ -171,6 +171,95 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     expect(errors).toEqual([]);
   });
 
+  it("retries_recovery without losing edits and notices removal in another tab", async () => {
+    await openReports(COMPACT);
+    await page.route("**/DraftCopy-*.js", route => route.abort(), { times: 1 });
+    await page.reload();
+    await page.getByText("Reports").first().dblclick();
+    await option(NOTE.name).waitFor();
+    await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
+    const editor = page.getByRole("textbox", { name: "Markdown" });
+    await editor.fill("# Detour");
+    await page.getByRole("button", { name: "Retry device storage" }).tap({ timeout: 3000 });
+    await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Lock draft" }).tap();
+    const saved = page.getByText("Locked copy saved on this device.");
+    await saved.waitFor();
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("replacement test phrase");
+    await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException("Full"); }; });
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Replacement failed.", { exact: false }).waitFor();
+    expect(await saved.isVisible()).toBe(false);
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await page.getByRole("button", { name: "Resume note", exact: true }).tap();
+    await saved.waitFor();
+    const opened = page.waitForEvent("popup");
+    await page.evaluate(() => { window.open("about:blank"); });
+    const peer = await opened;
+    await peer.evaluate(async () => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("stube.files.note."))!;
+      await new Promise<void>(ready => {
+        void navigator.locks.request(key, async () => {
+          ready();
+          while (!(await navigator.locks.query()).pending?.some(lock => lock.name === key))
+            await new Promise(resolve => setTimeout(resolve, 20));
+          localStorage.removeItem(key);
+        });
+      });
+    });
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("replacement test phrase");
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Working on device copy…").waitFor({ state: "hidden" });
+    await peer.close();
+    await page.getByText("Device copy changed. Close and reopen the editor.").waitFor();
+    expect(await saved.isVisible()).toBe(false);
+    expect(await editor.inputValue()).toBe("# Detour");
+  }, 30000);
+
+  it("recovers_encrypted_draft", async () => {
+    await openReports(COMPACT);
+    const sheet = await actions(NOTE.name);
+    await sheet.getByRole("button", { name: "Edit note" }).tap();
+    const editor = page.getByRole("textbox", { name: "Markdown" });
+    await editor.fill("# Private detour");
+    await page.context().setOffline(true);
+    await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Lock draft" }).tap();
+    await page.getByText("Locked copy saved on this device.").waitFor();
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await page.getByRole("button", { name: "Resume note", exact: true }).tap();
+    await editor.fill("# Private detour updated");
+    await page.getByText("Later edits are unsaved.").waitFor();
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Locked copy saved on this device.").waitFor();
+    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+    expect(stored).toContain("AGE ENCRYPTED FILE");
+    for (const secret of ["Private detour", NOTE.name, "separate synthetic test phrase"])
+      expect(stored).not.toContain(secret);
+    await page.context().setOffline(false);
+    await page.reload();
+    await page.getByText("Reports").first().dblclick();
+    await option(NOTE.name).waitFor();
+    await page.getByRole("button", { name: "Upload", exact: true }).tap();
+    await page.getByText("Edit offline note").tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Unlock draft" }).tap();
+    await editor.waitFor();
+    expect(await editor.inputValue()).toBe("# Private detour updated");
+    await page.getByRole("button", { name: "Remove locked copy" }).tap();
+    await page.getByRole("button", { name: "Confirm removal" }).tap();
+    await page.getByText("Locked copy removed.").waitFor();
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("AGE ENCRYPTED FILE");
+    expect(await editor.inputValue()).toBe("# Private detour updated");
+    expect(errors).toEqual([]);
+  }, 60000);
+
   it("dismisses_note_actions_when_hub_changes_folders", async () => {
     await openReports(COMPACT);
     const sheet = await actions(NOTE.name);

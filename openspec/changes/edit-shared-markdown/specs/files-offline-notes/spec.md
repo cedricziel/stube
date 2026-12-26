@@ -59,3 +59,28 @@ same browser storage before letting the member use it again.
 
 - **WHEN** a switch is refused or sign-out fails
 - **THEN** other tabs keep the current desktop and unsaved edits
+
+### Requirement: Recover a private draft after closing Files
+
+Web Files and Hub SHALL offer explicit encrypted device storage for a Markdown
+snapshot. No passphrase, plaintext note, attachment or credentials SHALL be
+persisted by this feature. Recovery SHALL never start a transfer.
+
+#### Scenario: Recover directions after closing the window
+
+- **WHEN** a signed-in traveler saves a locked draft, closes Files and returns to the same folder
+- **THEN** the correct passphrase restores the saved name and text in the editor without uploading
+- **AND** an incorrect passphrase, another account, household or folder cannot recover it
+- **AND** a later explicit upload still checks current access and an unreadable folder returns HTTP 404 `urn:stube:problem:not-found`
+
+#### Scenario: Protect an earlier save
+
+- **WHEN** a different window has already saved a snapshot for the same folder
+- **THEN** the editor cannot silently replace or delete that snapshot
+- **AND** the member can explicitly confirm removal of the current device copy
+
+#### Scenario: Update a locked snapshot safely
+
+- **WHEN** a member explicitly confirms replacing the locked copy
+- **THEN** a failed write preserves the previous snapshot
+- **AND** later edits or another tab changing the copy invalidate the save confirmation
