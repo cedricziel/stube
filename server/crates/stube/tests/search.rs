@@ -781,18 +781,19 @@ mod http {
 
             // Typing a name: from three characters on the last word is a prefix.
             for (query, expected) in [
-                // The prefix finds the contract; with so few hits the name that only
-                // starts alike (a near title) follows.
-                ("mietver", vec![id(contract), id(outside)]),
+                ("mietver", vec![id(contract)]),
                 ("Miet", vec![id(contract), id(outside)]),
                 ("mie", vec![id(contract), id(outside)]),
                 ("txt mietver", vec![id(contract)]),
                 ("mi", vec![]),
-                // A quoted word and an excluded word are not prefixes, and not near titles.
+                // A finished word is no prefix: with no word hit at all, the title that
+                // contains it comes, then the one that only starts alike. Query syntax,
+                // a quoted word and an excluded word are neither prefixes nor near titles.
+                ("mietver ", vec![id(contract), id(outside)]),
                 ("\"mietver\"", vec![]),
                 ("txt -miet", vec![id(contract), id(bill), id(outside)]),
                 // Whatever is typed is a query, never an error.
-                ("miet:*", vec![id(contract), id(outside)]),
+                ("miet:*", vec![]),
                 ("miet & | ! \\ ' \"", vec![]),
             ] {
                 assert_eq!(

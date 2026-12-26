@@ -6,8 +6,8 @@ A family types `Mietvertag` and finds nothing, or `vertrag` and does not find `M
 
 ## What Changes
 
-- When the normal search finds fewer than five documents for a query of at least four letters, the core adds documents whose **title** nearly matches: one wrong, missing or swapped letter (`Mietvertag`, `Rechnug`), or a word inside a longer one (`vertrag` in `Mietvertrag`). Letters are folded as for words (`Kuendigung` finds `Kündigung`).
-- These hits come after every word hit and a title equal to the query; they never replace or reorder them. A search that finds five or more documents shows none of them.
+- For a query of at least four letters the core adds **titles** after the word hits: one that contains the query inside a longer word (`vertrag` in `Mietvertrag`) when fewer than five word hits exist, and one that is merely similar (one wrong, missing or swapped letter: `Mietvertag`, `Rechnug`) only when there is no word hit at all. Only word hits the caller may view are counted. Letters are folded as for words (`Kuendigung` finds `Kündigung`).
+- These hits come after every word hit and a title equal to the query; they never replace or reorder them. A search that finds five or more documents shows none of the contained ones.
 - Titles only: a body is never matched this way. A query with a quoted phrase or an excluded word (`-draft`) is exact intent and gets none.
 - The same authorization, filters and facets apply as for any hit; while fuzzy hits are present the facet counts cover the documents shown, not the household (`facets_exact` is false), as in hybrid search.
 - Migration `0006_search_fuzzy_titles` creates `core.search_trigram_text`, and `core.search_ensure_trigram()`, which creates `pg_trgm` and a trigram index on titles and **returns false instead of failing** when the role may not (or the extension is not installed). The server starts and search answers from words alone then; an operator can call the function after installing the extension. A fuzzy query that errors is skipped with a warning that never contains the query.

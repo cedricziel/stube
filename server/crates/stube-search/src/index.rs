@@ -535,16 +535,51 @@ impl SearchService {
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
+        self.authorize_candidates_since(std::time::Instant::now(), tx, principal, lists)
+            .await
+    }
+
+    /// `authorize_candidates` for a request that began at `started`: the response floor
+    /// counts from there, so checks made earlier in the request do not lengthen it.
+    async fn authorize_candidates_since(
+        &self,
+        started: std::time::Instant,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        lists: &[Vec<Candidate>],
+    ) -> Result<Vec<Vec<Candidate>>, Problem> {
         let permissions = self.authorized_source_permissions(principal).await?;
+        let floor = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
+            .saturating_sub(started.elapsed());
         crate::authz::authorize_candidates(
             tx,
             self.authz.as_ref(),
             principal,
             &permissions,
             lists,
-            Duration::from_millis(u64::from(self.config.post_filter_floor_ms)),
+            floor,
         )
         .await
+    }
+
+    /// How many of `candidates` the principal may view, without a response floor: the caller
+    /// pads the whole request once.
+    async fn viewable_count(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        candidates: &[Candidate],
+    ) -> Result<usize, Problem> {
+        let permissions = self.authorized_source_permissions(principal).await?;
+        Ok(crate::authz::authorize_batch(
+            tx,
+            self.authz.as_ref(),
+            principal,
+            &permissions,
+            candidates,
+        )
+        .await?
+        .len())
     }
 
     /// Returns only sources covered by `core:read`, the module's `:read` scope and
@@ -641,6 +676,7 @@ impl SearchService {
         tx: &mut stube_sdk::HouseholdTx,
         context: &QueryContext<'_>,
     ) -> Result<QueryCandidates, Problem> {
+        let started = std::time::Instant::now();
         let principal = context.principal;
         let runtime = context.runtime;
         let query = context.query;
@@ -680,7 +716,8 @@ impl SearchService {
         } else if already_authorized {
             lists
         } else {
-            self.authorize_candidates(tx, principal, &lists).await?
+            self.authorize_candidates_since(started, tx, principal, &lists)
+                .await?
         };
         let facet_depth = if ranked && visible.is_some() {
             RANKED_SHOWN_CAP
@@ -764,21 +801,46 @@ impl SearchService {
             )
             .await
             .map_err(|error| Problem::internal(&error))?;
-            if lexical.len() < crate::query::NEAR_BELOW {
-                let found: Vec<Uuid> = lexical
+            // Only word hits the caller may view count: hits they may not see must not
+            // decide what they are shown. A prefiltered list holds nothing else.
+            let word_hits = if visible_ids.is_some() {
+                lexical.len()
+            } else {
+                self.viewable_count(tx, context.principal, &lexical).await?
+            };
+            if word_hits < crate::query::NEAR_BELOW {
+                let mut found: Vec<Uuid> = lexical
                     .iter()
                     .map(|candidate| candidate.object_id)
                     .collect();
-                let titles = crate::query::fuzzy_titles(
+                let limit = candidate_limit.min(crate::query::NEAR_LIMIT);
+                let mut titles = crate::query::fuzzy_titles(
                     tx,
+                    crate::query::Near::Contained,
                     &query.text,
                     filters,
                     visible_ids.as_deref(),
                     &found,
-                    candidate_limit.min(crate::query::NEAR_LIMIT),
+                    limit,
                 )
                 .await
                 .map_err(|error| Problem::internal(&error))?;
+                if word_hits == 0 {
+                    found.extend(titles.iter().map(|candidate| candidate.object_id));
+                    titles.extend(
+                        crate::query::fuzzy_titles(
+                            tx,
+                            crate::query::Near::Misspelled,
+                            &query.text,
+                            filters,
+                            visible_ids.as_deref(),
+                            &found,
+                            limit,
+                        )
+                        .await
+                        .map_err(|error| Problem::internal(&error))?,
+                    );
+                }
                 near = !titles.is_empty();
                 lexical.extend(titles);
             }
@@ -4373,7 +4435,10 @@ mod tests {
             refill_grant(&fixture, 1..=100, false);
             refill_grant(&fixture, 101..=101, true);
 
-            let pages = refill_pages(&fixture, ListedObjects::all, refill_query(20, None)).await;
+            // A quoted word asks for exactly that: no near titles reach past the window.
+            let mut query = refill_query(20, None);
+            query.text = "\"alpha\"".to_owned();
+            let pages = refill_pages(&fixture, ListedObjects::all, query).await;
 
             assert_eq!(pages, [(expected, None)], "scan_window {window}");
         }
@@ -4393,6 +4458,74 @@ mod tests {
 
         assert_eq!(pages, [(refill_ids(301..=305), None)]);
         assert_eq!(*seen.lock().unwrap(), refill_ids(301..=305));
+    }
+
+    /// Indexes the note `object(n)` with `title`, in the current index version.
+    async fn titled_seed(fixture: &Fixture, n: u128, title: &str) {
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_documents \
+             (household_id, object_id, kind, revision, title, body, lang, facets, \
+              created_at, updated_at, generation, tsv, fold) \
+             VALUES ($1, $2, 'notes/note', 1, $3, '', 'simple', '{}', now(), now(), 1, \
+                     core.search_tsv3('simple', $3, ''), $4)",
+        )
+        .bind(fixture.household)
+        .bind(object(n))
+        .bind(title)
+        .bind(INDEX_FOLD)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// What `query` finds among five notes titled `hidden_title` the caller may not view
+    /// and the visible `visible_title` note, on the post-filter path (`prefilter` false) or
+    /// the pre-filter one. With `hidden` false the hidden notes are not indexed at all.
+    async fn titles_found(
+        query: &str,
+        hidden: Option<&str>,
+        visible_title: &str,
+        prefilter: bool,
+    ) -> Vec<Uuid> {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), false, |_| {}).await;
+        if let Some(title) = hidden {
+            for n in 1..=5 {
+                titled_seed(&fixture, n, title).await;
+                fixture.authz.grant(object(n), false);
+            }
+        }
+        titled_seed(&fixture, 6, visible_title).await;
+        fixture.authz.grant(object(6), true);
+        let mut search = SearchQuery::new(query);
+        search.limit = Some(20);
+        let listing = if prefilter {
+            ListedObjects::page(vec![object(6)], None)
+        } else {
+            ListedObjects::all()
+        };
+        fixture.authz.listing(listing);
+        let page = fixture.search(search).await;
+        page.items.iter().map(|hit| hit.id.uuid()).collect()
+    }
+
+    #[tokio::test]
+    async fn hits_the_caller_may_not_view_do_not_decide_near_titles() {
+        for (query, hidden, visible) in [
+            // Five hidden word hits would hold back the title that contains the word ...
+            ("vertrag", "Vertrag", "Mietvertrag"),
+            // ... and one hidden word hit the misspelling.
+            ("Mietvertag", "Mietvertag", "Mietvertrag"),
+        ] {
+            for prefilter in [false, true] {
+                let with = titles_found(query, Some(hidden), visible, prefilter).await;
+                let without = titles_found(query, None, visible, prefilter).await;
+
+                assert_eq!(with, [object(6)], "`{query}`, prefilter {prefilter}");
+                assert_eq!(with, without, "`{query}`, prefilter {prefilter}");
+            }
+        }
     }
 
     // Prefilter and rank baselines (task 1.2). Every request lists the matching notes

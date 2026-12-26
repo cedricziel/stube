@@ -8,11 +8,11 @@ A family finds a file by a slightly wrong name or by a word inside a compound, w
 
 ### Requirement: Near titles are added when little is found
 
-When a query of at least four letters finds fewer than five documents, the core SHALL add documents whose title nearly matches it, ranked after every word hit and a title equal to the query: a word with one wrong, missing or swapped letter, or a word inside a longer one, letters folded as for words. Titles only. A query with a quoted phrase or an excluded word SHALL get none. A search that finds five or more SHALL add none.
+For a query of at least four letters the core SHALL add titles after every word hit, counting only word hits the caller may view: a title that contains the query inside a longer word (`vertrag` in `Mietvertrag`) when there are fewer than five, and a title that is merely similar (a wrong, missing or swapped letter) only when there are none. Letters are folded as for words; titles only. A quoted phrase, an excluded word or query syntax gets none.
 
-#### Scenario: A slipped key and the middle of a compound
+#### Scenario: A word inside a compound, and a slipped key
 
-- **WHEN** a member searches `Mietvertag` or `vertrag` and a file is named `Mietvertrag.pdf`
+- **WHEN** a member searches `vertrag`, or `Mietvertag` with no word hit, and a file is named `Mietvertrag.pdf`
 - **THEN** it is found, after any file that has the word itself in its name
 
 #### Scenario: Eine falsch getippte Endung
@@ -20,20 +20,25 @@ When a query of at least four letters finds fewer than five documents, the core 
 - **WHEN** ein Mitglied `Rechnug` oder `Kuendigung` eingibt und Dateien `Rechnung.pdf` und `Kündigung.pdf` heißen
 - **THEN** werden beide Dateien gefunden
 
-#### Scenario: Enough hits, no near titles
+#### Scenario: A similar title only without a word hit
+
+- **WHEN** a member searches `mietver` and files are named `Mietvertrag.pdf` (a word hit by prefix) and `Mietspiegel.pdf`
+- **THEN** only `Mietvertrag.pdf` is found
+
+#### Scenario: Enough hits, no contained titles
 
 - **WHEN** a query already finds five documents by their words
-- **THEN** no document is added for a near title
+- **THEN** no document is added for a title that contains it
 
 #### Scenario: Not for exact intent or short queries
 
-- **WHEN** a member searches `"vertrag"`, `-vertrag draft` or `ver`
+- **WHEN** a member searches `"vertrag"`, `-vertrag draft`, `miet:*` or `ver`
 - **THEN** no near title is added
 
-#### Scenario: Not someone else's file
+#### Scenario: Hits the member may not see change nothing
 
-- **WHEN** the only near title belongs to a file the member may not see
-- **THEN** the search finds nothing, as for any other hit
+- **WHEN** five word hits exist that the member may not see, and one visible title contains the query or is similar to it
+- **THEN** the member finds that title, exactly as when the hidden documents did not exist
 
 ### Requirement: Search works without trigram support
 
