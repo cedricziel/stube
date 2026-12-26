@@ -161,8 +161,24 @@ async fn a_card_with_an_embedded_photo_is_kept() {
     assert_eq!(phone.send("PUT", SHOP, &create, &card).status, 201);
 
     assert_eq!(phone.send("GET", SHOP, &[], "").text, card);
-    let large = card_of(1024 * 1024);
-    let refused = phone.send("PUT", "/dav/contacts/household/large.vcf", &create, &large);
+    // The gateway rejects an oversized Content-Length before reading the body.
+    // Wait for that response instead of racing the server closing the socket.
+    let refused = parity::request(
+        &phone.address,
+        "PUT",
+        "/dav/contacts/household/large.vcf",
+        &[
+            ("Authorization".into(), phone.auth.clone()),
+            ("Content-Type".into(), "text/vcard".into()),
+            ("If-None-Match".into(), "*".into()),
+            ("Expect".into(), "100-continue".into()),
+            (
+                "Content-Length".into(),
+                (stube_contacts::MAX_CARD_BYTES + 1).to_string(),
+            ),
+        ],
+        None,
+    );
     assert_eq!(refused.status, 413);
 }
 
