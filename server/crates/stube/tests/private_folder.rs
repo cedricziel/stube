@@ -272,6 +272,13 @@ async fn revoke_link_parity() {
         result.text
     );
     assert_eq!(links()["items"], json!([]));
+    let replayed = f.mcp_call(&owner, tool, &args);
+    assert_eq!(
+        replayed.structured(),
+        result.structured(),
+        "{}",
+        replayed.text
+    );
     let denied = f.mcp_call(&restricted, tool, &args);
     assert_eq!(
         denied.tool_problem()["type"],
