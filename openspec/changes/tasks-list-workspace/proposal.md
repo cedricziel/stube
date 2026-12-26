@@ -14,4 +14,4 @@ The Tasks web module opens a named list alongside household list navigation. Mem
 
 ## Impact
 
-This client consumes the shared Tasks REST list, shopping and chore operations. It adds no REST or MCP operations. [#1830](https://github.com/cedricziel/stube/issues/1830) tracks the matching API, MCP and Hub Tasks paths. Use HTML forms and WAI-ARIA navigation. Private lists, deletion, offline writes and a shell redesign are outside this change.
+This client consumes the shared Tasks REST list, shopping and chore operations. It adds no REST or MCP operations. [#1908](https://github.com/cedricziel/stube/issues/1908) tracks the matching API, MCP and Hub Tasks paths. Use HTML forms and WAI-ARIA navigation. Private lists, deletion, offline writes and a shell redesign are outside this change.

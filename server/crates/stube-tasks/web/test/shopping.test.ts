@@ -75,7 +75,9 @@ test("denial_discards_late_response", async () => {
   const view = phone(fetch);
   await view.findByText("Milk");
   await fireEvent.click(view.getByText("Refresh"));
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
   await fireEvent(document, new Event("visibilitychange"));
   await view.findByText(/access/i);
   finish(page([milk]));

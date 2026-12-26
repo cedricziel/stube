@@ -84,3 +84,43 @@ test("named lists mix tasks and survive rename", async () => {
   await view.findByText("Your list is empty.");
   expect(view.queryByText("Pack")).toBeNull();
 });
+
+test("the same list keeps its draft across aliases and rejected writes", async () => {
+  const ctx = createTestContext({ route: "/shopping" });
+  const view = render(Root, {
+    ctx: {
+      ...ctx,
+      api: {
+        ...ctx.api,
+        fetch: (path: string, init?: RequestInit) =>
+          Promise.resolve(
+            init?.method === "POST"
+              ? new Response(null, { status: 422 })
+              : Response.json({
+                  items: path.endsWith("/lists")
+                    ? [
+                        {
+                          id: "one",
+                          legacy: "shopping",
+                          name: "Market",
+                          revision: 2,
+                        },
+                      ]
+                    : [],
+                  next_cursor: null,
+                }),
+          ),
+      },
+    },
+  });
+  await view.findByText("Your list is empty.");
+  await fireEvent.input(view.getByLabelText("Task"), {
+    target: { value: "Milk" },
+  });
+  ctx.navigate("/lists/stube:tasks:list:one");
+  await view.findByDisplayValue("Milk");
+  await fireEvent.click(view.getByText("Add"));
+  await view.findByText("Check the details and try again.");
+  expect(view.getByDisplayValue("Milk").hasAttribute("disabled")).toBe(false);
+  expect(view.getByText("New list").hasAttribute("disabled")).toBe(false);
+});

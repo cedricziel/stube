@@ -37,15 +37,16 @@
   const api = "/api/tasks/v1/";
   let route = $state(untrack(() => ctx.route.path));
   let lists = $state<List[]>([]);
-  const selected = $derived(
-    route.startsWith("/lists/")
-      ? lists.find(
-          (l) => l.id === route.slice(7).replace(/^stube:tasks:list:/, ""),
-        )
-      : lists.find(
-          (l) => l.legacy === (route === "/chores" ? "chores" : "shopping"),
-        ),
-  );
+  function resolveList(path: string) {
+    if (path.startsWith("/lists/")) {
+      const id = path.slice(7).replace(/^stube:tasks:list:/, "");
+      return lists.find((list) => list.id === id);
+    }
+    return lists.find(
+      (list) => list.legacy === (path === "/chores" ? "chores" : "shopping"),
+    );
+  }
+  const selected = $derived(resolveList(route));
   let editing = $state<List | "new">();
   let title = $state("");
   let weekly = $state(false);
@@ -254,14 +255,20 @@
       }
     } catch (error) {
       if (denied) return;
-      if (error instanceof Error && error.cause === 400) {
+      const status = error instanceof Error ? error.cause : undefined;
+      if (
+        typeof status === "number" &&
+        status >= 400 &&
+        status < 500 &&
+        ![408, 409, 425, 429].includes(status)
+      ) {
         invalid = true;
         await refresh();
         return;
       }
       if (
         (!write.item && !write.path.startsWith(api + "lists/")) ||
-        !(error instanceof Error && error.cause === 409)
+        status !== 409
       ) {
         retry = write;
         return;
@@ -300,6 +307,10 @@
     const stop = ctx.onRouteChange((nextRoute) => {
       const next = nextRoute.path;
       if (next === route || denied) return;
+      if (selected && resolveList(next)?.id === selected.id) {
+        route = next;
+        return;
+      }
       if (saving || retry) {
         ctx.navigate(route, { replace: true });
         return;
