@@ -33,6 +33,8 @@ export function expand(series: Series) {
     .find((c) => c.hasProperty("rrule"));
   if (!master) throw new Error("Missing weekly event");
   const event = new ICAL.Event(master);
+  // RFC 5545 DTEND fixes elapsed duration even when a clock changes mid-event.
+  const duration = event.endDate.toUnixTime() - event.startDate.toUnixTime();
   const iterator = event.iterator();
   const rows: Pickup[] = [];
   const rule = master.getFirstPropertyValue("rrule");
@@ -40,11 +42,14 @@ export function expand(series: Series) {
     throw new Error("Unsupported series");
   for (let i = 0; i < rule.count; i++) {
     const original = iterator.next();
-    const { item, startDate, endDate } = event.getOccurrenceDetails(original);
+    const { item, startDate } = event.getOccurrenceDetails(original);
+    const end = item.isRecurrenceException()
+      ? item.endDate.toJSDate()
+      : new Date((startDate.toUnixTime() + duration) * 1000);
     rows.push({
       title: item.summary,
       start: startDate.toJSDate(),
-      end: endDate.toJSDate(),
+      end,
       moved: item.isRecurrenceException(),
     });
   }

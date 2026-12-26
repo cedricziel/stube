@@ -58,3 +58,23 @@ test("clears on denial", async () => {
   await view.findByText("Access revoked");
   expect(view.queryByText("Practice pickup")).toBeNull();
 });
+
+test.each([
+  ["20270328", "2027-03-28T01:30:00.000Z"],
+  ["20271031", "2027-10-31T02:30:00.000Z"],
+])(
+  "preserves the explicit Berlin end across DST on %s",
+  async (day, expected) => {
+    const { expand } = await import("../src/agenda.ts");
+    const ical =
+      moved.slice(0, moved.indexOf("END:VEVENT")) +
+      "END:VEVENT\r\nEND:VCALENDAR\r\n";
+    const result = expand({
+      ical: ical
+        .replace("20270321T090000", day + "T013000")
+        .replace("20270321T093000", day + "T033000"),
+      etag: '"rev"',
+    });
+    expect(result[0]?.end.toISOString()).toBe(expected);
+  },
+);
