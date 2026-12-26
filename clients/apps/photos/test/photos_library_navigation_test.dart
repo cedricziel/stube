@@ -9,6 +9,7 @@ import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/search_tab.dart';
+import 'support/vertical_scrollable.dart';
 
 Widget _app({
   VoidCallback? onAccount,
@@ -318,7 +319,7 @@ void main() {
     await tester.pumpAndSettle();
     final libraryScroll = find.descendant(
       of: find.byType(ListView),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     final before = tester.state<ScrollableState>(libraryScroll).position.pixels;
     expect(before, greaterThan(500));

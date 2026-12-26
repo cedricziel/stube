@@ -12,6 +12,7 @@ export 'src/photos_album_cover.dart';
 export 'src/photos_album_row.dart';
 export 'src/photos_jpeg_strip.dart';
 export 'src/photos_library_failure.dart';
+export 'src/photos_library_filter.dart' show PhotosLibraryFilter;
 export 'src/photos_library_go_to_month.dart' show PhotosLibraryGoToMonthAction;
 export 'src/photos_library_month_loader.dart';
 export 'src/photos_library_read_signal.dart';

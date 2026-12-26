@@ -1,5 +1,12 @@
+<script module lang="ts">
+  // Fetch recovery support while Files still has a connection.
+  const loadRecovery = () => import("./DraftCopy.svelte").catch(() => null);
+  let recovery = $state.raw(loadRecovery());
+</script>
+
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { Note, Snapshot } from "./device-draft.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { fileContent, toProblem, type FileNode } from "./api.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
@@ -41,6 +48,8 @@
   );
   let error = $state("");
   let confirming = $state(false);
+  let busy = $state(false);
+  let snapshot = $state.raw<Snapshot>();
   let reading = $state(false);
   let map = $state.raw<File>();
   let url = $state("");
@@ -146,7 +155,7 @@
 >
   <div class="editor">
     {#if name}
-      <textarea aria-label="Markdown" bind:value={text}></textarea>
+      <textarea aria-label="Markdown" readonly={busy} bind:value={text}></textarea>
       <label>
         Map or photo<input
           type="file"
@@ -169,7 +178,7 @@
       <label>
         Markdown file<input
           type="file"
-          disabled={reading}
+          disabled={reading || busy}
           onchange={(event) => void read(event.currentTarget.files?.[0])}
         />
       </label>
@@ -177,9 +186,24 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if !source || name}
       <p>
-        Only the note will upload to {label} as a separate copy. Drafts last until
+        Only the note will upload to {label} as a separate copy. Unsaved edits last until
         you close this Files window.
       </p>
+    {/if}
+    {#if open && !reading && (!source || name)}
+      {#await recovery then module}
+        {#if module}
+          {@const DraftCopy = module.default}
+          <DraftCopy {ctx} {parent} {name} {text} bind:busy bind:snapshot restore={(note: Note) => {
+            name = note.name;
+            text = note.text;
+            error = "";
+          }} />
+        {:else}
+          <p>Reconnect to enable device copies.</p>
+          <Button onclick={() => { recovery = loadRecovery(); }}>Retry device storage</Button>
+        {/if}
+      {/await}
     {/if}
     {#if pending !== undefined}<p role="status">
         Copy queued. Check Uploads for progress or retry.
@@ -225,7 +249,7 @@
     </Button>
     <Button
       variant="primary"
-      disabled={!name || !text || pending !== undefined}
+      disabled={busy || !name || !text || pending !== undefined}
       onclick={upload}
     >
       Upload copy

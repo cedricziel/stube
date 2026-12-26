@@ -7,6 +7,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/vertical_scrollable.dart';
+
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
   '60e6kgAAAABJRU5ErkJggg==',
@@ -254,7 +256,7 @@ void main() {
       final w = _World();
       await mount(tester, w);
       final position = tester
-          .state<ScrollableState>(find.byType(Scrollable).first)
+          .state<ScrollableState>(verticalScrollable.first)
           .position;
       final step = position.viewportDimension;
       for (var i = 1; i <= 8; i++) {

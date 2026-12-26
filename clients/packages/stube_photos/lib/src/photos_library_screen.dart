@@ -15,6 +15,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_library_failure.dart';
+import 'photos_library_filter.dart';
 import 'photos_library_go_to_month.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
@@ -207,6 +208,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.offline,
     this.onOpenBackup,
     this.onPick,
+    this.filter,
     super.key,
   });
 
@@ -274,6 +276,10 @@ class PhotosLibraryScreen extends StatefulWidget {
 
   /// Makes the Library a chooser: photos are selected from the start and handed to this.
   final void Function(List<String> assets, {required bool video})? onPick;
+
+  /// Shows the filter chips and holds the choice, which outlives this screen. The host's
+  /// loader reads it when it is made.
+  final ValueNotifier<PhotosLibraryFilter>? filter;
 
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
@@ -447,10 +453,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.offline?.addListener(_offlineChanged);
+    widget.filter?.addListener(_filterChanged);
     _createLoader();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadLatest(resetMissingMonthRetries: true));
     });
+  }
+
+  PhotosLibraryFilter get _filter =>
+      widget.filter?.value ?? PhotosLibraryFilter.all;
+
+  void _filterChanged() {
+    // The months of one filter are not the shape of another's.
+    _shape = const [];
+    _replaceLoader();
   }
 
   void _offlineChanged() {
@@ -464,6 +480,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (!identical(oldWidget.offline, widget.offline)) {
       oldWidget.offline?.removeListener(_offlineChanged);
       widget.offline?.addListener(_offlineChanged);
+    }
+    if (!identical(oldWidget.filter, widget.filter)) {
+      oldWidget.filter?.removeListener(_filterChanged);
+      widget.filter?.addListener(_filterChanged);
     }
     if (!identical(oldWidget.session, widget.session)) {
       _previewRetryDeadlines.clear();
@@ -641,6 +661,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
     widget.offline?.removeListener(_offlineChanged);
+    widget.filter?.removeListener(_filterChanged);
     _retryTimer?.cancel();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
@@ -1935,6 +1956,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           onOpenBackup: widget.onOpenBackup,
         ),
       );
+      if (_filter != PhotosLibraryFilter.all) {
+        content = _scrollableStatus(
+          StubeEmptyState(title: _filter.emptyTitle, icon: 'photos'),
+        );
+      }
     } else {
       final months = _timelineMonths();
       if (months.isEmpty) {
@@ -1967,6 +1993,24 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         child: _withOfflineBanner(content),
       ),
     );
+    final filter = widget.filter;
+    final body =
+        filter == null ||
+            !_isCurrentSession() ||
+            _reauthenticationRequired ||
+            (_status != null && _filter == PhotosLibraryFilter.all)
+        ? library
+        : Column(
+            children: [
+              PhotosLibraryFilterChips(
+                selected: filter.value,
+                onSelected: _selection == null
+                    ? (chosen) => filter.value = chosen
+                    : null,
+              ),
+              Expanded(child: library),
+            ],
+          );
     final still = _stillBeside;
     return _WidthReader(
       onWidth: _onWidth,
@@ -1980,7 +2024,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: library),
+            Expanded(child: body),
             if (still != null && still.waiting)
               Offstage(
                 child: SizedBox(

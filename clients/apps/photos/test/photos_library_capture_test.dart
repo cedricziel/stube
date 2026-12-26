@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/library_capture_fixture.dart';
 import 'support/library_grid_viewport.dart';
+import 'support/vertical_scrollable.dart';
 
 const _syntheticText = {
   'July 2026',
@@ -20,6 +21,10 @@ const _syntheticText = {
   '3 items',
   'Fri, Jun 5',
   'Library',
+  'All',
+  'Photos',
+  'Videos',
+  'Favourites',
   'Albums',
   'A',
   'No photos yet',
@@ -218,7 +223,7 @@ void main() {
 
     final scrollable = find.descendant(
       of: find.byType(PhotosLibraryTimelineGrid),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
     position.jumpTo(position.maxScrollExtent);

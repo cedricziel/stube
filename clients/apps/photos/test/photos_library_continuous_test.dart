@@ -12,6 +12,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 /// The real Library screen over a synthetic server, as one list of all months.
 void main() {
@@ -337,7 +338,7 @@ void main() {
         scrollable: find
             .descendant(
               of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
+              matching: verticalScrollable,
             )
             .first,
       );
@@ -683,7 +684,7 @@ class _Rig {
         find
             .descendant(
               of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
+              matching: verticalScrollable,
             )
             .first,
       )

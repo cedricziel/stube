@@ -562,13 +562,15 @@ class OwnerAlbumContentsClient {
 
   /// Reads the server's current online timeline bucket index.
   Future<PhotosTimelineBucketList> listTimelineBuckets({
+    String? view,
+    String? kind,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
     try {
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
-      ).listTimelineBuckets();
+      ).listTimelineBuckets(view: view, kind: kind);
       _checkCurrent(isFresh: isFresh);
       return result;
     } on Object {
@@ -580,6 +582,8 @@ class OwnerAlbumContentsClient {
   /// Reads one complete online timeline bucket.
   Future<PhotosTimelineBucketContents> getTimelineBucket({
     required String key,
+    String? view,
+    String? kind,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
@@ -587,7 +591,7 @@ class OwnerAlbumContentsClient {
       final transport = _EtagTransport(_guardedTransport(isFresh));
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: transport),
-      ).getTimelineBucket(key: key);
+      ).getTimelineBucket(key: key, view: view, kind: kind);
       _checkCurrent(isFresh: isFresh);
       tagPhotosTimelineBucket(result, transport.etag);
       return result;
