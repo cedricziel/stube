@@ -22,6 +22,7 @@ export 'src/photos_library_timeline_grid.dart';
 export 'src/photos_library_timeline_thumbnails.dart';
 export 'src/photos_library_visibility.dart';
 export 'src/photos_native_module.dart';
+export 'src/photos_search_albums_controller.dart';
 export 'src/photos_search_controller.dart';
 export 'src/photos_search_gate.dart';
 export 'src/photos_search_holds.dart';
