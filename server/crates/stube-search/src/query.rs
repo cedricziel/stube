@@ -59,15 +59,20 @@ type Row = (Uuid, String, OffsetDateTime);
 /// The largest post-filter window accepted by the search configuration.
 pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
 
-/// The lexical list: the household-language tsquery OR the `simple` one, ranked by
-/// `ts_rank_cd`, ties on `updated_at DESC, object_id DESC`. `$1` visible ids, `$2` the
-/// language, `$3` the query, `$4` types, `$5` facets, `$6`/`$7` the `updated_at`
-/// window, `$8` the limit.
+/// The lexical list: the household-language tsquery OR the `simple` one, over folded
+/// text (`core.search_fold_query`), ranked by `ts_rank_cd`; a document titled exactly
+/// like the query comes first, then ties on `updated_at DESC, object_id DESC`. A row
+/// the refold job has not rewritten (`fold < 2`) is matched with the query as typed,
+/// the way it was indexed. `$1` visible ids, `$2` the language, `$3` the query, `$4`
+/// types, `$5` facets, `$6`/`$7` the `updated_at` window, `$8` the limit.
 const LEXICAL_SQL: &str = "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d, \
-    (SELECT websearch_to_tsquery($2::regconfig, $3) \
-            || websearch_to_tsquery('simple', $3) AS tsq) q \
-  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) AND d.tsv @@ q.tsq \
+    (SELECT websearch_to_tsquery($2::regconfig, core.search_fold_query($3)) \
+            || websearch_to_tsquery('simple', core.search_fold_query($3)) AS tsq, \
+            websearch_to_tsquery($2::regconfig, $3) \
+            || websearch_to_tsquery('simple', $3) AS legacy) q \
+  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
+    AND ((d.fold >= 2 AND d.tsv @@ q.tsq) OR (d.fold < 2 AND d.tsv @@ q.legacy)) \
     AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
     AND NOT EXISTS ( \
           SELECT 1 FROM jsonb_each($5::jsonb) AS f(key, values) \
@@ -76,7 +81,9 @@ const LEXICAL_SQL: &str = "\
             WHERE d.facets @> jsonb_build_object(f.key, jsonb_build_array(v)))) \
     AND ($6::timestamptz IS NULL OR d.updated_at >= $6) \
     AND ($7::timestamptz IS NULL OR d.updated_at <= $7) \
-  ORDER BY ts_rank_cd(d.tsv, q.tsq, 32) DESC, d.updated_at DESC, d.object_id DESC \
+  ORDER BY (lower(d.title) = lower(btrim($3))) DESC, \
+           ts_rank_cd(d.tsv, CASE WHEN d.fold >= 2 THEN q.tsq ELSE q.legacy END, 32) DESC, \
+           d.updated_at DESC, d.object_id DESC \
   LIMIT $8";
 
 /// Browse: the keyset on `(updated_at, object_id)` descending. `$1` visible ids, `$2`
@@ -262,7 +269,10 @@ pub(crate) async fn snippets(
         "SELECT input.object_id, \
          CASE WHEN $3::text = '' THEN left(input.body, 300) \
          ELSE ts_headline($2::regconfig, input.body, \
-           websearch_to_tsquery($2::regconfig, $3) || websearch_to_tsquery('simple', $3), \
+           websearch_to_tsquery($2::regconfig, core.search_fold_query($3)) \
+             || websearch_to_tsquery('simple', core.search_fold_query($3)) \
+             || websearch_to_tsquery($2::regconfig, $3) \
+             || websearch_to_tsquery('simple', $3), \
            'MaxFragments=2,MaxWords=20,MinWords=5') END \
          FROM jsonb_to_recordset($1::jsonb) AS input(object_id uuid, body text)",
     )
@@ -372,9 +382,8 @@ mod tests {
             tx.commit().await.unwrap();
         }
 
-        /// Indexes one document the way the drain does (`index.rs`'s upsert: title and
-        /// body weighted in the document's language, then `simple` for the exact
-        /// tokens). `language` is the document's declared tag; absent or unsupported it
+        /// Indexes one document the way the drain does (`index.rs`'s upsert, through
+        /// `core.search_tsv`). `language` is the document's declared tag; absent or unsupported it
         /// is the household's.
         async fn document(
             &self,
@@ -384,6 +393,45 @@ mod tests {
             language: Option<&str>,
             facets: serde_json::Value,
             updated_at: OffsetDateTime,
+        ) {
+            self.indexed(object_id, title, body, language, facets, updated_at, 2)
+                .await;
+        }
+
+        /// A document as it was before words of a name were found across separators:
+        /// the default parser over the raw text, `fold = 1`.
+        async fn unfolded(&self, object_id: Uuid, title: &str) {
+            let mut tx = self.begin().await;
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv) \
+                 VALUES ($1, $2, 'notes/note', 1, $3, '', 'simple', '{}', $4, $4, 1, \
+                  setweight(to_tsvector('simple', $3), 'B'))",
+            )
+            .bind(self.household)
+            .bind(object_id)
+            .bind(title)
+            .bind(at(0))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "one argument per column the fixture writes"
+        )]
+        async fn indexed(
+            &self,
+            object_id: Uuid,
+            title: &str,
+            body: &str,
+            language: Option<&str>,
+            facets: serde_json::Value,
+            updated_at: OffsetDateTime,
+            fold: i16,
         ) {
             let mut tx = self.begin().await;
             let household: String =
@@ -396,12 +444,9 @@ mod tests {
             sqlx::query(
                 "INSERT INTO core.search_documents \
                  (household_id, object_id, kind, revision, title, body, lang, facets, \
-                  created_at, updated_at, generation, tsv) \
+                  created_at, updated_at, generation, tsv, fold) \
                  VALUES ($1, $2, 'notes/note', 1, $3, $4, $5::regconfig, $6, $7, $7, 1, \
-                  setweight(to_tsvector($5::regconfig, $3), 'A') \
-                  || setweight(to_tsvector($5::regconfig, $4), 'C') \
-                  || setweight(to_tsvector('simple', $3), 'B') \
-                  || setweight(to_tsvector('simple', $4), 'D'))",
+                  core.search_tsv($5::regconfig, $3, $4), $8)",
             )
             .bind(self.household)
             .bind(object_id)
@@ -410,6 +455,7 @@ mod tests {
             .bind(&lang)
             .bind(&facets)
             .bind(updated_at)
+            .bind(fold)
             .execute(tx.conn())
             .await
             .unwrap();
@@ -710,5 +756,135 @@ mod tests {
         .unwrap();
 
         assert_eq!(candidates.len(), usize::try_from(MAX_LIMIT).unwrap() + 1);
+    }
+
+    /// The ids `query` finds among the household's documents, best first.
+    async fn found(fx: &Fixture, query: &str) -> Vec<Uuid> {
+        let mut tx = fx.begin().await;
+        let lang = household_language(&mut tx).await.unwrap();
+        let visible = fx.visible().await;
+        let found = lexical(&mut tx, &lang, query, &Filters::default(), &visible, 10)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        found.iter().map(|c| c.object_id).collect()
+    }
+
+    async fn names(titles: &[&str]) -> (Fixture, Vec<Uuid>) {
+        let fx = Fixture::new().await;
+        fx.language("german").await;
+        let mut ids = Vec::new();
+        for (index, title) in titles.iter().enumerate() {
+            let id = Uuid::now_v7();
+            fx.document(
+                id,
+                title,
+                "",
+                None,
+                serde_json::json!({}),
+                at(i64::try_from(index).unwrap()),
+            )
+            .await;
+            ids.push(id);
+        }
+        (fx, ids)
+    }
+
+    #[tokio::test]
+    async fn words_of_a_name_are_found_across_separators() {
+        let (fx, ids) = names(&[
+            "Mietvertrag.txt",
+            "Grüße & Notiz.txt",
+            "Stromrechnung.pdf.txt",
+            "steuer_2026-final.txt",
+            "renamed.bin",
+            "Miete März (Entwurf).docx",
+        ])
+        .await;
+
+        for (query, expected) in [
+            ("Mietvertrag", ids[0]),
+            ("Notiz", ids[1]),
+            ("Stromrechnung", ids[2]),
+            ("pdf", ids[2]),
+            ("steuer", ids[3]),
+            ("2026", ids[3]),
+            ("final", ids[3]),
+            ("steuer-2026", ids[3]),
+            ("renamed", ids[4]),
+            ("entwurf", ids[5]),
+            ("Mietvertrag.txt", ids[0]),
+            ("steuer_2026-final.txt", ids[3]),
+        ] {
+            assert_eq!(found(&fx, query).await, [expected], "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_full_name_ranks_before_longer_names() {
+        // The longer names are newer and would win the tie on `updated_at`.
+        let (fx, ids) = names(&[
+            "Stromrechnung.pdf",
+            "Stromrechnung.pdf.txt",
+            "Stromrechnung.pdf.bak",
+        ])
+        .await;
+
+        assert_eq!(
+            found(&fx, "Stromrechnung.pdf").await,
+            [ids[0], ids[2], ids[1]]
+        );
+        assert_eq!(found(&fx, "stromrechnung.PDF").await[0], ids[0]);
+    }
+
+    #[tokio::test]
+    async fn quotes_and_exclusion_split_names_like_the_index() {
+        let (fx, ids) = names(&[
+            "steuer_2026-final.txt",
+            "Stromrechnung.pdf.txt",
+            "Stromrechnung.pdf",
+        ])
+        .await;
+
+        for (query, expected) in [
+            ("\"steuer 2026\"", vec![ids[0]]),
+            ("\"steuer_2026\"", vec![ids[0]]),
+            ("\"2026 steuer\"", vec![]),
+            ("steuer -final", vec![]),
+            ("steuer -nothing", vec![ids[0]]),
+            ("-steuer_2026 steuer", vec![]),
+            ("Stromrechnung -pdf.txt", vec![ids[2]]),
+            ("Stromrechnung -txt", vec![ids[2]]),
+            ("Stromrechnung -\"pdf txt\"", vec![ids[2]]),
+        ] {
+            let mut got = found(&fx, query).await;
+            got.sort();
+            let mut expected = expected;
+            expected.sort();
+            assert_eq!(got, expected, "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rows_not_yet_refolded_are_found_as_they_were_indexed() {
+        let fx = Fixture::new().await;
+        let old = Uuid::now_v7();
+        let new = Uuid::now_v7();
+        fx.unfolded(old, "Mietvertrag.txt").await;
+        fx.document(
+            new,
+            "Mietvertrag.pdf",
+            "",
+            None,
+            serde_json::json!({}),
+            at(1),
+        )
+        .await;
+
+        // The full name finds the old row the way it always did; the new row is found by
+        // its word. The old row's word waits for the refold.
+        assert_eq!(found(&fx, "Mietvertrag.txt").await, [old]);
+        assert_eq!(found(&fx, "Mietvertrag").await, [new]);
+        assert_eq!(found(&fx, "Mietvertrag.pdf").await, [new]);
     }
 }

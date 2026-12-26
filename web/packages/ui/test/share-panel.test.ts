@@ -85,6 +85,41 @@ describe("SharePanel", () => {
     expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${share.id}`);
   });
 
+  it("asks_before_removing_where_the_owner_wants_that", async () => {
+    const user = userEvent.setup();
+    const ctx = panel(
+      {
+        [`DELETE /api/v1/shares/${share.id}`]: new Response(null, {
+          status: 204,
+        }),
+      },
+      { confirmRemove: (who: string) => `Stop sharing with ${who}?` },
+    );
+    const remove = () => screen.getByRole("button", { name: "Remove access" });
+    const deleted = () =>
+      ctx.calls.api.filter((call) => call.startsWith("DELETE"));
+    await screen.findByText("Can edit");
+
+    await user.click(remove());
+    expect(screen.getByText("Stop sharing with Grace?")).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Cancel" }),
+    );
+    expect(await axeViolations(document.body)).toEqual([]);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("Stop sharing with Grace?")).toBeNull();
+    expect(document.activeElement).toBe(remove());
+
+    await user.click(remove());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(deleted()).toEqual([]);
+
+    await user.click(remove());
+    await user.click(screen.getByRole("button", { name: "Stop sharing" }));
+    expect(deleted()).toEqual([`DELETE /api/v1/shares/${share.id}`]);
+  });
+
   it("revokes_a_view_link_by_its_full_id", async () => {
     const user = userEvent.setup();
     const link = "stube:core:link:0190aa00-0000-7000-8000-000000000081";

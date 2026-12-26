@@ -30,6 +30,7 @@ class SignedInScreen extends StatefulWidget {
     this.retryDeadline,
     this.onRetryAfter,
     this.copies,
+    this.filledByBackup,
     this.onSignOut,
     this.notice,
     this.accountChoices = const [],
@@ -74,6 +75,10 @@ class SignedInScreen extends StatefulWidget {
 
   /// Saves a photo opened from an album to this device.
   final PhotosSendCopyService? copies;
+
+  /// Whether backup on this phone puts new photos into an album of the account.
+  final Future<bool> Function(AccountSession session, String album)?
+  filledByBackup;
 
   /// Confirms and signs out this active session only.
   final Future<void> Function(AccountSession session)? onSignOut;
@@ -275,6 +280,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
             retryDeadline: retryDeadline ?? (_) => null,
             onRetryAfter: onRetryAfter ?? (_, _) {},
             copies: widget.copies,
+            filledByBackup: widget.filledByBackup == null
+                ? null
+                : (album) => widget.filledByBackup!(session, album),
             now: now,
             findRequests: _albumFinds,
             fillsPage: libraryContentBuilder != null,

@@ -67,6 +67,91 @@ describe("The share screen of an album", () => {
     ).not.toBeNull();
   });
 
+  it("stop_sharing_asks_first", async () => {
+    const sam = "stube:core:account:0190aa00-0000-7000-8000-0000000000a1";
+    server({}, [
+      {
+        id: "stube:core:share:0190aa00-0000-7000-8000-000000000071",
+        subject: sam,
+        role: "viewer",
+      },
+    ]);
+    const dialog = await openShare();
+
+    await fireEvent.click(await within(dialog).findByRole("button", { name: "Remove access" }));
+
+    expect(
+      within(dialog).getByText(
+        "Stop sharing with Sam? They lose the album, and the others no longer see what they added.",
+      ),
+    ).not.toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Stop sharing" })).not.toBeNull();
+  });
+
+  const SAM = "stube:core:account:0190aa00-0000-7000-8000-0000000000a1";
+  const HOUSEHOLD = "stube:core:household:00000000-0000-7000-8000-000000000002";
+  const shareOf = (at: number, subject: string, role: string) => ({
+    id: `stube:core:share:0190aa00-0000-7000-8000-00000000008${String(at)}`,
+    subject,
+    role,
+    ...(subject === HOUSEHOLD ? { audience: "members" } : {}),
+  });
+  const askToRemove = async (name: string) => {
+    const dialog = await openShare();
+    const row = (await within(dialog).findByText(name, { selector: ".who" })).closest("li");
+    if (!row) throw new Error("no row");
+    await fireEvent.click(within(row).getByRole("button", { name: "Remove access" }));
+    return dialog;
+  };
+
+  it("somebody_the_household_share_still_covers_is_not_said_to_lose_the_album", async () => {
+    server({}, [shareOf(1, SAM, "viewer"), shareOf(2, HOUSEHOLD, "viewer")]);
+
+    const dialog = await askToRemove("Sam");
+
+    expect(
+      within(dialog).getByText(
+        "Stop sharing with Sam? They can still see the album through “Everyone in the household”.",
+      ),
+    ).not.toBeNull();
+  });
+
+  it("says_when_they_can_no_longer_add", async () => {
+    server({ audience: { everyone: false, accounts: [] } }, [shareOf(1, SAM, "contributor"), shareOf(2, HOUSEHOLD, "viewer")]);
+
+    const dialog = await askToRemove("Sam");
+
+    expect(
+      within(dialog).getByText(
+        "Stop sharing with Sam? They can still see the album through “Everyone in the household”. They can no longer add to it.",
+      ),
+    ).not.toBeNull();
+  });
+
+  it("people_shared_with_by_name_keep_the_album_without_the_household_share", async () => {
+    server({}, [shareOf(1, SAM, "viewer"), shareOf(2, HOUSEHOLD, "viewer")]);
+
+    const dialog = await askToRemove("Everyone in the household");
+
+    expect(
+      within(dialog).getByText(
+        "Stop sharing with everyone in the household? People you chose by name keep the album. The others lose it, and what they added is no longer shown.",
+      ),
+    ).not.toBeNull();
+  });
+
+  it("says_that_a_phones_backup_may_add_and_share", async () => {
+    server({});
+
+    const dialog = await openShare();
+
+    expect(
+      within(dialog).getByText(
+        "If a phone’s backup fills this album, new photos are added and shared too, with their location.",
+      ),
+    ).not.toBeNull();
+  });
+
   it("when_others_see_every_photo_it_says_so", async () => {
     server({ not_shown_to_others: 0 });
 

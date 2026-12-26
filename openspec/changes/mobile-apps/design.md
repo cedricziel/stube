@@ -164,6 +164,8 @@ A Continue stays `pending` until one clean run, because only a pending run reads
 
 The in-app overdue check (18.2a) uses the same completion rule as the Backup screen. A run needs an end time and no stop reason. A full system queue leaves work outstanding. Read only outcomes ending since the account's automatic switch was enabled, so a wait from an earlier period cannot suppress the Library warning. This uses the existing switch timestamp and run ledger without a migration.
 
+For album sharing (44.7a), read the phone's backup coverage and current access independently. Keep the existing shares available for removal. Render new recipients only after the local check succeeds, with the location warning first when applicable. An unreadable phone record leaves coverage unknown and offers a local retry. Clients without a backup lookup need no check.
+
 ### D7. Policies and scheduling: Android
 
 Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-Fi and cellular for photos / Wi-Fi and cellular for photos and videos; **pause on battery saver**; only while charging (off); include videos (**on**); back up from (**all photos and videos** / from setup date, chosen at onboarding with the count shown). A metered Wi-Fi network counts as cellular; roaming never uploads.

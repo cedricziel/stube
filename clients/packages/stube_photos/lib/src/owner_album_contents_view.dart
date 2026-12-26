@@ -45,6 +45,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.ownerName,
     this.onLeft,
     this.copies,
+    this.filledByBackup,
     this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.innerBack,
@@ -94,6 +95,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
+
+  /// Whether this device's backup puts new photos into an album; null where there is none.
+  final Future<bool> Function(String album)? filledByBackup;
 
   /// Who may add to this album and who added what.
   final AlbumContributions contributions;
@@ -965,6 +969,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             unawaited(widget.onAuthenticationFailure(session)),
         onDenied: () => _quarantineAsset(asset),
         attribution: _attribution(asset.id),
+        copies: widget.copies,
         removal: _owned || _mine(asset.id)
             ? (question: _removalQuestion(asset), run: () => _remove(asset))
             : null,
@@ -1138,6 +1143,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             isSessionActive: widget.isSessionActive,
             onAuthenticationFailure: widget.onAuthenticationFailure,
             onRetryAfter: _retryAfter,
+            filledByBackup: widget.filledByBackup,
             onChanged: () => widget.onMembershipChanged?.call(),
             onBack: _closeSharing,
             enabled: _remaining == null,

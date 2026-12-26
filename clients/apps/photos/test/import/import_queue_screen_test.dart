@@ -155,18 +155,20 @@ void main() {
         'If you leave Photos, this continues when you open it again.',
       );
       final leaves = find.text('This goes on when you leave Photos.');
-      // Only Android keeps a share that runs going; a wait is not held on to.
+      // Android goes on with a share by itself, a waiting one too; an iPhone when it is opened.
       final android = defaultTargetPlatform == TargetPlatform.android;
-      expect(
-        inRow('a', 'going', leaves),
-        android ? findsOneWidget : findsNothing,
-      );
-      expect(
-        inRow('a', 'going', opened),
-        android ? findsNothing : findsOneWidget,
-      );
-      expect(inRow('a', 'wifi', opened), findsOneWidget);
-      expect(inRow('a', 'wifi', leaves), findsNothing);
+      for (final id in ['going', 'wifi']) {
+        expect(
+          inRow('a', id, leaves),
+          android ? findsOneWidget : findsNothing,
+          reason: id,
+        );
+        expect(
+          inRow('a', id, opened),
+          android ? findsNothing : findsOneWidget,
+          reason: id,
+        );
+      }
       for (final id in ['held', 'done', 'stopped']) {
         expect(inRow('a', id, opened), findsNothing, reason: id);
         expect(inRow('a', id, leaves), findsNothing, reason: id);

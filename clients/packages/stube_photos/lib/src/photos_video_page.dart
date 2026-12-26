@@ -10,6 +10,8 @@ import 'package:video_player/video_player.dart';
 import 'album_removal_question.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
+import 'photos_send_copy.dart';
+import 'photos_send_copy_panel.dart';
 
 /// One video, streamed from the server in ranges as it plays.
 ///
@@ -30,6 +32,7 @@ class PhotosVideoPage extends StatefulWidget {
     this.motion = false,
     this.attribution,
     this.removal,
+    this.copies,
     super.key,
   });
 
@@ -44,6 +47,9 @@ class PhotosVideoPage extends StatefulWidget {
 
   /// Offers "Remove from album" when set; its owner closes the page after a removal.
   final AlbumPhotoRemoval? removal;
+
+  /// Offers "Send copy" and, where the device can, "Save to device"; never for a motion clip.
+  final PhotosSendCopyService? copies;
 
   /// The account that opened it.
   final AccountSession session;
@@ -80,6 +86,34 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   bool _askingRemoval = false;
   bool _removing = false;
   String? _removalError;
+  PhotosSendCopyController? _copy;
+
+  void _askCopy(PhotosCopyAction action) {
+    final copy = _copy;
+    if (copy == null || copy.busy || !widget.isCurrent()) return;
+    unawaited(_player?.pause());
+    copy.ask(
+      action: action,
+      video: true,
+      savedBefore:
+          action == PhotosCopyAction.save &&
+          widget.copies!.hasSaved(widget.session, widget.assetId),
+    );
+  }
+
+  void _sendCopy() {
+    final box = context.findRenderObject() as RenderBox?;
+    unawaited(
+      _copy?.confirm(
+        assetId: widget.assetId,
+        isCurrent: () => mounted && widget.isCurrent(),
+        origin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      ),
+    );
+  }
+
+  /// The server no longer shows this account the video, so there is nothing to copy.
+  bool get _denied => const {401, 403, 404}.contains(_problem?.status);
 
   void _askRemoval() {
     unawaited(_player?.pause());
@@ -113,6 +147,15 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   void initState() {
     super.initState();
     widget.ownershipChanges?.addListener(_checkOwnership);
+    final copies = widget.copies;
+    if (copies != null && !widget.motion) {
+      _copy = PhotosSendCopyController(
+        service: copies,
+        session: widget.session,
+        createClient: widget.createClient,
+        onSignInRequired: widget.onReauthenticationRequired,
+      );
+    }
     unawaited(_open());
   }
 
@@ -127,6 +170,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     _run++;
     widget.ownershipChanges?.removeListener(_checkOwnership);
     _release();
+    _copy?.dispose();
     super.dispose();
   }
 
@@ -154,6 +198,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     // No setState: this can fire while the Library underneath is building.
     _run++;
     _release();
+    _copy?.stop();
     final route = _route;
     WidgetsBinding.instance.ensureVisualUpdate();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -273,6 +318,31 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
           appBar: AppBar(
             title: Text(widget.motion ? 'Motion photo' : 'Video'),
             actions: [
+              if (_copy case final copy? when !_askingRemoval && !_denied)
+                ListenableBuilder(
+                  listenable: copy,
+                  builder: (context, _) => Row(
+                    children: copy.refused
+                        ? const []
+                        : [
+                            IconButton(
+                              tooltip: 'Send copy',
+                              icon: const Icon(Icons.share),
+                              onPressed: copy.busy
+                                  ? null
+                                  : () => _askCopy(PhotosCopyAction.send),
+                            ),
+                            if (widget.copies?.saver != null)
+                              IconButton(
+                                tooltip: 'Save to device',
+                                icon: const Icon(Icons.download),
+                                onPressed: copy.busy
+                                    ? null
+                                    : () => _askCopy(PhotosCopyAction.save),
+                              ),
+                          ],
+                  ),
+                ),
               if (widget.removal != null && !_askingRemoval)
                 PopupMenuButton<void>(
                   tooltip: 'More actions',
@@ -297,6 +367,13 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
                           .space2,
                     ),
                     child: Text(line),
+                  ),
+                if (_copy case final copy?)
+                  Flexible(
+                    child: PhotosSendCopyPanel(
+                      controller: copy,
+                      onConfirm: _sendCopy,
+                    ),
                   ),
                 if (widget.removal case final removal? when _askingRemoval)
                   AlbumRemovalQuestion(

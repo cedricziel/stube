@@ -582,6 +582,31 @@ async fn owner_sees_recovery_audit() {
 }
 
 #[tokio::test]
+async fn owner_sees_a_link_made_on_the_server_host() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.recovery_audit (id, account_id, issued_by, issued_at) \
+         VALUES ($1, $2, NULL, now())",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(home.member)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let listed = api.get(&owner, "/household/audit/recoveries").await;
+
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert!(items[0]["issued_by"].is_null(), "{}", listed.text);
+}
+
+#[tokio::test]
 async fn member_cannot_read_recovery_audit() {
     let f = Fixture::new().await;
     let home = Home::new(&f).await;
