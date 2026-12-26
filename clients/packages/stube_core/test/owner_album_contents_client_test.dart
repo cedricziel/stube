@@ -201,23 +201,40 @@ void main() {
     test('album_zip_redacts_transport_errors', () async {
       for (final stage in ['headers', 'body', 'cancel']) {
         final transfer = ThumbnailTransfer();
-        final contents = client(MockClient.streaming((request, _) async {
-          if (request.method == 'POST') {
-            return http.StreamedResponse(Stream.value(plan().bodyBytes), 201);
-          }
-          if (stage == 'cancel') {
-            transfer.cancel();
-            throw http.RequestAbortedException(request.url);
-          }
-          final error = http.ClientException('broken', request.url);
-          if (stage == 'headers') throw error;
-          return http.StreamedResponse(Stream.error(error), 200,
-              headers: {'content-type': 'application/zip'});
-        }));
-        await expectLater(() async {
-          final stream = await contents.albumArchive(globalAlbumId, transfer: transfer);
-          await stream!.drain<void>();
-        }, throwsA(isA<StateError>().having((e) => e.toString(), 'message', isNot(contains(token)))));
+        final contents = client(
+          MockClient.streaming((request, _) async {
+            if (request.method == 'POST') {
+              return http.StreamedResponse(Stream.value(plan().bodyBytes), 201);
+            }
+            if (stage == 'cancel') {
+              transfer.cancel();
+              throw http.RequestAbortedException(request.url);
+            }
+            final error = http.ClientException('broken', request.url);
+            if (stage == 'headers') throw error;
+            return http.StreamedResponse(
+              Stream.error(error),
+              200,
+              headers: {'content-type': 'application/zip'},
+            );
+          }),
+        );
+        await expectLater(
+          () async {
+            final stream = await contents.albumArchive(
+              globalAlbumId,
+              transfer: transfer,
+            );
+            await stream!.drain<void>();
+          },
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.toString(),
+              'message',
+              isNot(contains(token)),
+            ),
+          ),
+        );
         await transfer.released;
       }
     });
