@@ -36,6 +36,9 @@ pub enum Status {
     Failed,
     /// The content is not a PDF, whatever the name says; it was never given to the extractor.
     NotPdf,
+    /// The file could not be read from storage, or the machine kept refusing to run it: it is
+    /// tried again later, after files that were never tried.
+    Later,
 }
 
 impl Status {
@@ -49,6 +52,7 @@ impl Status {
             Self::TooBig => "too-big",
             Self::Failed => "failed",
             Self::NotPdf => "not-pdf",
+            Self::Later => "later",
         }
     }
 }
@@ -94,12 +98,40 @@ pub async fn store_at(
          VALUES (core.current_household(), $1, $2, $3, $4) \
          ON CONFLICT (household_id, blob_hash) DO UPDATE \
          SET status = EXCLUDED.status, extractor_version = EXCLUDED.extractor_version, \
-             text = EXCLUDED.text, extracted_at = clock_timestamp()",
+             text = EXCLUDED.text, extracted_at = clock_timestamp(), retry_after = NULL",
     )
     .bind(hash)
     .bind(status.as_str())
     .bind(version)
     .bind(text)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(())
+}
+
+/// Has `hash` read again after `after`, keeping the words an older row holds. Without a row it
+/// stores the status `later`, so that nobody reads the file again before then.
+///
+/// # Errors
+///
+/// The database refuses.
+pub async fn defer(
+    tx: &mut HouseholdTx,
+    hash: &[u8],
+    version: i16,
+    after: std::time::Duration,
+) -> Result<(), Problem> {
+    sqlx::query(
+        "INSERT INTO m_files.content_text \
+           (household_id, blob_hash, status, extractor_version, text, retry_after) \
+         VALUES (core.current_household(), $1, 'later', $2, '', \
+                 clock_timestamp() + make_interval(secs => $3)) \
+         ON CONFLICT (household_id, blob_hash) DO UPDATE SET retry_after = EXCLUDED.retry_after",
+    )
+    .bind(hash)
+    .bind(version)
+    .bind(after.as_secs_f64())
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -152,7 +184,8 @@ pub async fn text(tx: &mut HouseholdTx, hash: &[u8]) -> Result<Option<Stored>, P
     }))
 }
 
-/// Up to `limit` PDFs without a row of the current version, newest first, one per content.
+/// Up to `limit` PDFs to read, one per content: first those never tried, then those with a row
+/// of an older version or a `later` row whose time has come, newest first within each.
 ///
 /// # Errors
 ///
@@ -173,14 +206,17 @@ pub async fn pending_at(
 ) -> Result<Vec<Pending>, Problem> {
     sqlx::query_as(
         "SELECT n.blob_hash, max(n.size) AS size FROM m_files.nodes n \
+         LEFT JOIN m_files.content_text c \
+           ON c.household_id = n.household_id AND c.blob_hash = n.blob_hash \
          WHERE n.household_id = core.current_household() AND n.kind = 'file' \
            AND n.origin = 'managed' AND n.trashed_at IS NULL \
            AND n.media_type = 'application/pdf' AND n.blob_hash IS NOT NULL \
            AND n.size BETWEEN 1 AND $1 \
-           AND NOT EXISTS (SELECT 1 FROM m_files.content_text c \
-                           WHERE c.household_id = n.household_id AND c.blob_hash = n.blob_hash \
-                             AND c.extractor_version >= $2) \
-         GROUP BY n.blob_hash ORDER BY max(n.modified_at) DESC, n.blob_hash LIMIT $3",
+           AND (c.blob_hash IS NULL \
+                OR ((c.status = 'later' OR c.extractor_version < $2) \
+                    AND (c.retry_after IS NULL OR c.retry_after <= clock_timestamp()))) \
+         GROUP BY n.blob_hash, c.blob_hash \
+         ORDER BY (c.blob_hash IS NOT NULL), max(n.modified_at) DESC, n.blob_hash LIMIT $3",
     )
     .bind(MAX_PDF_BYTES)
     .bind(version)

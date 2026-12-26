@@ -112,3 +112,64 @@ async fn only_files_without_a_current_row_are_pending_and_unheld_rows_are_swept(
     assert!(content_text::text(&mut tx, &known).await.unwrap().is_some());
     tx.commit().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deferred_file_keeps_its_old_words_and_comes_back_after_its_time() {
+    let db = migrated().await;
+    let home = household(db.db(), "A").await;
+    let mut tx = begin(db.db(), home).await;
+    let (space, root) = space(&mut tx).await;
+    let dir = folder(&mut tx, space, root, "Belege").await;
+    file_with_content(
+        &mut tx,
+        space,
+        dir,
+        "a.pdf",
+        &HASH,
+        Some("application/pdf"),
+        10,
+    )
+    .await;
+    content_text::store_at(&mut tx, &HASH, Status::Text, "alte Worte", 1)
+        .await
+        .unwrap();
+    assert_eq!(content_text::pending_at(&mut tx, 10, 1).await.unwrap(), []);
+
+    // A raised version makes it pending; deferring keeps the old words and hides it for now.
+    assert_eq!(
+        content_text::pending_at(&mut tx, 10, 2)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    content_text::defer(&mut tx, &HASH, 2, std::time::Duration::from_secs(3600))
+        .await
+        .unwrap();
+    assert_eq!(content_text::pending_at(&mut tx, 10, 2).await.unwrap(), []);
+    assert_eq!(
+        content_text::text(&mut tx, &HASH)
+            .await
+            .unwrap()
+            .unwrap()
+            .text,
+        "alte Worte"
+    );
+
+    // Once its time has come it is pending again, and storing a result clears the wait.
+    content_text::defer(&mut tx, &HASH, 2, std::time::Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(
+        content_text::pending_at(&mut tx, 10, 2)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    content_text::store_at(&mut tx, &HASH, Status::Text, "neue Worte", 2)
+        .await
+        .unwrap();
+    assert_eq!(content_text::pending_at(&mut tx, 10, 2).await.unwrap(), []);
+    tx.commit().await.unwrap();
+}

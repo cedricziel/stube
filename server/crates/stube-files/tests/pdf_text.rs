@@ -51,6 +51,8 @@ impl Extract for Fake {
             Raw::Exited(1)
         } else if body.contains("HOSTILE") {
             Raw::TooBig
+        } else if body.contains("BUSY") {
+            Raw::Busy
         } else if body.contains("PAUSE") {
             Raw::Pause
         } else if body.contains("NUL") {
@@ -167,6 +169,7 @@ fn budget(files: i64) -> Budget {
         files,
         time: Duration::from_secs(60),
         version: content_text::EXTRACTOR_VERSION,
+        retry: Duration::from_secs(3600),
     }
 }
 
@@ -377,14 +380,129 @@ async fn a_file_that_cannot_be_read_does_not_hold_back_the_others() {
 
     assert_eq!(
         w.stored(&hash).await.unwrap().0,
-        "failed",
-        "a terminal status, not a retry"
+        "later",
+        "not a terminal status: the storage may only be away"
     );
     assert!(
         !second.more,
         "the other files were reached on the second run"
     );
     assert_eq!(w.count("text"), 30);
+}
+
+/// A managed PDF at the head of the line whose blob the store does not have (yet).
+async fn pdf_without_blob(w: &World, name: &str) -> Vec<u8> {
+    let hash = vec![0xab; 32];
+    let mut tx = begin(w.db.db(), w.home).await;
+    file_with_content(
+        &mut tx,
+        w.space,
+        w.dir,
+        name,
+        &hash,
+        Some("application/pdf"),
+        99,
+    )
+    .await;
+    sqlx::query("UPDATE m_files.nodes SET modified_at = now() + interval '1 day' WHERE name = $1")
+        .bind(name)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    hash
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_storage_that_is_away_for_a_while_loses_no_file_for_good() {
+    let w = World::new().await;
+    for n in 0..3 {
+        w.pdf(&format!("{n}.pdf"), &format!("Wort{n}")).await;
+    }
+    let hash = pdf_without_blob(&w, "weg.pdf").await;
+
+    // The storage fails for the first file; the others are read in the same run.
+    let first = w.run(&Fake::default(), budget(20)).await;
+    assert_eq!(first.finished.len(), 4);
+    assert!(first.finished.contains(&Status::Later) && !first.paused);
+    assert_eq!(w.stored(&hash).await.unwrap().0, "later");
+    assert_eq!(w.count("text"), 3);
+
+    // Not tried again before its time.
+    let second = w.run(&Fake::default(), budget(20)).await;
+    assert_eq!(second.finished, Vec::<Status>::new());
+    assert!(!second.more);
+
+    // The storage is back and the time has come: the file is read like any other.
+    let mut tx = begin(w.db.db(), w.home).await;
+    sqlx::query("UPDATE m_files.content_text SET retry_after = now() - interval '1 second'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut blob = [0_u8; 32];
+    blob.copy_from_slice(&hash);
+    w.blobs.store(
+        blob,
+        b"%PDF-1.4\nSpaeter Zaunpfosten",
+        Some("application/pdf"),
+    );
+    let third = w.run(&Fake::default(), budget(20)).await;
+    assert_eq!(third.finished, vec![Status::Text]);
+    assert_eq!(
+        w.stored(&hash).await.unwrap(),
+        ("text".to_owned(), "Spaeter Zaunpfosten".to_owned())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_keeps_the_launcher_busy_goes_behind_the_others_after_three_pauses() {
+    let w = World::new().await;
+    w.pdf("Danach.pdf", "Hecke").await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let (_, busy) = w.pdf("Zuerst.pdf", "BUSY").await;
+
+    for _ in 0..2 {
+        let report = w.run(&Fake::default(), budget(20)).await;
+        assert!(report.paused && report.finished.is_empty());
+        assert_eq!(w.stored(&busy).await, None, "tried again, not given up");
+    }
+    // The third time on the same file: it waits, and the run goes on with the next one.
+    let third = w.run(&Fake::default(), budget(20)).await;
+    assert!(!third.paused);
+    assert_eq!(third.finished, vec![Status::Later, Status::Text]);
+    assert_eq!(w.stored(&busy).await.unwrap().0, "later");
+
+    let fourth = w.run(&Fake::default(), budget(20)).await;
+    assert_eq!(fourth.finished, Vec::<Status>::new());
+    assert!(!fourth.more, "the file waits for its time");
+}
+
+/// An extractor that reads every file fine.
+#[derive(Debug)]
+struct Fine;
+
+impl Extract for Fine {
+    fn extract<'a>(
+        &'a self,
+        _: &'a std::path::Path,
+        _: &'a std::path::Path,
+        _: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Raw> {
+        Box::pin(async { Raw::Output(b"Wort".to_vec()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_that_goes_through_starts_the_count_again() {
+    let w = World::new().await;
+    let (_, busy) = w.pdf("Zuerst.pdf", "BUSY").await;
+    for _ in 0..2 {
+        assert!(w.run(&Fake::default(), budget(20)).await.paused);
+    }
+    // The same content was read fine in between.
+    assert_eq!(w.run(&Fine, budget(20)).await.finished, vec![Status::Text]);
+    assert_eq!(w.stored(&busy).await.unwrap().0, "text");
 }
 
 #[tokio::test(flavor = "multi_thread")]

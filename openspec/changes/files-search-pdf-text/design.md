@@ -43,7 +43,8 @@ No REST route, MCP tool, CloudEvent, SDK trait or `ModuleCtx` change: the job an
 - `stube-sandbox` also reports a decoder's own non-signal exit as `Failure::Exited(code)` (Photos still maps it to `decode-failed`), besides `Request::quiet`.
 - The job runs every minute (two short queries when idle) in its own queue `files-pdf` at priority -1. The process-wide gate is taken with `try_acquire`, never waited on, and is separate from photo and video decoding, so neither holds up the other.
 - The search revision of a PDF document is `version * 16 + extractor version` (removals use `version * 16 + 15`): the core replaces a document only for a higher revision, and the node version cannot move for a background arrival because clients use it as `If-Match`. `DOCUMENT_VERSION` stays 2.
-- A blob that cannot be read, or a result that cannot be stored, ends in a terminal `failed` row, so one bad file never makes every run start with the same file.
+- A result that cannot be stored ends in a terminal `failed` row, so one bad file never makes every run start with the same file. A blob that cannot be read from storage is not final: the file gets the status `later` and `retry_after` an hour on (an older row keeps its words and only gets the time), and the backlog query serves files never tried first. The same goes for a content that makes the launcher or scratch refuse three runs in a row; before the third, the run pauses 15 minutes as before.
+- Going back to a binary without this change leaves Files documents at lower revisions than this one wrote; the rollback note of the migration says how to repair them (checked: the core's reindex never lowers a revision, test `a_refresh_never_lowers_a_revision`).
 - The Files manifest declares the `scratch` capability, and `[files]` gains `sandbox_runner_path`, `pdftotext_path` and `allow_weak_sandbox`.
 
 ## Open items

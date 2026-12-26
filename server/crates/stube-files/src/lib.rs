@@ -238,15 +238,7 @@ impl Module for Files {
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
-        contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
-        contributions.add(JobKind::new(
-            purge::RETENTION_KIND,
-            Arc::new(purge::RetentionJob),
-        ));
-        contributions.add(
-            RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
-                .per_household(),
-        );
+        add_purge_jobs(contributions);
         add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
         pdf_text::contribute(contributions, &self.context, &self.pdf_counts);
@@ -316,6 +308,18 @@ fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
     contributions.add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
     Ok(())
+}
+
+fn add_purge_jobs(contributions: &mut Contributions) {
+    contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
+    contributions.add(JobKind::new(
+        purge::RETENTION_KIND,
+        Arc::new(purge::RetentionJob),
+    ));
+    contributions.add(
+        RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
+            .per_household(),
+    );
 }
 
 fn add_mount_jobs(contributions: &mut Contributions) {

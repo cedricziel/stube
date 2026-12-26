@@ -6,6 +6,7 @@
 //! A document's text, its name and the extractor's messages never reach a log, an event, a
 //! trace or an error: this module logs a count and a status word, nothing else.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +43,13 @@ pub const RUN_TIME: Duration = Duration::from_secs(30);
 
 /// How long scratch or disk pressure, or a missing sandbox, pauses the job on this server.
 pub const PAUSE: Duration = Duration::from_secs(15 * 60);
+
+/// How long a file waits after the storage could not give it, or the machine refused it three
+/// times in a row, before it is read again. Files never tried go first.
+pub const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// How many pauses in a row on the same content send it to the back of the line.
+const BUSY_LIMIT: u32 = 3;
 
 /// The time one file may take, as wall and CPU time.
 const FILE_TIME: Duration = Duration::from_secs(30);
@@ -80,6 +88,8 @@ pub struct Budget {
     pub time: Duration,
     /// The extractor version it works to: rows of an older one are read again.
     pub version: i16,
+    /// How long a file that could not be read waits before the next try.
+    pub retry: Duration,
 }
 
 impl Budget {
@@ -88,6 +98,7 @@ impl Budget {
         files: RUN_FILES,
         time: RUN_TIME,
         version: content_text::EXTRACTOR_VERSION,
+        retry: RETRY_AFTER,
     };
 }
 
@@ -102,8 +113,10 @@ pub enum Raw {
     TooBig,
     /// It was killed, or its launcher failed on this file.
     Failed,
-    /// Nothing can be run now: no sandbox, or scratch is short.
+    /// Nothing can be run now: no sandbox can start.
     Pause,
+    /// Scratch is short or the launcher did not start, which may be this file's doing.
+    Busy,
     /// The job was cancelled.
     Cancelled,
 }
@@ -191,13 +204,11 @@ impl Extract for SandboxExtract {
                 Ok(bytes) => Raw::Output(bytes),
                 Err(Failure::Exited(code)) => Raw::Exited(code),
                 Err(Failure::Permanent("timeout" | "decoder-output-limit")) => Raw::TooBig,
-                Err(Failure::Permanent("sandbox-unavailable") | Failure::Scratch { .. }) => {
-                    Raw::Pause
-                }
+                Err(Failure::Permanent("sandbox-unavailable")) => Raw::Pause,
                 Err(Failure::Retry("cancelled")) => Raw::Cancelled,
-                // Any other retry (scratch pressure, a launcher that did not start) is the
-                // machine's trouble and not the file's: stop and look again later.
-                Err(Failure::Retry(_)) => Raw::Pause,
+                // Scratch pressure, or any other retry (a launcher that did not start): the
+                // machine's trouble, or the file's own, if it fills scratch by itself.
+                Err(Failure::Scratch { .. } | Failure::Retry(_)) => Raw::Busy,
                 Err(_) => Raw::Failed,
             }
         })
@@ -324,8 +335,12 @@ enum Outcome {
     Done(Status),
     /// The file has no live holder any more or cannot be read now; nothing is stored.
     Skipped,
-    /// Stop the run: scratch or disk is short, or no sandbox can run.
+    /// Stop the run: no sandbox can run.
     Pause,
+    /// The file could not be read from storage; it waits for another try.
+    Later,
+    /// Scratch or the launcher refused: stop the run, unless the same content did it before.
+    Busy,
     /// Stop the run: the job was cancelled.
     Cancelled,
 }
@@ -356,15 +371,21 @@ pub async fn run(
             report.more = true;
             break;
         }
-        match read_one(ctx, scope, extract, cancelled, &file, budget.version).await? {
-            Outcome::Done(status) => {
-                counts
-                    .get_or_create(&vec![("status".to_owned(), status.as_str().to_owned())])
-                    .inc();
-                report.finished.push(status);
+        let outcome = read_one(ctx, scope, extract, cancelled, &file, &budget).await?;
+        if !matches!(outcome, Outcome::Busy) {
+            forget_busy(&file.blob_hash);
+        }
+        let status = match outcome {
+            Outcome::Done(status) => status,
+            Outcome::Later => Status::Later,
+            Outcome::Skipped => continue,
+            // The third pause in a row on the same content is probably its own doing (it
+            // fills scratch by itself): it goes behind the others and the run goes on.
+            Outcome::Busy if note_busy(&file.blob_hash) => {
+                defer(ctx, scope, &file, &budget).await?;
+                Status::Later
             }
-            Outcome::Skipped => {}
-            Outcome::Pause => {
+            Outcome::Pause | Outcome::Busy => {
                 report.paused = true;
                 report.more = true;
                 break;
@@ -373,7 +394,11 @@ pub async fn run(
                 report.more = true;
                 break;
             }
-        }
+        };
+        counts
+            .get_or_create(&vec![("status".to_owned(), status.as_str().to_owned())])
+            .inc();
+        report.finished.push(status);
     }
     Ok(report)
 }
@@ -384,8 +409,9 @@ async fn read_one(
     extract: &dyn Extract,
     cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
     file: &Pending,
-    version: i16,
+    budget: &Budget,
 ) -> Result<Outcome, Problem> {
+    let version = budget.version;
     let mut tx = ctx.begin(scope).await?;
     let holders = content_text::holders(&mut tx, &file.blob_hash).await?;
     tx.commit().await?;
@@ -394,7 +420,12 @@ async fn read_one(
     };
     let (status, text) = match read_text(ctx, scope, extract, cancelled, holder, file).await? {
         Read::Words(status, text) => (status, text),
+        Read::Later => {
+            defer(ctx, scope, file, budget).await?;
+            return Ok(Outcome::Later);
+        }
         Read::Pause => return Ok(Outcome::Pause),
+        Read::Busy => return Ok(Outcome::Busy),
         Read::Cancelled => return Ok(Outcome::Cancelled),
     };
     // A file whose words cannot be stored (the database refuses them) is stored as failed, so
@@ -409,6 +440,43 @@ async fn read_one(
         Status::Failed
     };
     Ok(Outcome::Done(status))
+}
+
+/// Has `file` read again after the budget's retry time, behind every file never tried, and
+/// keeps the words an older row holds.
+async fn defer(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    file: &Pending,
+    budget: &Budget,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    content_text::defer(&mut tx, &file.blob_hash, budget.version, budget.retry).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// How many pauses in a row each content caused, in this process.
+static BUSY_STREAKS: Mutex<BTreeMap<Vec<u8>, u32>> = Mutex::new(BTreeMap::new());
+
+/// Counts a pause on `hash`; true when it is the [`BUSY_LIMIT`]th in a row, and starts over.
+fn note_busy(hash: &[u8]) -> bool {
+    let mut streaks = BUSY_STREAKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let count = streaks.entry(hash.to_vec()).or_insert(0);
+    *count += 1;
+    if *count >= BUSY_LIMIT {
+        streaks.remove(hash);
+        return true;
+    }
+    false
+}
+
+/// Forgets the pauses on `hash`: something else happened to it.
+fn forget_busy(hash: &[u8]) {
+    BUSY_STREAKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(hash);
 }
 
 /// Stores the outcome of one file and has the index job look at the files that hold it, in
@@ -442,7 +510,12 @@ async fn store_words(
 
 enum Read {
     Words(Status, String),
+    /// The storage could not give the file.
+    Later,
+    /// No sandbox can run.
     Pause,
+    /// Scratch or the launcher refused.
+    Busy,
     Cancelled,
 }
 
@@ -468,7 +541,7 @@ async fn read_text(
         .read(scope, &id, &BlobHash::from_bytes(hash), ByteRange::Full)
         .await;
     let Ok(blob) = blob else {
-        return Ok(Read::Words(Status::Failed, String::new()));
+        return Ok(Read::Later);
     };
     let scratch = ctx.scratch().map_err(|error| Problem::internal(&error))?;
     let directory = format!("files-pdf-text-{}", Uuid::now_v7());
@@ -496,7 +569,7 @@ async fn copy_and_extract(
     while head.len() < MAGIC.len() {
         match body.next().await {
             Some(Ok(chunk)) => head.extend_from_slice(&chunk),
-            Some(Err(_)) => return Read::Words(Status::Failed, String::new()),
+            Some(Err(_)) => return Read::Later,
             None => break,
         }
     }
@@ -508,10 +581,10 @@ async fn copy_and_extract(
     if stube_sdk::scratch::validate_rel_path(source).is_err()
         || scratch.usage().used >= scratch.usage().quota
     {
-        return Read::Pause;
+        return Read::Busy;
     }
     let Ok(mut file) = scratch.create(source).await else {
-        return Read::Pause;
+        return Read::Busy;
     };
     let mut written = 0_u64;
     let mut chunk = Some(bytes::Bytes::from(head));
@@ -522,21 +595,21 @@ async fn copy_and_extract(
             return Read::Words(Status::TooBig, String::new());
         }
         if file.write_all(&part).await.is_err() {
-            return Read::Pause;
+            return Read::Busy;
         }
         match body.next().await {
             Some(Ok(next)) => chunk = Some(next),
-            Some(Err(_)) => return Read::Words(Status::Failed, String::new()),
+            Some(Err(_)) => return Read::Later,
             None => break,
         }
     }
     if file.flush().await.is_err() {
-        return Read::Pause;
+        return Read::Busy;
     }
     drop(file);
     let work = scratch.dir().join(output);
     if tokio::fs::create_dir_all(&work).await.is_err() {
-        return Read::Pause;
+        return Read::Busy;
     }
     #[cfg(unix)]
     {
@@ -545,14 +618,14 @@ async fn copy_and_extract(
             .await
             .is_err()
         {
-            return Read::Pause;
+            return Read::Busy;
         }
     }
     let Ok(input) = scratch.dir().join(source).canonicalize() else {
-        return Read::Pause;
+        return Read::Busy;
     };
     let Ok(work) = work.canonicalize() else {
-        return Read::Pause;
+        return Read::Busy;
     };
     match extract.extract(&input, &work, cancelled()).await {
         Raw::Output(bytes) => {
@@ -570,6 +643,7 @@ async fn copy_and_extract(
         Raw::Exited(_) | Raw::Failed => Read::Words(Status::Failed, String::new()),
         Raw::TooBig => Read::Words(Status::TooBig, String::new()),
         Raw::Pause => Read::Pause,
+        Raw::Busy => Read::Busy,
         Raw::Cancelled => Read::Cancelled,
     }
 }

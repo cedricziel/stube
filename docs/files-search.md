@@ -21,7 +21,7 @@ The server reads a PDF in the background after you upload or change it, so a new
 - **Files that only end in `.pdf`.** The server reads a file only when its first bytes say it is a PDF. A renamed text file, an encrypted file or any other content is left alone, and it is not reported as an error.
 - **Other documents.** Word, Excel and OpenDocument files are not read yet.
 
-A file that could not be read is retried only when it changes. It stays findable by name.
+A file the reader could not make sense of (a damaged PDF, a crash of the reader) is not read again until it changes. A file that could not be read from storage, for example while a disk or mount was away, or that kept the reader from starting, is tried again after about an hour, behind the files that were never tried. Every such file stays findable by name.
 
 ## Who finds it
 
@@ -35,7 +35,7 @@ The words are stored next to the file, at most 256 KiB per distinct PDF and only
 
 The server hands each PDF to the `pdftotext` program from `poppler-utils`, inside the same sandbox that decodes photos: no network, a read-only view of the file, a temporary folder for the output, and limits on time (30 seconds), memory and output size. One PDF is read at a time on the whole server, and reading never holds up the decoding of a photo or a video. A PDF that crashes or exceeds its limits is stopped and marked unreadable.
 
-The `stube_files_pdf_text_total{status}` counter on the metrics listener counts the files read by outcome: `text`, `no-text` (scans), `protected`, `too-big` and `failed`. It carries no household label.
+The `stube_files_pdf_text_total{status}` counter on the metrics listener counts the files read by outcome: `text`, `no-text` (scans), `protected`, `too-big`, `failed` and `later` (to be tried again). It carries no household label.
 
 To turn this off, remove `poppler-utils` or the sandbox launcher from the image; the job pauses and says so once in the log. Search by name keeps working.
 

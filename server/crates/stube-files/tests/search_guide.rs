@@ -19,6 +19,8 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "**Protected PDFs.**",
         "found as `Nebenkostenabrechnung` and also by `Nebenkosten` and `abrechnung`",
         "Ending a share hides the file and its sentence from that person at once.",
+        "is tried again after about an hour, behind the files that were never tried",
+        "is not read again until it changes",
         "They are not counted in your household's storage figure.",
         "the server's log never holds a document's text or name",
     ] {
