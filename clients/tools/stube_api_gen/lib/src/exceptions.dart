@@ -48,6 +48,11 @@ class GeneratorException {
 /// whose operation vanished or no longer has the listed gap fails generation too, so this
 /// list stays honest.
 const Map<String, GeneratorException> generatorExceptions = {
+  'replaceFileContent': GeneratorException(
+    {GeneratorGap.mixedSuccessResponses},
+    'Replacement returns a node. A destination check requires an unkeyed request and an exact 204, so Hub uses StubeClient.send and the generated method keeps its void return.',
+    voidReturn: true,
+  ),
   'submitFile': GeneratorException(
     {GeneratorGap.nonJsonRequestBody},
     'The guest browser sends raw file bytes. A bodyless method would create an empty file.',

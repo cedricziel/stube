@@ -3578,7 +3578,8 @@ describe("Photos preview viewer", () => {
           top = value;
         },
       });
-      top = 19000;
+      // The bottom of the month, wherever its rows put it.
+      top = Number.parseFloat(document.querySelector<HTMLElement>(".month")?.style.height ?? "0") - 200;
       await fireEvent.scroll(grid());
       await waitFor(() => {
         expect(tile(501)).not.toBeNull();
@@ -5881,8 +5882,8 @@ describe("Photos preview viewer", () => {
       });
       expect(scroll.top).toBe(where);
       expect(active()).toBe(activeBefore);
-      expect(document.getElementById(active() ?? "")?.style.height).toBe("130px");
-      expect(document.getElementById(active() ?? "")?.style.width).toMatch(/^33\.3/);
+      expect(document.getElementById(active() ?? "")?.style.height).toMatch(/^127\./);
+      expect(document.getElementById(active() ?? "")?.style.width).toMatch(/^32\./);
     });
 
     describe("Phone scrubber", () => {
@@ -6306,8 +6307,8 @@ describe("Photos preview viewer", () => {
       expect(rendered % 3).toBe(0);
       expect(rendered).toBeLessThanOrEqual(30);
       const first = tile(1);
-      expect(first?.style.width).toMatch(/^33\.3/);
-      expect(first?.style.height).toBe("130px");
+      expect(first?.style.width).toMatch(/^32\./);
+      expect(first?.style.height).toMatch(/^127\./);
     });
 
     it("resize_keeps_active_tile_visible", async () => {
@@ -6367,7 +6368,7 @@ describe("Photos preview viewer", () => {
     const rowInView = (top: number, height: number) => {
       const node = document.getElementById(active() ?? "");
       if (!node) return false;
-      const row = 64 + Number.parseFloat(node.style.top);
+      const row = 32 + Number.parseFloat(node.style.top);
       return row >= top - 1 && row + Number.parseFloat(node.style.height) <= top + height + 1;
     };
 

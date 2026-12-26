@@ -1,0 +1,75 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, waitFor } from "@testing-library/svelte";
+import { page } from "vitest/browser";
+import { createTestContext } from "@stube/sdk/testing";
+import { mount } from "../../src/index.ts";
+import "../../../../../../web/packages/tokens/dist/tokens.css";
+import "../../../../../../web/packages/tokens/dist/typography.css";
+
+const mounted: (() => void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of mounted.splice(0)) cleanup();
+  document.body.replaceChildren();
+  await page.viewport(414, 896);
+});
+
+const KEYS = ["2026-06", "2026-05", "2026-04", "2026-03", "2026-02", "2026-01"];
+/** Wide and tall photos mixed, so a month's real height is not the one guessed from its count. */
+const items = (key: string) =>
+  Array.from({ length: 30 }, (_, n) => ({
+    id: `stube:photos:asset:00000000-0000-7000-8000-${key.replace("-", "")}${String(n).padStart(6, "0")}`,
+    taken_local: `${key}-${n < 15 ? "20" : "10"}T10:00:00`,
+    w: n % 3 === 0 ? 3000 : 800,
+    h: 1000,
+    kind: "photo",
+    favourite: false,
+    thumbhash: null,
+    thumb_v: "v1",
+  }));
+
+describe("The rows of the timeline", () => {
+  it("stays_on_a_month_it_jumped_to_once_its_rows_are_known", async () => {
+    await page.viewport(1280, 800);
+    const element = document.createElement("div");
+    document.body.append(element);
+    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    ctx.api.fetch = async (path) => {
+      const url = new URL(path, location.origin);
+      const key = url.pathname.split("/").pop() ?? "";
+      const body =
+        key === "buckets"
+          ? { buckets: KEYS.map((each) => ({ key: each, count: 30, etag: `"${each}"` })) }
+          : { items: items(key) };
+      // Months answer late and one after another, as over a slow line.
+      if (key !== "buckets") await new Promise((resolve) => setTimeout(resolve, 150 + (Number(key.slice(5)) % 3) * 100));
+      return new Response(JSON.stringify(body), { headers: { etag: `"${key}"` } });
+    };
+    const handle = mount(element, ctx);
+    element.style.height = "100vh";
+    mounted.push(() => void handle.unmount());
+    const slider = await waitFor(() => {
+      const found = document.querySelector<HTMLInputElement>('input[type="range"]');
+      if (!found) throw new Error("no slider yet");
+      return found;
+    });
+
+    await fireEvent.input(slider, { target: { value: "3" } });
+    await fireEvent.change(slider);
+
+    const month = () => document.querySelector<HTMLElement>('[data-month-key="2026-03"]');
+    const grid = () => document.querySelector<HTMLElement>('[role="listbox"]');
+    const off = () => (month()?.getBoundingClientRect().top ?? 999) - (grid()?.getBoundingClientRect().top ?? 0);
+    await waitFor(
+      () => {
+        for (const key of ["2026-04", "2026-03", "2026-02"])
+          expect(document.querySelector(`[data-month-key="${key}"]`)?.getAttribute("data-loaded")).toBe("true");
+      },
+      { timeout: 4000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The padding above the first month is the scroller's own.
+    expect(Math.abs(off())).toBeLessThanOrEqual(20);
+    expect(slider.value).toBe("3");
+  });
+});

@@ -93,7 +93,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |
 | `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
-| `Menu`        | A list of commands with arrow keys and type-ahead.                                                                 |
+| `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
