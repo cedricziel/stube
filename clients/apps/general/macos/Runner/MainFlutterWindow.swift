@@ -1,6 +1,6 @@
+import UniformTypeIdentifiers
 import Cocoa
 import FlutterMacOS
-import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
