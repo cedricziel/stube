@@ -74,7 +74,10 @@ Look for a new successful backup. A failed attempt can leave an older success on
 Choose **How to recover** to review the offline steps before asking the host operator to proceed.
 A recorded success tells you when the backup was made. Only verification can tell you whether the set is still usable.
 If PostgreSQL was down, the attempt may appear only in `copies logs backup`.
-Check the time of the last recorded attempt after PostgreSQL returns.
+After PostgreSQL returns, check those logs for a new verified run and refresh
+the last good backup in Admin or Hub. For the last recorded attempt time,
+read `backup.last_attempt_at` from `GET /api/v1/system/backup` or MCP
+`core_backup_status` when `backup` is present.
 The web app also tells instance admins unasked when the destination is full or no good backup is recent.
 
 ## When the destination is full

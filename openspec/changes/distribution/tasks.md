@@ -232,4 +232,4 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 ## 42. Record only backups that passed inspection
 
-- [ ] 42.1 Verify manual and scheduled sets before publishing a manifest. Prove with an unreadable manual dump and a database outage in `deploy/tests/recovery.sh`. Cover every stale outcome in `eight_days_without_a_good_backup_means_they_stopped`. Run verify and required CI.
+- [x] 42.1 Verify manual and scheduled sets before publishing a manifest. Prove with an unreadable manual dump and a database outage in `deploy/tests/recovery.sh`. Cover every stale outcome in `eight_days_without_a_good_backup_means_they_stopped`. Run verify and required CI.

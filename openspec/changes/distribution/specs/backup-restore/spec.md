@@ -36,7 +36,7 @@ When a backup fails for lack of room, the command SHALL say that the destination
 
 ### Requirement: An instance admin sees how old the last good backup is
 
-`stube backup` SHALL record each attempt in the database. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return the last attempt, its outcome and the last success only to a current instance admin without an admin sign-in. REST SHALL require a live web or Hub session. MCP SHALL require a separately approved Hub grant. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
+`stube backup` SHALL record each attempt when the database accepts the write. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return the last attempt, its outcome and the last success only to a current instance admin without an admin sign-in. REST SHALL require a live web or Hub session. MCP SHALL require a separately approved Hub grant. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
 
 #### Scenario: A full destination after a good backup
 
@@ -69,6 +69,7 @@ When a backup fails for lack of room, the command SHALL say that the destination
 
 - **WHEN** the outcome cannot be recorded
 - **THEN** the run keeps its original result and the log warns that the server cannot show it
+- **AND** the command does not replay the outcome later, which could overwrite a newer success
 
 ### Requirement: An instance admin is told when backups stop
 
@@ -176,7 +177,7 @@ With `--with-blobs` (or `[backup] with_blobs = true`), `stube backup create` SHA
 
 ### Requirement: Backup sets are private to the process user
 
-The `backups` directory, every set directory and every file in a set SHALL be created with modes `0700` and `0600` and owned by the process user, because a set holds every household's data. Neither the server nor any REST or MCP endpoint SHALL start, trigger, download or delete a backup. The admin status endpoint reads manifests only.
+The `backups` directory, every set directory and every file in a set SHALL be created with modes `0700` and `0600` and owned by the process user, because a set holds every household's data. Neither the server nor any REST or MCP endpoint SHALL start, trigger, download or delete a backup. The admin status endpoint reads only the database report.
 
 #### Scenario: Modes
 
