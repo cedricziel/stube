@@ -730,12 +730,15 @@ async fn summaries_of(
     max_set: u32,
 ) -> Result<Vec<PhotosAlbumSummary>, Problem> {
     // Albums the caller's library counts towards: their own and those they added to.
-    let mut reads = Vec::new();
-    for row in &rows {
-        if row.owner_account == account || album_viewer::added_to(tx, row.id, account).await? {
-            reads.push(row.id);
-        }
-    }
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let added = album_viewer::added_among(tx, &ids, account).await?;
+    let (reads, others_only): (Vec<Uuid>, Vec<Uuid>) =
+        rows.iter().map(|row| row.id).partition(|id| {
+            added.contains(id)
+                || rows
+                    .iter()
+                    .any(|row| row.id == *id && row.owner_account == account)
+        });
     let (listed, mut held) = if reads.is_empty() {
         (None, HashMap::new())
     } else {
@@ -744,15 +747,17 @@ async fn summaries_of(
         let held = held_items(tx, &reads, account, &listed).await?;
         (Some(listed), held)
     };
-    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let visits = crate::album_visits::visits(tx, account, &ids).await?;
+    // The photos of the whole page at once: album by album is seconds with many albums.
+    let mut shown = album_viewer::shown_in(tx, &reads, account, listed.as_deref()).await?;
+    let mut passed = album_viewer::passed(tx, &others_only).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let mine = row.owner_account == account;
         let looked_at = visits.get(&row.id).copied();
         let (held, shared, others) = if reads.contains(&row.id) {
             let own = held.remove(&row.id).unwrap_or_default();
-            let shown = album_viewer::shown_to(tx, row.id, account, listed.as_deref()).await?;
+            let shown = shown.remove(&row.id).unwrap_or_default();
             let others = &shown.ids[shown.own..];
             let cover = cover_among(tx, row.id, own.cover, others).await?;
             let count = i64::try_from(shown.ids.len()).unwrap_or(i64::MAX);
@@ -760,8 +765,7 @@ async fn summaries_of(
                 || crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
             (Held { count, cover }, shared, others.to_vec())
         } else {
-            let granted = album_viewer::granted(tx, row.id).await?;
-            let visible = album_viewer::visible(tx, row.id, &granted).await?;
+            let visible = passed.remove(&row.id).unwrap_or_default();
             let held = Held {
                 count: visible.count(),
                 cover: visible.cover(),
@@ -3755,6 +3759,10 @@ pub(crate) mod tests {
     /// differently. The expected lines were recorded from the list read album by album, so
     /// that reading a page at once answers the same.
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one household with every kind of album"
+    )]
     async fn a_page_of_mixed_albums_answers_as_each_album_alone_did() {
         let test_db = migrated().await;
         let db = test_db.db();
