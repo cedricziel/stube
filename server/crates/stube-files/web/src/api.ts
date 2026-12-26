@@ -323,6 +323,7 @@ export async function createFile(
     readonly blob: string;
     readonly media_type?: string;
     readonly on_conflict: "fail" | "rename" | "replace";
+    readonly private_home_only?: true;
     readonly modified_at?: string;
   },
   signal: AbortSignal,
@@ -348,8 +349,16 @@ export async function createFolder(
   parent: string,
   name: string,
   signal: AbortSignal,
+  guard?: { key: string },
 ): Promise<string> {
-  const response = await post(api, `${BASE}/folders`, { parent, name }, signal);
+  const response = await post(
+    api,
+    `${BASE}/folders`,
+    { parent, name, ...(guard && { private_home_only: true }) },
+    signal,
+    "POST",
+    guard ? { "Idempotency-Key": guard.key } : {},
+  );
   return ((await response.json()) as { id: string }).id;
 }
 
@@ -551,4 +560,25 @@ export async function restoreVersion(
     { "If-Match": tag, "Idempotency-Key": key },
   );
   return (await response.json()) as FileVersions;
+}
+
+export interface FolderSyncReport {
+  readonly state:
+    "unknown" | "checked" | "pending" | "conflict" | "disconnected";
+  readonly received_at: string | null;
+  readonly stale: boolean;
+}
+
+export async function syncReport(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<FolderSyncReport & {remaining:number}> {
+  const started = performance.now();
+  const response = await send(api, `${BASE}/folders/${pathId(id)}/sync-report`, {signal});
+  const report = (await response.json()) as FolderSyncReport;
+  // HTTP Date has second precision. Charge the full trip and round conservatively.
+  const serverTime = Date.parse(response.headers.get("Date") ?? "");
+  const remaining = Date.parse(report.received_at ?? "") + 120000 - serverTime - 1000 - (performance.now()-started);
+  return {...report, remaining: Number.isFinite(remaining) ? Math.min(120000,remaining) : 0};
 }

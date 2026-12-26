@@ -36,6 +36,7 @@ void main() {
         'the file name',
         'the camera make, camera model and lens',
         'the month and year it was taken',
+        'the city, region and country of the place the photo shows',
         'the word `video`',
       ]) {
         expect(text, contains(field));
@@ -43,7 +44,7 @@ void main() {
       expect(
         text,
         contains(
-          'Search does not look at people or faces, place names, folders or '
+          'Search does not look at people or faces, folders or '
           'file paths, or coordinates.',
         ),
       );

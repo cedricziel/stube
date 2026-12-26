@@ -90,3 +90,33 @@ the card data of one addressbook-multiget to 16 MiB.
 #### Scenario: Asking again
 - **WHEN** the client keeps asking for the cards answered with 507
 - **THEN** each request returns at least one of them until none is left
+
+### Requirement: Find a shared contact inside Stube
+
+Contacts SHALL let members browse shared names and first telephone numbers
+inside web and Hub without access to device contacts.
+
+#### Scenario: Another member finds an imported number
+- **WHEN** a member imports a card and another editor calls GET /api/contacts/v1/cards or contacts_list_cards
+- **THEN** both return the same contact fields without photos or notes and the member can filter by name or number inside either client
+
+#### Scenario: Access revoked
+- **WHEN** an editor becomes a guest and refreshes the list on either surface
+- **THEN** both return 403 urn:stube:problem:forbidden and clients discard previous results
+
+### Requirement: Maintain shared numbers inside Stube
+
+Contacts SHALL support explicit shared creation and conditional first-number
+correction through web, Hub, REST and MCP.
+
+#### Scenario: Safe correction
+- **WHEN** a member creates a shared contact and corrects its phone with the current revision via REST or MCP
+- **THEN** another member sees one corrected card on refresh and CardDAV exports all unrelated fields unchanged
+
+#### Scenario: Retry or conflict
+- **WHEN** the same authorized write is retried with its Idempotency-Key
+- **THEN** either surface replays the original result and a new stale correction returns 412 urn:stube:problem:precondition-failed
+
+#### Scenario: Denied write or replay
+- **WHEN** a guest attempts creation, correction or replay through either surface
+- **THEN** both return 403 urn:stube:problem:forbidden without disclosing or modifying a card

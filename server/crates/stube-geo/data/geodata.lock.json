@@ -1,0 +1,36 @@
+{
+  "generator": "scripts/geodata/generate.py",
+  "license": "GeoNames, CC BY 4.0, https://www.geonames.org/",
+  "retrieved": "2026-12-26",
+  "sources": {
+    "cities1000.zip": {
+      "url": "https://download.geonames.org/export/dump/cities1000.zip",
+      "sha256": "c2831766a247e0defa0430e3f2e2d369aca77f71484b61df2a2a656863d3c775",
+      "bytes": 11127849
+    },
+    "admin1CodesASCII.txt": {
+      "url": "https://download.geonames.org/export/dump/admin1CodesASCII.txt",
+      "sha256": "f8f097f17c62ce2d751a235be3cae5ca5d099c5794d8eab3afb0385f08f05813",
+      "bytes": 149456
+    },
+    "countryInfo.txt": {
+      "url": "https://download.geonames.org/export/dump/countryInfo.txt",
+      "sha256": "79f8f59ea01cbb40438bf1856dd6c2ff201f03f8fc72d0530b2646aaf603ef04",
+      "bytes": 32112
+    },
+    "alternateNamesV2.zip": {
+      "url": "https://download.geonames.org/export/dump/alternateNamesV2.zip",
+      "sha256": "50e06979f8cde5f7ebba89c6a69dce9a0b7ef0ffa350f1d07a99e7a6b3dc831c",
+      "bytes": 205241375
+    }
+  },
+  "output": {
+    "file": "places.bin.gz",
+    "sha256": "5d9fbd23b4801d488b7aaa501877f1cf1d530a76aa285a640098af8f47cb3106",
+    "bytes": 2394609,
+    "uncompressed_bytes": 4230468,
+    "countries": 252,
+    "regions": 3803,
+    "places": 162608
+  }
+}

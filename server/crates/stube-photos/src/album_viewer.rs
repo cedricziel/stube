@@ -20,10 +20,6 @@ impl Visible {
     pub(crate) fn count(&self) -> i64 {
         i64::try_from(self.ids.len()).unwrap_or(i64::MAX)
     }
-
-    pub(crate) fn cover(&self) -> Option<Uuid> {
-        self.ids.first().copied()
-    }
 }
 
 /// The photos of `album` that carry an `in_album` grant, clips of Live Photos included.
@@ -91,25 +87,17 @@ pub(crate) async fn added_among(
     Ok(added.into_iter().collect())
 }
 
-/// [`visible`] of what each of `albums` grants, read at once: per album in the order it
-/// lists them, the cover first. An album that passes nothing on has no entry.
-pub(crate) async fn passed(
-    tx: &mut HouseholdTx,
-    albums: &[Uuid],
-) -> Result<HashMap<Uuid, Visible>, Problem> {
-    passed_of(tx, albums, None).await
-}
-
-/// [`passed`], of the photos somebody other than `besides` added when one is named.
+/// Of what each of `albums` grants, as [`visible`] orders it (the cover first), the photos
+/// somebody other than `besides` added. An album that passes nothing on has no entry.
 async fn passed_of(
     tx: &mut HouseholdTx,
     albums: &[Uuid],
-    besides: Option<Uuid>,
+    besides: Uuid,
 ) -> Result<HashMap<Uuid, Visible>, Problem> {
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(concat!(
         "SELECT i.album_id, a.id FROM (SELECT DISTINCT household_id, album_id, asset_id \
                             FROM m_photos.album_items WHERE album_id = ANY($1) \
-                             AND ($2::uuid IS NULL OR added_by <> $2)) i \
+                             AND added_by <> $2) i \
          JOIN m_photos.albums al ON al.household_id = i.household_id AND al.id = i.album_id \
          JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
          JOIN m_photos.album_grants g ON g.household_id = i.household_id \
@@ -137,8 +125,9 @@ async fn passed_of(
     Ok(passed)
 }
 
-/// The photos others added to `album` that it passes on, as `account` sees them: without one
-/// they have hidden, or whose identical copy they have.
+/// The photos others added to `album` that it passes on, as `account` sees them, the cover
+/// first and then the newest: without one they have hidden, or whose identical copy they
+/// have hidden. Someone who added nothing sees exactly these.
 pub(crate) async fn from_others(
     tx: &mut HouseholdTx,
     album: Uuid,
@@ -149,24 +138,26 @@ pub(crate) async fn from_others(
 }
 
 /// [`from_others`] of each of `albums`, read at once.
-async fn from_others_in(
+pub(crate) async fn from_others_in(
     tx: &mut HouseholdTx,
     albums: &[Uuid],
     account: Uuid,
 ) -> Result<HashMap<Uuid, Vec<Uuid>>, Problem> {
-    let (of, ids): (Vec<Uuid>, Vec<Uuid>) = passed_of(tx, albums, Some(account))
+    let (of, ids): (Vec<Uuid>, Vec<Uuid>) = passed_of(tx, albums, account)
         .await?
         .into_iter()
         .flat_map(|(album, visible)| visible.ids.into_iter().map(move |id| (album, id)))
         .unzip();
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT p.album_id, x.id FROM unnest($1::uuid[], $3::uuid[]) p (album_id, asset_id) \
+        "SELECT p.album_id, x.id \
+           FROM unnest($1::uuid[], $3::uuid[]) WITH ORDINALITY p (album_id, asset_id, at) \
            JOIN m_photos.assets x ON x.id = p.asset_id \
           WHERE NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
                  JOIN m_photos.assets h \
                    ON h.household_id = s.household_id AND h.id = s.asset_id \
                 WHERE s.household_id = x.household_id AND s.account_id = $2 AND s.hidden \
-                  AND (h.id = x.id OR h.content_blake3 = x.content_blake3))",
+                  AND (h.id = x.id OR h.content_blake3 = x.content_blake3)) \
+          ORDER BY p.at",
     )
     .bind(of)
     .bind(account)

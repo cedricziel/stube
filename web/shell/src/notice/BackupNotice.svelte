@@ -23,10 +23,12 @@
   );
   let notice: Notice | null = $state(null);
 
+  let generation = 0;
   async function check(): Promise<void> {
+    const current = ++generation;
     try {
       const next = await notices.read(Date.now());
-      if (next !== undefined) notice = next;
+      if (current === generation && next !== undefined) notice = next;
     } catch {
       // Offline: the next check asks again.
     }
@@ -39,9 +41,15 @@
       const shown = (): void => {
         if (document.visibilityState === "visible") void check();
       };
+      const recheck = (): void => {
+        notice = null;
+        void check();
+      };
+      window.addEventListener("stube:backup-recheck", recheck);
       document.addEventListener("visibilitychange", shown);
       return () => {
         clearInterval(timer);
+        window.removeEventListener("stube:backup-recheck", recheck);
         document.removeEventListener("visibilitychange", shown);
       };
     }),

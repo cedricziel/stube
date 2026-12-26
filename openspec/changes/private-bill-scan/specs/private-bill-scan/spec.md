@@ -72,3 +72,23 @@ Files SHALL require explicit local key selection and search confirmation and kee
 
 - **WHEN** content access is revoked before export (Files 403 or concealed 404)
 - **THEN** Files clears results and offers no download
+
+### Requirement: Import a locally recognized scan in Files
+
+Files SHALL accept a JPEG or PNG and text from the device's offline text recognition, suggest a supplier from the first line and require review and explicit confirmation before uploading either encrypted file.
+
+#### Scenario: Confirm the corrected text
+
+- **WHEN** a member imports an image, enters the recognized words, corrects the supplier and confirms
+- **THEN** Files encrypts the unchanged image and corrected transcript locally for the chosen age identity and stores the pair under a fresh opaque Home folder
+
+#### Scenario: Cancel or deny filing
+
+- **WHEN** the member leaves before confirmation or the Home privacy guard is unavailable or denied (403 urn:stube:problem:forbidden)
+- **THEN** Files sends no scan bytes
+
+#### Scenario: A write fails after confirmation
+
+- **WHEN** a guarded write fails or access is revoked
+- **THEN** Files stops and identifies the potentially incomplete folder
+- **AND** a replay with the same Idempotency-Key uses Files replay and a fresh attempt creates a new folder without overwriting the first

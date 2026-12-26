@@ -14,3 +14,8 @@
 
 - [x] 3.1 Start with `finds a printed phrase locally and exports the original` and `clears matches when export is denied`. Reuse Home and the Linux pair format in a consent-based dialog.
 - [x] 3.2 Run focused Files checks, spec validation and verify before PR. Require CI and isolated review.
+
+## 4. File a reviewed scan from Files
+
+- [x] 4.1 Start with `files only the encrypted photo and confirmed transcript` and `does not upload when Home is shared`. Require an explicit action after local review.
+- [x] 4.2 Run focused browser checks, spec validation and verify. Require CI and isolated review.

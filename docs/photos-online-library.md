@@ -71,7 +71,7 @@ In a wide window, such as an iPad in landscape, the photo opens beside the grid 
 
 ![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
 
-To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
+To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. The server finds the place from the photo's coordinates, offline: no coordinate leaves it. Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0, see the [third-party notices](third-party-notices.md)). **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
