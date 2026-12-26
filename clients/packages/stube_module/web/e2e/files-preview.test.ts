@@ -407,6 +407,11 @@ it("hub_downloads_folder_by_id", async () => {
   expect(host.errors).toEqual([]);
 });
 
+function askingToShareReports(body: string) {
+  const check = JSON.parse(body) as { permission: string; object: string };
+  return check.permission === "share" && check.object === REPORTS.id;
+}
+
 it.each(["member", "guest"])(
   "Hub creates and revokes %s access",
   async (kind) => {
@@ -423,21 +428,21 @@ it.each(["member", "guest"])(
       updated_at: REPORTS.modified_at,
       deep_link: "/files/folder/" + REPORTS.id,
     };
+    const url = "https://stube.test/s/#synthetic";
     const grant = {
       id: ref,
       object,
       role: member ? "editor" : "uploader",
       created_by: SESSION.account_id,
       created_at: REPORTS.modified_at,
-      ...(member
-        ? { subject: account }
-        : { url: "https://stube.test/s/#synthetic", has_password: false }),
+      ...(member ? { subject: account } : { has_password: false }),
     };
-    let created: unknown;
+    let created: { expires_at?: string } | undefined;
     let revoked = false;
     world.api = (req) => {
       const path = req.path.split("?")[0];
-      if (path === "/api/v1/authz/check") return { body: { allowed: true } };
+      if (path === "/api/v1/authz/check")
+        return { body: { allowed: !member || askingToShareReports(req.body) } };
       if (path === "/api/v1/household/members")
         return {
           body: {
@@ -448,11 +453,19 @@ it.each(["member", "guest"])(
       if (path === route) {
         if (req.method === "POST") {
           created = JSON.parse(req.body);
-          return { status: 201, body: grant };
+          return {
+            status: 201,
+            body: member
+              ? grant
+              : { ...grant, expires_at: created?.expires_at, url },
+          };
         }
         return {
           body: {
-            items: created && !revoked ? [grant] : [],
+            items:
+              created && !revoked
+                ? [{ ...grant, expires_at: created.expires_at ?? null }]
+                : [],
             next_cursor: null,
           },
         };
@@ -475,13 +488,23 @@ it.each(["member", "guest"])(
       await button("Remove access").tap();
       await button("Remove access").waitFor({ state: "detached" });
     } else {
-      await button("Upload").tap();
-      await page.getByRole("menuitem", { name: "File requests" }).tap();
+      const requests = async () => {
+        await button("Upload").tap();
+        await page.getByRole("menuitem", { name: "File requests" }).tap();
+      };
+      await requests();
       await button("Create upload link").tap();
       expect(
         await page.getByLabel("Upload link", { exact: true }).inputValue(),
-      ).toBe("https://stube.test/s/#synthetic");
-      await button("Revoke request 00000061 for Reports").tap();
+      ).toBe(url);
+      await button("Done").tap();
+      await requests();
+      const revoke = button("Revoke request 00000061 for Reports");
+      await revoke.waitFor();
+      expect(
+        await page.getByLabel("Upload link", { exact: true }).count(),
+      ).toBe(0);
+      await revoke.tap();
       await page
         .getByText("Request revoked. Received files are still in the folder.")
         .waitFor();
@@ -502,7 +525,8 @@ it("Hub hides the folder audience when sharing is denied", async () => {
   const calls: string[] = [];
   world.api = (req) => {
     const path = req.path.split("?")[0]!;
-    if (path === "/api/v1/authz/check") return { body: { allowed: false } };
+    if (path === "/api/v1/authz/check")
+      return { body: { allowed: !askingToShareReports(req.body) } };
     if (
       path === "/api/v1/shares" ||
       path === "/api/v1/share-links" ||
