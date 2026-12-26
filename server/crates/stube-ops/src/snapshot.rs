@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{Error, Object, Result, checksum, copy, data, directory, pg, private, root, setting};
 
-async fn connect() -> Result<(Url, PgConnection)> {
+pub(super) async fn connect() -> Result<(Url, PgConnection)> {
     let path = setting("STUBE_OPS__SECRETS_DIR", "/keys/db").join("backup.url");
     let url = Url::parse(fs::read_to_string(path)?.trim()).map_err(|_| Error::Config)?;
     if url.username() != "stube_backup" || url.query().is_some() {
@@ -93,6 +93,11 @@ async fn objects(conn: &mut PgConnection, set: &Path, previous: Option<&Path>) -
     )
 }
 
+/// A digest of the applied migrations, which says what state of the schema a set holds.
+pub(super) async fn applied_digest(conn: &mut PgConnection) -> Result<String> {
+    Ok(sqlx::query_scalar("SELECT encode(sha256(convert_to(string_agg(source || ':' || version || ':' || encode(checksum,'hex'), E'\\n' ORDER BY source,version),'UTF8')),'hex') FROM core.schema_migrations").fetch_one(conn).await?)
+}
+
 pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBuf> {
     let lock = File::open(root())?;
     lock.try_lock().map_err(|_| Error::Running)?;
@@ -166,9 +171,14 @@ async fn write(
         .into_iter()
         .map(|(v, f)| json!({"version":v,"fingerprint":format!("v{v}:{f}")}))
         .collect();
-    let digest: String = sqlx::query_scalar("SELECT encode(sha256(convert_to(string_agg(source || ':' || version || ':' || encode(checksum,'hex'), E'\\n' ORDER BY source,version),'UTF8')),'hex') FROM core.schema_migrations").fetch_one(&mut *tx).await?;
+    let digest = applied_digest(&mut tx).await?;
     let rows = super::verify::counts(&mut tx).await?;
-    let blobs = objects(&mut tx, set, previous).await?;
+    // A copy made before an update holds the database only; the files stay where they are.
+    let blobs = if kind == "pre-upgrade" {
+        json!({"metadata":{},"mode":"none","count":0,"bytes":0,"objects":[]})
+    } else {
+        objects(&mut tx, set, previous).await?
+    };
     tx.commit().await?;
     let manifest = json!({
         "format":1,"kind":kind,"status":"complete","stube_version":version,

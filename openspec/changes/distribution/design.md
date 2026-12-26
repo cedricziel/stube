@@ -105,7 +105,7 @@ Scanning covers the database image too (release-pipeline), and its digest appear
 | `config`    | sections `[ops]`, `[backup]`, `[upgrade]`                                                              |
 | `provision` | roles, extension, generated credentials (D4)                                                           |
 | `state`     | `core.instance_state` store, key fingerprints                                                          |
-| `upgrade`   | plan, digests, preflight, guard (D6)                                                                   |
+| `upgrade`   | plan, preflight, the copy before an update (D6)                                                        |
 | `backup`    | snapshot export, `pg_dump` driver, blob copy, manifest, retention, scheduler, verify (D7)              |
 | `restore`   | preconditions, `pg_restore` driver, blob copy back, verification (D7)                                  |
 | `pg`        | child process runner: `PGPASSFILE`, scrubbed output, timeouts                                          |
@@ -182,30 +182,27 @@ No `household_id` (instance-wide; core-foundation's invariant check allows `core
 
 CloudEvents emitted or consumed: none. The acknowledgement is an admin action visible in the status endpoint; it is not a domain event.
 
-### D6. Upgrade flow and the guard
+### D6. Upgrade flow: a copy before the server migrates
 
-Inputs: the binary's embedded migration set (core crates and enabled modules, from the registry), `core.schema_migrations` rows, `core.instance_state.deployed`.
+The server owns migrations (core-foundation D11). The copy needs the cross-household backup login, which Compose keeps away from the server, so a one-shot that holds it runs first.
 
 ```
 stube upgrade
- 1 provision                      (D4)
- 2 preflight    ─ db major ≥ 16, tools ≥ db major, MIN_UPGRADE_FROM ≤ deployed, db not newer than binary
- 3 plan         ─ pending = embedded − applied;  from_digest, to_digest
- 4 if applied ≠ ∅ and pending ≠ ∅:
-     lock <backups>/.lock (flock)
-     reuse: a complete pre-upgrade set with to_digest == to_digest and from_digest a prefix of applied
-     else:  free-space check; backup create --kind pre-upgrade; verify shallow
- 5 migrate      ─ stube-db runner with the app role (advisory lock inside the runner)
- 6 record       ─ instance_state.deployed = {version, now}; prune pre-upgrade sets beyond keep_pre_upgrade
+ 1 plan     ─ applied (source, version) from core.schema_migrations via the backup login;
+              embedded newest per source from the binary;  pending = embedded − applied
+ 2 refuse   ─ the database has a migration the binary lacks → exit 2, no copy
+ 3 decide   ─ no applied rows, or nothing pending → no copy, exit 0
+ 4 copy     ─ destination configured (STUBE_BACKUP__DIR): marker present; wait for the
+              destination lock (30 min), write a database-only set, read it back, keep the
+              newest set of each state (applied-set digest) and only the newest two states
+ 5 exit     ─ 0; the server then migrates
 ```
 
-Digest: SHA-256 over the lines `source:version:hex(checksum)\n` sorted by source then version. A set is a prefix of another if its lines are a prefix of the other's per source.
+No destination configured: one log line, exit 0. Destination configured but marker missing, full or unreachable: exit 2 before anything changes, so `depends_on: service_completed_successfully` keeps the new server from starting and the running one is left alone; `STUBE_UPGRADE__WITHOUT_COPY=true` turns the stop into a warning. There is no guard in `stube serve`: a home server is never blocked for lack of a copy, and what happened is shown to the administrator instead (backup overview, alert).
 
-`MIN_UPGRADE_FROM` is a constant in `stube-ops` set by the release author. The expand/contract rule from core-foundation ("destructive changes across two releases") makes it necessary: a database that skipped the expand release would meet the contract step without the data move. CI proves it (D13): the smoke test upgrades from `deploy/upgrade-from.txt` (the oldest supported release) and from the previous release.
+The set is database-only (`blobs.mode: "none"`). Going back restores it into an empty database with `stube restore --keep-files`, which leaves the file store alone and lists files whose content is gone. Every run writes a new set, so a retry never stands on an earlier one; sets are kept by state of the applied migrations, because an update that stops half way leaves a new state and the set made before it is the only way back to the old one. Blob clean-up is not changed: it deletes nothing unless `blobs.gc_delete` is set, and the documentation says that setting limits how far back a database-only set can go.
 
-The guard in `stube serve`: when pending migrations exist and the database has applied ones, look in `<backups>/pre-upgrade/` for a complete set matching `to_digest` with a `from_digest` prefix of the applied rows. None: exit 1 with "run `stube upgrade` first (the Compose and TrueNAS stacks do it for you)". `upgrade.require_backup = false` skips and warns. The guard sits between "wait for the database" and "migrate" (core-foundation D11 step 6). This amends core-foundation's startup sequence and needs `stube-db` to expose `plan()` (read-only list of pending migrations and the applied rows); see "Amends".
-
-Why a file marker and not a database row: the marker must exist before the first migration, and the table that would hold it is created by a migration. Why the server enforces rather than only the one-shot: someone running `docker run … stube` or `cargo run` against an old database is exactly who needs the guard.
+`MIN_UPGRADE_FROM` (skipped-release refusal) is not part of this step and stays in the spec as a later task.
 
 ### D7. Backup sets and restore
 
@@ -551,14 +548,14 @@ From core changes (also see "Amends"):
 
 | from              | need                                                                                                                                                                                                                                                                                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `core-foundation` | `stube-db` exposes a read-only `plan()`; the binary parses subcommands with `serve` as the default; the startup sequence has the guard hook (see Amends); `TestDb` pulls its image tag from `deploy/image/versions.toml`. Nothing else: `stube-ops` registers its config sections and routes through the existing mechanisms. |
+| `core-foundation` | `stube-db` exposes a read-only `plan()`; the binary parses subcommands with `serve` as the default; `TestDb` pulls its image tag from `deploy/image/versions.toml`. Nothing else: `stube-ops` registers its config sections and routes through the existing mechanisms. |
 | `identity`        | `[identity] setup_token` (Amends); the `/setup` form field names and a first-party client that allows the authorization-code flow with PKCE and the password credential from a script, for the smoke test; the admin guard (`instance:admin` flag, step-up) reused by the two routes.                                                      |
 | `api-gateway`     | Route registration for a core crate with `RouteMeta.idempotency = Replay`; `instance:admin` routes without a household.                                                                                                                                                                                                                    |
 | `blob-storage`    | Stable layout and README under `blobs.path/v1`; read access for `stube_backup` to `core.blobs(household_id, hash, size, state)`; `gc_grace` readable from configuration.                                                                                                                                                                   |
 
 ## Amends
 
-- **core-foundation D6/D11 (startup sequence).** Adds the pre-migration guard described in D6 above (step 6 between "wait for the database" and "migrate") and requires `stube-db` to expose `plan()`. It also makes subcommands explicit (`serve` default); today's only CLI surface is `--config`. Core-foundation's tasks 7.x and 11.1 are the groups affected; this change's `Requires:` lines cite them.
+- **core-foundation D6/D11 (startup sequence).** Unchanged: the server still migrates at start. The copy is made by the one-shot `stube upgrade` before it (D6 above); no guard is added. Requires `stube-db` to expose a read-only list of applied migrations only if the backup login cannot read it (it can).
 - **identity, first-run bootstrap.** Adds the optional `[identity] setup_token` (first-run-setup spec). The default behaviour (generated token, logged URL, `setup-token` file) is unchanged.
 
 No change edits another change's folder; these are statements for the owners to fold in.

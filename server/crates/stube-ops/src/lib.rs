@@ -5,6 +5,7 @@ mod pg;
 mod restore;
 mod schedule;
 mod snapshot;
+mod upgrade;
 mod verify;
 
 use std::collections::BTreeMap;
@@ -43,6 +44,8 @@ enum Error {
         made_by: String,
         migration: String,
     },
+    /// An update step that stops, or reports, with this message.
+    Upgrade(String),
 }
 
 /// What a person can do about [`Error::Full`].
@@ -73,74 +76,90 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
         .map(|a| a.to_str().unwrap_or_default())
         .collect();
     let result = match args.as_slice() {
-        ["backup", "schedule"] => schedule::run(false).await,
-        ["backup", "schedule", "--once"] => schedule::run(true).await,
-        ["backup", "healthcheck"] => schedule::health(),
-        ["restore", "--from", set] => restore::restore(set, None, known).await,
+        ["backup", "schedule"] => schedule::run(false).await.map(Some),
+        ["backup", "schedule", "--once"] => schedule::run(true).await.map(Some),
+        ["backup", "healthcheck"] => schedule::health().map(Some),
+        ["restore", "--from", set] => restore::restore(set, None, known).await.map(Some),
         ["restore", "--from", set, "--key-file", file] => {
-            restore::restore(set, Some(file), known).await
+            restore::restore(set, Some(file), known).await.map(Some)
         }
-        ["backup", "verify", set] => verify::verify(set, false).await,
-        ["backup", "verify", set, "--deep"] => verify::verify(set, true).await,
+        ["backup", "verify", set] => verify::verify(set, false).await.map(Some),
+        ["backup", "verify", set, "--deep"] => verify::verify(set, true).await.map(Some),
         ["backup", "create", "--with-blobs"] => {
             let result = snapshot::create("manual", None).await;
             snapshot::report(&result).await;
-            result
+            result.map(Some)
         }
+        ["upgrade"] => upgrade::run(known, false).await,
+        ["upgrade", "--plan"] => upgrade::run(known, true).await,
         _ => Err(Error::Config),
     };
     match result {
         Ok(path) => {
-            let _ = writeln!(io::stdout(), "{}", path.display());
+            if let Some(path) = path {
+                let _ = writeln!(io::stdout(), "{}", path.display());
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
-            let (code, message) = match error {
-                Error::Full => (1, FULL.to_owned()),
-                Error::Running => (1, "another backup is running on this destination".into()),
-                Error::Destination => (1,"reconnect the backup destination with its .stube-backup marker and restart backup".into()),
-                Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
-                Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
-                Error::Occupied => (
-                    2,
-                    "this server already holds data, from an earlier restore try or because it \
-                     is in use, so nothing was restored; your saved key is not the problem. To \
-                     start over, restore onto new empty volumes; the backup is not changed"
-                        .to_owned(),
-                ),
-                Error::Config if args.starts_with(&["backup", "verify"]) => (
-                    2,
-                    "check backup verify arguments and deep verification provisioning credentials, database host and port".to_owned(),
-                ),
-                Error::Config => (
-                    2,
-                    "check command and credentials: backup create --with-blobs needs a read-only BYPASSRLS login, deep verification and restore need provisioning credentials"
-                        .to_owned(),
-                ),
-                Error::Database if args.starts_with(&["backup", "create"]) => (
-                    1,
-                    "database operation failed; check PostgreSQL tools, credentials and the free \
-                     space at the backup destination"
-                        .to_owned(),
-                ),
-                Error::Database => (
-                    1,
-                    "database operation failed; check PostgreSQL tools and credentials".to_owned(),
-                ),
-                Error::Storage(e) => (1, format!("storage unavailable: {e}")),
-                Error::Newer { made_by, migration } => (
-                    2,
-                    newer::message(&made_by, env!("CARGO_PKG_VERSION"), &migration),
-                ),
-                Error::Integrity(what) => (
-                    3,
-                    format!("missing data, checksum mismatch or inconsistent restore: {what}"),
-                ),
-            };
+            let (code, message) = explain(error, &args);
             let _ = writeln!(io::stderr(), "stube: {message}");
             ExitCode::from(code)
         }
     }
+}
+
+/// The exit status and the words for a person, for an error of the command `args`.
+fn explain(error: Error, args: &[&str]) -> (u8, String) {
+    match error {
+            Error::Full => (1, FULL.to_owned()),
+            Error::Running => (1, "another backup is running on this destination".into()),
+            Error::Destination => (1,"reconnect the backup destination with its .stube-backup marker and restart backup".into()),
+            Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
+            Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
+            Error::Occupied => (
+                2,
+                "this server already holds data, from an earlier restore try or because it \
+                 is in use, so nothing was restored; your saved key is not the problem. To \
+                 start over, restore onto new empty volumes; the backup is not changed"
+                    .to_owned(),
+            ),
+            Error::Config if args.starts_with(&["backup", "verify"]) => (
+                2,
+                "check backup verify arguments and deep verification provisioning credentials, database host and port".to_owned(),
+            ),
+            Error::Config if args.first() == Some(&"upgrade") => (
+                2,
+                "check the backup login (backup.url in STUBE_OPS__SECRETS_DIR) and the \
+                 database host; the update was not started by this command"
+                    .to_owned(),
+            ),
+            Error::Config => (
+                2,
+                "check command and credentials: backup create --with-blobs needs a read-only BYPASSRLS login, deep verification and restore need provisioning credentials"
+                    .to_owned(),
+            ),
+            Error::Database if args.starts_with(&["backup", "create"]) => (
+                1,
+                "database operation failed; check PostgreSQL tools, credentials and the free \
+                 space at the backup destination"
+                    .to_owned(),
+            ),
+            Error::Database => (
+                1,
+                "database operation failed; check PostgreSQL tools and credentials".to_owned(),
+            ),
+            Error::Storage(e) => (1, format!("storage unavailable: {e}")),
+            Error::Newer { made_by, migration } => (
+                2,
+                newer::message(&made_by, env!("CARGO_PKG_VERSION"), &migration),
+            ),
+            Error::Upgrade(message) => (2, message),
+            Error::Integrity(what) => (
+                3,
+                format!("missing data, checksum mismatch or inconsistent restore: {what}"),
+            ),
+        }
 }
 
 fn setting(name: &str, default: &str) -> PathBuf {
@@ -255,4 +274,10 @@ fn copy(src: &Path, dest: &Path) -> Result<()> {
     io::copy(&mut regular(src)?, &mut file)?;
     file.sync_all()?;
     Ok(())
+}
+
+/// A temporary folder that `regular` accepts: macOS keeps its own behind a symbolic link.
+#[cfg(test)]
+fn temp() -> io::Result<tempfile::TempDir> {
+    tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)
 }
