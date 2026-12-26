@@ -262,7 +262,8 @@ pub struct StorageSpace {
     /// The bytes the caller's account holds, or the household's for a job.
     pub used: u64,
     /// The bytes that can still be written: what the disk has free after the reserve,
-    /// or what is left of the account or household quota where that is less.
+    /// or what is left of a quota where that is less. A caller who does not manage the
+    /// household is told the disk in whole GiB and only their own account's quota.
     pub available: u64,
 }
 
@@ -389,8 +390,8 @@ pub trait Blobs: Send + Sync {
         std::time::Duration::from_secs(24 * 60 * 60)
     }
 
-    /// The storage used and left in `scope`'s household for its actor; `None` where
-    /// the store cannot tell.
+    /// The storage used and left in `scope`'s household for its principal; `None`
+    /// where the store cannot tell or nobody is acting.
     ///
     /// # Errors
     ///

@@ -558,37 +558,3 @@ async fn orphan_cleanup_spares_a_paused_module_put() {
     assert_eq!((count.found, count.removed), (1, 0));
     assert_eq!((cleanup.found, cleanup.removed), (1, 1));
 }
-
-#[tokio::test]
-async fn space_is_the_least_of_the_disk_and_the_quotas() {
-    let fx = Fixture::new().await;
-    let h = common::household(fx.db(), "H").await;
-    fx.put(h, b"seven b").await;
-    let blobs = fx.store.for_module("files", common::Views::none());
-    let scope = TxScope::for_job(h, "files.test");
-    let free = |bytes| {
-        let backend = Backend::from_parts(Arc::clone(&fx.objects), fx.staging.path().to_owned())
-            .with_available_space(bytes);
-        BlobStore::new(fx.db().clone(), backend, SETTINGS)
-            .for_module("files", common::Views::none())
-    };
-
-    let unlimited = blobs.space(&scope).await.unwrap().unwrap();
-    assert_eq!(unlimited.used, 7);
-    let small_disk = free(3).space(&scope).await.unwrap().unwrap();
-    assert_eq!((small_disk.used, small_disk.available), (7, 3));
-
-    let mut tx = common::tx(fx.db(), h).await;
-    sqlx::query(
-        "INSERT INTO core.storage_quotas (household_id, limit_bytes, updated_by) \
-         VALUES ($1, 20, gen_random_uuid())",
-    )
-    .bind(h.uuid())
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-
-    let limited = blobs.space(&scope).await.unwrap().unwrap();
-    assert_eq!((limited.used, limited.available), (7, 13));
-}

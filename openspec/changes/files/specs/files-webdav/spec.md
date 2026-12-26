@@ -100,7 +100,7 @@ Files SHALL serve WebDAV classes 1 and 2 under `/dav/files/` as a protocol mount
 
 ### Requirement: Free space over WebDAV
 
-A `PROPFIND` that asks for `DAV:quota-available-bytes` or `DAV:quota-used-bytes` by name SHALL receive them for every collection (RFC 4331). Available SHALL be what the caller can still write: free disk space after the reserve, or what is left of the account or household quota where that is less. `allprop` SHALL NOT include them, and files SHALL NOT have them.
+A `PROPFIND` that asks for `DAV:quota-available-bytes` or `DAV:quota-used-bytes` by name SHALL receive them for every collection (RFC 4331). Available SHALL be what the caller can still write: free disk space after the reserve, or what is left of a quota where that is less, within the limits the blob store sets for what a caller is told. `allprop` SHALL NOT include them; files and external mounts SHALL NOT have them.
 
 #### Scenario: Mac network drive
 
@@ -109,8 +109,18 @@ A `PROPFIND` that asks for `DAV:quota-available-bytes` or `DAV:quota-used-bytes`
 
 #### Scenario: Quota below free disk space
 
-- **WHEN** the household quota has 13 bytes left and the disk has more
+- **WHEN** the caller's account quota has 13 bytes left and the disk has more
 - **THEN** available is 13
+
+#### Scenario: Household quota
+
+- **WHEN** a member without `core/household#manage` asks while the household quota is nearly full
+- **THEN** available does not depend on it
+
+#### Scenario: External mount
+
+- **WHEN** a client asks for them on a folder of an external mount
+- **THEN** that folder has neither property
 
 #### Scenario: Folder the caller cannot see
 

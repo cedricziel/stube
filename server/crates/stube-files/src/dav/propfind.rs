@@ -231,7 +231,9 @@ fn propstats(
         .cloned()
         .unwrap_or_else(|| super::locks::empty_properties(node.is_some()));
     let mut properties = properties(name, node, collection, dead, &lock_properties);
-    if let Some(space) = space.filter(|_| collection) {
+    // A mount's room is its own disk's, which the blob store's figures say nothing about.
+    let managed = node.is_none_or(|node| node.origin != "external");
+    if let Some(space) = space.filter(|_| collection && managed) {
         for (property, bytes) in [
             ("quota-available-bytes", space.available),
             ("quota-used-bytes", space.used),

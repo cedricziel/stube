@@ -39,17 +39,21 @@ impl DefaultQuotas {
 }
 
 /// The bytes held by `account` (the household without one) and what the quotas still
-/// allow it, `None` when neither level has one.
+/// allow it, `None` when no level read has one. The household's figures move with what
+/// other members hold, so they are read only for a caller who `manages` it.
 pub(crate) async fn space(
     conn: &mut PgConnection,
     household: HouseholdId,
     account: Option<AccountId>,
     defaults: DefaultQuotas,
+    manages: bool,
 ) -> Result<(u64, Option<u64>), BlobError> {
     let account = account.map(|a| a.uuid());
     let mut used = 0;
     let mut left: Option<u64> = None;
-    let levels = std::iter::once((None, QuotaScope::Household))
+    let levels = manages
+        .then_some((None, QuotaScope::Household))
+        .into_iter()
         .chain(account.map(|a| (Some(a), QuotaScope::Account)));
     for (level, scope) in levels {
         let (held, reserved, own): (i64, i64, Option<i64>) = sqlx::query_as(

@@ -769,3 +769,23 @@ async fn collections_answer_the_quota_properties_when_asked() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(!hidden.contains("quota-"), "{hidden}");
 }
+
+#[tokio::test]
+async fn an_external_mount_answers_no_quota_properties() {
+    let world = World::new().await;
+    world.attach_media().await;
+    world.blobs.set_space(stube_sdk::StorageSpace::new(5, 1000));
+
+    let (status, body) = world
+        .propfind_body("/dav/files/home/Media/", Some("0"), QUOTA)
+        .await;
+
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    assert!(!body.contains(">1000<"), "{body}");
+    assert!(body.contains("404"), "{body}");
+    // In a listing of its parent too.
+    let (_, listing) = world
+        .propfind_body("/dav/files/home/", Some("1"), QUOTA)
+        .await;
+    assert_eq!(listing.matches(">1000<").count(), 1, "{listing}");
+}

@@ -347,4 +347,4 @@ Requires: files group 22 ("WebDAV write methods").
 
 ## 43. Free space over WebDAV
 
-- [x] 43.1 Answer `quota-available-bytes` and `quota-used-bytes` for collections from `Blobs::space` (module contract 1.19); prove with `stube-files` `tests/dav.rs::collections_answer_the_quota_properties_when_asked` and `stube-blobs` `tests/store.rs::space_is_the_least_of_the_disk_and_the_quotas`
+- [x] 43.1 Answer `quota-available-bytes` and `quota-used-bytes` for collections from `Blobs::space` (module contract 1.19); prove with `stube-files` `tests/dav.rs::collections_answer_the_quota_properties_when_asked` and `stube-blobs` `tests/storage.rs::a_member_is_told_nothing_that_depends_on_what_others_hold` and `only_a_manager_is_told_the_free_disk_to_the_byte`, and `tests/dav.rs::an_external_mount_answers_no_quota_properties`
