@@ -103,3 +103,43 @@ The importer SHALL stop before continuing into a shared destination, even when t
 - **WHEN** a subtree update bumps the row version before a guarded creation finishes
 - **THEN** the original retry SHALL still publish metadata once and an ordinary request SHALL NOT settle the unfinished file
 - **AND** ordinary create-with-replacement, content PUT and WebDAV PUT SHALL refuse replacement until the guarded retry publishes the file
+
+### Requirement: Inspect a synced folder in Files web
+
+Files web SHALL let a member with a read-only directory picker preview one locally synced Nextcloud folder without sending any source data to Stube or requesting Nextcloud credentials. It SHALL distinguish local coverage from the remote library and show known size, file and folder counts, exclusions, unreadable paths and unknown capacity.
+
+#### Scenario: Inspect and close
+
+- **WHEN** a member previews a synced folder containing a file, an empty directory and an inaccessible subtree
+- **THEN** the browser counts the readable entries including the root, names the gap and explains that shares, history and unsynced items are outside the preview
+- **AND** closing the preview leaves both libraries unchanged
+
+#### Scenario: Permission refused during enumeration
+
+- **WHEN** the picker or root listing denies access
+- **THEN** no partial results appear and the member can retry without exposing the underlying exception or sending data
+
+#### Scenario: Stop inspecting
+
+- **WHEN** the member closes the dialog or the session ends during enumeration
+- **THEN** the client stops before the next read and discards late results
+
+### Requirement: Confirm a private copy from the synced folder
+
+Files web SHALL require explicit consent for the displayed source, account, household and new Home folder. The client SHALL reconcile each selected item against private Files metadata and the parent listing, preserve modification times and empty directories, and report gaps separately. It SHALL stop at the first uncertain result and distinguish failed and remaining entries.
+
+#### Scenario: Confirm and retry a lost response
+
+- **WHEN** a signed-in member confirms a private copy and the reply to a guarded create is lost
+- **THEN** retry in the open dialog rechecks the private path and repeats the create with the original Idempotency-Key, without uploading verified files again
+- **AND** the member can open the same folder and see the same entries as files_list
+
+#### Scenario: Destination becomes shared
+
+- **WHEN** access changes before the next file and Files denies the private read or write with 403 urn:stube:problem:forbidden or hides the node with 404 urn:stube:problem:not-found
+- **THEN** no further transfer starts, the member is warned that earlier copies may be visible, and the receipt leaves later entries unverified
+
+#### Scenario: The source or copy no longer matches
+
+- **WHEN** a file changes after selection or the listed identity, path, date, size or digest differs
+- **THEN** the receipt marks the entry unverified and asks for a fresh preview without replacing anything

@@ -52,3 +52,9 @@ Review everything already in your paired folder. Move anything private outside i
 Try it with two synthetic documents. Offline on one laptop, create `Plans/Route.txt`. On the other, create `Plans/Stops.txt`. Reconnect and run the command on both laptops. Wait for both files to show **Verified** on each. If two people choose the same name for different documents, compare the drafts before publishing. A rejected upload may also leave an `Unsent-` copy outside the pairing.
 
 Renames and deletions still need manual attention. Restore missing names first. Links, hidden names, local names outside Unicode NFC, special files and documents above 16 MiB stay excluded. Keep those originals separately.
+
+## Check a desktop report from another client
+
+In Files on the web or inside General, open the folder in Home, choose **Details**, then **Check desktop sync**. Repeat to refresh. The latest report for that folder can come from any of your reporting clients. It has no computer name or local path. Clients without reporting support leave no report.
+
+After two minutes the report is marked out of date. A completed check describes what the client reported at the time. It cannot confirm that every edit has arrived. Keep your local copies until you have checked the files themselves.

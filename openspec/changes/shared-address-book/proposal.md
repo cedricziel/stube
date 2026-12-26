@@ -28,7 +28,11 @@ None.
 
 A feature-gated Contacts module uses SDK protocol routes, gateway app passwords,
 household authorization and PostgreSQL. Follow RFC 6352, RFC 6764, RFC 4918,
-RFC 2426 and RFC 9110. This slice adds no REST operations or MCP tools.
-The protocol sync exemption covers native client discovery, synchronization
-and vCard transfer. No general contact management API, private cloud book,
-calendar integration, vendor compatibility layer or new client UI.
+RFC 2426 and RFC 9110. The protocol sync exemption covers native discovery,
+synchronization and vCard transfer. Keep private books outside Stube.
+
+For #1828, members without a configured phone client need to find and correct
+a shared number. Add GET /api/contacts/v1/cards and contacts_list_cards, then
+a Contacts module window on web and in Hub. Follow with POST /cards and PUT
+/cards/phone and matching contacts_create_card and contacts_update_phone
+tools. Verify a second member sees the correction and loses access as a guest.

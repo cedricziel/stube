@@ -63,6 +63,7 @@ const NESTED = {
     open: "function",
     resolve: "function",
     save: "function~",
+    folderArchives: "boolean~",
   } satisfies Members<ModuleContext["objects"]>,
   dnd: {
     pointerDrag: "boolean",
