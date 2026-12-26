@@ -114,13 +114,14 @@
 
   /**
    * Reads the pages the member has loaded again. Left alone while anything else is at work on the
-   * list, and dropped when something was meanwhile.
+   * list, and dropped when something was meanwhile. It brings the counts too, also those that
+   * could not be read before.
    */
   async function refreshOwn(): Promise<boolean> {
-    const settled = () =>
-      status === "ready" && more !== "loading" && pending.size === 0 && dirty.size === 0;
+    const settled = () => status === "ready" && more !== "loading" && pending.size === 0;
     if (!settled()) return true;
     const before = items;
+    const sentAt = stamp();
     const found = new SvelteMap<string, AlbumSummary>();
     let cursor: string | null = null;
     let pages = 0;
@@ -140,6 +141,13 @@
     items = fresh;
     nextCursor = cursor;
     pagesLoaded = Math.max(1, pages);
+    for (const item of fresh) {
+      if (sentAt <= (dirty.get(item.id) ?? sentAt)) continue;
+      dirty.delete(item.id);
+      unavailable.delete(item.id);
+    }
+    // An album this read listed first may have changed while it was out.
+    distrust(fresh, sentAt);
     return true;
   }
 

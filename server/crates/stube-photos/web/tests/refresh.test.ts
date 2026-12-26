@@ -1,16 +1,30 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { album, json, open, pageOf, photo } from "./albums-helpers.ts";
+import { album, json, open, pageOf, photo, problem } from "./albums-helpers.ts";
+import { polyfillDialog } from "./dialog-polyfill.ts";
+import {
+  albumId,
+  backToList,
+  countOf,
+  held as gate,
+  openFirstAlbum,
+  removeInViewer,
+  server,
+  settle,
+  titlesShown,
+} from "./album-count-helpers.ts";
 
 const BUCKETS = "/api/photos/v1/timeline/buckets";
 const MONTH = `${BUCKETS}/2026-07`;
 
 /** A timeline of one month that answers `If-None-Match` as the server does. */
-function timeline() {
+function timeline(monthDown = () => false) {
   const held = { photos: [photo(1)] };
   const app = open("/", {
     timeline: (url) => {
       const tag = `"${String(held.photos.length)}"`;
+      if (url.pathname === MONTH && monthDown())
+        return problem("Down", 503, "urn:stube:problem:internal");
       if (url.pathname === MONTH) return json({ items: held.photos }, { headers: { etag: tag } });
       return undefined;
     },
@@ -31,6 +45,8 @@ function timeline() {
 
 const tiles = () =>
   within(screen.getByRole("listbox", { name: "Photo timeline" })).getAllByRole("option");
+
+beforeAll(polyfillDialog);
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -119,9 +135,82 @@ describe("Shared with me while the server is failing", () => {
     const retry = await screen.findByRole("button", { name: /try again|retry/i });
     retry.focus();
 
+    const before = reads;
     await vi.advanceTimersByTimeAsync(60_000);
 
+    expect(reads).toBeGreaterThan(before);
     expect(retry.isConnected).toBe(true);
     expect(document.activeElement).toBe(retry);
+  });
+});
+
+describe("An open window whose read failed", () => {
+  it("keeps_the_own_list_current_after_a_count_could_not_be_read", async () => {
+    const s = server({
+      list: (n) => (n === 2 ? problem("Down", 503, "urn:stube:problem:internal") : undefined),
+    });
+    await openFirstAlbum();
+    await removeInViewer(2, 2);
+    await backToList();
+    await waitFor(() => {
+      expect(countOf(1)).toBe("Count unavailable");
+    });
+
+    s.setTitle(1, "Renamed elsewhere");
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await waitFor(() => {
+      expect(titlesShown()).toEqual(["Renamed elsewhere"]);
+    });
+    expect(countOf(1)).toBe("2 items");
+  });
+
+  it("shows_no_stale_count_for_an_album_that_a_timed_read_brought_first", async () => {
+    const late = gate();
+    const s = server({
+      count: 3,
+      list: (n) => (n === 1 ? pageOf([album(2)]) : n === 2 ? late.promise : undefined),
+    });
+    await screen.findByRole("button", { name: /Album 2/ });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.lists).toHaveLength(2);
+
+    s.app.ctx.navigate(`/album/${encodeURIComponent(albumId(1))}`);
+    await removeInViewer(2, 2);
+    s.app.ctx.navigate("/albums");
+    await screen.findByRole("heading", { level: 1, name: "Albums" });
+    late.resolve(pageOf([album(1, { count: 3 }), album(2)]));
+    await settle();
+
+    await waitFor(() => {
+      expect(countOf(1)).toBe("2 items");
+    });
+  });
+
+  it("retries_a_month_in_error_later_without_taking_its_retry_away", async () => {
+    let down = false;
+    const fake = timeline(() => down);
+    await waitFor(() => {
+      expect(tiles()).toHaveLength(1);
+    });
+    down = true;
+    fake.held.photos = [photo(2), photo(1)];
+    await vi.advanceTimersByTimeAsync(60_000);
+    const retry = await screen.findByRole("button", { name: /try again|retry/i });
+    retry.focus();
+    const reads = fake.asked(MONTH).length;
+
+    // The failed check waits twice as long.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.asked(MONTH)).toHaveLength(reads);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.asked(MONTH)).toHaveLength(reads + 1);
+    expect(document.activeElement).toBe(retry);
+
+    down = false;
+    await vi.advanceTimersByTimeAsync(300_000);
+    await waitFor(() => {
+      expect(tiles()).toHaveLength(2);
+    });
   });
 });

@@ -785,7 +785,8 @@
     }
   }
 
-  function loadMonth(bucket: TimelineBucket, force = false): Promise<void> {
+  /** A `quiet` load of a month in error keeps the problem and its Retry up while it reads. */
+  function loadMonth(bucket: TimelineBucket, force = false, quiet = false): Promise<void> {
     const current = contents[bucket.key];
     if (!force && current?.status === "ready" && current.sourceEtag === bucket.etag)
       return Promise.resolve();
@@ -809,7 +810,7 @@
       return after;
     }
 
-    contents = {
+    if (!(quiet && current?.status === "error")) contents = {
       ...contents,
       [bucket.key]: {
         status: "loading",
@@ -837,13 +838,18 @@
     return request;
   }
 
-  async function loadAround(index: number, force = false): Promise<void> {
-    const start = Math.max(0, index - 1);
-    const end = Math.min(buckets.length - 1, index + 1);
-    await Promise.all(
-      buckets.slice(start, end + 1).map((bucket) => loadMonth(bucket, force)),
-    );
+  const around = (index: number): readonly TimelineBucket[] =>
+    buckets.slice(Math.max(0, index - 1), index + 2);
+
+  async function loadAround(index: number, force = false, quiet = false): Promise<void> {
+    await Promise.all(around(index).map((bucket) => loadMonth(bucket, force, quiet)));
   }
+
+  /** The months the grid and the viewer need that could not be read. */
+  const failedMonths = (): boolean =>
+    [...around(activeIndex), activeEntry ? buckets[activeEntry.monthIndex] : undefined].some(
+      (bucket) => bucket !== undefined && contents[bucket.key]?.status === "error",
+    );
 
   /** Reads the month list; false when the view changed meanwhile, so the answer was dropped. */
   async function refreshList(): Promise<boolean> {
@@ -893,14 +899,15 @@
     const shown = activeEntry ? buckets[activeEntry.monthIndex]?.key : undefined;
     if (!(await refreshList())) return;
     if (quiet) {
-      if (listEtag === before) return;
-      revalidations += 1;
+      // An unchanged list leaves only the months that failed to read again.
+      if (listEtag !== before) revalidations += 1;
+      else if (!failedMonths()) return;
     }
     const at = shown === undefined ? -1 : buckets.findIndex((bucket) => bucket.key === shown);
     const bucket = buckets[at];
     await Promise.all([
-      loadAround(activeIndex, !quiet),
-      bucket && Math.abs(at - activeIndex) > 1 ? loadMonth(bucket, !quiet) : undefined,
+      loadAround(activeIndex, !quiet, quiet),
+      bucket && Math.abs(at - activeIndex) > 1 ? loadMonth(bucket, !quiet, quiet) : undefined,
     ]);
   }
 
@@ -1159,7 +1166,7 @@
     if (!returned && (onAlbums || loading || bulkBusy || ranging || scrubbing)) return true;
     listFailed = false;
     await keepingPlace(() => revalidate(!returned));
-    return !listFailed;
+    return !failedMonths() && !listFailed;
   }
 
   /** Reads the timeline again for new uploads, with the member's place kept under them. */
