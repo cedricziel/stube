@@ -343,6 +343,111 @@ mod http {
         }
 
         #[cfg(feature = "files")]
+        /// The ids of the hits of `query` in Files search and in global search, in the
+        /// order each returns them; the two must agree.
+        fn hit_ids(f: &Fixture, token: &str, query: &str) -> Vec<String> {
+            let encoded: String = query
+                .bytes()
+                .map(|byte| {
+                    if byte.is_ascii_alphanumeric() {
+                        char::from(byte).to_string()
+                    } else {
+                        format!("%{byte:02X}")
+                    }
+                })
+                .collect();
+            let ids = |path: String| -> Vec<String> {
+                let response = f.rest(token, "GET", &path, None);
+                assert_eq!(response.status, 200, "{path}: {}", response.text);
+                response.body["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["id"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            let files = ids(format!("/api/files/v1/search?q={encoded}"));
+            let global = ids(format!("/api/v1/search?query={encoded}"));
+            assert_eq!(
+                files, global,
+                "Files and global search differ for {query:?}"
+            );
+            files
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn words_of_a_file_name_are_found_across_separators() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let mut create = |name: &str| {
+                let id = create_markdown(&f, &token, &root, name, "");
+                (name.to_owned(), format!("stube:files:file:{id}"), id)
+            };
+            let contract = create("Mietvertrag.txt");
+            let notes = create("Grüße & Notiz.txt");
+            let bill = create("Stromrechnung.pdf.txt");
+            let bill_pdf = create("Stromrechnung.pdf");
+            let tax = create("steuer_2026-final.txt");
+            let renamed = create("renamed.bin");
+            // Newer than `contract`, so only the name can put `contract` first.
+            let copy = create("Mietvertrag.txt.bak");
+            for (name, _, id) in [&contract, &notes, &bill, &bill_pdf, &tax, &renamed, &copy] {
+                wait_for_document(&f, "files/file", *id, true, name).await;
+            }
+            let id = |entry: &(String, String, uuid::Uuid)| entry.1.clone();
+            let sorted = |mut ids: Vec<String>| {
+                ids.sort();
+                ids
+            };
+
+            // A word of the name, without the extension and across `.`, `_`, `-`, `&`.
+            for (query, expected) in [
+                ("Mietvertrag", vec![id(&contract), id(&copy)]),
+                ("Notiz", vec![id(&notes)]),
+                ("Stromrechnung", vec![id(&bill), id(&bill_pdf)]),
+                ("steuer", vec![id(&tax)]),
+                ("2026", vec![id(&tax)]),
+                ("final", vec![id(&tax)]),
+                ("renamed", vec![id(&renamed)]),
+                ("steuer-2026", vec![id(&tax)]),
+            ] {
+                assert_eq!(
+                    sorted(hit_ids(&f, &token, query)),
+                    sorted(expected),
+                    "search for {query:?}"
+                );
+            }
+            // The full name keeps working and ranks first.
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertrag.txt"),
+                [id(&contract), id(&copy)]
+            );
+            assert_eq!(
+                hit_ids(&f, &token, "Stromrechnung.pdf"),
+                [id(&bill_pdf), id(&bill)]
+            );
+            assert_eq!(hit_ids(&f, &token, "steuer_2026-final.txt"), [id(&tax)]);
+            // Quoted text and `-word` exclusion treat separators like the index does.
+            for (query, expected) in [
+                ("\"steuer 2026\"", vec![id(&tax)]),
+                ("\"steuer_2026\"", vec![id(&tax)]),
+                ("\"2026 steuer\"", vec![]),
+                ("steuer -final", vec![]),
+                ("steuer -nothing", vec![id(&tax)]),
+                ("Stromrechnung -pdf.txt", vec![id(&bill_pdf)]),
+                ("Stromrechnung -txt", vec![id(&bill_pdf)]),
+            ] {
+                assert_eq!(
+                    sorted(hit_ids(&f, &token, query)),
+                    sorted(expected),
+                    "search for {query:?}"
+                );
+            }
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
         async fn empty_text_file_is_searchable_by_title() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
@@ -1072,7 +1177,12 @@ mod http {
                 "POST",
                 "/api/files/v1/files",
                 Some(json!({"parent": parent, "name": name, "blob": upload.body["blake3"]})),
-                &format!("search-{name}"),
+                &format!(
+                    "search-{}",
+                    name.bytes()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                ),
             );
             assert_eq!(file.status, 201, "{}", file.text);
             uuid::Uuid::parse_str(
