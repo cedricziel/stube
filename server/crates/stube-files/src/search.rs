@@ -13,7 +13,7 @@ use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::{
-    EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, RecurringJob, typed_handler,
+    EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
 };
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::{
@@ -66,14 +66,6 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Sl
             slot: Arc::clone(slot),
         }),
     ));
-    let cleanup_slot = Arc::clone(slot);
-    contributions.add(JobKind::new(
-        CLEANUP_JOB,
-        typed_handler(move |job, request: CleanupRequest| {
-            cleanup_job(Arc::clone(&cleanup_slot), job, request)
-        }),
-    ));
-    contributions.add(RecurringJob::new(CLEANUP_JOB, CLEANUP_JOB, "*/10 * * * *").per_household());
     let job_slot = Arc::clone(slot);
     contributions.add(
         JobKind::new(
@@ -466,85 +458,11 @@ pub(crate) fn index_request(
     Ok(EnqueueRequest::typed(&request)?.dedup_key(format!("node:{}", id.uuid())))
 }
 
-/// The recurring job that removes the documents of Mac helper files indexed before they
-/// were skipped.
-pub(crate) const CLEANUP_JOB: &str = "files.search-helper-cleanup";
-
-/// The most helper files one cleanup run handles.
-const CLEANUP_BATCH: i64 = 500;
-
-#[derive(Debug, Serialize, Deserialize)]
-struct CleanupRequest {}
-
-impl JobPayload for CleanupRequest {
-    const KIND: &'static str = CLEANUP_JOB;
-}
-
 /// Whether `name` is a file the Mac leaves beside the one copied: an `AppleDouble` companion
 /// (`._name`) or `.DS_Store`. Such a file is stored and served but never a search result;
-/// other dotfiles are searchable. The same rule is in the migration's partial index.
+/// other dotfiles are searchable.
 fn is_mac_helper(name: &str) -> bool {
     name == ".DS_Store" || name.starts_with("._")
-}
-
-async fn cleanup_job(slot: Slot, job: JobCtx, _request: CleanupRequest) -> JobOutcome {
-    let Some(ctx) = slot.get() else {
-        return JobOutcome::Retry {
-            after: Some(Duration::from_millis(500)),
-            code: error_code("not-ready"),
-        };
-    };
-    let Some(scope) = job.scope() else {
-        return JobOutcome::Permanent {
-            code: error_code("wrong-scope"),
-        };
-    };
-    match cleanup(ctx, &scope).await {
-        Ok(()) => JobOutcome::Done,
-        Err(problem) => {
-            tracing::warn!(problem = ?problem, "Files search cleanup failed");
-            JobOutcome::Retry {
-                after: None,
-                code: error_code("cleanup-failed"),
-            }
-        }
-    }
-}
-
-/// Removes the search documents of up to [`CLEANUP_BATCH`] helper files not handled yet and
-/// marks them.
-async fn cleanup(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
-    let mut tx = ctx.begin(scope).await?;
-    let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
-        "SELECT id, kind, version FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND NOT search_dropped \
-           AND (name = '.DS_Store' OR left(name, 2) = '._') \
-         ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED",
-    )
-    .bind(CLEANUP_BATCH)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    for (id, kind, version) in &rows {
-        let id = GlobalId::from_parts("files", Kind::parse(kind)?.segment(), *id)
-            .map_err(|error| Problem::internal(&error))?;
-        ctx.search()
-            .map_err(|error| Problem::internal(&error))?
-            .remove(&mut tx, &id, *version)
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-    }
-    let ids: Vec<Uuid> = rows.iter().map(|(id, _, _)| *id).collect();
-    sqlx::query(
-        "UPDATE m_files.nodes SET search_dropped = true \
-         WHERE household_id = core.current_household() AND id = ANY($1)",
-    )
-    .bind(&ids)
-    .execute(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    tx.commit().await?;
-    Ok(())
 }
 
 #[derive(Debug)]

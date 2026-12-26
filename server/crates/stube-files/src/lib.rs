@@ -105,11 +105,6 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "version_floor",
         sql: include_str!("../migrations/0011_version_floor.sql"),
     },
-    Migration {
-        version: 12,
-        name: "search_dropped",
-        sql: include_str!("../migrations/0012_search_dropped.sql"),
-    },
 ];
 
 /// The Files module.

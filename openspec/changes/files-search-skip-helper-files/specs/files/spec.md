@@ -8,7 +8,7 @@ A file copied from a Mac appears once in search.
 
 ### Requirement: Mac helper files are not search results
 
-Files SHALL NOT index files named `.DS_Store` or starting with `._`, SHALL remove the search document of a file renamed to such a name, and SHALL remove documents already indexed for them. The files stay stored and visible to WebDAV and the file list. Other dotfiles SHALL stay searchable.
+Files SHALL NOT index files named `.DS_Store` or starting with `._` and SHALL remove the search document of a file renamed to such a name. A full reindex SHALL leave no document for them. The files stay stored and visible to WebDAV and the file list. Other dotfiles SHALL stay searchable.
 
 #### Scenario: A file and its AppleDouble companion
 
@@ -22,5 +22,5 @@ Files SHALL NOT index files named `.DS_Store` or starting with `._`, SHALL remov
 
 #### Scenario: Already indexed
 
-- **WHEN** a helper file was indexed before this change
-- **THEN** its document is gone after the next cleanup run, and nobody else's results change
+- **WHEN** a helper file was indexed before this change and a full reindex of Files documents runs
+- **THEN** its document is gone, and nobody else's results change

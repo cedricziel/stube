@@ -472,29 +472,6 @@ mod http {
             job
         }
 
-        /// Enqueues a Files job of `kind` with an empty payload, as the scheduler would.
-        #[cfg(feature = "files")]
-        async fn enqueue_files_job(f: &Fixture, kind: &str) -> uuid::Uuid {
-            let job = uuid::Uuid::now_v7();
-            let mut tx = f.db().instance_tx().await.unwrap();
-            sqlx::query(
-                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
-                 VALUES ($2, $1, 'default', $3, 'files', '{}', 'pending')",
-            )
-            .bind(f.home)
-            .bind(job)
-            .bind(kind)
-            .execute(tx.conn())
-            .await
-            .unwrap();
-            sqlx::query("SELECT pg_notify('core_jobs', 'default')")
-                .execute(tx.conn())
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-            job
-        }
-
         #[cfg(feature = "files")]
         async fn wait_for_job_succeeded(f: &Fixture, job: uuid::Uuid) {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -710,33 +687,6 @@ mod http {
             rename_node(&f, &token, note, "._Notiz.txt");
             wait_for_document(&f, "files/file", note, false, "renamed to a helper name").await;
             assert_eq!(hit_ids(&f, &token, "Notiz"), Vec::<String>::new());
-            f.stop().await;
-        }
-
-        #[cfg(feature = "files")]
-        #[tokio::test(flavor = "multi_thread")]
-        async fn indexed_helper_files_are_removed_by_the_cleanup() {
-            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
-            let (token, root) = files_session(&f);
-            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
-            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
-            wait_for_document(&f, "files/file", contract, true, "created").await;
-            wait_until_files_index_is_idle(&f).await;
-            // What a server from before this change holds: the companion, indexed.
-            index_helper_document(&f, companion, "._Mietvertrag.txt").await;
-            assert!(document_exists(&f, "files/file", companion).await);
-
-            for _ in 0..2 {
-                let job = enqueue_files_job(&f, "files.search-helper-cleanup").await;
-                wait_for_job_succeeded(&f, job).await;
-            }
-
-            wait_for_document(&f, "files/file", companion, false, "cleaned up").await;
-            assert!(document_exists(&f, "files/file", contract).await);
-            assert_eq!(
-                hit_ids(&f, &token, "Mietvertrag"),
-                [format!("stube:files:file:{contract}")]
-            );
             f.stop().await;
         }
 
