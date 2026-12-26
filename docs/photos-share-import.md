@@ -1,6 +1,6 @@
 # Share photos and videos to Stube Photos
 
-You can send photos and videos to your Stube server from another app: choose **Share** in the Photos or gallery app of your phone, then **Stube Photos**. The files go to your own library and, if you choose, into one of your own albums.
+You can send photos and videos to your Stube server from another app: choose **Share** in the Photos or gallery app of your phone, then **Stube Photos**. The files go to your own library and, if you choose, into one of your albums or a shared album you can add to.
 
 All sample content in this guide is synthetic. The pictures are file names only, the account is a made-up one at `https://home.example.org`, and no real household data, place or person appears in it. The screenshots are real-widget renders of the Android confirmation sheet over made-up data, not captures of a person's account.
 
@@ -18,7 +18,7 @@ After you choose Stube Photos, the app opens on **Add to Stube Photos**. It tell
 
 - **Who it is for.** Your account, the server and the household. With more than one account or household, you choose one; the sheet never picks another by itself.
 - **What is in it.** Each file with its progress while it is copied to the phone, the items that were left out and why, and the total size.
-- **Where it goes.** **Library only** puts the files in your library in no album. Or choose one of your own albums. An album that other people can see shows a warning about who can see the files you add, and asks you to confirm it every time.
+- **Where it goes.** **Library only** puts the files in your library in no album. Or choose one of your albums. On Android this includes albums shared with you where you can add; they are marked **Shared with you**. iPhone offers your own albums only. An album that other people can see shows a warning about who can see the files you add, and asks you to confirm it every time.
 - **What it costs.** On Wi-Fi nothing more is asked. On mobile data the sheet shows **Upload over mobile data for this share**, off by default.
 
 Choose **Add** to confirm, or **Cancel**: cancelling deletes what the sheet copied, and nothing is sent.

@@ -74,6 +74,9 @@ class AlbumPicker extends StatelessWidget {
             ListTile(
               key: ValueKey('share-album-${listing.id}'),
               title: Text(listing.name ?? 'Album'),
+              subtitle: listing.role == 'owner'
+                  ? null
+                  : const Text('Shared with you'),
               selected: destination.albumId == listing.id,
               onTap: () => onChoose(offer!.choose(listing.id)!),
             ),

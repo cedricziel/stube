@@ -90,7 +90,7 @@ Before opening or copying any shared file, the app SHALL check that an eligible 
 
 ### Requirement: The person confirms the destination before anything leaves the phone
 
-The sheet SHALL name the account, its server and its household, and offer an optional album, before any byte is sent. Dismissing the sheet SHALL send nothing and delete what was staged. Only albums the account may add to SHALL be offered, and the account and household SHALL be those of a signed-in session, never a guess.
+The sheet SHALL name the account, its server and its household, and offer an optional album, before any byte is sent. Dismissing the sheet SHALL send nothing and delete what was staged. Only albums the account may add to, its own and those shared with it, SHALL be offered, and the account and household SHALL be those of a signed-in session, never a guess.
 
 #### Scenario: Account and household are named
 
@@ -140,6 +140,16 @@ A confirmed import SHALL land in the person's own home space and join no album u
 
 - **WHEN** the person picks their own album that the list reports as shared, and its shares and the household's members can be read
 - **THEN** the warning names the people, or says "everyone in the household, including people who join later"; when they cannot be read it only says that the album is shared
+
+#### Scenario: An album shared with the person
+
+- **WHEN** an album shared with the person lists them as `contributor`
+- **THEN** it is offered and marked "Shared with you", and the warning names who sees it when the album tells them and says its owner can share it with more people later
+
+#### Scenario: Only viewing is not offered
+
+- **WHEN** an album shared with the person lists them as `viewer`, at selection or at execution
+- **THEN** it is not offered, and a batch for it is held with nothing added
 
 #### Scenario: An album the person cannot write to
 

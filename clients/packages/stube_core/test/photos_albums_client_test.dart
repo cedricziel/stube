@@ -198,6 +198,12 @@ void main() {
   });
 
   group('the album list', () {
+    test('asks for every album when shared ones are wanted too', () async {
+      await client().listPage(shared: true);
+
+      expect(seen.single.url.queryParameters['filter'], 'all');
+    });
+
     test('is one GET of the owned filter with the session token', () async {
       final page = await client().listPage();
 

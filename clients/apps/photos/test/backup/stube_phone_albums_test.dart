@@ -83,6 +83,29 @@ void main() {
         onAuthenticationFailure: (_) async {},
       );
 
+  test('an album shared with the person is not one of theirs', () async {
+    Map<String, Object?> album(String id, String title, String role) => {
+      'id': id,
+      'title': title,
+      'role': role,
+      'shared': true,
+    };
+    final albums = remote(200, {
+      'items': [
+        album(_album, 'Mine', 'owner'),
+        album(
+          'stube:photos:album:01a26f42-61de-7532-a567-24ef9be60002',
+          'Theirs',
+          'contributor',
+        ),
+      ],
+      'next_cursor': null,
+    });
+
+    expect(await albums.ownedIds(), {_album});
+    expect(await albums.ownedTitles(), {'Mine'});
+  });
+
   test('what is in the album now: added and already there', () async {
     final inAlbum = await remote(200, {
       'added': [_asset(1)],

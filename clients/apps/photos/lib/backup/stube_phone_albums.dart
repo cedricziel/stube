@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart'
     show AccountSession, AlbumAssetSkip, PhotosAlbumsClient, StubeProblem;
 
+import '../import/album_guard.dart' show AlbumListing;
 import '../import/albums_adapter.dart';
 import '../import/landing_files_adapter.dart' show LandingGuard;
 import '../import/library_adapters.dart';
@@ -57,13 +58,17 @@ final class StubePhoneAlbumRemote implements PhoneAlbumRemote {
 
   @override
   Future<Set<String>> ownedIds() async => {
-    for (final album in await _list.list()) album.id,
+    for (final album in await _owned()) album.id,
   };
 
   @override
   Future<Set<String>> ownedTitles() async => {
-    for (final album in await _list.list()) ?album.name,
+    for (final album in await _owned()) ?album.name,
   };
+
+  // A phone album is only ever mapped to one of the person's own.
+  Future<Iterable<AlbumListing>> _owned() async =>
+      (await _list.list()).where((album) => album.role == 'owner');
 
   @override
   Future<String> create(String title, {required String key}) =>
