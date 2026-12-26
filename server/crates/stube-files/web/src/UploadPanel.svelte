@@ -53,4 +53,7 @@
   oncancel={(id: string) => {
     queue.cancel(id);
   }}
+  onclear={() => {
+    queue.clear();
+  }}
 />

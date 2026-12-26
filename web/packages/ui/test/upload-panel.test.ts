@@ -63,6 +63,22 @@ describe("UploadPanel", () => {
     expect(screen.queryByText("Cancelled")).toBeNull();
   });
 
+  it("clear_is_offered_once_nothing_is_active", async () => {
+    const onclear = vi.fn();
+    const failed = row({ id: "2", state: "failed", error: "Too large" });
+    const { rerender } = render(UploadPanel, {
+      rows: [row({}), failed],
+      onretry: vi.fn(),
+      oncancel: vi.fn(),
+      onclear,
+    });
+    expect(screen.queryByRole("button", { name: "Clear list" })).toBeNull();
+
+    await rerender({ rows: [failed, row({ state: "done" })] });
+    await fireEvent.click(screen.getByRole("button", { name: "Clear list" }));
+    expect(onclear).toHaveBeenCalledOnce();
+  });
+
   it("pause_is_optional", async () => {
     const onpause = vi.fn();
     const props = { rows: [row({})], onretry: vi.fn(), oncancel: vi.fn() };

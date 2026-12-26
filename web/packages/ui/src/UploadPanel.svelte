@@ -11,9 +11,18 @@
     paused?: boolean;
     /** Offers the pause button; a queue without pause leaves it out. */
     onpause?: (paused: boolean) => void;
+    /** Offers "Clear list" once no row is active. */
+    onclear?: () => void;
   }
 
-  let { rows, onretry, oncancel, paused = false, onpause }: Props = $props();
+  let {
+    rows,
+    onretry,
+    oncancel,
+    paused = false,
+    onpause,
+    onclear,
+  }: Props = $props();
 
   const done = $derived(rows.filter((row) => row.state === "done").length);
   /** Failed and cancelled uploads show on their rows, not in the count. */
@@ -28,6 +37,9 @@
     <header>
       <h2>Uploads</h2>
       <span class="count">{done} of {counted} uploaded</span>
+      {#if onclear && !rows.some((row) => row.state === "active")}
+        <Button variant="quiet" size="sm" onclick={onclear}>Clear list</Button>
+      {/if}
       {#if onpause}
         <IconButton
           label={paused ? "Resume uploads" : "Pause uploads"}

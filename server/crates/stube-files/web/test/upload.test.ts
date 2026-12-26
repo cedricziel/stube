@@ -171,6 +171,20 @@ describe("UploadQueue", () => {
     expect(server.files).toEqual([]);
   });
 
+  it("clear_drops_failed_uploads_and_the_tray_entry", async () => {
+    const { server, queue, progress } = setup();
+    server.onCreate = () =>
+      problem(507, "urn:stube:problem:insufficient-storage", "Full");
+    queue.add([{ file: fileOf("a.bin", 4), parent: DOCS }]);
+    await queue.idle();
+    expect(queue.items.map((item) => item.state)).toEqual(["failed"]);
+    queue.clear();
+    expect(queue.items).toEqual([]);
+    expect(queue.paused).toBe(false);
+    expect(progress.at(-1)).toBeNull();
+    expect(server.log).toContain("DELETE /api/v1/uploads/u1");
+  });
+
   it("outage_outlasting_one_retry_still_resumes", async () => {
     const { server, queue } = setup();
     // The connection drops on the second append and stays down for two more requests.

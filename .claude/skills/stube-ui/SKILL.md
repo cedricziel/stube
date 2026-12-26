@@ -100,7 +100,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
 | `Breadcrumbs` | The path to the current location; the last item has `aria-current="page"`.                                         |
 | `ProgressBar` | Determinate or indeterminate progress with a label.                                                                |
-| `UploadPanel` | Uploads in progress as rows with progress, errors, Retry and Cancel; the pause button only for a queue with pause. |
+| `UploadPanel` | Uploads in progress as rows with progress, errors, Retry and Cancel; the pause button only for a queue with pause, "Clear list" once nothing is active. |
 | `Spinner`     | Short waits where progress is unknown.                                                                             |
 | `EmptyState`  | An empty list or view: one icon in a soft tile, a title and an optional action.                                    |
 | `ProblemView` | A server problem: shows its `title` and `detail` and picks actions by problem `type`, never by status.             |
