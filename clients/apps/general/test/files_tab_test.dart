@@ -1430,6 +1430,7 @@ void main() {
     };
     await open(tester, saveDialog: saveSheet());
     await mountFiles(tester);
+    expect(page().html.last, contains('"folderArchives":true'));
     saveObject(page(), {'id': folderId, 'name': 'wrong.zip', 'url': 'ignored'});
     await saveAnswered(tester);
     expect(
@@ -1478,6 +1479,7 @@ void main() {
     saveObject(page(), fileId);
     await saveAnswered(tester);
 
+    expect(page().html.last, isNot(contains('"folderArchives":true')));
     expect(replyTo(page(), 40), contains('"unavailable"'));
     expect(server.contentReads, isEmpty);
   });

@@ -393,6 +393,7 @@ final class WebModuleMount extends ChangeNotifier {
       },
       resolveObjects: resolve,
       saveObject: saver?.save,
+      folderArchives: saver?.openArchive != null,
       progress: openProgress?.call(moduleId, household),
       uploads: _pendingUploads,
     );

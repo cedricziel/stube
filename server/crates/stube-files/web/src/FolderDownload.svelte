@@ -39,6 +39,8 @@
   }
 </script>
 
-<Button loading={downloading} onclick={() => void download()}>
-  {action}
-</Button>
+{#if !ctx.objects.save || (ctx.session.kind === "user" && ctx.objects.folderArchives)}
+  <Button loading={downloading} onclick={() => void download()}>
+    {action}
+  </Button>
+{/if}
