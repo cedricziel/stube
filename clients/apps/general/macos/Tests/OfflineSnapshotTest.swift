@@ -94,6 +94,24 @@ struct OfflineSnapshotTest {
     precondition(spelling?.identity == beforeHardLink.identity)
     precondition(renameat(directory, "trip.txt", directory, name) == 0)
 
+    let renamedEdit = Data("renamed edit".utf8)
+    let renamedRollbackEdit = try OfflineSnapshot.update(
+      directory, archive, name, beforeHardLink.identity, bytes, incoming,
+      beforeRestore: {
+        precondition(renameat(directory, name, directory, "trip.txt") == 0)
+        let editor = openat(directory, "trip.txt", O_WRONLY | O_TRUNC | O_NOFOLLOW)
+        precondition(editor >= 0)
+        defer { Darwin.close(editor) }
+        try FileHandle(fileDescriptor: editor, closeOnDealloc: false).write(contentsOf: renamedEdit)
+      },
+      beforeExchange: {
+        precondition(linkat(directory, name, directory, "rename-link", 0) == 0)
+      })
+    let renamedWinner = try Data(contentsOf: root.appendingPathComponent("trip.txt"))
+    precondition(!renamedRollbackEdit && renamedWinner == renamedEdit)
+    precondition(unlinkat(directory, "trip.txt", 0) == 0)
+    precondition(renameat(directory, "rename-link", directory, name) == 0)
+
     let latest = Data("second save".utf8)
     let restored = try OfflineSnapshot.update(
       directory, archive, name, beforeHardLink.identity, bytes, incoming,
@@ -105,6 +123,22 @@ struct OfflineSnapshotTest {
     let earlier = try Data(contentsOf: root.appendingPathComponent("rollback-link"))
     precondition(!restored && winner == latest && earlier == bytes)
     precondition(unlinkat(directory, "rollback-link", 0) == 0)
+
+    let middleSave = Data("middle save".utf8)
+    let lastSave = Data("third save".utf8)
+    let second = try OfflineSnapshot.read(directory, name)!
+    let saveDuringFinalSwap = try OfflineSnapshot.update(
+      directory, archive, name, second.identity, latest, incoming,
+      beforeRestore: { try middleSave.write(to: path, options: .atomic) },
+      beforeReturn: { try lastSave.write(to: path, options: .atomic) },
+      beforeExchange: {
+        precondition(linkat(directory, name, directory, "final-link", 0) == 0)
+      })
+    let finalWinner = try Data(contentsOf: path)
+    let finalSlots = try FileManager.default.contentsOfDirectory(at: archiveURL, includingPropertiesForKeys: nil)
+    let retainedEdits = finalSlots.compactMap { try? Data(contentsOf: $0.appendingPathComponent(name)) }
+    precondition(!saveDuringFinalSwap && finalWinner == lastSave && retainedEdits.contains(middleSave))
+    precondition(unlinkat(directory, "final-link", 0) == 0)
 
     let composed = "Caf\u{e9}.txt"
     let decomposed = "Cafe\u{301}.txt"

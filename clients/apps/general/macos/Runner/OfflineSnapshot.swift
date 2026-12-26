@@ -39,7 +39,8 @@ struct OfflineSnapshot {
   // the displaced inode: an editor can still have it open after the exchange.
   static func update(
     _ directory: Int32, _ archive: Int32, _ file: String, _ entry: String,
-    _ original: Data, _ incoming: Data, beforeRestore: () throws -> Void = {}, beforeExchange: () throws -> Void = {}
+    _ original: Data, _ incoming: Data, beforeRestore: () throws -> Void = {},
+    beforeReturn: () throws -> Void = {}, beforeExchange: () throws -> Void = {}
   ) throws -> Bool {
     guard incoming.count <= 16 * 1024 * 1024,
       let first = try read(directory, file), first.identity == entry, first.data == original
@@ -78,18 +79,30 @@ struct OfflineSnapshot {
       guard let spelling = actual, occupies(directory, spelling, stagedInfo),
         fstatat(recovery, file, &originalInfo, AT_SYMLINK_NOFOLLOW) == 0
       else { return false }
+      var rollbackName = spelling
       try beforeRestore()
       if renameatx_np(directory, spelling, recovery, file, UInt32(RENAME_SWAP)) != 0 {
         guard errno == ENOENT, let renamed = spellingOf(directory, stagedInfo),
           renamed.lowercased() == spelling.lowercased(),
           renameatx_np(directory, renamed, recovery, file, UInt32(RENAME_SWAP)) == 0
         else { return false }
+        rollbackName = renamed
       }
       // If the swap caught an editor save instead of the unchanged candidate,
       // return that save unless another editor already replaced the alias.
       if !occupies(recovery, file, stagedInfo) || (try? read(recovery, file))?.data != incoming {
-        if occupies(directory, spelling, originalInfo) {
-          _ = renameatx_np(directory, spelling, recovery, file, UInt32(RENAME_SWAP))
+        var candidate = stat()
+        guard fstatat(recovery, file, &candidate, AT_SYMLINK_NOFOLLOW) == 0,
+          occupies(directory, rollbackName, originalInfo)
+        else { return false }
+        try beforeReturn()
+        guard renameatx_np(directory, rollbackName, recovery, file, UInt32(RENAME_SWAP)) == 0
+        else { return false }
+        // A save can replace the original between the guard and the swap.
+        // Return that newer save once, only while our candidate still occupies
+        // the paired name. Keep both entries and report a conflict in all cases.
+        if !occupies(recovery, file, originalInfo) && occupies(directory, rollbackName, candidate) {
+          _ = renameatx_np(directory, rollbackName, recovery, file, UInt32(RENAME_SWAP))
         }
       }
       return false
