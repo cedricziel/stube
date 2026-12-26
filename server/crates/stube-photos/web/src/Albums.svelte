@@ -8,10 +8,11 @@
     albumPath,
     ALBUMS_PATH,
     listAlbums,
-    listNewShared,
+    listShared,
     MY_ALBUMS,
     newLabel,
     ownCaption,
+    readProblem,
     SHARED_WITH_ME,
     stamp,
     type AlbumDetail,
@@ -60,13 +61,9 @@
    * came for. A failure says nothing, and they stay.
    */
   async function onlyShared(): Promise<boolean> {
-    try {
-      const found = await listAlbums(api, null, controller.signal, "shared");
-      // Not once they picked a list while this was read.
-      return found.items.length > 0 && !chosen;
-    } catch {
-      return false;
-    }
+    await sharedReading;
+    // Not once they picked a list while this was read.
+    return (shared.items?.length ?? 0) > 0 && !chosen;
   }
 
   /** Shared albums of people who left; only a household owner asks, and only they can end them. */
@@ -88,22 +85,38 @@
 
   /** When the member saw an album in this window, on the clock of `stamp`. */
   const seenAt = new SvelteMap<string, number>();
-  /** The shared albums with something new, as of the read sent at `sentAt`. */
-  let newShared: { ids: readonly string[]; sentAt: number } = $state.raw({ ids: [], sentAt: 0 });
+  /**
+   * The albums shared with the member, as of the read sent at `sentAt`: the tiles and the switch's
+   * number both come from it, so they cannot disagree.
+   */
+  let shared: { items: readonly AlbumSummary[] | null; sentAt: number } = $state.raw({
+    items: null,
+    sentAt: 0,
+  });
+  let sharedProblem: ProblemError | null = $state(null);
+  let sharedReading: Promise<void> = Promise.resolve();
+  const sharedMarker = (album: AlbumSummary): string | null =>
+    (seenAt.get(album.id) ?? 0) > shared.sentAt ? null : newLabel(album);
   const newSharedCount = $derived(
-    newShared.ids.filter((id) => (seenAt.get(id) ?? 0) <= newShared.sentAt).length,
+    shared.items?.filter((album) => sharedMarker(album) !== null).length ?? 0,
   );
 
-  /** Only the switch's number hangs on it, so a failure leaves what is there. */
-  async function countNew(): Promise<void> {
+  /** A failure keeps what is there; with nothing there, the list says so. */
+  async function readShared(): Promise<void> {
     const sentAt = stamp();
+    sharedProblem = null;
     try {
-      const ids = await listNewShared(api, controller.signal);
-      if (sentAt > newShared.sentAt) newShared = { ids, sentAt };
-    } catch {
-      // Read again on the next visit to the list.
+      const items = await listShared(api, controller.signal);
+      if (sentAt > shared.sentAt) shared = { items, sentAt };
+    } catch (error) {
+      if (controller.signal.aborted || shared.items !== null) return;
+      sharedProblem = readProblem(error, "The albums could not be loaded");
     }
   }
+
+  const refreshShared = (): void => {
+    sharedReading = readShared();
+  };
 
   const controller = new AbortController();
   const stop = () => {
@@ -144,9 +157,7 @@
       returnTo = route.kind === "detail" ? route.id : "";
       return;
     }
-    untrack(() => {
-      void countNew();
-    });
+    untrack(refreshShared);
     if (!listStarted) {
       listStarted = true;
       if (householdOwner) void loadLeftBehind();
@@ -542,6 +553,7 @@
       onclick={() => {
         chosen = true;
         listing = "shared";
+        refreshShared();
       }}
       >{SHARED_WITH_ME}{#if newSharedCount > 0}
         <span class="new">{newSharedCount}<span class="spoken"> new</span></span>{/if}</Button
@@ -551,8 +563,11 @@
   {#if listing === "shared"}
     <SharedAlbums
       {api}
-      {seenAt}
       signal={controller.signal}
+      items={shared.items}
+      problem={sharedProblem}
+      onretry={refreshShared}
+      marker={sharedMarker}
       onopen={(id: string) => {
         onnavigate(albumPath(id));
       }}

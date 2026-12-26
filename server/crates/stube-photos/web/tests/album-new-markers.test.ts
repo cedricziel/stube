@@ -113,6 +113,49 @@ describe("new markers in the album lists", () => {
   });
 });
 
+describe("the switch and the tiles", () => {
+  const marked = () => [...document.querySelectorAll("[data-album-id] [data-new]")].length;
+
+  it("agree_when_something_new_arrives_before_the_shared_list_is_opened", async () => {
+    let arrived = false;
+    open("/albums", {
+      albums: (url) =>
+        url.searchParams.get("filter") === "shared"
+          ? pageOf([SHARED(2, { never_opened: true }), SHARED(3, { new_count: arrived ? 3 : 0 })])
+          : pageOf([album(1)]),
+    });
+    await tile(1);
+    await waitFor(() => {
+      expect(switchButton(/Shared with me/).textContent).toMatch(/1\s*new/);
+    });
+    arrived = true;
+
+    await fireEvent.click(switchButton(/Shared with me/));
+
+    await waitFor(() => {
+      expect(marked()).toBe(2);
+      expect(switchButton(/Shared with me/).textContent).toMatch(/2\s*new/);
+    });
+  });
+
+  it("come_from_the_same_read_when_the_shared_list_is_on_screen_first", async () => {
+    let reads = 0;
+    open("/albums", {
+      albums: (url) => {
+        if (url.searchParams.get("filter") !== "shared") return pageOf([]);
+        reads += 1;
+        return pageOf([SHARED(2, { never_opened: true })]);
+      },
+    });
+
+    await waitFor(() => {
+      expect(marked()).toBe(1);
+    });
+
+    expect(reads).toBe(1);
+  });
+});
+
 describe("seeing an album", () => {
   it("is_reported_once_its_photos_are_shown_with_when_the_album_was_read", async () => {
     const app = server({ shared: [SHARED(2)] }, { path: albumPath(album(2).id) });

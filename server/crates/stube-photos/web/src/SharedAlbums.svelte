@@ -2,84 +2,50 @@
   import { onMount } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import type { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
-  import { listAlbums, newLabel, readProblem, sharedCaption, stamp, type AlbumSummary } from "./albums.ts";
+  import { EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import { sharedCaption, type AlbumSummary } from "./albums.ts";
   import AlbumGrid from "./AlbumGrid.svelte";
   import { memberNames } from "./members.ts";
 
-  /** The albums other people of the household share with the member. */
+  /**
+   * The albums other people of the household share with the member. The section reads them, so that
+   * the switch's number and these tiles come from the same read.
+   */
   let {
     api,
     signal,
+    items,
+    problem,
+    onretry,
     onopen,
-    seenAt,
+    marker,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
+    /** Null until they were read once. */
+    items: readonly AlbumSummary[] | null;
+    /** Why they could not be read, while there is nothing to show. */
+    problem: ProblemError | null;
+    onretry: () => void;
     onopen: (id: string) => void;
-    /** When the member saw an album, on the clock of `stamp`: a list read before that is behind. */
-    seenAt: ReadonlyMap<string, number>;
+    /** What a tile says is new, or null. */
+    marker: (album: AlbumSummary) => string | null;
   } = $props();
 
-  let readAt = $state(0);
-
-  let items: readonly AlbumSummary[] = $state([]);
-  let nextCursor: string | null = $state(null);
-  let names: ReadonlyMap<string, string> = $state(new Map());
-  let status: "loading" | "ready" | "error" = $state("loading");
-  let problem: ProblemError | null = $state(null);
-  let more: "idle" | "loading" | "error" = $state("idle");
-  let moreProblem: ProblemError | null = $state(null);
-
-  async function load(): Promise<void> {
-    status = "loading";
-    problem = null;
-    try {
-      const sentAt = stamp();
-      const [page, found] = await Promise.all([
-        listAlbums(api, null, signal, "shared"),
-        memberNames(api, signal),
-      ]);
-      items = page.items;
-      nextCursor = page.nextCursor;
-      names = found;
-      readAt = sentAt;
-      status = "ready";
-    } catch (error) {
-      if (signal.aborted) return;
-      problem = readProblem(error, "The albums could not be loaded");
-      status = "error";
-    }
-  }
-
-  async function showMore(): Promise<void> {
-    if (more === "loading" || nextCursor === null) return;
-    more = "loading";
-    moreProblem = null;
-    try {
-      const page = await listAlbums(api, nextCursor, signal, "shared");
-      // A page can repeat an album that moved across the cursor; it is listed once.
-      const shown = new Set(items.map((item) => item.id));
-      items = [...items, ...page.items.filter((item) => !shown.has(item.id))];
-      nextCursor = page.nextCursor;
-      more = "idle";
-    } catch (error) {
-      if (signal.aborted) return;
-      moreProblem = readProblem(error, "The albums could not be loaded");
-      more = "error";
-    }
-  }
-
+  let names: ReadonlyMap<string, string> | null = $state(null);
   onMount(() => {
-    void load();
+    void memberNames(api, signal).then((found) => {
+      names = found;
+    });
   });
+  const loading = $derived(problem === null && (items === null || names === null));
 </script>
 
-<div class="shared" aria-busy={status === "loading" || undefined}>
-  {#if status === "loading"}
+<div class="shared" aria-busy={loading || undefined}>
+  {#if problem}
+    <div class="state"><ProblemView {problem} {onretry} /></div>
+  {:else if items === null || names === null}
     <div class="state"><Spinner label="Loading albums" /></div>
-  {:else if status === "error" && problem}
-    <div class="state"><ProblemView {problem} onretry={load} /></div>
   {:else if items.length === 0}
     <div class="state">
       <EmptyState
@@ -89,17 +55,8 @@
       />
     </div>
   {:else}
-    <AlbumGrid {api} {items} {onopen} caption={(album: AlbumSummary) => sharedCaption(album, names)}
-      marker={(album: AlbumSummary) => ((seenAt.get(album.id) ?? 0) > readAt ? null : newLabel(album))}
-    />
-    {#if more === "error" && moreProblem}
-      <p class="more-problem">{moreProblem.title}</p>
-    {/if}
-    {#if nextCursor !== null}
-      <div class="more">
-        <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
-      </div>
-    {/if}
+    {@const known = names}
+    <AlbumGrid {api} {items} {onopen} {marker} caption={(album: AlbumSummary) => sharedCaption(album, known)} />
   {/if}
 </div>
 
@@ -114,15 +71,5 @@
     display: grid;
     place-items: center;
     flex: 1;
-  }
-  .more-problem {
-    margin: 0;
-    color: var(--ink-muted);
-    font: var(--type-meta);
-    letter-spacing: var(--type-meta-tracking);
-  }
-  .more {
-    display: flex;
-    justify-content: center;
   }
 </style>

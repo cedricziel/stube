@@ -70,11 +70,20 @@ export async function listContributable(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly AlbumSummary[]> {
+  return (await listShared(api, signal)).filter(mayContribute);
+}
+
+/** Every album shared with the caller, over every page. */
+export async function listShared(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly AlbumSummary[]> {
+  // A page can repeat an album that moved across the cursor; it is listed once.
   const found = new Map<string, AlbumSummary>();
   let cursor: string | null = null;
   do {
     const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
-    for (const album of page.items) if (mayContribute(album)) found.set(album.id, album);
+    for (const album of page.items) found.set(album.id, album);
     cursor = page.nextCursor;
   } while (cursor !== null);
   return [...found.values()];
@@ -343,18 +352,6 @@ export const newLabel = (album: AlbumSummary): string | null => {
   if (count < 1) return null;
   return `${count > 99 ? "99+" : String(count)} new`;
 };
-
-/** The albums shared with the caller that have something new, over every page. */
-export async function listNewShared(api: ApiAccess, signal: AbortSignal): Promise<readonly string[]> {
-  const found = new Set<string>();
-  let cursor: string | null = null;
-  do {
-    const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
-    for (const album of page.items) if (newLabel(album) !== null) found.add(album.id);
-    cursor = page.nextCursor;
-  } while (cursor !== null);
-  return [...found];
-}
 
 /** The fields an edit sends: only the ones the member changed, the title trimmed. */
 export interface AlbumEdit {
