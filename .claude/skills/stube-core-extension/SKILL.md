@@ -16,6 +16,8 @@ The core stays thin: it owns identity, authorization, blobs, jobs, events, searc
 
 ## Patterns
 
+For identity reads, share the authorized service and its output filtering across REST and MCP. For example, `ApiHandle::household_members` checks household permissions before revealing any email addresses.
+
 The contract is defined in `openspec/changes/core-foundation/design.md` (or `openspec/specs/` once archived). Follow the existing patterns rather than inventing new ones:
 
 - **Service** (D4): define the trait in `stube-sdk`, and add a typed accessor on `ModuleCtx` that reads the services map and returns `CapabilityError::NotDeclared` unless the manifest declares the capability. Implement it in a `kind = "core"` crate and register it with `ModuleCtxBuilder::service::<dyn Trait>(arc)`.
