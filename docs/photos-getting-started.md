@@ -50,13 +50,19 @@ If backup on your phone adds photos to the album, the share page says so: new ph
 
 ![Synthetic backup settings naming a phone album that is shared with the household](images/photos-getting-started/backup-shared-albums.png)
 
-To stop sharing, open the same page and choose **Remove** beside the person or beside **Everyone in the household**. They lose the album, and the others no longer see what they added. Copies they saved before stay with them.
+To stop sharing, open the same page and choose **Remove** beside the person or beside **Everyone in the household**, and confirm with **Stop sharing**. They lose the album, and the others no longer see what they added. Copies they saved before stay with them.
 
 ![Synthetic share page of an album, with the people who can see it and the people to share with](images/photos-getting-started/album-share.png)
 
+The app and the web ask first. These renders are of current main.
+
+![Synthetic question in the app before sharing with one person stops](images/photos-getting-started/album-stop-sharing.png)
+
+![Synthetic question on the web before sharing with one person stops](images/photos-getting-started/album-stop-sharing-web.png)
+
 ### Albums shared with you
 
-Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**.
+Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**. The web does the same. On the web, an open album also shows what others add within half a minute, without a reload.
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 

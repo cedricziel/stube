@@ -9,6 +9,7 @@ import 'package:stube_core/stube_core.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'background_backup.dart' show HeadlessBackupParts;
+import 'backup/account_scope.dart' show AccountScope;
 import 'backup/backup_enrollment.dart' show backupScopeFor;
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
@@ -19,6 +20,7 @@ import 'import/import_gate.dart';
 import 'import/import_queue_file.dart';
 import 'import/import_session.dart';
 import 'import/share_import_setup.dart' show NoShareIntake;
+import 'import/share_notice.dart';
 import 'import/share_run_hold.dart';
 
 /// How often a run looks for a sign-out of its account.
@@ -77,6 +79,7 @@ Future<bool> runBackgroundSharesFor(
   Future<void> cancel,
   HeadlessBackupParts parts, {
   Future<int> Function(Directory directory)? freeSpace,
+  ShareNoticePoster notices = const MethodChannelShareNotices(),
 }) async {
   var over = false;
   unawaited(cancel.then((_) => over = true));
@@ -97,6 +100,7 @@ Future<bool> runBackgroundSharesFor(
         cancel,
         parts,
         freeSpace ?? (directory) => freeBytesOf(directory)(),
+        notices,
       );
     } on Object {
       done = false;
@@ -113,10 +117,21 @@ Future<bool> _takeUp(
   Future<void> cancel,
   HeadlessBackupParts parts,
   Future<int> Function(Directory directory) freeSpace,
+  ShareNoticePoster notices,
 ) async {
   var over = false;
   unawaited(cancel.then((_) => over = true));
   Future<void> ignoreFailure(AccountSession _) async {}
+  final record = session.record;
+  final scope = backupScopeFor(record.server, record.accountId);
+  final accountKey = record.accountKey;
+  final told = ShareNotices(
+    record: shareNoticesFileFor(durable),
+    account: accountKey,
+    poster: notices,
+  );
+  // Before the server is asked: a week without it is when the person has to be told.
+  await _tellFromQueue(durable, scope, told);
   final read =
       parts.currentHousehold ??
       currentHouseholdReader(
@@ -133,8 +148,6 @@ Future<bool> _takeUp(
   if (household == null || over) return false;
   final selection = AccountSelection(File('${base.path}/selection.json'));
   await selection.load();
-  final record = session.record;
-  final scope = backupScopeFor(record.server, record.accountId);
   final stamp = ImportSessionStamp(
     scope: scope,
     household: household,
@@ -157,7 +170,6 @@ Future<bool> _takeUp(
   // Taken back by the system, or the person signed this account out: ending the import stops
   // its runs and keeps their place. The app cannot tell this engine of a sign-out, so it looks.
   final signedOut = Completer<void>();
-  final accountKey = record.accountKey;
   final fence = (await selection.load()).signOutFences[accountKey];
   final watch = Timer.periodic(_signOutLook, (_) async {
     final now = (await selection.load()).signOutFences[accountKey];
@@ -167,21 +179,28 @@ Future<bool> _takeUp(
   unawaited(stop.then((_) => import.end()));
   try {
     final opening = await import.tryOpen();
-    return switch (opening) {
-      ImportOpened(:final composition) => await settleShares(
-        composition.engine,
-        stop,
-      ),
+    switch (opening) {
+      case ImportOpened(:final composition):
+        final settled = await settleShares(composition.engine, stop);
+        if (!signedOut.isCompleted) {
+          await told.sync(
+            await composition.engine.queue.heldForTheWeek(DateTime.now()),
+          );
+        }
+        return settled;
       // The app, or another run, has it: asked again.
-      ImportHeldElsewhere() => false,
+      case ImportHeldElsewhere():
+        return false;
       // A read or a write that failed may pass; anything else does not open by waiting.
-      ImportClosed() => !over && !import.failedToOpen,
-    };
+      case ImportClosed():
+        return !over && !import.failedToOpen;
+    }
   } finally {
     watch.cancel();
     await import.end();
     // What the sign-out owes can only be done by whoever owns the account: this run, just now.
     if (signedOut.isCompleted) {
+      await notices.forget(accountKey);
       await settleImportGate(
         durable: durable,
         scope: scope,
@@ -189,6 +208,31 @@ Future<bool> _takeUp(
         ledger: selection,
       );
     }
+  }
+}
+
+// Reads the queue without owning or changing it. A week that ran out counts even when no run
+// could hold the file yet.
+Future<void> _tellFromQueue(
+  Directory durable,
+  AccountScope scope,
+  ShareNotices notices,
+) async {
+  try {
+    final queue = await openExistingImportQueue(
+      importQueueFileFor(durable),
+      scope,
+    );
+    if (queue == null) return;
+    try {
+      await notices.sync(
+        await queue.heldForTheWeek(DateTime.now(), overdue: true),
+      );
+    } finally {
+      await queue.close();
+    }
+  } on Object {
+    // A queue that cannot be read now is looked at again after the run opened it.
   }
 }
 

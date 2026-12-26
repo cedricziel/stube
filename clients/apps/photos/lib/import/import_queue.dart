@@ -1159,6 +1159,37 @@ final class ImportQueue {
             .get(),
   );
 
+  /// The shares with a file held because its week ran out ([holdUnfinished]), as of [now]. With
+  /// [overdue] also those whose week ran out and that no run has held yet; this only reads.
+  Future<Set<String>> heldForTheWeek(
+    DateTime now, {
+    Duration after = const Duration(days: 7),
+    bool overdue = false,
+  }) => _tx(() async {
+    final notYetHeld = overdue
+        ? 'UNION SELECT batch_id AS id FROM import_item WHERE state IN '
+              "('staged', 'hashing', 'waiting_network', 'uploading', 'linking') "
+              'AND ${_unfinishedWhere(null)}'
+        : '';
+    final rows = await _db
+        .customSelect(
+          'SELECT import_item.batch_id AS id FROM import_item '
+          'JOIN import_batch ON import_batch.id = import_item.batch_id '
+          "WHERE import_item.state = 'held' AND import_batch.state != 'cancelled' "
+          'AND import_batch.server = ?2 AND import_batch.account = ?3 '
+          "AND (import_item.reason = 'unfinished' OR (import_item.reason = 'unconfirmed' "
+          'AND COALESCE(import_item.retried_at, import_batch.confirmed_at) <= ?1)) '
+          '$notYetHeld',
+          variables: [
+            Variable.withInt(_ms(now.subtract(after))),
+            Variable.withString(scope.server),
+            Variable.withString(scope.account),
+          ],
+        )
+        .get();
+    return {for (final row in rows) row.read<String>('id')};
+  });
+
   /// Holds every unfinished item whose week ran out for the person's decision (design A27), and
   /// returns how many it held. An item's week runs from its share's confirmation, or from the last
   /// time it started afresh ([ImportItems.retriedAt]: the person's Retry, or its share going on

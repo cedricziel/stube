@@ -5,11 +5,13 @@
 <p>A recovery code signs you in once, so you can add a new passkey or password.</p>
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 <form method="post" action="/login/recovery">
+{% if !next.is_empty() %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
 <label for="username">Username</label>
 <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
 <label for="code">Recovery code</label>
 <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
 <button type="submit" class="primary">Continue</button>
 </form>
-<p><a href="/login">Other ways to sign in</a></p>
+<p>No code? The person who runs this server can make you a recovery link.</p>
+<p><a href="{{ login_link }}">Other ways to sign in</a></p>
 {% endblock %}

@@ -78,6 +78,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
     private suspend fun runEngine(identifier: String, onYield: () -> Unit): Boolean = coroutineScope {
         val share = identifier == ShareWork.NAME
         val engine = FlutterEngine(applicationContext)
+        ShareNotice.listen(applicationContext, engine.dartExecutor.binaryMessenger)
         val finished = CompletableDeferred<Boolean>()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, BackgroundBackup.CHANNEL)
         val task = Task(channel, identifier, ++launches, onYield)

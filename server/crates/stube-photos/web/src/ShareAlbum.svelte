@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
+  import type { AccessKept } from "@stube/ui";
   import { Button, Dialog, SharePanel } from "@stube/ui";
   import { LOOKING, LOOKING_AND_ADDING, notShownLabel } from "./albums.ts";
 
@@ -41,6 +42,17 @@
         timeZone: ctx.session.timeZone,
       }).format(new Date(iso)),
   };
+
+  /** What stopping one share asks: it says who keeps the album, so it claims no more than happens. */
+  function question(who: string, kept: AccessKept): string {
+    if (kept.throughEveryone) {
+      const adding = kept.losesAdding ? " They can no longer add to it." : "";
+      return `Stop sharing with ${who}? They can still see the album through “Everyone in the household”.${adding}`;
+    }
+    if (kept.household && kept.named)
+      return "Stop sharing with everyone in the household? People you chose by name keep the album. The others lose it, and what they added is no longer shown.";
+    return `Stop sharing with ${who}? They lose the album, and the others no longer see what they added.`;
+  }
 </script>
 
 <Button
@@ -56,7 +68,7 @@
     : "People you share with can look at the photos and videos. They cannot add, change or remove any."}>
   {#if open}
     {#key id}
-      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} onchange={() => onchange?.(openedFor)} />
+      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} confirmRemove={question} onchange={() => onchange?.(openedFor)} />
     {/key}
     <div aria-live="polite">
       {#if count}<p class="count">{count}</p>{/if}

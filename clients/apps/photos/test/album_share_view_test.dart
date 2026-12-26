@@ -299,6 +299,52 @@ void main() {
     expect(find.textContaining('Backup adds'), findsNothing);
   });
 
+  testWidgets('stop_sharing_asks_first', (tester) async {
+    roles.list.add((id: 'b', subject: _bea, role: AlbumRole.view, etag: null));
+    await open(tester, sharing: roles);
+    final question = find.text(
+      'They lose the album, and the others no longer see what they added. '
+      'Copies they saved stay with them.',
+    );
+
+    await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+    expect(find.text('Stop sharing with Bea?'), findsOneWidget);
+    expect(question, findsOneWidget);
+    await tap(tester, find.widgetWithText(TextButton, 'Cancel'));
+    expect(roles.list, hasLength(1));
+    expect(question, findsNothing);
+
+    await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
+    expect(roles.list, isEmpty);
+  });
+
+  testWidgets('somebody_the_household_still_covers_is_not_said_to_lose_it', (
+    tester,
+  ) async {
+    roles.list.addAll([
+      (id: 'b', subject: _bea, role: AlbumRole.add, etag: null),
+      (id: 'h', subject: _household, role: AlbumRole.view, etag: null),
+    ]);
+    await open(tester, sharing: roles);
+
+    await tap(tester, find.widgetWithText(TextButton, 'Remove').first);
+    expect(
+      find.text(
+        'They can still see the album through “$_everyone”. They can no '
+        'longer add to it.',
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.widgetWithText(TextButton, 'Cancel'));
+
+    await tap(tester, find.widgetWithText(TextButton, 'Remove').last);
+    expect(
+      find.textContaining('People you chose by name keep the album.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('changes_who_may_add', (tester) async {
     await open(tester, sharing: roles);
     expect(role('Bea', AlbumRole.view), findsOneWidget);
@@ -383,6 +429,7 @@ void main() {
         client: _server(beaRole: beaRole),
       );
       await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+      await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
       expect(find.text(notice), findsOneWidget);
     });
   }

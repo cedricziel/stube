@@ -21,6 +21,7 @@ class MainActivity : FlutterActivity() {
         // A share a run without the app is sending is the app's from here on. The run lets go of
         // the account's import once its upload has stopped, and only then can the app open it.
         BackupWorker.yieldShares()
+        ShareNotice.listen(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         flutterEngine.plugins.add(MediaStoreBridgePlugin())
         flutterEngine.plugins.add(PhotoSavePlugin())
         flutterEngine.plugins.add(StagingSpacePlugin())

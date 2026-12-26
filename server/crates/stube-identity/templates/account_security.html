@@ -3,7 +3,7 @@
 {% block head %}{% if passkeys_available %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Account security</h1>
-{% if restricted %}<p class="notice">You signed in with a recovery code. Add {% if passkeys_available %}a passkey or {% endif %}a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
+{% if restricted %}<p class="notice">You signed in to recover this account. Add {% if passkeys_available %}a passkey or {% endif %}a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 
 <section aria-labelledby="passkeys-heading">
@@ -73,9 +73,10 @@
 <section aria-labelledby="recovery-heading">
 <h2 id="recovery-heading">Recovery codes</h2>
 <p>Recovery codes let you sign in when you lose your passkeys and authenticator. A new set replaces the old one.</p>
+{% if no_recovery_codes %}<p class="notice">You have no recovery codes. Without them, a lost passkey or authenticator can leave you locked out.</p>{% endif %}
 <form method="post" action="/account/security/recovery-codes">
 <input type="hidden" data-form="recovery-codes" name="csrf" value="{{ csrf_recovery_codes }}">
-<button type="submit"{% if restricted %} disabled{% endif %}>Create new recovery codes</button>
+<button type="submit"{% if restricted %} disabled{% endif %}>Create {% if !no_recovery_codes %}new {% endif %}recovery codes</button>
 </form>
 </section>
 
