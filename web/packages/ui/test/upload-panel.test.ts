@@ -179,6 +179,18 @@ describe("UploadPanel as one line", () => {
     expect(await axeViolations(view.container)).toEqual([]);
   });
 
+  it("lists_the_failed_first", () => {
+    const failed = row({ id: "2", name: "b.jpg", state: "failed" });
+    render(UploadPanel, {
+      ...props,
+      rows: [row({}), failed, row({ id: "3", name: "c.jpg", state: "done" })],
+    });
+    const names = [...document.querySelectorAll(".name")].map(
+      (name) => name.textContent,
+    );
+    expect(names).toEqual(["b.jpg", "a.jpg", "c.jpg"]);
+  });
+
   it("opens_by_itself_for_a_failure_and_stays_closed_once_closed", async () => {
     const failed = row({ id: "2", state: "failed", error: "Too large" });
     const view = render(UploadPanel, { ...props, rows: [row({})] });

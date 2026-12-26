@@ -67,6 +67,14 @@
       0,
     ) / Math.max(1, counted),
   );
+  /** A short list shows what failed without scrolling to it. */
+  const listed = $derived(
+    collapsible
+      ? rows.toSorted(
+          (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
+        )
+      : rows,
+  );
   const preparing = (
     row: UploadRow,
   ): row is UploadRow & { preparing: number } =>
@@ -119,7 +127,7 @@
       {/if}
     </header>
     <ul id="{id}-rows" hidden={!shown}>
-      {#each rows as row (row.id)}
+      {#each listed as row (row.id)}
         <li>
           <span class="name">{row.name}</span>
           {#if row.state === "failed"}

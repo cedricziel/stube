@@ -175,7 +175,7 @@ The upload panel SHALL keep this in Photos and in Files. While a file is read be
 
 ### Requirement: One-line upload list in Photos
 
-In Photos the upload list SHALL be one line at the bottom, with the overall count and, while files upload, one overall progress bar. It SHALL open and close from that line by pointer and keyboard, SHALL open by itself when a file fails, and open SHALL take at most a third of the window's height.
+In Photos the upload list SHALL be one line at the bottom, with the overall count and, while files upload, one overall progress bar. It SHALL open and close from that line by pointer and keyboard, SHALL open by itself when a file fails, SHALL list failed files first, and open SHALL take at most a third of the window's height.
 
 #### Scenario: Six files, one fails
 

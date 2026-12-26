@@ -48,5 +48,5 @@ A member uploads straight into an album. Tests in `server/crates/stube-photos/we
 
 ## 6. A list that leaves the photos visible (scope `ui`, `photos`)
 
-- [x] 6.1 Keep the list to one line in Photos, opening on a failure and to at most a third of the window; prove with `web/packages/ui/test/upload-panel.test.ts` (`is_one_line_until_it_is_opened`, `opens_by_itself_for_a_failure_and_stays_closed_once_closed`) and `test/browser/upload-panel.test.ts` (`opens_to_at_most_a_third_of_the_window`).
+- [x] 6.1 Keep the list to one line in Photos, opening on a failure and to at most a third of the window; prove with `web/packages/ui/test/upload-panel.test.ts` (`is_one_line_until_it_is_opened`, `opens_by_itself_for_a_failure_and_stays_closed_once_closed`, `lists_the_failed_first`) and `test/browser/upload-panel.test.ts` (`opens_to_at_most_a_third_of_the_window`).
 - [x] 6.2 Refuse a file of 0 bytes; prove with `server/crates/stube-photos/web/tests/upload-queue.test.ts` (`an_empty_file_is_refused_and_not_sent`).
