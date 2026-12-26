@@ -406,3 +406,120 @@ it("hub_downloads_folder_by_id", async () => {
   expect(page.url()).toBe(backend.origin + "/__host");
   expect(host.errors).toEqual([]);
 });
+
+it.each(["member", "guest"])(
+  "Hub creates and revokes %s access",
+  async (kind) => {
+    const api = world.api;
+    const member = kind === "member";
+    const route = member ? "/api/v1/shares" : "/api/v1/share-links";
+    const account = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
+    const ref = `stube:core:${member ? "share" : "link"}:0190aa00-0000-7000-8000-000000000061`;
+    const object = {
+      id: REPORTS.id,
+      type: "files/folder",
+      title: REPORTS.name,
+      icon: "folder",
+      updated_at: REPORTS.modified_at,
+      deep_link: "/files/folder/" + REPORTS.id,
+    };
+    const grant = {
+      id: ref,
+      object,
+      role: member ? "editor" : "uploader",
+      created_by: SESSION.account_id,
+      created_at: REPORTS.modified_at,
+      ...(member
+        ? { subject: account }
+        : { url: "https://stube.test/s/#synthetic", has_password: false }),
+    };
+    let created: unknown;
+    let revoked = false;
+    world.api = (req) => {
+      const path = req.path.split("?")[0];
+      if (path === "/api/v1/authz/check") return { body: { allowed: true } };
+      if (path === "/api/v1/household/members")
+        return {
+          body: {
+            items: [{ id: account, display_name: "Grace", role: "member" }],
+            next_cursor: null,
+          },
+        };
+      if (path === route) {
+        if (req.method === "POST") {
+          created = JSON.parse(req.body);
+          return { status: 201, body: grant };
+        }
+        return {
+          body: {
+            items: created && !revoked ? [grant] : [],
+            next_cursor: null,
+          },
+        };
+      }
+      if (path === route + "/" + ref && req.method === "DELETE") {
+        revoked = true;
+        return { status: 204 };
+      }
+      return api(req);
+    };
+    ({ page, errors } = await openFilesHost(browser, backend, PHONE));
+    await enterReports();
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    if (member) {
+      await button("Details").tap();
+      await page.getByRole("combobox", { name: "Access" }).tap();
+      await page.getByRole("option", { name: "Can edit" }).tap();
+      await button("Share").tap();
+      await button("Remove access").tap();
+      await button("Remove access").waitFor({ state: "detached" });
+    } else {
+      await button("Upload").tap();
+      await page.getByRole("menuitem", { name: "File requests" }).tap();
+      await button("Create upload link").tap();
+      expect(
+        await page.getByLabel("Upload link", { exact: true }).inputValue(),
+      ).toBe("https://stube.test/s/#synthetic");
+      await button("Revoke request 00000061 for Reports").tap();
+      await page
+        .getByText("Request revoked. Received files are still in the folder.")
+        .waitFor();
+    }
+    expect(created).toMatchObject({
+      object: REPORTS.id,
+      role: grant.role,
+      ...(member ? { subject: account } : { expires_at: expect.any(String) }),
+    });
+    await expect.poll(() => revoked).toBe(true);
+    expect(page.url()).toBe(backend.origin + "/__host");
+    expect(errors).toEqual([]);
+  },
+);
+
+it("Hub hides the folder audience when sharing is denied", async () => {
+  const api = world.api;
+  const calls: string[] = [];
+  world.api = (req) => {
+    const path = req.path.split("?")[0]!;
+    if (path === "/api/v1/authz/check") return { body: { allowed: false } };
+    if (
+      path === "/api/v1/shares" ||
+      path === "/api/v1/share-links" ||
+      path === "/api/v1/household/members"
+    )
+      calls.push(path);
+    return api(req);
+  };
+  ({ page, errors } = await openFilesHost(browser, backend, PHONE));
+  await enterReports();
+  await page.getByRole("button", { name: "Details" }).tap();
+  await page
+    .getByText("Only people who can share this item see who has access.")
+    .waitFor();
+  expect(
+    await page.getByRole("button", { name: "Share", exact: true }).count(),
+  ).toBe(0);
+  expect(calls).toEqual([]);
+  expect(errors).toEqual([]);
+});
