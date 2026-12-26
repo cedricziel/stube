@@ -1,5 +1,3 @@
-import { caseFold } from "unicode-case-folding";
-
 type LocalFile = Pick<FileSystemFileHandle,"name"|"kind"|"getFile">;
 export type Entry = Directory | LocalFile;
 export interface Directory {
@@ -28,11 +26,6 @@ export interface Preview {
   gaps: string[];
 }
 
-// Match Files' NFC sibling keys before opening either conflicting entry.
-function key(name: string) {
-  return caseFold(name.normalize()).normalize();
-}
-
 export function supported(name: string) {
   return (
     name.length > 0 &&
@@ -48,6 +41,9 @@ export async function inspect(
   root: Directory,
   signal: AbortSignal,
 ): Promise<Preview> {
+  // Match Files' NFC sibling keys before opening either conflicting entry.
+  const { caseFold } = await import("unicode-case-folding");
+  const key = (name: string) => caseFold(name.normalize()).normalize();
   const result: Preview = {
     root,
     entries: [],
