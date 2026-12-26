@@ -36,7 +36,7 @@ use stube_sdk::settings::{EffectiveSettings, Settings};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
     ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
-    Manifest, Module, Principal, Problem, PutReceipt,
+    Manifest, Module, Principal, Problem, PutReceipt, StorageSpace,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -720,9 +720,28 @@ impl Jobs for FakeJobs {
 #[derive(Debug, Default)]
 pub struct FakeBlobs {
     files: std::sync::Mutex<Stored>,
+    space: OnceLock<StorageSpace>,
+    space_broken: std::sync::atomic::AtomicBool,
+    space_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeBlobs {
+    /// The space the store reports from now on; it reports none before.
+    pub fn set_space(&self, space: StorageSpace) {
+        let _ = self.space.set(space);
+    }
+
+    /// Makes every later space lookup fail.
+    pub fn break_space(&self) {
+        self.space_broken
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How often the space was looked up.
+    pub fn space_reads(&self) -> usize {
+        self.space_reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Stores `bytes` under the arbitrary `hash` and returns the `bytea` a node row keeps.
     pub fn store(&self, hash: [u8; 32], bytes: &[u8], media_type: Option<&str>) -> Vec<u8> {
         let hash = BlobHash::from_bytes(hash);
@@ -739,6 +758,20 @@ fn never_written() -> BlobError {
 }
 
 impl Blobs for FakeBlobs {
+    fn space<'a>(
+        &'a self,
+        _: &'a TxScope,
+    ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
+        Box::pin(async {
+            self.space_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.space_broken.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(BlobError::Backend("the usage rows are unreadable".into()));
+            }
+            Ok(self.space.get().copied())
+        })
+    }
+
     fn put<'a>(
         &'a self,
         _: &'a TxScope,

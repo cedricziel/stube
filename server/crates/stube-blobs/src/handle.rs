@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use stube_sdk::authz::Authz;
+use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
     AccountId, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream,
-    GlobalId, Grant, HouseholdId, Principal, PutReceipt,
+    GlobalId, Grant, HouseholdId, Principal, PutReceipt, StorageSpace,
 };
 use uuid::Uuid;
 
@@ -80,10 +80,7 @@ impl ModuleBlobs {
         media_type: Option<&str>,
     ) -> Result<(BlobMeta, PutReceipt), BlobError> {
         let household = scope.household();
-        let account = match scope.actor() {
-            Actor::Principal(p) => p.account_id(),
-            _ => None,
-        };
+        let account = account_of(scope);
         let settings = self.store.settings();
         let store = self.store.clone();
         let (writer, _lease, mut reservation) =
@@ -101,6 +98,18 @@ impl ModuleBlobs {
         };
         let receipt = PutReceipt::mint(meta.hash, household, self.module);
         Ok((meta, receipt))
+    }
+}
+
+/// The step free disk space is rounded down to for a caller who does not manage the
+/// household.
+const COARSE: u64 = 1 << 30;
+
+/// The account whose quota `scope` writes against; a job has none.
+fn account_of(scope: &TxScope) -> Option<AccountId> {
+    match scope.actor() {
+        Actor::Principal(p) => p.account_id(),
+        _ => None,
     }
 }
 
@@ -177,6 +186,46 @@ fn stage(error: StageError) -> BlobError {
 impl Blobs for ModuleBlobs {
     fn upload_expiry(&self) -> std::time::Duration {
         self.store.settings().upload_expiry
+    }
+
+    fn space<'a>(
+        &'a self,
+        scope: &'a TxScope,
+    ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
+        Box::pin(async move {
+            let Actor::Principal(principal) = scope.actor() else {
+                return Ok(None);
+            };
+            let household = scope.household();
+            let mut tx = self.store.begin(scope).await?;
+            let manages = self
+                .authz
+                .check(
+                    &mut tx,
+                    principal,
+                    "manage",
+                    &ObjectRef::new("core/household", household.uuid()),
+                )
+                .await
+                .map_err(|e| BlobError::Backend(format!("authorization: {e}")))?;
+            let (used, left) = crate::usage::space(
+                tx.conn(),
+                household,
+                principal.account_id(),
+                self.store.settings().quotas,
+                manages,
+            )
+            .await?;
+            tx.commit().await.map_err(crate::store::problem)?;
+            let mut disk = self.store.backend().staging_available();
+            // Exact free space moves with every new byte anyone stores, which would
+            // tell content the household holds from content it does not.
+            if !manages {
+                disk -= disk % COARSE;
+            }
+            let available = left.map_or(disk, |left| left.min(disk));
+            Ok(Some(StorageSpace::new(used, available)))
+        })
     }
 
     fn put<'a>(

@@ -40,6 +40,25 @@ Blob writes SHALL check the free space of the staging directory and of a local b
 - **WHEN** publishing to a local blob store would copy a staged file into the reserve
 - **THEN** the upload fails with 507 and the staged file is removed
 
+### Requirement: Free space told to a caller
+
+Only a principal with `core/household#manage` SHALL be told the household's usage and quota; others are told their own account's. Free disk space SHALL be rounded down to whole GiB (0 below 1 GiB) for a principal without it.
+
+#### Scenario: Probe with a copy of another member's file
+
+- **WHEN** a member stores bytes another member already holds, or the same number of new bytes
+- **THEN** their used and quota figures change in the same way
+
+#### Scenario: Member and manager
+
+- **WHEN** 5 GiB and 123 bytes are free
+- **THEN** a manager is told exactly that and another member 5 GiB
+
+#### Scenario: Nobody acting
+
+- **WHEN** a job asks
+- **THEN** it is told no figures
+
 ### Requirement: Content addressing by BLAKE3
 
 The system SHALL identify every blob by the lowercase hex BLAKE3 hash (64 characters) of its exact bytes. Within one household, identical bytes SHALL be stored once, however many uploads or owners they have.
@@ -71,7 +90,7 @@ The system SHALL store and account blobs separately per household. No API respon
 
 ### Requirement: No existence oracle between members
 
-No response visible to a principal without `core/household#manage` SHALL depend on whether another account in the household holds content that the principal cannot view. This covers check results, the principal's own usage, error statuses and grant failures.
+No response visible to a principal without `core/household#manage` SHALL depend on whether another account in the household holds content that the principal cannot view. This covers check results, the principal's own usage, error statuses and grant failures. The free disk space below is the one named exception.
 
 #### Scenario: Member uploads a file another member holds privately
 
@@ -82,6 +101,12 @@ No response visible to a principal without `core/household#manage` SHALL depend 
 
 - **WHEN** M2 asks a module to attach hash B, which only M1's private file references, without a claim and without `view` on that file
 - **THEN** the module receives `BlobError::NotFound`, the same error as for a hash that does not exist, after a constant number of checks
+
+#### Scenario: Named exception for free disk space
+
+- **WHEN** a network drive asks for free space, which it cannot work without
+- **THEN** the disk figure may move differently for bytes the household already has than for new ones, since those take no disk; rounding to whole GiB makes such a probe coarse but does not remove it
+
 
 ### Requirement: Portable on-disk layout
 
