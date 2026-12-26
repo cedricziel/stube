@@ -316,6 +316,16 @@ Owners and admins SHALL be able to create invitation links for the current house
 
 An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. Expired, revoked, exhausted or unknown tokens behave identically.
 
+#### Scenario: A new account is told to finish
+
+- **WHEN** a visitor has created an account through an invitation and it has no sign-in method yet
+- **THEN** the account security page says to add one now and that they cannot sign in again without it, and does not speak of recovering an account
+
+#### Scenario: A way into Stube
+
+- **WHEN** a signed-in account has joined through an invitation, or opens the account security page with a full session
+- **THEN** the page links to Stube
+
 #### Scenario: Existing account accepts
 
 - **WHEN** a signed-in account opens a valid invitation and confirms
