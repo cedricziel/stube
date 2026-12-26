@@ -803,7 +803,9 @@ async fn mac_conflict_visible_to_owner_only() {
             f.rest_with_idempotency(token, "POST", &report, Some(json!({"state":state})), state)
         };
         assert_eq!(observe(&owner).status, 204);
-        assert_eq!(observe(&viewer).status, 404);
+        let refused = observe(&viewer);
+        assert_eq!(refused.status, 404);
+        assert_eq!(refused.body["type"], "urn:stube:problem:not-found");
         let observed = f.rest(&owner, "GET", &report, None);
         assert_eq!(observed.body["state"], state);
         assert_eq!(observed.body["stale"], false);
@@ -811,8 +813,12 @@ async fn mac_conflict_visible_to_owner_only() {
         assert_eq!(observed.body.as_object().unwrap().len(), 3);
         let inspect = |token: &str| f.mcp_call(token, "files_sync_report", &json!({"id":gid}));
         assert_eq!(inspect(&agent).structured(), &observed.body);
-        assert_eq!(f.rest(&viewer, "GET", &report, None).status, 404);
-        assert_eq!(inspect(&reader).tool_problem()["status"], 404);
+        let denied = f.rest(&viewer, "GET", &report, None);
+        let hidden = inspect(&reader);
+        assert_eq!(denied.status, 404);
+        assert_eq!(denied.body["type"], "urn:stube:problem:not-found");
+        assert_eq!(hidden.tool_problem()["status"], 404);
+        assert_eq!(hidden.tool_problem()["type"], denied.body["type"]);
         for (user, mcp) in [(&owner, &agent), (&viewer, &reader)] {
             let listing = f.rest(user, "GET", &list, None);
             let items = &listing.body["items"];
