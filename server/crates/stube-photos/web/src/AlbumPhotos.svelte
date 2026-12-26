@@ -4,7 +4,9 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner, Toolbar } from "@stube/ui";
+  import { Button, EmptyState, Menu, ProblemView, Spinner, Toolbar } from "@stube/ui";
+  import { bulkSummary, writeState } from "./bulk.ts";
+  import { askable, asksForMenu, asksToFavourite, besideTile, itemMenu, type Point } from "./item-menu.ts";
   import {
     bulkRemoveFailure,
     COVER_CONFLICT_MESSAGE,
@@ -676,8 +678,54 @@
     void moveTo(index);
   }
 
+  /** The photo whose menu is open, and where. A selection has its own bar instead. */
+  let menu: { asset: TimelineAsset; at: Point } | null = $state.raw(null);
+  const menuId = $props.id();
+  let favouriting = false;
+  function askMenu(tile: Element, at: Point): boolean {
+    const asset = items.find((candidate) => tileId(candidate) === tile.id);
+    if (!asset || selecting) return false;
+    box?.focus();
+    activeId = asset.id;
+    menu = { asset, at };
+    return true;
+  }
+  async function favouriteOne(asset: TimelineAsset): Promise<void> {
+    if (favouriting) return;
+    favouriting = true;
+    const value = !asset.favourite;
+    const done = await writeState(api, [asset.id], "favourite", value, controller.signal);
+    favouriting = false;
+    if (left()) return;
+    if ("failed" in done) {
+      say(done.failed);
+      return;
+    }
+    say(bulkSummary("favourite", value, done.updated, done.missing));
+    await revalidate();
+  }
+  const menuItems = $derived.by(() => {
+    if (!menu) return [];
+    const { asset } = menu;
+    return itemMenu(asset.favourite, {
+      open: () => {
+        view(asset);
+      },
+      cover: canSetCover ? () => void setCover(asset.id) : undefined,
+      favourite: isOwn(asset) ? () => void favouriteOne(asset) : undefined,
+      remove: mayRemove(asset) ? () => void remove(asset.id) : undefined,
+    });
+  });
+
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === " " && selecting && activeAsset) {
+    if (asksForMenu(event) && activeAsset) {
+      event.preventDefault();
+      const tile = box?.querySelector(`[id="${tileId(activeAsset)}"]`);
+      if (tile) askMenu(tile, besideTile(tile));
+    } else if (asksToFavourite(event) && !selecting && activeAsset && isOwn(activeAsset)) {
+      event.preventDefault();
+      void favouriteOne(activeAsset);
+    } else if (event.key === " " && selecting && activeAsset) {
       event.preventDefault();
       pick(activeAsset, false);
     } else if ((event.key === "Enter" || event.key === " ") && activeAsset) {
@@ -759,6 +807,7 @@
       tabindex="0"
       style:height="{Math.ceil(items.length / columns) * rowHeight}px"
       onkeydown={onKeydown}
+      use:askable={askMenu}
       onclick={onClick}
     >
       {#each items as asset, index (asset.id)}
@@ -785,6 +834,15 @@
       </div>
     {/if}
   {/if}
+  <Menu
+    id="{menuId}-item"
+    label="Photo actions"
+    items={menuItems}
+    at={menu?.at ?? null}
+    ontoggle={(open: boolean) => {
+      if (!open) menu = null;
+    }}
+  />
   <Viewer
     bind:open={viewerOpen}
     bind:assetId={viewerId}

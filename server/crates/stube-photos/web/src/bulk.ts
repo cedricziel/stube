@@ -1,4 +1,4 @@
-import { ProblemError } from "@stube/sdk";
+import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { SELECTION_CAP } from "./selection.ts";
 import { knownValue, type StateFlag } from "./state.ts";
 import type { TimelineAsset } from "./timeline.ts";
@@ -83,4 +83,27 @@ export function bulkLabels(
     favourite: favourite ? "Unfavourite" : "Favourite",
     archived: archived.every((value) => value === true) ? "Unarchive" : "Archive",
   };
+}
+
+/** Writes one flag of some assets in one request: what it did, or the words for why it did not. */
+export async function writeState(
+  api: ApiAccess,
+  ids: readonly string[],
+  flag: StateFlag,
+  value: boolean,
+  signal: AbortSignal,
+): Promise<{ updated: number; missing: number } | { failed: string }> {
+  const failed = (title = "") => ({ failed: title || bulkFailure(flag, value) });
+  try {
+    const response = await api.fetch("/api/photos/v1/assets/state", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(bulkBody(ids, flag, value)),
+      signal,
+    });
+    if (!response.ok) return failed(await problemTitle(response));
+    return parseResults(await response.json()) ?? failed();
+  } catch {
+    return failed();
+  }
 }

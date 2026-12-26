@@ -24,6 +24,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     this.searchOffered,
     this.onSearch,
     this.onFindAlbum,
+    this.newAlbum,
     this.libraryRequests,
     super.key,
   });
@@ -67,6 +68,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
 
   /// Focuses the album filter when the person presses Find on Albums.
   final VoidCallback? onFindAlbum;
+
+  /// What the Albums list offers for **New album**, drawn in the bar.
+  final PhotosNewAlbumAction? newAlbum;
 
   /// Shows the Library each time it changes, as when the person goes back from the album list.
   final Listenable? libraryRequests;
@@ -216,7 +220,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           StubeDestination(
             label: 'Albums',
             title: 'Albums',
-            icon: 'folder',
+            icon: 'album',
             page: retainedPages,
           ),
           if (_searchOffered)
@@ -227,9 +231,12 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             ),
         ],
         actions: <Widget>[
-          if (_current == 0) ?widget.backupPill,
+          ?widget.backupPill,
           if (_current == 0 && _monthTitle.goToMonth.value != null)
             PhotosLibraryGoToMonthAction(title: _monthTitle),
+          if (_current == 1)
+            if (widget.newAlbum case final action?)
+              _NewAlbumButton(action: action),
           _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
         ],
       ),
@@ -249,6 +256,43 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
       child: screen,
     );
   }
+}
+
+/// A round plus on a phone; where there is room, the words as well.
+class _NewAlbumButton extends StatelessWidget {
+  const _NewAlbumButton({required this.action});
+
+  final PhotosNewAlbumAction action;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: action,
+    builder: (context, _) {
+      if (!action.offered) return const SizedBox.shrink();
+      final onPressed = action.onPressed == null
+          ? null
+          : () => action.onPressed?.call();
+      if (MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint) {
+        final scheme = Theme.of(context).colorScheme;
+        return IconButton.filled(
+          focusNode: action.focusNode,
+          tooltip: 'New album',
+          onPressed: onPressed,
+          // The bar's icon colour would otherwise sit on the filled circle.
+          icon: Icon(
+            Icons.add,
+            color: onPressed == null ? null : scheme.onPrimary,
+          ),
+        );
+      }
+      return FilledButton.icon(
+        focusNode: action.focusNode,
+        onPressed: onPressed,
+        icon: const Icon(Icons.add),
+        label: const Text('New album'),
+      );
+    },
+  );
 }
 
 class _RetainedPages extends StatelessWidget {
