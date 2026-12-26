@@ -171,6 +171,7 @@ void main() {
   ForegroundBackup assemble({
     BackupLedger? onLedger,
     String deviceId = 'dev-1',
+    Future<BackupPolicy?> Function()? savedPolicy,
     AccountSession? as,
     StagingSpaceBridge? bridge,
     int chunkReserveBytes = 0,
@@ -188,6 +189,7 @@ void main() {
     source: library,
     conditions: () async => conditions,
     policy: () => policy,
+    savedPolicy: savedPolicy,
     since: since ?? () => null,
     isCurrent: () => current,
     sessionEnded: sessionEnd.future,
@@ -261,6 +263,54 @@ void main() {
     for (final n in files.nodes.values)
       if (n.kind == 'file' && n.live) n.name,
   ];
+
+  test('no_report_when_saved_policy_is_unavailable', () async {
+    library.assetList = [photo(1)];
+    claim([1]);
+    await assemble(savedPolicy: () async => null).run();
+    expect(
+      requests.where((r) => r.url.path.endsWith('/phone-backups')),
+      isEmpty,
+    );
+  });
+
+  test('phone_report_failure_keeps_upload_result', () async {
+    library.assetList = [photo(1)];
+    claim([1]);
+    final inner = network;
+    Map<String, dynamic>? sent;
+    network = MockClient.streaming((request, body) async {
+      final bytes = await body.toBytes();
+      if (request.url.path == '/api/photos/v1/phone-backups') {
+        sent = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        return http.StreamedResponse(const Stream.empty(), 503);
+      }
+      return inner.send(
+        http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = bytes,
+      );
+    });
+
+    final result = await assemble().run() as RunEnded;
+
+    expect(result.stopReason, isNull);
+    expect(filed(), hasLength(1));
+    expect(sent, {
+      'household': 'h1',
+      'report': {
+        'device_id': 'dev-1',
+        'observed_ms': DateTime.utc(2026, 4, 1).millisecondsSinceEpoch,
+        'last_completed_ms': DateTime.utc(2026, 4, 1).millisecondsSinceEpoch,
+        'completed': true,
+        'done': 1,
+        'failed': 0,
+        'queued': 0,
+        'skipped': 0,
+        'unread_shared': 0,
+      },
+    });
+  });
 
   group('a scheduled run without the system\'s uploads (Android)', () {
     late AutomaticBackupSwitch automatic;
@@ -518,6 +568,10 @@ void main() {
       ).run(origin: RunOrigin.scheduled) as RunEnded;
 
       expect(ended.stopReason, 'automatic-off');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isEmpty,
+      );
       expect(native.submitted.map((c) => c.itemKey), [
         ItemKeyCodec.encode('p3', 'photo'),
       ], reason: 'only the chunk that was already at the door');
@@ -536,6 +590,10 @@ void main() {
       ).run(origin: RunOrigin.scheduled) as RunEnded;
 
       expect(ended.stopReason, 'automatic-off');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isEmpty,
+      );
       expect(
         native.submitted.map((c) => c.itemKey),
         contains(ItemKeyCodec.encode('p1', 'photo')),
@@ -721,6 +779,10 @@ void main() {
 
       final first = await runner.run() as RunEnded;
       expect(first.stopReason, 'waiting-for-wifi');
+      expect(
+        requests.where((r) => r.url.path.endsWith('/phone-backups')),
+        isEmpty,
+      );
       expect(first.uploaded, 0);
       expect(uploads.uploadCount, 0);
       expect(
@@ -770,6 +832,10 @@ void main() {
         final scheduled =
             await runner.run(origin: RunOrigin.scheduled) as RunEnded;
         expect(scheduled.stopReason, 'battery-saver');
+        expect(
+          requests.where((r) => r.url.path.endsWith('/phone-backups')),
+          isEmpty,
+        );
 
         final explicit = await runner.run() as RunEnded;
         expect((explicit.uploaded, explicit.stopReason), (1, null));

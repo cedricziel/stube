@@ -370,6 +370,50 @@ void main() {
         }),
       );
 
+  testWidgets('phone_reports_without_local_enrollment', (tester) async {
+    await arrange(tester);
+    final client = MockClient((request) async {
+      if (request.url.path != '/api/photos/v1/phone-backups') {
+        return http.Response('{}', 404);
+      }
+      expect(request.method, 'GET');
+      expect(
+        request.headers['authorization'],
+        'Bearer ${alex.tokens.accessToken}',
+      );
+      return http.Response(
+        jsonEncode({
+          'reports': [
+            {
+              'device_id': '0190aa00-0000-7000-8000-0000000000a1',
+              'observed_ms': DateTime.now().millisecondsSinceEpoch,
+              'completed': false,
+              'done': 12,
+              'failed': 1,
+              'queued': 2,
+              'skipped': 3,
+              'unread_shared': 4,
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    await start(tester, client);
+    await openBackup(tester);
+    await tester.tap(find.text('Phone backups'));
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining('Phone 0000a1').evaluate().isNotEmpty,
+      what: 'the other phone report',
+    );
+    expect(find.text('Scan interrupted.'), findsOneWidget);
+    expect(find.text('No completed scan yet.'), findsOneWidget);
+    expect(find.textContaining('3 skipped'), findsOneWidget);
+    expect(ledgerOf(alex).existsSync(), isFalse);
+  });
+
   final overdue = find.textContaining('Automatic backup has not finished');
 
   testWidgets('overdue automatic backup shows on the Library and on Backup', (

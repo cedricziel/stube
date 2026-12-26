@@ -3534,6 +3534,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.backup'),
       builder: (_) => PhotosBackupPage(
+        readReports: OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _isActiveSession(session),
+          onAuthenticationFailure: _authenticationFailure,
+        ).listPhoneBackups,
         key: ValueKey<String>(record.accountKey),
         resolve: () => resolveBackupEnrollment(
           durable: durable,
