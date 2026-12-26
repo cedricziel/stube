@@ -36,11 +36,14 @@ stube_sdk::id_kind!(Album, "music", "album");
 stube_sdk::id_kind!(Artist, "music", "artist");
 stube_sdk::id_kind!(Track, "music", "track");
 
-/// Pagination and the optional Files source filter for `GET /tracks`.
+/// Pagination and optional title and Files source filters for `GET /tracks`.
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct TracksQuery {
     #[serde(flatten, default)]
     page: PageRequest,
+    /// Literal substring of the normalized title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
     /// Full Files file id, for example `stube:files:file:<uuidv7>`.
     pub file: Option<String>,
     /// Sort order; only `title` (the default) is implemented.
@@ -588,6 +591,7 @@ fn track_routes() -> [RouteSpec; 3] {
                 .tag("music")
                 .parameter(query_parameter("cursor", Type::String))
                 .parameter(query_parameter("limit", Type::Integer))
+                .parameter(query_parameter("q", Type::String))
                 .parameter(query_parameter("file", Type::String))
                 .parameter(sort_parameter(&["title"]))
                 .response("200", json_response("TrackPage"))
@@ -875,6 +879,13 @@ pub async fn list_tracks_in(
     }
     require_track_sort(query.sort.as_deref())?;
     let file_id = query.file.as_deref().map(parse_file_filter).transpose()?;
+    let title = query.q.as_deref().map(crate::normalise::key);
+    if title.as_deref().is_some_and(|q| q.contains('\0')) {
+        return Err(Problem::validation([stube_sdk::FieldError::new(
+            "/q",
+            "Invalid title",
+        )]));
+    }
     let fingerprint = query_fingerprint(query)?;
     let after = query
         .page
@@ -895,7 +906,7 @@ pub async fn list_tracks_in(
         .transpose()?;
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let (mut visible, has_more) =
-        collect_visible_tracks(ctx, tx, principal, file_id, after, limit).await?;
+        collect_visible_tracks(ctx, tx, principal, file_id, title.as_deref(), after, limit).await?;
     if has_more {
         visible.truncate(limit);
     }
@@ -1258,6 +1269,7 @@ async fn collect_visible_tracks(
     tx: &mut stube_sdk::HouseholdTx,
     principal: &Principal,
     file_id: Option<Uuid>,
+    title: Option<&str>,
     after: Option<TrackCursor>,
     limit: usize,
 ) -> Result<(Vec<TrackRow>, bool), Problem> {
@@ -1270,6 +1282,7 @@ async fn collect_visible_tracks(
              LEFT JOIN m_music.albums a ON a.household_id=t.household_id AND a.id=t.album_id \
              WHERE t.household_id=core.current_household() AND t.state='indexed' AND t.trashed_at IS NULL \
                AND ($1::uuid IS NULL OR t.file_id=$1) \
+               AND ($5::text IS NULL OR strpos(t.title_key,$5)>0) \
                AND ($2::text IS NULL OR (t.title_key,t.id) > ($2,$3)) \
              ORDER BY t.title_key,t.id LIMIT $4",
         )
@@ -1277,6 +1290,7 @@ async fn collect_visible_tracks(
         .bind(scan_after.as_ref().map(|key| key.title_key.as_str()))
         .bind(scan_after.as_ref().map_or(Uuid::nil(), |key| key.id))
         .bind(i64::try_from(MAX_BATCH).unwrap_or(i64::MAX))
+        .bind(title)
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -2891,6 +2905,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn track_title_search_pages_only_visible_matches() {
+        let fixture = fixture().await;
+        seed_track(&fixture, "a different title", true).await;
+        seed_track(&fixture, "blue 50% north", true).await;
+        seed_track(&fixture, "blue 500 north", true).await;
+        seed_track(&fixture, "green 50% north", false).await;
+        seed_track(&fixture, "red 50% north", true).await;
+        seed_track(&fixture, "yellow 50% north", false).await;
+        let mut query: TracksQuery = serde_json::from_value(serde_json::json!({
+            "q": "  50%   NOrTH ", "limit": 1
+        }))
+        .unwrap();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let first = list_tracks_in(&fixture.world.music, &mut tx, &fixture.caller, &query)
+            .await
+            .unwrap();
+        assert_eq!(first.items[0].title, "blue 50% north");
+        query.page.cursor = Some(first.next_cursor.unwrap());
+        let last = list_tracks_in(&fixture.world.music, &mut tx, &fixture.caller, &query)
+            .await
+            .unwrap();
+        assert_eq!(last.items[0].title, "red 50% north");
+        assert!(last.next_cursor.is_none());
+        let changed = TracksQuery {
+            page: query.page,
+            ..TracksQuery::default()
+        };
+        assert!(
+            list_tracks_in(&fixture.world.music, &mut tx, &fixture.caller, &changed)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn tracks_filter_by_file_global_id() {
         let fixture = fixture().await;
         let (wanted, wanted_file) = seed_track(&fixture, "Wanted", true).await;
@@ -2901,13 +2950,12 @@ mod tests {
             &mut tx,
             &fixture.caller,
             &TracksQuery {
-                page: stube_sdk::PageRequest::default(),
                 file: Some(
                     stube_sdk::GlobalId::from_parts("files", "file", wanted_file)
                         .unwrap()
                         .to_string(),
                 ),
-                sort: None,
+                ..TracksQuery::default()
             },
         )
         .await
@@ -3006,8 +3054,7 @@ mod tests {
                     cursor: None,
                     limit: Some(1),
                 },
-                file: None,
-                sort: None,
+                ..TracksQuery::default()
             },
         )
         .await
@@ -3025,8 +3072,7 @@ mod tests {
                     cursor: first.next_cursor,
                     limit: Some(1),
                 },
-                file: None,
-                sort: None,
+                ..TracksQuery::default()
             },
         )
         .await

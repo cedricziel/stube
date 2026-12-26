@@ -286,6 +286,12 @@ The module SHALL serve tracks, albums, artists, genres and lyrics under `/api/mu
 - **WHEN** a client calls `GET /api/music/v1/tracks?file=stube:files:file:<uuid>` for an indexed audio file the caller can view
 - **THEN** the response lists exactly the track built from that file
 
+#### Scenario: Find a track by title
+
+- **WHEN** a member supplies `q` to `GET /api/music/v1/tracks` or `music_list_tracks`
+- **THEN** both page only visible tracks whose normalized title contains the normalized query as literal text, with cursors bound to the query
+- **AND** hidden or revoked matches contribute neither items nor a continuation
+
 #### Scenario: Invalid sort
 
 - **WHEN** a client calls `GET /api/music/v1/tracks?sort=loudness`
