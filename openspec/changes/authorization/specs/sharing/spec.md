@@ -426,7 +426,7 @@ The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shar
 
 #### Scenario: Revocation stays within approved modules
 
-- **WHEN** an agent lacks write scope for the linked module, even on a retry
+- **WHEN** either the agent token or the current app approval lacks write scope for the linked module, even on a retry
 - **THEN** the call fails without changing guest access
 
 #### Scenario: Share awaits confirmation

@@ -323,3 +323,59 @@ async fn revoke_link_confirmation() {
     assert_eq!(retry.structured(), confirmed.structured(), "{}", retry.text);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoke_link_after_approval_narrows() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+    let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", "core:write files:write", "/mcp", f.home);
+    let id = upload_request(&f, &user);
+    let tool = "core_revoke_share_link";
+    let args = json!({"id":id,"idempotency_key":"stop"});
+    let listed = f.mcp_call(&agent, "core_list_my_links", &json!({}));
+    assert_eq!(listed.structured()["items"][0]["id"], id);
+    let previous = create(
+        &f,
+        &user,
+        "/api/v1/share-links",
+        json!({"object":listed.structured()["items"][0]["object"]["id"],"role":"uploader"}),
+        "previous",
+    );
+    let replay = json!({"id":previous.to_string(),"idempotency_key":"previous-stop"});
+    let first = f.mcp_call(&agent, tool, &replay);
+    assert_eq!(
+        first.structured(),
+        &json!({"revoked":true}),
+        "{}",
+        first.text
+    );
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "links.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query("UPDATE core.mcp_approvals SET scopes = ARRAY['core:write'] WHERE household_id = $1 AND account_id = $2")
+        .bind(f.home).bind(f.account.uuid()).execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    let retried = f.mcp_call(&agent, tool, &replay);
+    assert_eq!(
+        retried.tool_problem()["type"],
+        "urn:stube:problem:forbidden",
+        "{}",
+        retried.text
+    );
+    let denied = f.mcp_call(&agent, tool, &args);
+    assert_eq!(
+        denied.tool_problem()["type"],
+        "urn:stube:problem:forbidden",
+        "{}",
+        denied.text
+    );
+    assert_eq!(
+        f.rest(&user, "GET", "/api/v1/share-links?mine=true", None)
+            .body["items"][0]["id"],
+        id
+    );
+    f.stop().await;
+}

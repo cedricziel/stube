@@ -497,13 +497,7 @@ pub(crate) async fn revoke_with_replay(
     };
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
     if replay.is_some() {
-        let (module, _) = object
-            .type_name
-            .split_once('/')
-            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-        if !principal.scopes().has(&format!("{module}:write")) {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
+        require_revoke_grant(tx.conn(), household, principal, &object).await?;
     }
     if !crate::shares::module_enabled(ctx, household, &object).await? {
         return Err(Problem::core(CoreProblem::NotFound));
@@ -563,6 +557,41 @@ pub(crate) async fn revoke_with_replay(
     }
     tx.commit().await?;
     Ok(result)
+}
+
+// The catalogue knows the core scope, but only the link row tells us the
+// target module. Hold the current approval through commit, even on a retry
+// with a still-valid token issued before the person narrowed their grant.
+async fn require_revoke_grant(
+    conn: &mut sqlx::PgConnection,
+    household: HouseholdId,
+    principal: &Principal,
+    object: &ObjectRef,
+) -> Result<(), Problem> {
+    let forbidden = || Problem::core(CoreProblem::Forbidden);
+    let account = principal.account_id().ok_or_else(forbidden)?;
+    let client = principal.client_id().ok_or_else(forbidden)?;
+    let (module, _) = object.type_name.split_once('/').ok_or_else(forbidden)?;
+    let write = format!("{module}:write");
+    if !principal.scopes().has(&write) || !principal.scopes().has("core:write") {
+        return Err(forbidden());
+    }
+    sqlx::query(
+        "SELECT 1 FROM core.mcp_approvals
+          WHERE household_id = $1 AND account_id = $2 AND client_id = $3
+            AND revoked_at IS NULL AND 'core_revoke_share_link' = ANY(tool_snapshot)
+            AND 'core:write' = ANY(scopes) AND $4 = ANY(scopes)
+          FOR SHARE",
+    )
+    .bind(household)
+    .bind(account.uuid())
+    .bind(client.as_str())
+    .bind(write)
+    .fetch_optional(conn)
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(forbidden)?;
+    Ok(())
 }
 
 /// Whether the link is still redeemable: the row exists, is unrevoked and unexpired.

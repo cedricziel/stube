@@ -103,7 +103,7 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 - [ ] 15.1 `core_authz_check` (read-only) and `core_list_shares` (read-only) as `ToolSpec`s with `ParityCase`s; test first: `mcp::tests::check_tool_matches_rest`, `list_shares_tool_matches_rest`, `member_agent_explain_returns_forbidden_problem`.
 - [ ] 15.2 `core_share`, `core_update_share` (`PATCH /shares/{id}`, with the `etag` as an argument), `core_unshare` as destructive tools requiring confirmation and `idempotency_key`, confirmation text without user-controlled strings; no tool creates share links (REST-only, R43); test first: `mcp::tests::share_tool_denied_returns_forbidden_problem`, `share_waits_for_confirmation`, `share_without_idempotency_key_400`, `retried_share_with_same_key_replays`, `confirmation_names_global_id_not_title`, `exposing_tools_annotated_destructive`, `no_tool_creates_share_link`, `create_share_link_tool_name_is_32602`.
-- [x] 15.2a Revoke an existing share link by global ID through the destructive MCP tool, using the host's approval, confirmation and transactional replay. Test first with `revoke_link_parity` and `revoke_link_confirmation` in stube/tests/private_folder.rs.
+- [x] 15.2a Revoke an existing share link by global ID through the destructive MCP tool, using the host's approval, confirmation and transactional replay. Test first with `revoke_link_parity`, `revoke_link_after_approval_narrows` and `revoke_link_confirmation` in stube/tests/private_folder.rs.
 
 ## 16. Verification
 
