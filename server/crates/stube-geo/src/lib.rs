@@ -62,7 +62,11 @@ pub struct Country<'a> {
 /// What a coordinate resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place<'a> {
-    /// The `GeoNames` id of the place that named it, enough to [`Gazetteer::resolve`] it again.
+    /// The `GeoNames` id of the place that named it. [`Gazetteer::resolve`] gives that place's
+    /// own names again in both languages, but always with city, region and country: a lookup
+    /// leaves out the region and country beside a border and the city beyond [`CITY_KM`], so
+    /// what a lookup found is only what it returned, and a caller that stores it keeps the
+    /// parts it was given and takes names from `resolve` for those parts alone.
     pub geoname: u32,
     /// The city, only when a place covers the coordinate or lies within [`CITY_KM`].
     pub city: Option<Names<'a>>,

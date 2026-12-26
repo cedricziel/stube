@@ -11,12 +11,12 @@ gzip of columnar streams (format below) and `geodata.lock.json`, which records e
 retrieval date (--retrieved) and SHA-256, so the file can be reproduced. GeoNames data is CC BY 4.0.
 
 Format (all integers are LEB128 varints, signed ones zigzag; strings are UTF-8, newline-ended):
-    magic "SGEO1\\n"
+    magic "SGEO2\\n"
     countries: n, then per country: iso2 string, English name, German name ("" if equal)
     regions:   n, then per region: country index, code string, English name, German name
     places:    n, then these columns each in full, in this order, places sorted by (lat, lon, id):
                lat delta from the previous place, the first from -90 degrees (units of 0.001 degree), lon, geoname id, country index, region index (n_regions = none),
-               English name, German name ("" if equal)
+               population, English name, German name ("" if equal)
 """
 import argparse
 import datetime
