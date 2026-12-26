@@ -8,6 +8,9 @@
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
+  import Uploads from "./Uploads.svelte";
+  import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
+  import { uploads } from "./uploads.ts";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, canUseAlbums, parseAlbumRoute } from "./albums.ts";
   import { parseAssetRoute } from "./routes.ts";
@@ -75,6 +78,43 @@
         : ctx.route,
     ),
   );
+  // Uploads go through the window that opened last; they keep going once it closes.
+  untrack(() => {
+    uploads.attach({
+      api: ctx.api,
+      progress: (taskId, state) => {
+        ctx.progress(taskId, state);
+      },
+    });
+  });
+  /** A link, and a person without a home space, have nowhere to upload to. */
+  let canUpload = $state(false);
+  let picker: HTMLInputElement | undefined = $state();
+  async function checkHome(): Promise<void> {
+    if (canUpload || ctx.session.kind === "link") return;
+    try {
+      const home = await homeRoot(ctx.api, ctx.signal);
+      // Read after the home space, so a switch between the two is seen.
+      const here = await inSessionHousehold(ctx.api, ctx.session.householdId, ctx.signal);
+      uploads.usePageHome(here ? home : null);
+      canUpload = home !== undefined;
+    } catch (error) {
+      // Asked again when the window gets the focus.
+      if (!ctx.signal.aborted) console.warn(error);
+    }
+  }
+  const carriesFiles = (event: DragEvent): boolean =>
+    event.dataTransfer?.types.includes("Files") ?? false;
+  /** Without this the browser opens the dropped file in place of the app. */
+  function dragOver(event: DragEvent): void {
+    if (carriesFiles(event)) event.preventDefault();
+  }
+  function dropFiles(event: DragEvent): void {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    if (canUpload && !onAlbums && assetRoute === null)
+      uploads.add([...(event.dataTransfer?.files ?? [])]);
+  }
   /** The route on screen. */
   let current: Route = $state(untrack(() => ctx.route));
   provideCaller(untrack(() => ctx.session.accountId));
@@ -985,10 +1025,16 @@
     return { firstItem: firstRow * columns, lastItem: lastRow * columns };
   }
 
+  /** Where a tile's row starts in the scroller. */
+  function tileTop({ monthIndex, offset }: { monthIndex: number; offset: number }): number {
+    const layout = monthLayouts[monthIndex];
+    return layout ? layout.top + headerHeight + Math.floor(offset / columns) * rowHeight : 0;
+  }
+
   function revealActive(): void {
     const layout = gridActive && monthLayouts[gridActive.monthIndex];
     if (!gridActive || !layout || !viewport) return;
-    const top = layout.top + headerHeight + Math.floor(gridActive.offset / columns) * rowHeight;
+    const top = tileTop(gridActive);
     const bottom = top + rowHeight;
     let next = scrollTop;
     if (top - headerHeight < scrollTop) next = top - headerHeight;
@@ -1092,8 +1138,29 @@
   }
   let redirected: Route | null = null;
 
+  /** Reads the timeline again for new uploads, with the member's place kept under them. */
+  async function showLanded(): Promise<void> {
+    const top = scrollTop;
+    // At the very top the member stays there and sees what is new.
+    const anchor =
+      top > 0 ? gridEntries.find((entry) => tileTop(entry) + rowHeight > top) : undefined;
+    const before = anchor ? tileTop(anchor) : 0;
+    await revalidate();
+    await tick();
+    if (!anchor || !viewport) return;
+    const now = gridEntries.find((entry) => entry.asset.id === anchor.asset.id);
+    if (!now) return;
+    // By how far the tile moved, so a scroll made meanwhile stays.
+    viewport.scrollTop += tileTop(now) - before;
+    scrollTop = viewport.scrollTop;
+  }
+
   onMount(() => {
+    const stopUploads = uploads.onLanded(() => {
+      if (timelineStarted) void showLanded();
+    });
     const focus = () => {
+      void checkHome();
       if (timelineStarted) void revalidate();
     };
     window.addEventListener("focus", focus);
@@ -1160,10 +1227,13 @@
       void initialize();
     }
     leaveAlbumsWithoutAccess(current);
+    // After the timeline's own reads: the button may come a moment later.
+    void checkHome();
     return () => {
       window.removeEventListener("focus", focus);
       stopEvents();
       stopRoute();
+      stopUploads();
     };
   });
 </script>
@@ -1197,7 +1267,15 @@
   />
 {/snippet}
 
-<main class="photos" aria-label="Photos" data-route={current.path} bind:this={page}>
+<!-- The button does by keyboard what a drop does. -->
+<main
+  class="photos"
+  aria-label="Photos"
+  data-route={current.path}
+  bind:this={page}
+  ondragover={dragOver}
+  ondrop={dropFiles}
+>
   {#if albumsAllowed && !compact}
     <PhotosNav variant="top" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
   {/if}
@@ -1232,7 +1310,23 @@
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
   <header class="topbar">
-    <h1>Photos</h1>
+    <div class="title">
+      <h1>Photos</h1>
+      {#if canUpload}
+        <Button variant="primary" onclick={() => picker?.click()}>Upload</Button>
+        <input
+          bind:this={picker}
+          type="file"
+          multiple
+          accept={ACCEPT}
+          hidden
+          onchange={(event) => {
+            uploads.add([...(event.currentTarget.files ?? [])]);
+            event.currentTarget.value = "";
+          }}
+        />
+      {/if}
+    </div>
     {#if members}
       <div class="views" bind:this={views}>
         <RadioGroup
@@ -1444,6 +1538,7 @@
     />
   {/if}
   </div>
+  <Uploads />
   {#if albumsAllowed && compact}
     <PhotosNav variant="bottom" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
   {/if}
@@ -1500,6 +1595,12 @@
     margin: 0;
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
   }
   .scrubber {
     display: flex;

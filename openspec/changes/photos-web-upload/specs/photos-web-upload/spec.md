@@ -20,6 +20,11 @@ The timeline page SHALL offer a member with a home space a button that opens the
 - **WHEN** a member drops two photos on the timeline
 - **THEN** both are uploaded as if chosen with the button
 
+#### Scenario: The upload appears on the open timeline
+
+- **WHEN** an upload is done and its asset appears within 2 minutes, with the timeline open and no events from the host
+- **THEN** the timeline shows it without a reload, and keeps the member's scroll position and selection
+
 #### Scenario: Denied without a home space
 
 - **WHEN** a person without a home space opens the timeline and drops a photo
@@ -38,6 +43,16 @@ The client SHALL accept the media types Photos indexes. When the browser gives n
 
 - **WHEN** a member chooses a PDF and a JPEG
 - **THEN** the PDF is named as not supported, nothing is sent for it, and the JPEG is uploaded
+
+#### Scenario: Denied after a household switch
+
+- **WHEN** a member switches account or household in another tab, before choosing files or while chosen files wait, upload, or wait for "Upload anyway" or Retry
+- **THEN** those files fail with "You switched to another account or household. Reload this page, then choose the files again.", no file is created and nothing is added to an album
+
+#### Scenario: Unknown home space
+
+- **WHEN** files are chosen before the page knows its home space
+- **THEN** they fail with "Could not check where to upload. Try again." and nothing is sent
 
 ### Requirement: Identical content is sent once
 
