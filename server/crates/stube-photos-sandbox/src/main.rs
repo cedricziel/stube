@@ -406,6 +406,16 @@ fn open_regular_at(
     Ok(bytes)
 }
 
+/// The kinds of work the launcher confines a decoder for.
+#[cfg(target_os = "linux")]
+const STAGES: [&str; 5] = [
+    "video-probe",
+    "video-poster",
+    "thumbnail",
+    "preview",
+    "pdf-text",
+];
+
 #[cfg(target_os = "linux")]
 fn validate_request(request: &Request) -> Result<(), Box<dyn std::error::Error>> {
     if request.memory_bytes == 0
@@ -414,8 +424,7 @@ fn validate_request(request: &Request) -> Result<(), Box<dyn std::error::Error>>
         || !request.input.is_file()
         || !request.output_dir.is_dir()
         || !request.executable.is_absolute()
-        || !["video-probe", "video-poster", "thumbnail", "preview"]
-            .contains(&request.stage.as_str())
+        || !STAGES.contains(&request.stage.as_str())
         || request.arguments.iter().any(|arg| arg.contains('\0'))
         || request
             .thumbhash_image
@@ -731,6 +740,36 @@ mod tests {
         blocked_syscalls, elf_interpreter, output_access, read_bounded, read_bounded_tail,
         toolchain_access,
     };
+
+    #[test]
+    fn a_request_for_each_known_stage_is_valid_and_an_unknown_one_is_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let input = env::current_exe()?;
+        let request = |stage: &str| super::Request {
+            executable: "/usr/bin/pdftotext".into(),
+            stage: stage.to_owned(),
+            arguments: Vec::new(),
+            input: input.clone(),
+            output_dir: env::temp_dir(),
+            thumbhash_image: None,
+            thumbhash_output: None,
+            memory_bytes: 1 << 20,
+            cpu_seconds: 1,
+            output_bytes: 1 << 20,
+            allow_weak_sandbox: false,
+        };
+        for stage in [
+            "video-probe",
+            "video-poster",
+            "thumbnail",
+            "preview",
+            "pdf-text",
+        ] {
+            assert!(super::validate_request(&request(stage)).is_ok(), "{stage}");
+        }
+        assert!(super::validate_request(&request("ocr")).is_err());
+        Ok(())
+    }
 
     #[test]
     fn thumbhash_storage_errors_are_retryable() {

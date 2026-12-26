@@ -15,12 +15,10 @@ import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/share_sheet.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../support/bundled_font.dart';
+
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
-const _fontFamily = 'Atkinson Hyperlegible Next';
-final _fontPath =
-    Platform.environment['PHOTOS_SCREEN_EXPORT_FONT'] ??
-    '/System/Library/Fonts/Supplemental/Arial.ttf';
 
 const _account = ShareAccount(
   identity: ShareIdentity(
@@ -75,12 +73,7 @@ void main() {
 
   setUpAll(() async {
     if (output == null) return;
-    final font = await File(_fontPath).readAsBytes();
-    for (final family in [_fontFamily, 'Roboto']) {
-      await (FontLoader(
-        family,
-      )..addFont(Future.value(ByteData.sublistView(font)))).load();
-    }
+    await loadBundledFont();
     final root = Platform.environment['FLUTTER_ROOT'];
     if (root == null) fail('Run this through flutter so FLUTTER_ROOT is set.');
     final icons = await File(

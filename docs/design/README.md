@@ -267,4 +267,4 @@ For example, `color.surface-raised` becomes `--surface-raised` in CSS and `surfa
 
 ## Fonts
 
-The font files are not committed here. The build vendors the woff2 files with the shell: Atkinson Hyperlegible Next (variable, latin and latin-ext subsets) and Atkinson Hyperlegible Mono (variable, latin). The Flutter apps bundle the same families. The source is Google Fonts (fonts.google.com), under the family names "Atkinson Hyperlegible Next" and "Atkinson Hyperlegible Mono". The design system artifact holds copies under `fonts/`.
+The font files are not committed here. The build vendors the woff2 files with the shell: Atkinson Hyperlegible Next (variable, latin and latin-ext subsets) and Atkinson Hyperlegible Mono (variable, latin). The Flutter apps bundle the same families as variable TTF files of the same release, from `clients/packages/stube_ui/fonts`, where `fonts.lock.json` pins each file; their licence is on the licence page each app opens from its settings. The source is Google Fonts (fonts.google.com), under the family names "Atkinson Hyperlegible Next" and "Atkinson Hyperlegible Mono". The design system artifact holds copies under `fonts/`.

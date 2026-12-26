@@ -11,6 +11,7 @@ const spawn = (): Worker =>
 export function hashInWorker(
   file: File,
   signal: AbortSignal,
+  onRead?: (fraction: number) => void,
 ): Promise<string | null> {
   // Test environments have no workers; browsers all do.
   if (typeof Worker === "undefined") return Promise.resolve(null);
@@ -36,7 +37,11 @@ export function hashInWorker(
       reject(signal.reason as Error);
     };
     signal.addEventListener("abort", abort, { once: true });
-    worker.onmessage = (event: MessageEvent<string | null>) => {
+    worker.onmessage = (event: MessageEvent<number | string | null>) => {
+      if (typeof event.data === "number") {
+        onRead?.(event.data / file.size);
+        return;
+      }
       settle(true);
       resolve(event.data);
     };

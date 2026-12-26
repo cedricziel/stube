@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/platform_save_dialog.dart';
 import 'package:general/modules/web_module_mount.dart';
@@ -239,6 +240,77 @@ void main() {
 
   bool opened() =>
       find.byKey(const ValueKey('fake-webview')).evaluate().isNotEmpty;
+
+  testWidgets('calendar opens inside Hub without launching a browser', (
+    tester,
+  ) async {
+    expect(generalOAuthApp.modules, contains('calendar'));
+    server.modules[homeId] = [
+      navModule('calendar', 'Calendar', icon: 'list'),
+      navModule('files', 'Files', icon: 'folder'),
+    ];
+    server.extraManifestModules.add({
+      'id': 'calendar',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {'name': 'Calendar', 'icon': 'list'},
+        'routes': ['/calendar/agenda'],
+        'open_with': <Object>[],
+      },
+      'bundle': {
+        'entry': '/ui/modules/calendar/index.js',
+        'css': <String>[],
+        'contract': '^1.3',
+        'runtime': 'shared',
+        'windows': {'multi': false},
+        'backgrounds': <Object>[],
+        'accepts': <String>[],
+      },
+      'content_reads': <String>[],
+    });
+    await open(tester);
+    await tester.tap(inBar('Calendar'));
+    final hosts = platform.controllers.whereType<HostController>();
+    await settleOrFail(
+      tester,
+      done: () =>
+          hosts.length == 2 &&
+          hosts.every((host) => host.pages.any((page) => page.baseUrl != null)),
+      what: 'both hosted apps',
+    );
+    final calendar = hosts.singleWhere(
+      (host) => host.pages.last.html.contains('/ui/modules/calendar/index.js'),
+    );
+    for (final host in hosts) {
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': homeId},
+        }),
+      );
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'ready',
+          'args': {'route': '/'},
+        }),
+      );
+    }
+    await idle(tester);
+    expect(opened(), isTrue);
+    await tester.tap(inBar('Files'));
+    await idle(tester);
+    await tester.tap(inBar('Calendar'));
+    await idle(tester);
+    expect(platform.controllers, hasLength(2));
+    expect(calendar.pages.last.html, contains('/ui/modules/calendar/index.js'));
+    expect(opened(), isTrue);
+    expect(launched, isEmpty);
+  });
 
   testWidgets('files_tab_mounts_the_real_bundle_for_the_verified_session', (
     tester,

@@ -19,12 +19,14 @@ import 'package:stube_ui/stube_ui.dart';
 import '../backup_health.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
+import '../household_members_page.dart';
 import '../household_search_page.dart';
 import '../household_switcher.dart';
 import '../incoming_links.dart';
 import '../modules_index.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
+import '../sessions_page.dart';
 import '../shared_link.dart';
 import '../sharing/hosted_uploads_host.dart';
 import '../sharing/share_review.dart';
@@ -48,7 +50,7 @@ import 'web_module_mount.dart';
 /// returns to the foreground and when the person retries, feeds the bar, each module's page and
 /// Settings → Modules, so they cannot disagree. Every refresh replaces it whole, so a module that
 /// is turned off, a denied list or another account leaves no page, row or link behind. Live
-/// module-state events are task 25.3. Files and Music use the embedded web host when
+/// module-state events are task 25.3. Files, Calendar and Music use the embedded web host when
 /// [loadHostPage] is given. Native modules use their registered pages.
 class ModuleShell extends StatefulWidget {
   /// Creates the shell for [session].
@@ -135,12 +137,13 @@ const _settingsId = 'settings';
 const _filesId = 'files';
 
 /// Modules that can run in the embedded web host.
-const _webModules = {'files', 'music'};
+const _webModules = {'files', 'calendar', 'music'};
 
 class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
+  Route<void>? _accountRoute;
   Route<void>? _modulesRoute;
   Route<void>? _linkRoute;
   NavigatorState? _navigator;
@@ -226,7 +229,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _dropShares();
     _generation++;
     final navigator = _navigator;
-    for (final route in [_modulesRoute, _linkRoute, _shareRoute]) {
+    for (final route in [
+      _modulesRoute,
+      _accountRoute,
+      _linkRoute,
+      _shareRoute,
+    ]) {
       if (route == null || navigator == null) continue;
       // The tree is locked while this runs; take the screen off right after.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -442,6 +450,48 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
+  void _openAccountPage({MyHousehold? household}) {
+    if (_accountRoute != null) return;
+    if (household != null && !_isCurrentHousehold(household.id)) return;
+    final session = widget.session;
+    final navigator = _navigator = Navigator.of(context);
+    late final MaterialPageRoute<void> route;
+    bool current() =>
+        mounted &&
+        identical(widget.session, session) &&
+        _accountRoute == route &&
+        route.isCurrent &&
+        !_signingOut &&
+        _switching == null &&
+        (household == null || _isCurrentHousehold(household.id));
+    route = MaterialPageRoute<void>(
+      builder: (context) => household == null
+          ? SessionsPage(
+              client: MySessionsClient(
+                session: session,
+                httpClient: widget.httpClient,
+                isCurrent: current,
+                onAuthenticationFailure: _endSession,
+              ),
+            )
+          : HouseholdMembersPage(
+              household: household,
+              client: HouseholdMembersClient(
+                session: session,
+                httpClient: widget.httpClient,
+                isCurrent: current,
+                onAuthenticationFailure: _endSession,
+              ),
+            ),
+    );
+    _accountRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_accountRoute == route) _accountRoute = null;
+      }),
+    );
+  }
+
   void _openModules() {
     final household = widget.session.tokens.household;
     final navigator = _navigator = Navigator.of(context);
@@ -510,6 +560,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _closeModules() {
+    final account = _accountRoute;
+    if (account != null && account.isActive) {
+      _navigator?.removeRoute(account);
+    }
     final route = _modulesRoute;
     if (route != null && route.isActive) _navigator?.removeRoute(route);
     final link = _linkRoute;
@@ -1313,6 +1367,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         session: widget.session,
         httpClient: widget.httpClient,
         switchTo: _switchHousehold,
+        openMembers: (household) => _openAccountPage(household: household),
         onSignInAgain: widget.onSignInAgain,
         onAuthenticationFailure: _endSession,
       ),
@@ -1339,9 +1394,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                   : 'Photos',
               onTap: _searchHousehold,
             ),
+          StubeValueTile(
+            title: 'Sessions and devices',
+            value: 'Review sign-ins or sign out another device',
+            onTap: _openAccountPage,
+          ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(
-              icon: hostsFiles ? 'files' : 'grid',
+              icon: 'link',
               title: 'Open a link',
               value: hostsFiles
                   ? 'An app address, Files folder or file'
@@ -1354,6 +1414,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             httpClient: widget.httpClient,
             onAuthenticationFailure: _endSession,
           ),
+          const StubeLicensesTile(appName: 'Stube Hub'),
         ],
       ),
     );

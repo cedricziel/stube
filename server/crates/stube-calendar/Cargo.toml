@@ -15,6 +15,7 @@ kind = "module"
 workspace = true
 
 [dependencies]
+stube-web-embed.workspace = true
 stube-dav.workspace = true
 quick-xml.workspace = true
 futures-util = { workspace = true, default-features = false, features = ["std"] }
@@ -36,3 +37,6 @@ stube-db = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[build-dependencies]
+stube-web-embed.workspace = true

@@ -123,3 +123,42 @@ Files web SHALL let a member with a read-only directory picker preview one local
 
 - **WHEN** the member closes the dialog or the session ends during enumeration
 - **THEN** the client stops before the next read and discards late results
+
+### Requirement: Confirm a private copy from the synced folder
+
+Files web SHALL require explicit consent for the displayed source, account, household and new Home folder. The client SHALL reconcile each selected item against private Files metadata and the parent listing, preserve modification times and empty directories, and report gaps separately. It SHALL stop at the first uncertain result and distinguish failed and remaining entries.
+
+#### Scenario: Confirm and retry a lost response
+
+- **WHEN** a signed-in member confirms a private copy and the reply to a guarded create is lost
+- **THEN** retry in the open dialog rechecks the private path and repeats the create with the original Idempotency-Key, without uploading verified files again
+- **AND** the member can open the same folder and see the same entries as files_list
+
+#### Scenario: Destination becomes shared
+
+- **WHEN** access changes before the next file and Files denies the private read or write with 403 urn:stube:problem:forbidden or hides the node with 404 urn:stube:problem:not-found
+- **THEN** no further transfer starts, the member is warned that earlier copies may be visible, and the receipt leaves later entries unverified
+
+#### Scenario: The source or copy no longer matches
+
+- **WHEN** a file changes after selection or the listed identity, path, date, size or digest differs
+- **THEN** the receipt marks the entry unverified and asks for a fresh preview without replacing anything
+
+### Requirement: Resume an interrupted copy in the same browser
+
+After consent Files web SHALL retain progress across restart without saving source handles, file names, credentials or bytes. It SHALL require a matching source, destination, origin, account, Home and household and recheck private access. A user SHALL be able to forget local progress without deleting copies.
+
+#### Scenario: Reopen after losing a create reply
+
+- **WHEN** a member reselects an unchanged folder after closing the dialog during creation and confirms resume
+- **THEN** the browser rechecks private access and retries the lost create with the original Idempotency-Key, verifies the same files without reupload and clears the local record on completion
+
+#### Scenario: Another account or changed source
+
+- **WHEN** another account opens the same named folder or the original member selects different bytes with the same file metadata
+- **THEN** the other account sees no saved progress and the changed source cannot resume the original transfer
+
+#### Scenario: Revoke access or forget progress
+
+- **WHEN** the server refuses the saved private path with 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** no further upload starts and the member can forget the record without changing either library

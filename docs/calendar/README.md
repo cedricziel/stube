@@ -123,3 +123,44 @@ checks both refresh methods and reimports the exact export into a fresh
 household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
 in both zones. These checks cover HTTP clients and an independent file reader.
 Compatibility with specific phone apps still needs the two-phone check above.
+
+## Find a pickup on the web
+
+Build the web workspace with `make web` before compiling the Calendar feature.
+When Calendar is enabled, choose **Calendar**. The agenda lists ten shared
+series at a time, newest IDs first. Use **Older series** for the next group.
+Use **Later occurrences** and **Earlier occurrences** to page through 40
+pickups at a time. Titles over 120 characters appear shortened. The shared
+calendar keeps the full title.
+Times use the device's time zone. **Refresh** starts over with current access.
+Personal calendars on your device stay separate.
+
+### Share a weekly event
+
+Choose **New event**, enter a title, date and start and end times in 24-hour
+format. Check the time zone before saving. Choose Berlin, New York or UTC
+and enter 2 to 52 weekly occurrences. **Share with household** makes the
+series visible and editable by household members except guests. If the
+connection drops, **Retry save** sends the same request again.
+
+### Change a pickup
+
+Choose **Move** under the occurrence you want to change. Edit the date or
+times in the event's time zone and select **Move this occurrence**. Refresh
+the other client. If a newer revision wins, refresh and check it before
+editing again. The supported profile allows one exception per series. Once
+moved, only that occurrence can move again. Imported overnight events or
+times with seconds remain view-only in this editor.
+
+### Check the same pickup in Hub
+
+Open **Calendar** in Hub. If you signed in before Calendar became available,
+sign out and sign back in to authorize it. The agenda stays in the app.
+
+On web, create three weekly Berlin pickups starting March 21, 2027 at 09:00.
+Open Hub in New York. Move the middle pickup to 11:00 Berlin time in Hub,
+refresh on web and compare both displays with the drill above. Revoke the
+second account's access and refresh. No pickup should remain. Record the
+client versions and results with synthetic data only. The Chromium test
+uses Hub's host page with a simulated platform bridge. The physical phone
+trial remains outstanding.

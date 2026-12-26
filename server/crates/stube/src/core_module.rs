@@ -62,15 +62,18 @@ impl CoreTools {
         }
     }
 
+    fn context(&self) -> Result<&stube_sdk::ModuleCtx, Problem> {
+        self.context
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
     async fn my_links(
         &self,
         principal: &stube_sdk::Principal,
         args: &Value,
     ) -> Result<Value, Problem> {
-        let context = self
-            .context
-            .get()
-            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let context = self.context()?;
         let cursor = args
             .get("cursor")
             .and_then(Value::as_str)
@@ -82,6 +85,22 @@ impl CoreTools {
             })
             .await?;
         serde_json::to_value(page).map_err(|error| Problem::internal(&error))
+    }
+
+    async fn revoke_link(&self, ctx: &dyn ToolCallCtx, args: &Value) -> Result<Value, Problem> {
+        let context = self
+            .context
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let id = args["id"]
+            .as_str()
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let replay = ctx
+            .replay()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        self.authz
+            .revoke_share_link(context, ctx.principal(), id, replay)
+            .await
     }
 
     /// Answers one core tool call.
@@ -105,6 +124,11 @@ impl CoreTools {
                 }
                 stube_mcp::core_tools::WHOAMI => self.identity.session(principal),
                 stube_mcp::core_tools::LIST_HOUSEHOLDS => self.identity.households(principal).await,
+                stube_mcp::core_tools::LIST_HOUSEHOLD_MEMBERS => {
+                    self.identity
+                        .household_members(self.context()?, principal)
+                        .await
+                }
                 stube_mcp::core_tools::RESOLVE => {
                     let ids: Vec<String> = args
                         .get("ids")
@@ -161,6 +185,7 @@ impl CoreTools {
                         .map_err(|error| Problem::internal(&error))
                 }
                 stube_mcp::core_tools::LIST_MY_LINKS => self.my_links(principal, &args).await,
+                stube_mcp::core_tools::REVOKE_SHARE_LINK => self.revoke_link(ctx, &args).await,
                 stube_mcp::core_tools::SEARCH => {
                     let query = crate::search::parse_json(args)?;
                     let response =

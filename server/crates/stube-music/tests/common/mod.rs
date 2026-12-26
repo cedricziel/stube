@@ -597,6 +597,10 @@ fn register_production_files_content(
         Capability::Search,
         Arc::new(RecordedSearch::default()),
     )
+    .service::<dyn stube_sdk::scratch::Scratch>(
+        Capability::Scratch,
+        Arc::new(stube_testkit::fakes::TempScratch::new()),
+    )
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)
     .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))

@@ -23,7 +23,7 @@ function make(state: Parameters<typeof fakeHome>[0]) {
   const calls: Call[] = [];
   const found: Record<string, string> = {};
   const answer: {
-    on: (call: Call) => Response | Promise<Response> | null;
+    on: (call: Call) => Response | Promise<Response | null> | null;
     /** Whether a created file shows up in the lookup at once. */
     indexes: boolean;
   } = { on: () => null, indexes: true };

@@ -33,10 +33,12 @@ pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
         .annotations(ToolAnnotations::new(false,false,false,false))
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST","/folders").build()?;
-    let write = ToolSpec::builder("write","Create file","Creates a file from text or base64 up to 3 MiB below a parent global ID. Refuses conflicts.")
+    let write = ToolSpec::builder("write","Create file","Creates a file from text or base64 up to 3 MiB below a parent global ID. Conflicts fail by default. Use on_conflict rename to keep both files and reuse the idempotency key on retry.")
         .input_schema(json!({"type":"object","required":["parent","name"],"additionalProperties":false,
           "properties":{"parent":string,"name":string,"content":string,"content_base64":string,
-          "media_type":string,"private_home_only":guard}}))
+          "media_type":string,"private_home_only":guard,
+          "on_conflict":{"type":"string","enum":["fail","rename"],"default":"fail",
+            "description":"Private Home imports require fail. Rename returns the assigned sibling name."}}}))
         .output_schema(node)
         .transactional_replay()
         .annotations(ToolAnnotations::new(false,false,false,false))
@@ -51,8 +53,18 @@ fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
         .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
 }
 
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CreateConflict {
+    #[default]
+    Fail,
+    Rename,
+}
+
 #[derive(serde::Deserialize)]
 struct Write {
+    #[serde(default)]
+    on_conflict: CreateConflict,
     parent: String,
     name: String,
     media_type: Option<String>,
@@ -126,7 +138,10 @@ pub(crate) async fn call(
                 name: &request.name,
                 parent: nodes::creation_parent(&request.parent, request.private_home_only)?,
                 media_type: request.media_type.as_deref(),
-                on_conflict: crate::tree::OnConflict::Fail,
+                on_conflict: match request.on_conflict {
+                    CreateConflict::Fail => crate::tree::OnConflict::Fail,
+                    CreateConflict::Rename => crate::tree::OnConflict::Rename,
+                },
                 if_match: None,
                 if_none_match: None,
                 private_home_only: request.private_home_only,

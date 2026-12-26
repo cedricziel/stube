@@ -66,6 +66,7 @@ export default defineConfig({
 Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download individual files and managed folder ZIPs with `ctx.objects.save?.(id)` when the host has it (folder ZIPs also require `ctx.objects.folderArchives` from web contract 1.4). The Hub app opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page. A browser without a save host uses `ctx.api.fetch`.
 
 A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
+For a retry with a saved idempotency key, use `startUpload` and check its `completion` before sending bytes again.
 
 ## Native module in the General app
 
@@ -100,6 +101,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
 | `Breadcrumbs` | The path to the current location; the last item has `aria-current="page"`.                                         |
 | `ProgressBar` | Determinate or indeterminate progress with a label.                                                                |
+| `UploadPanel` | Uploads in progress as rows with progress, errors, Retry and Cancel; the pause button only for a queue with pause, "Clear list" once nothing is active. |
 | `Spinner`     | Short waits where progress is unknown.                                                                             |
 | `EmptyState`  | An empty list or view: one icon in a soft tile, a title and an optional action.                                    |
 | `ProblemView` | A server problem: shows its `title` and `detail` and picks actions by problem `type`, never by status.             |
@@ -181,10 +183,37 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 
 Music uses one bundle for the desktop and Hub. A track route is `/track/<global ID>` inside the window. Keep the ID intact for Music’s `IdPath` reads. Fetch details again on opening and focus, clear metadata on denial and test the phone layout with `pnpm exec vitest run --project music`.
 
+## Linux Files
+
+The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage` and the same locked `Pair` as the terminal. Keep consent, progress and disconnect in the window. Only system-browser PKCE leaves the app. Run `flutter test test/window_test.dart` from that package.
+
+## Household calendar
+
+Calendar runs the same bundle in the shell and Hub. Keep the module opt-in,
+use the host session, and clear the agenda on failed refresh or session end.
+Use each resource's VTIMEZONE for expansion before formatting device-local
+times. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+
 ## Household shopping
 
-The Tasks web window uses the shell session. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
+The Tasks web window uses the shell session. Show one list at a time with quick and weekly tasks together. Select by stable list ID and preserve the original Shopping and Chores links after renames. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
 
 The Tasks Chores view reads eligible names from the authorized household roster. Keep full dates as calendar dates on the client and send the displayed date on completion. Use the same refresh and denial handling as Shopping.
 
-Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. Keep purchases and weekly chores in one list. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
+Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. Select shared lists by ID. Scope both simple and weekly task reads and creates to that ID. Keep the revision from the start of a rename. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
+
+## Hub account sessions
+
+Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the current phone on the existing local sign-out and cleanup path. Confirm another sign-in by client and time, then reload because ending a grant can also end its linked web sessions.
+
+Use the active membership in `HouseholdSwitcher` for Hub's Household members page. The roster comes from `HouseholdMembersClient`. Clear it during reload and on denial. A household role never implies instance administration.
+
+Keep one `MemberInvitation` through retries in Hub. Share the link only on a separate tap with a non-secret widget key. Do not put an invitation token in a route, clipboard, log or model response.
+
+Web Settings → Households uses the `readOnly` variant of `web/system/src/admin/Members.svelte`. Keep management actions and email addresses confined to Admin.
+
+### Photos phone reports
+
+In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.
+
+On the web, Photos → Phone backups opens the same account reports in a dialog. Abort outstanding reads when the dialog closes or the module unmounts.

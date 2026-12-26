@@ -43,6 +43,21 @@ void main() {
       }
       expect(
         text,
+        contains('Albums are found by their own title and description'),
+      );
+      expect(
+        text,
+        contains('A photo is not found by the name of the album it is in.'),
+      );
+      expect(
+        text,
+        contains(
+          'On the phone, up to three matching albums show above the photos',
+        ),
+      );
+      expect(text, contains('A cover you may not see shows the photo icon'));
+      expect(
+        text,
         contains(
           'Search does not look at people or faces, folders or '
           'file paths, or coordinates.',

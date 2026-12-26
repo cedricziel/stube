@@ -55,10 +55,10 @@ const UNAVAILABLE = new Set(["events.subscribe", "objects.open", "objects.resolv
 export async function openFilesHost(
   browser: Browser,
   backend: Backend,
-  size: { width: number; height: number; hasTouch?: boolean },
+  size: { width: number; height: number; hasTouch?: boolean; timezoneId?: string },
   answers?: AppAnswers,
 ): Promise<{ page: Page; posted: Posted[]; errors: string[] }> {
-  const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, hasTouch: size.hasTouch ?? false });
+  const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, hasTouch: size.hasTouch ?? false, ...(size.timezoneId ? { timezoneId: size.timezoneId } : {}) });
   const posted: Posted[] = [];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

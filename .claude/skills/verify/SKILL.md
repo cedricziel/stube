@@ -154,6 +154,9 @@ assert doc["openapi"].startswith("3.1."), doc
 assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
+assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
+assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
+assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
 assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc
@@ -297,6 +300,7 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT \
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The Photos timeline routes are registered, documented, and require a signed-in caller.
 for path in \
+  /api/photos/v1/phone-backups \
   /api/photos/v1/timeline/buckets \
   /api/photos/v1/timeline/buckets/2026-07; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'

@@ -35,7 +35,7 @@ void main() {
       reason: 'one loop renders every screen',
     );
     expect(text, isNot(contains('PHOTOS_SCREEN_EXPORT_FONT=')));
-    expect(text, contains('All seven images use the system Arial'));
+    expect(text, contains('bundled Atkinson Hyperlegible'));
     expect(text, isNot(contains('DejaVu Sans (')));
 
     final images = RegExp(r'!\[[^\]]*\]\(([^)]+)\)')
@@ -89,7 +89,7 @@ void main() {
     final start = text.indexOf('## Browse by month and day');
     final section = text.substring(start, text.indexOf('\n## ', start + 1));
 
-    expect(section, contains('A **heart** at the top left'));
+    expect(section, contains('A **heart** at the top right'));
     expect(section, contains('marked as a favourite'));
     expect(section, contains('the length sits beside the glyph'));
     expect(section, contains('**1:23**'));
