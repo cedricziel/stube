@@ -116,6 +116,8 @@ export interface UploadRow {
   readonly error?: string | null;
   /** Shown in place of the progress bar, or of "Cancelled". */
   readonly note?: string | null;
+  /** Set, from 0 to 1, while an active file is read before its first byte is sent. */
+  readonly preparing?: number | null;
   /** Whether a failed row offers Retry; it does unless this says no. */
   readonly retryable?: boolean;
 }

@@ -164,7 +164,7 @@ Current `main`, unreleased: you can also add photos and videos from Photos on th
 
 1. Open the Photos timeline.
 2. Choose **Upload** and pick your files, or drop them on the page.
-3. Follow each file under **Uploads**. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
+3. Follow each file under **Uploads**. A large file shows **Preparing…** while the browser reads it, before anything is sent. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
 
 To upload into an album, open it, choose **Add photos**, then **Choose from your computer**, or drop the files on the album. Read who can see the album, then choose **Upload and add**. This works in your own albums and in shared albums you may add to.
 

@@ -34,7 +34,7 @@ describe("UploadPanel", () => {
     });
 
     expect(screen.getByRole("region", { name: "Uploads" })).toBeTruthy();
-    expect(screen.getByText("1 of 2 uploaded")).toBeTruthy();
+    expect(screen.getByText("1 of 4 uploaded, 2 failed")).toBeTruthy();
     expect(
       screen
         .getByRole("progressbar", { name: "a.jpg uploaded" })
@@ -96,5 +96,59 @@ describe("UploadPanel", () => {
       screen.getByRole("button", { name: "Resume uploads" }),
     );
     expect(onpause).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe("UploadPanel's summary", () => {
+  const panel = (rows: UploadRow[]) =>
+    render(UploadPanel, { rows, onretry: vi.fn(), oncancel: vi.fn() });
+  const failed = (id: string): UploadRow =>
+    row({ id, name: `${id}.jpg`, state: "failed", error: "Too large" });
+
+  it("says_that_the_upload_failed_when_nothing_else_is_counted", () => {
+    panel([failed("1")]);
+    expect(screen.getByText("Upload failed")).toBeTruthy();
+    expect(screen.queryByText(/uploaded/)).toBeNull();
+  });
+
+  it("counts_several_failed_uploads", () => {
+    panel([failed("1"), failed("2"), failed("3")]);
+    expect(screen.getByText("3 uploads failed")).toBeTruthy();
+  });
+
+  it("counts_the_failed_beside_those_that_worked", () => {
+    panel([
+      row({ id: "a", state: "done" }),
+      row({ id: "b", state: "done" }),
+      failed("1"),
+      failed("2"),
+      failed("3"),
+      row({ id: "c", state: "cancelled" }),
+    ]);
+    expect(screen.getByText("2 of 5 uploaded, 3 failed")).toBeTruthy();
+  });
+});
+
+describe("UploadPanel while a file is prepared", () => {
+  it("shows_how_far_it_is_and_announces_it_once", async () => {
+    const view = render(UploadPanel, {
+      rows: [row({ fraction: 0, preparing: 0.4 })],
+      onretry: vi.fn(),
+      oncancel: vi.fn(),
+    });
+    expect(screen.getByText("Preparing… 40%")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel a.jpg" })).toBeTruthy();
+    const status = screen.getByRole("status");
+    const said = status.textContent;
+    expect(said).toBe("Preparing upload");
+    await view.rerender({ rows: [row({ fraction: 0, preparing: 0.7 })] });
+    expect(screen.getByText("Preparing… 70%")).toBeTruthy();
+    // The live region's text stays, so it is said once and not at every step.
+    expect(status.textContent).toBe(said);
+    await view.rerender({ rows: [row({ fraction: 0.1 })] });
+    expect(status.textContent).toBe("");
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(await axeViolations(view.container)).toEqual([]);
   });
 });

@@ -7,6 +7,12 @@ const blobOf = (bytes: Uint8Array<ArrayBuffer>): Blob =>
   new NodeBlob([bytes]) as unknown as Blob;
 
 describe("blake3Hex", () => {
+  it("reports_the_bytes_it_has_read", async () => {
+    const read: number[] = [];
+    await blake3Hex(blobOf(new Uint8Array(4096)), (bytes) => read.push(bytes));
+    expect(read.at(-1)).toBe(4096);
+  });
+
   it("hashes_like_the_reference", async () => {
     // Test vectors of the BLAKE3 reference implementation: input byte i is i % 251.
     expect(await blake3Hex(blobOf(new Uint8Array(0)))).toBe(

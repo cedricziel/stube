@@ -98,7 +98,9 @@
       const home = await homeRoot(ctx.api, ctx.signal);
       // Read after the home space, so a switch between the two is seen.
       const here = await inSessionHousehold(ctx.api, ctx.session.householdId, ctx.signal);
-      uploads.usePageHome(here ? home : null);
+      // No home space yet is not kept: one given later is taken then.
+      if (!here) uploads.usePageHome(null);
+      else if (home !== undefined) uploads.usePageHome(home);
       canUpload = home !== undefined;
     } catch (error) {
       // Asked again when the window gets the focus.

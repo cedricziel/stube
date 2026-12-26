@@ -39,7 +39,7 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | Layout | `Tabs`, `Toolbar`, `Breadcrumbs` | `Toolbar` is one tab stop; bulk actions live here. |
 | Collections | `Collection`, `ListView`, `GridView` | Virtualised, keyboard-driven, selection and drag built in. Plain Space toggles the focused item; an owner that previews passes `onpreview` to take Space on a selected item (Ctrl, Cmd or Shift+Space and Space during type-ahead still select or type). |
 | States | `EmptyState`, `ProblemView`, `Spinner`, `ProgressBar` | Every async screen renders all four states. |
-| Uploads | `UploadPanel` | The module keeps its queue and passes `UploadRow`s and callbacks; pause only when `onpause` is given. |
+| Uploads | `UploadPanel` | The module keeps its queue and passes `UploadRow`s and callbacks; pause only when `onpause` is given; set `preparing` (whole percent) while a file is read before sending. |
 | Missing, build here first | `Table`, `Stat`/`StatGrid`, column filters, export action | Do not build these inside a screen; see the contracts below. |
 
 ### Flutter (`stube_ui`)
