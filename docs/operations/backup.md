@@ -223,6 +223,8 @@ and name the steps (a restore into a new volume, see `STUBE_DB_IMAGE` in
 - **You need the new Compose files.** Take the `deploy/compose` folder of the
   version you update to, not only its image. If you change `STUBE_IMAGE` and keep
   your old `compose.yaml`, the update goes on as before and makes no copy.
+  **Admin → Backups** then says that the last update ran without the copy step.
+  The same holds for a single container that you update by hand.
 
 The copy holds the database, not the files. An update does not touch your
 files, and blob clean-up deletes nothing unless you set `blobs.gc_delete`. If
