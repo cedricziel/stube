@@ -123,6 +123,35 @@ describe("Admin: overview", () => {
     );
   });
 
+  it("stopped_backups_can_be_rechecked", async () => {
+    const user = userEvent.setup();
+    let allowed = true;
+    openAdmin({
+      api: {
+        "GET /api/v1/household": household,
+        "GET /api/v1/me": { instance_admin: true },
+        "GET /api/v1/system/backup": () =>
+          allowed
+            ? json({
+                backup: { last_success_at: hoursAgo(216), last_outcome: "ok" },
+                alert: "stopped",
+              })
+            : problem(403, "urn:stube:problem:forbidden", "Access denied"),
+      },
+    });
+    expect(await screen.findByText(/Backups have stopped/)).toBeTruthy();
+    await user.click(screen.getByText("How to recover"));
+    expect(screen.getByText(/empty replacement/)).toBeTruthy();
+    expect(screen.getByText(/app passwords/)).toBeTruthy();
+    const recheck = vi.fn();
+    window.addEventListener("stube:backup-recheck", recheck, { once: true });
+    allowed = false;
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(recheck).toHaveBeenCalledOnce();
+    expect(await screen.findByText("Access denied")).toBeTruthy();
+    expect(screen.queryByText(/Last good backup|empty replacement/)).toBeNull();
+  });
+
   it("only_instance_admins_hear_about_backups", async () => {
     await backups(null, false);
     await new Promise((r) => setTimeout(r, 0));

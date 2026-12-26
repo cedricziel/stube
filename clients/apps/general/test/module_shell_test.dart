@@ -221,4 +221,54 @@ void main() {
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
   });
+
+  testWidgets('backup_health_is_private', (tester) async {
+    await open(tester);
+    await tester.tap(inBar('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Backups'), findsNothing);
+    expect(
+      list.requests.where((r) => r.url.path.endsWith('/system/backup')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('backup_health_in_settings', (tester) async {
+    list.instanceAdmin = true;
+    list.backupReport = {'backup': null, 'alert': null};
+    await open(tester);
+    await tester.tap(inBar('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('No backup recorded yet'), findsOneWidget);
+    Future<void> tap(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    for (final (outcome, alert, message) in [
+      ('full', 'full', 'destination is full'),
+      ('failed', null, 'last attempt failed'),
+      ('ok', 'stopped', 'Backups have stopped'),
+    ]) {
+      list.backupReport = {
+        'backup': {
+          'last_attempt_at': '2026-01-21T09:00:00Z',
+          'last_success_at': '2026-01-11T09:00:00Z',
+          'last_outcome': outcome,
+        },
+        'alert': alert,
+      };
+      await tap('Check again');
+      expect(find.textContaining(message), findsOneWidget);
+      expect(find.textContaining('Last good backup'), findsOneWidget);
+    }
+    await tap('How to recover');
+    expect(find.textContaining('empty replacement'), findsOneWidget);
+    expect(find.textContaining('app passwords'), findsOneWidget);
+    list.backupReport = null;
+    await tap('Check again');
+    expect(find.textContaining('Last good backup'), findsNothing);
+    expect(find.textContaining('empty replacement'), findsNothing);
+  });
 }
