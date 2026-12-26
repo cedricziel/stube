@@ -23,6 +23,8 @@ The change owns no schema or table, has no migration, and adds no event. Files e
 5. `POST /api/files/v1/files` with `on_conflict: "rename"` and `modified_at` from the file's last-modified time.
 6. For an album, wait for the asset by repeating the lookup with growing pauses, for at most 2 minutes. Then `POST /api/photos/v1/albums/{id}/assets`.
 
+After a batch settles, the queue asks the lookup for all its newly created hashes in one call, with the pauses and the 2-minute limit of step 6. Each time new assets appear, the open timeline is read again, anchored on the first tile in view; at the very top it stays at the top. This runs behind the rows, which count as done and raise no leave warning. The web shell delivers no events yet (`client-architecture` task 22.1).
+
 If the browser cannot hash, step 3 is skipped and step 6 uses the hash the finished upload returns.
 
 A retry starts at the step that failed. The create and the album add each keep their `Idempotency-Key` when the answer was lost or may pass, by the rule in `retriesWithSameKey` (`albums.ts`). After any other refusal a retry takes a new key, because the server would replay the stored refusal.
@@ -38,6 +40,8 @@ The check runs at the start of every batch, before any byte is sent:
 3. Walk "Uploaded to Photos", "Uploaded to Photos (2)" and so on. Take the first name that is free or is a folder without a share or link. A file with that name counts as taken.
 
 A later batch walks the same names, so it reuses the newer folder and makes no folder per upload.
+
+A household switch in another tab keeps the session, so the page would go on in the household switched to. The page has one home space: the first one a Photos window reads, taken only if `/api/v1/me/households` still marks the page's own household as current. It lasts as long as the page, and a later read never replaces it. Every file is compared with it before a new destination check, after hashing, before its file is created, before its album add and after a refusal. A home space belongs to one account in one household, so it tells both apart. Another home space fails the file for good, and nothing more is sent. While the page's home space is unknown, chosen files are refused and can be retried. A switch made in the same tab reloads the page, which starts afresh.
 
 A retry of a file that was not created yet runs the check again, because the folder or the root may have been shared since. A create that goes to another folder than before takes a new `Idempotency-Key`: the body differs. The lookup runs before it, so a create that did succeed is found and not repeated. A retry of only the album step needs no check.
 

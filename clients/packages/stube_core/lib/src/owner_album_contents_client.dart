@@ -358,7 +358,12 @@ class OwnerAlbumContentsClient {
           ? '${asset.width} × ${asset.height}'
           : null,
       camera: join([asset.camera.make, asset.camera.model], ' '),
-      place: join([place?.city, place?.region, place?.country], ', '),
+      // The country by its name, the code when the server sent none.
+      place: join([
+        place?.city,
+        place?.region,
+        place?.countryName ?? place?.country,
+      ], ', '),
     );
   }
 
