@@ -34,6 +34,14 @@ The module SHALL ship a web bundle that implements the client-architecture modul
 
 The Music window SHALL offer albums (artwork grid), artists (grouped by initial), tracks (virtualised, sortable table), genres, playlists, favourites and history views, album, artist and playlist detail pages, and a filter box, all showing only what the module's API returns for the signed-in member, with empty, loading, error and populated states. Errors SHALL be shown from the problem `title` and `detail`, keyed by problem `type`.
 
+#### Scenario: Browse in Hub and reopen a track
+
+- **WHEN** a member opens Music on the desktop or inside Hub
+- **THEN** the same bundle lets them browse visible artists, albums and tracks, filter tracks by title and open metadata without starting playback or leaving the client
+- **WHEN** they open the same server's `/app/music/track/{global-id}` address in Hub
+- **THEN** the bundle requests the detail again under the active account and household and clears prior metadata on denial (404 `urn:stube:problem:not-found` or 403 `urn:stube:problem:forbidden`)
+- **AND** a different origin cannot select a track in this session
+
 #### Scenario: Large library
 
 - **WHEN** a member opens the tracks view of a 50000-track library
