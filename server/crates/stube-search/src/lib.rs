@@ -5,7 +5,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/search`, applied after `core/jobs`.
-const MIGRATIONS: [Migration; 3] = [
+const MIGRATIONS: [Migration; 4] = [
     Migration {
         version: 1,
         name: "search_activity",
@@ -20,6 +20,11 @@ const MIGRATIONS: [Migration; 3] = [
         version: 3,
         name: "search_fold",
         sql: include_str!("../migrations/0003_search_fold.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "search_prefix",
+        sql: include_str!("../migrations/0004_search_prefix.sql"),
     },
 ];
 
@@ -40,6 +45,7 @@ mod facets;
 mod feed;
 pub mod index;
 pub mod language;
+mod prefix;
 mod purge;
 pub mod query;
 mod rank;
