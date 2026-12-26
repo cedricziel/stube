@@ -3,20 +3,18 @@
 //! that the way back is a restore of that copy. The server migrates afterwards.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sqlx::PgConnection;
-use time::OffsetDateTime;
 
-use super::schedule::{complete, destination, prune};
+use super::schedule::{complete, destination};
 use super::{Error, FULL, KnownMigrations, Result, root, snapshot};
 
-/// The `pre-upgrade` sets kept: the newest, and the one before it.
+/// The states of the schema whose newest `pre-upgrade` set is kept.
 const KEEP: usize = 2;
-/// How long a copy made for the same state of the schema is good for a retry.
-const REUSE: Duration = Duration::from_secs(3600);
 /// How long to wait for a backup that holds the destination.
 const WAIT: Duration = Duration::from_secs(30 * 60);
 const WITHOUT_COPY: &str = "STUBE_UPGRADE__WITHOUT_COPY";
@@ -130,30 +128,30 @@ async fn applied(conn: &mut PgConnection) -> Result<BTreeMap<String, u32>> {
         .collect())
 }
 
-/// A copy of this state of the schema that is recent enough to serve a retry.
-fn reusable(dir: &Path, digest: &str) -> Result<Option<PathBuf>> {
-    let newest = complete(dir, "pre-upgrade")?.pop();
-    let Some((created, path)) = newest else {
-        return Ok(None);
-    };
-    let fresh = OffsetDateTime::now_utc() - created < REUSE && created <= OffsetDateTime::now_utc();
-    let same = super::verify::inventory(&path).is_ok_and(|m| {
-        m.applied_set_digest == digest && m.stube_version == env!("CARGO_PKG_VERSION")
-    });
-    Ok((fresh && same).then_some(path))
+/// Keeps the newest set of each state of the schema, and only the newest [`KEEP`] states.
+/// A set is the way back to the state it was made from: an update that stops half way
+/// leaves a new state, and a retry must not cost the set made before it.
+fn prune_states(dir: &Path) -> Result<()> {
+    let sets = complete(dir, "pre-upgrade")?;
+    let mut states: Vec<String> = Vec::new();
+    let mut keep: Vec<&Path> = Vec::new();
+    for (_, path) in sets.iter().rev() {
+        let digest = super::verify::inventory(path)?.applied_set_digest;
+        if !states.contains(&digest) && states.len() < KEEP {
+            states.push(digest);
+            keep.push(path);
+        }
+    }
+    for (_, path) in &sets {
+        if !keep.contains(&path.as_path()) {
+            fs::remove_dir_all(path)?;
+        }
+    }
+    Ok(())
 }
 
-async fn copy(conn: &mut PgConnection) -> Result<PathBuf> {
+async fn copy() -> Result<PathBuf> {
     destination(&root())?;
-    let dir = root().join("pre-upgrade");
-    let digest = snapshot::applied_digest(conn).await?;
-    if let Some(path) = reusable(&dir, &digest)? {
-        say(&format!(
-            "the copy {} still holds this state; using it",
-            path.display()
-        ));
-        return Ok(path);
-    }
     let deadline = Instant::now() + WAIT;
     let set = loop {
         match snapshot::create("pre-upgrade", None).await {
@@ -164,7 +162,7 @@ async fn copy(conn: &mut PgConnection) -> Result<PathBuf> {
         }
     };
     destination(&root())?;
-    prune(&dir, KEEP, "pre-upgrade")?;
+    prune_states(&root().join("pre-upgrade"))?;
     Ok(set)
 }
 
@@ -199,7 +197,7 @@ pub(super) async fn run(known: &KnownMigrations, plan_only: bool) -> Result<Opti
                 ),
                 Action::Copy => {
                     let switch = std::env::var(WITHOUT_COPY).is_ok_and(|v| v == "true");
-                    match copy(&mut conn).await {
+                    match copy().await {
                         Ok(set) => {
                             say(&format!("copy made and checked: {}", set.display()));
                             return Ok(Some(set));
@@ -287,11 +285,11 @@ mod tests {
         assert!(message.contains("destination is full"), "{message}");
     }
 
-    fn pre_upgrade_set(dir: &Path, name: &str, created: &str) -> io::Result<()> {
+    fn pre_upgrade_set(dir: &Path, name: &str, created: &str, state: char) -> io::Result<()> {
         let set = dir.join(name);
         fs::create_dir_all(&set)?;
         let manifest = serde_json::json!({"format":1,"kind":"pre-upgrade","status":"complete",
-            "stube_version":"0.1.0","postgres_major":16,"applied_set_digest":"d".repeat(64),
+            "stube_version":"0.1.0","postgres_major":16,"applied_set_digest":state.to_string().repeat(64),
             "created_at":created,
             "database":{"file":"database.dump","bytes":1,"sha256":"a".repeat(64)},
             "key":{"versions":[{"version":1,"fingerprint":"v1:1234567890abcdef"}]},
@@ -301,23 +299,51 @@ mod tests {
         fs::write(set.join("database.dump"), b"x")
     }
 
+    fn kept(dir: &Path, names: &[&str]) -> Vec<String> {
+        names
+            .iter()
+            .filter(|name| dir.join(name).exists())
+            .map(|name| (*name).to_owned())
+            .collect()
+    }
+
     #[test]
-    fn only_the_newest_two_pre_upgrade_sets_are_kept() -> Result<()> {
+    fn an_update_that_stops_half_way_keeps_the_copy_made_before_it() -> Result<()> {
         let dir = crate::temp()?;
         let sets = dir.path().join("pre-upgrade");
-        for (name, created) in [
-            ("a", "2026-01-01T00:00:00Z"),
-            ("b", "2026-01-02T00:00:00Z"),
-            ("c", "2026-01-03T00:00:00Z"),
+        // Migration 13 applies and 14 fails: the next copy is of a new state, and so is the
+        // retry an hour later. The first set is the only one the older server can run on.
+        pre_upgrade_set(&sets, "original", "2026-01-01T00:00:00Z", 'a')?;
+        pre_upgrade_set(&sets, "partial", "2026-01-01T00:10:00Z", 'b')?;
+        prune_states(&sets)?;
+        assert_eq!(
+            kept(&sets, &["original", "partial"]),
+            ["original", "partial"]
+        );
+        pre_upgrade_set(&sets, "partial-again", "2026-01-01T02:00:00Z", 'b')?;
+        prune_states(&sets)?;
+        assert_eq!(
+            kept(&sets, &["original", "partial", "partial-again"]),
+            ["original", "partial-again"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_newest_two_states_are_kept_and_other_kinds_are_left_alone() -> Result<()> {
+        let dir = crate::temp()?;
+        let sets = dir.path().join("pre-upgrade");
+        for (name, created, state) in [
+            ("a", "2026-01-01T00:00:00Z", 'a'),
+            ("b", "2026-01-02T00:00:00Z", 'b'),
+            ("c", "2026-01-03T00:00:00Z", 'c'),
         ] {
-            pre_upgrade_set(&sets, name, created)?;
+            pre_upgrade_set(&sets, name, created, state)?;
         }
-        // A set of another kind in the same place is not this step's to remove.
         let manual = dir.path().join("manual");
-        pre_upgrade_set(&manual, "m", "2026-01-01T00:00:00Z")?;
-        prune(&sets, KEEP, "pre-upgrade")?;
-        assert!(!sets.join("a").exists());
-        assert!(sets.join("b").exists() && sets.join("c").exists());
+        pre_upgrade_set(&manual, "m", "2026-01-01T00:00:00Z", 'a')?;
+        prune_states(&sets)?;
+        assert_eq!(kept(&sets, &["a", "b", "c"]), ["b", "c"]);
         assert!(manual.join("m").exists());
         Ok(())
     }
@@ -325,7 +351,7 @@ mod tests {
     #[test]
     fn a_pre_upgrade_set_holds_no_files() -> Result<()> {
         let dir = crate::temp()?;
-        pre_upgrade_set(dir.path(), "a", "2026-01-01T00:00:00Z")?;
+        pre_upgrade_set(dir.path(), "a", "2026-01-01T00:00:00Z", 'a')?;
         let manifest = super::super::verify::inventory(&dir.path().join("a"))?;
         assert!(!manifest.blobs.included());
         assert_eq!(manifest.kind, "pre-upgrade");
@@ -335,7 +361,7 @@ mod tests {
     #[test]
     fn a_set_that_is_not_a_pre_upgrade_set_cannot_claim_to_hold_no_files() -> Result<()> {
         let dir = crate::temp()?;
-        pre_upgrade_set(dir.path(), "a", "2026-01-01T00:00:00Z")?;
+        pre_upgrade_set(dir.path(), "a", "2026-01-01T00:00:00Z", 'a')?;
         let path = dir.path().join("a/manifest.json");
         let text = fs::read_to_string(&path)?.replace("\"pre-upgrade\"", "\"manual\"");
         fs::write(&path, text)?;

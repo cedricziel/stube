@@ -192,16 +192,15 @@ stube upgrade
               embedded newest per source from the binary;  pending = embedded − applied
  2 refuse   ─ the database has a migration the binary lacks → exit 2, no copy
  3 decide   ─ no applied rows, or nothing pending → no copy, exit 0
- 4 copy     ─ destination configured (STUBE_BACKUP__DIR): marker present; reuse a complete
-              pre-upgrade set of this version with the same applied-set digest; else wait for
-              the destination lock (30 min), write a database-only set, read it back, keep the
-              newest two
+ 4 copy     ─ destination configured (STUBE_BACKUP__DIR): marker present; wait for the
+              destination lock (30 min), write a database-only set, read it back, keep the
+              newest set of each state (applied-set digest) and only the newest two states
  5 exit     ─ 0; the server then migrates
 ```
 
 No destination configured: one log line, exit 0. Destination configured but marker missing, full or unreachable: exit 2 before anything changes, so `depends_on: service_completed_successfully` keeps the new server from starting and the running one is left alone; `STUBE_UPGRADE__WITHOUT_COPY=true` turns the stop into a warning. There is no guard in `stube serve`: a home server is never blocked for lack of a copy, and what happened is shown to the administrator instead (backup overview, alert).
 
-The set is database-only (`blobs.mode: "none"`). Going back restores it into an empty database with `stube restore --keep-files`, which leaves the file store alone and lists files whose content is gone. Blob clean-up keeps what a kept set younger than 30 days needs (a blob in use when the set was made), so the window is 30 days, not `blobs.gc_grace`.
+The set is database-only (`blobs.mode: "none"`). Going back restores it into an empty database with `stube restore --keep-files`, which leaves the file store alone and lists files whose content is gone. Every run writes a new set, so a retry never stands on an earlier one; sets are kept by state of the applied migrations, because an update that stops half way leaves a new state and the set made before it is the only way back to the old one. Blob clean-up is not changed: it deletes nothing unless `blobs.gc_delete` is set, and the documentation says that setting limits how far back a database-only set can go.
 
 `MIN_UPGRADE_FROM` (skipped-release refusal) is not part of this step and stays in the spec as a later task.
 

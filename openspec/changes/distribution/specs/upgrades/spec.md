@@ -43,15 +43,20 @@ Defines how a running Stube instance moves to a new release without losing data:
 
 A `pre-upgrade` set SHALL be written to `<backups>/pre-upgrade/` before the server applies the first pending migration of a database that holds data. It holds `database.dump` and a `manifest.json` with `kind: "pre-upgrade"`, `blobs.mode: "none"` and `status: "complete"` only after the dump is checksummed and read back. It copies no files.
 
-#### Scenario: Reuse after a retry
+#### Scenario: Every run makes a new copy
 
-- **WHEN** `stube upgrade` runs again and the newest complete `pre-upgrade` set was made by this version from a database with the same applied migrations
-- **THEN** no second set is written
+- **WHEN** `stube upgrade` runs again, whatever the state of the database
+- **THEN** a new set is written
 
-#### Scenario: Two sets are kept
+#### Scenario: A half-applied update keeps the copy made before it
 
-- **WHEN** a third `pre-upgrade` set verifies
-- **THEN** the oldest is removed, and no `scheduled` or `manual` set is touched
+- **WHEN** an update applies some migrations and fails, and a retry and a second retry each write a set
+- **THEN** the set made before the first attempt is still there, and only the newest set of each state of the applied migrations is kept
+
+#### Scenario: Two states are kept
+
+- **WHEN** sets of a third state of the applied migrations verify
+- **THEN** the sets of the oldest state are removed, and no `scheduled` or `manual` set is touched
 
 #### Scenario: Another backup is running
 
@@ -118,20 +123,6 @@ Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrad
 
 - **WHEN** `stube restore` is given a `pre-upgrade` set without `--keep-files`
 - **THEN** it refuses, changes nothing and says to use `--keep-files`
-
-### Requirement: Cleaning up respects the way back
-
-While a kept `pre-upgrade` set is younger than 30 days, blob clean-up SHALL not remove a blob that was in use when that set was made. The documentation SHALL state this window, and that a set older than it may miss files that were deleted since.
-
-#### Scenario: Deleted after the update
-
-- **WHEN** a file is deleted after a `pre-upgrade` set was made and `blobs.gc_grace` has passed
-- **THEN** its content is kept until the set is 30 days old
-
-#### Scenario: Set older than the window
-
-- **WHEN** the newest kept `pre-upgrade` set is older than 30 days
-- **THEN** clean-up follows `blobs.gc_grace` alone
 
 ### Requirement: Stack components move together
 
