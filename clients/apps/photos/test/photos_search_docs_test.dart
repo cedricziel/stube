@@ -156,7 +156,9 @@ void main() {
       );
       expect(
         text,
-        contains('The word is not sent: nothing runs until you press Enter.'),
+        contains(
+          'The word is not sent: nothing runs until you press Enter or change the word.',
+        ),
         reason: 'the recovery starts no search',
       );
       expect(
@@ -172,7 +174,7 @@ void main() {
       expect(text, contains('focus stays where it was'));
       expect(text, contains('Focus does not move on every announcement.'));
       expect(text, contains('says the same in full-contrast text'));
-      expect(text, contains('Typing a word and pressing Enter leaves focus'));
+      expect(text, contains('Typing a word, or pressing Enter, leaves focus'));
       expect(text, contains('focus goes to the tile you opened'));
       expect(text, isNot(contains('focus moves once')));
       expect(text, isNot(contains('announced once')));

@@ -201,6 +201,25 @@ The Photos app SHALL search through the active signed-in account's `AccountSessi
 - **WHEN** a page returns a `next_cursor`
 - **THEN** the next page is requested with that cursor as the person scrolls, and after the last page the screen ends without another request
 
+### Requirement: Search sends a typed query after a pause
+
+The Photos search field SHALL send what is typed 200 ms after the last edit, from two characters, never for unchanged text, one request in flight, closing a replaced one on the wire. Earlier results stay, marked as updating, until the answer replaces them in the same account, server and session; under two characters they go at once. Enter searches at once. A `429` while typing stays quiet: results stay, the latest text goes after `Retry-After`, and Enter shows it.
+
+#### Scenario: Typing a word
+
+- **WHEN** a member types `sunset` and stops, with results of `sun` on screen
+- **THEN** one request for `sunset` is sent 200 ms later, the `sun` results stay marked as updating until its answer replaces them, and a request for `sun` still in flight is closed
+
+#### Scenario: Wort tippen
+
+- **WHEN** ein Mitglied `Sonne` tippt und innehält, und die Ergebnisse von `Son` sind zu sehen
+- **THEN** wird 200 ms später genau eine Anfrage für `Sonne` gesendet, die alten Ergebnisse bleiben als aktualisierend markiert, und bei zu vielen Anfragen bleiben sie stumm stehen, bis die Wartezeit des Servers um ist
+
+#### Scenario: Under two characters
+
+- **WHEN** the field is cleared or holds one character
+- **THEN** the results go at once, the request in flight is closed and nothing is sent
+
 ### Requirement: Search reports empty, denied, disabled and retryable outcomes distinctly
 
 The search screen SHALL distinguish no matches, denied access, a disabled Photos module, a retryable failure and a rate limit, using RFC 9457 problem types and never inferring access from a status alone. It SHALL offer retry only for retryable failures.
@@ -242,7 +261,7 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 
 ### Requirement: Stale and revoked results are cleared
 
-The search screen SHALL clear results, decoded images, semantics and any preview, and ignore late responses, when the query changes, the active account, server or session changes, or access is lost, and SHALL accept a response only while its session and generation match. A new query or access loss SHALL NOT erase the text just submitted. Everything SHALL stay in memory only.
+The search screen SHALL clear results, decoded images, semantics and any preview, and ignore late responses, when a submitted query changes, the active account, server or session changes, or access is lost, and SHALL accept a response only while its session and generation match. A new query or access loss SHALL NOT erase the text just submitted. Everything SHALL stay in memory only.
 
 #### Scenario: New query
 

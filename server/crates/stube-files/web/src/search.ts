@@ -15,6 +15,8 @@ export const MIN_CHARS = 2;
 export const TYPING_DELAY = 200;
 /** Places looked up at once. */
 const LOCATIONS_AT_ONCE = 4;
+/** Milliseconds a place found is trusted: a move or a rename elsewhere shows after this. */
+const PLACE_TTL = 30_000;
 
 const BASE = "/api/files/v1";
 const SEARCH_ROUTE = "/search";
@@ -55,6 +57,18 @@ export interface Row {
   readonly text: string;
   /** Where it is, such as `Home / Docs`; null until known, and when it could not be found. */
   readonly location: string | null;
+  /**
+   * The folder it is in, to open it; null while the place is unknown, and when nothing above
+   * it is visible (it is then among Shared with me).
+   */
+  readonly parent: string | null;
+}
+
+/** Where a hit was found to be, and when. */
+interface Place {
+  readonly location: string;
+  readonly parent: string | null;
+  readonly at: number;
 }
 
 export interface SearchState {
@@ -142,7 +156,7 @@ function wordsOf(text: string): string[] {
 const plain = (snippet: string): string =>
   snippet.replace(/<\/?b>/gi, "").replace(/\s+/g, " ").trim();
 
-function rowOf(hit: Hit, words: readonly string[], location: string | null): Row {
+function rowOf(hit: Hit, words: readonly string[], place: Place | undefined): Row {
   const name = hit.title.toLowerCase();
   const named = words.every((word) => name.includes(word));
   return {
@@ -152,7 +166,8 @@ function rowOf(hit: Hit, words: readonly string[], location: string | null): Row
     mime: hit.mime,
     modified_at: hit.updated_at,
     text: named ? "" : plain(hit.snippet),
-    location,
+    location: place?.location ?? null,
+    parent: place?.parent ?? null,
   };
 }
 
@@ -198,8 +213,8 @@ export class FileSearch {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #cursor: string | null = null;
   #words: readonly string[] = [];
-  /** Locations found, so a hit seen again is not asked for again. */
-  readonly #places = new Map<string, string>();
+  /** Places found, so a hit seen again is not asked for again until they are stale. */
+  readonly #places = new Map<string, Place>();
 
   readonly #options: FileSearchOptions;
 
@@ -289,7 +304,25 @@ export class FileSearch {
   }
 
   #rows(hits: readonly Hit[]): Row[] {
-    return hits.map((hit) => rowOf(hit, this.#words, this.#places.get(hit.id) ?? null));
+    return hits.map((hit) => rowOf(hit, this.#words, this.#fresh(hit.id)));
+  }
+
+  #fresh(id: string): Place | undefined {
+    const place = this.#places.get(id);
+    return place && Date.now() - place.at < PLACE_TTL ? place : undefined;
+  }
+
+  /**
+   * Drops every place found and looks up those of the rows shown again: something moved or
+   * was renamed, so the places may have changed.
+   */
+  forgetPlaces(): void {
+    this.#places.clear();
+    const run = this.#run;
+    if (!run || run.signal.aborted || this.#state.rows.length === 0) return;
+    const rows = this.#state.rows.map((row) => ({ ...row, location: null, parent: null }));
+    this.#set({ rows });
+    this.#locate(run, rows);
   }
 
   async #first(
@@ -325,11 +358,17 @@ export class FileSearch {
         try {
           const ancestors = await getPath(this.#options.api, id, run.signal);
           if (run.signal.aborted) return;
-          const place = locationOf(ancestors, this.#options.spaces());
+          const place: Place = {
+            location: locationOf(ancestors, this.#options.spaces()),
+            parent: ancestors.at(-1)?.id ?? null,
+            at: Date.now(),
+          };
           this.#places.set(id, place);
           this.#set({
             rows: this.#state.rows.map((row) =>
-              row.id === id ? { ...row, location: place } : row,
+              row.id === id
+                ? { ...row, location: place.location, parent: place.parent }
+                : row,
             ),
           });
         } catch {
