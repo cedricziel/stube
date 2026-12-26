@@ -14,6 +14,7 @@ import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_album_card.dart';
 import 'photos_album_cover_slot.dart';
+import 'photos_album_feature_card.dart';
 import 'photos_choice_pills.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
@@ -132,6 +133,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   /// Display names by account id; empty until a shared album needs one.
   Map<String, String> _names = const {};
+
+  /// Who the large card's album is shared with, by album id.
+  final _audiences = <String, AlbumAudience?>{};
+
+  /// The albums whose audience was asked for since the list was last read.
+  final _audienceAsked = <String>{};
 
   /// The names of people who left the household, for the albums left behind.
   Map<String, String> _formerNames = const {};
@@ -321,6 +328,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       // The next card reads them as the new account.
       _covers?.dispose();
       _covers = null;
+      _audiences.clear();
+      _audienceAsked.clear();
     }
   }
 
@@ -703,6 +712,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     String? nextCursor, {
     required bool replace,
   }) {
+    // Who an album is shared with may have changed with it.
+    if (replace) _audienceAsked.clear();
     setState(() {
       if (replace) _albums.clear();
       _albums.addAll(albums);
@@ -1569,6 +1580,100 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   }
 
   /// The albums as covers: two to a line on a phone, three where there is room.
+  /// The album that stands large above the grid: of my shared albums with a
+  /// cover the one changed last, where there is room for it.
+  PhotosAlbumSummary? _featured(
+    List<PhotosAlbumSummary> matches,
+    String query,
+  ) {
+    if (widget.addAssetIds != null ||
+        _shared ||
+        query.isNotEmpty ||
+        MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint) {
+      return null;
+    }
+    PhotosAlbumSummary? latest;
+    for (final album in matches) {
+      if (!album.shared || albumCoverAssetId(album.cover) == null) continue;
+      if (latest == null || album.updatedAt.isAfter(latest.updatedAt)) {
+        latest = album;
+      }
+    }
+    return latest;
+  }
+
+  Widget _featureCard(PhotosAlbumSummary album) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    if (_remaining == null && _audienceAsked.add(album.id)) {
+      unawaited(_readAudience(album.id));
+    }
+    final audience = _audiences[album.id];
+    final people = [
+      if (audience != null && !audience.everyone)
+        for (final id in audience.accounts)
+          if (_names.isNotEmpty) albumPersonName(_names, id),
+    ];
+    return Padding(
+      padding: EdgeInsets.only(
+        left: tokens.space5,
+        top: tokens.space3,
+        right: tokens.space5,
+      ),
+      child: _withCover(
+        album,
+        ValueKey(('featured', album.id)),
+        (context, cover) => PhotosAlbumFeatureCard(
+          focusNode: album.id == _albumRowId ? _albumRow : null,
+          title: album.title,
+          sharedWith: _sharedWith(audience, people),
+          count: AlbumPage.count(album.count),
+          people: people,
+          cover: cover,
+          onOpen: () => _openOwnerAlbum(album),
+        ),
+      ),
+    );
+  }
+
+  String _sharedWith(AlbumAudience? audience, List<String> people) {
+    if (audience?.everyone ?? false) return 'Shared with everyone at home';
+    return switch (people) {
+      [] => 'Shared',
+      [final one] => 'Shared with $one',
+      [final one, final two] => 'Shared with $one and $two',
+      [final one, final two, final three] =>
+        'Shared with $one, $two and $three',
+      [final one, final two, ...final others] =>
+        'Shared with $one, $two and ${others.length} others',
+    };
+  }
+
+  /// Nobody asked for this, so a failure says nothing and ends no session.
+  Future<void> _readAudience(String album) async {
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    if (_names.isEmpty) unawaited(_loadNames());
+    try {
+      final audience = await widget.contributions.audience(
+        OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: widget.onReauthenticate == null
+              ? widget.onAuthenticationFailure
+              : (_) async {},
+        ),
+        album,
+      );
+      if (current()) setState(() => _audiences[album] = audience);
+    } on Object {
+      // The card says Shared, which the list already told.
+    }
+  }
+
   Widget _grid(List<PhotosAlbumSummary> albums) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final seen = <String>{};
@@ -1621,6 +1726,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       cover: cover,
       onOpen: () => _openOwnerAlbum(album),
     );
+    return _withCover(album, key, card);
+  }
+
+  /// [card] with the album's cover, read once it is near the screen.
+  Widget _withCover(
+    PhotosAlbumSummary album,
+    Key key,
+    Widget Function(BuildContext context, ImageProvider? cover) card,
+  ) {
     final id = albumCoverAssetId(album.cover);
     if (id == null) return KeyedSubtree(key: key, child: card(context, null));
     return PhotosAlbumCoverSlot(
@@ -1830,6 +1944,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         return order == 0 ? a.id.compareTo(b.id) : order;
       });
     }
+    final featured = _featured(matches, query);
     final list = AlbumPage.rows(
       context,
       child: Column(
@@ -1948,7 +2063,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                     ),
                   ),
                 ),
-          if (widget.addAssetIds == null) _grid(matches),
+          if (widget.addAssetIds == null) ...[
+            if (featured != null) _featureCard(featured),
+            _grid([
+              for (final album in matches)
+                if (!identical(album, featured)) album,
+            ]),
+          ],
           if (_targetsFailed && widget.addAssetIds != null) ...[
             const Text('Could not load albums shared with you.'),
             TextButton(onPressed: _loadTargets, child: const Text('Try again')),
