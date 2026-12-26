@@ -128,3 +128,19 @@ The window SHALL leave new files and folders outside a new pairing until the mem
 #### Scenario: Denied while confirming
 - **WHEN** Files refuses the check with HTTP 403 and RFC 9457 type `urn:stube:problem:forbidden`
 - **THEN** the window stops without sending local additions
+
+### Requirement: First offline copy inside Mac Hub
+
+Mac Hub SHALL let a signed-in member choose a managed folder directly in Home and confirm a fresh private destination inside Hub's sandbox. It SHALL show progress, retain the pairing across launches for that account and household, and let the member open the folder in Finder or stop without removing files. This first pass SHALL receive eligible direct documents only, never upload, delete or overwrite edits. Only an authorized current observation may be reported to Files.
+
+#### Scenario: Confirm and check an offline copy
+
+- **WHEN** a member confirms a Home folder on Mac
+- **THEN** Hub checks membership in Home again, installs only verified documents up to 16 MiB and reports checked only when every document matches
+- **AND** an excluded or different entry prevents a complete report and both drafts remain available
+
+#### Scenario: Stop or lose access
+
+- **WHEN** the member stops during a download, changes household, or Files denies access with HTTP 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** no further documents are installed or fetched and no success is reported
+- **AND** stopping forgets the pairing while retaining local files including unsent edits

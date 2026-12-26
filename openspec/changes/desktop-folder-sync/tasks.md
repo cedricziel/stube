@@ -51,3 +51,11 @@
 ## 11. Opt into new documents and subfolders
 
 - [x] 11.1 Fail `nested_sync_requires_local_confirmation` and `denied_expansion_does_not_send_local_files` first. Offer the existing two-way creation mode with a local warning about existing files, clear persistence and the same disconnect. Run Flutter tests, Linux build, analysis, visual and spec checks, verify and required CI.
+
+## 12. Verify a first Mac copy using shared desktop rules
+
+- [ ] 12.1 Fail `receive_verified_home`, `denial_stops_receive`, `stop_during_download` and `different_copy_is_retained` first. Share desktop eligibility and download checks with Hub, recheck Home before creating files and submit only a bounded report. Run core and Linux tests and analysis, spec checks, verify and required CI.
+
+## 13. Pair inside Mac Hub
+
+- [ ] 13.1 Fail `mac_confirm_receive_and_stop` and `mac_denial_keeps_edits` first. Add the account entry, private destination, in-app confirmation, progress, Finder and safe local stop. Run General tests, analysis, visuals, OpenSpec, verify, Mac verification and required CI before landing.

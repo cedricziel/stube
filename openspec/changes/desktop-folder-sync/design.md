@@ -32,3 +32,9 @@ For the window, create a new private child directly inside the Linux home by rec
 Compare the paired directory's identity on the same descriptor walk used for each local operation. A path check before staging cannot protect a later install. The uploader already handles expired resumable sessions internally. If it returns uploadGone, including a hidden presence check, stop the pass instead of proceeding to other documents.
 
 The Linux window asks separately before enabling the pilot's existing two-way creation mode. Suspend automatic checks during that choice and resume with a fresh listing. A remote action cannot expand the pairing.
+
+## Mac Hub first pass (#1824)
+
+Hub uses its existing account and household session. Share Home enumeration, filename and size exclusions and BLAKE3 verification with Linux through stube_core. A member must confirm a new folder in sandbox Documents. Store one binding per server, account and household in private application support, outside the editable folder. Check the directory identity before use. Publish without replacing a destination. Existing different bytes stay local. Stopping forgets only the binding. Finder is for opening the retained documents. No new entitlements, automatic uploads, browser handoff or background service.
+
+The existing Files report operation receives a bounded state and folder UUID only. A report failure cannot undo an offline copy. No new REST, MCP, events, database or SDK contract changes. The report remains visible via GET, files_sync_report, web and embedded Files. Upload, automatic reconciliation, remote control and physical evidence remain open under #1824.
