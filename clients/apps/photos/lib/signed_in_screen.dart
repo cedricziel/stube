@@ -149,6 +149,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
   var _routesDismissing = false;
   var _routeDismissalGeneration = 0;
   final _albumFinds = ValueNotifier(0);
+  final _newAlbum = PhotosNewAlbumAction();
   final _libraryRequests = ValueNotifier(0);
 
   AccountSession get session => widget.session;
@@ -186,6 +187,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
   void dispose() {
     _scheduleDismissOwnedRoutes();
     _albumFinds.dispose();
+    _newAlbum.dispose();
     _libraryRequests.dispose();
     super.dispose();
   }
@@ -289,6 +291,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                 : (album) => widget.filledByBackup!(session, album),
             now: now,
             findRequests: _albumFinds,
+            newAlbum: libraryContentBuilder == null ? null : _newAlbum,
             fillsPage: libraryContentBuilder != null,
             onBack: libraryContentBuilder == null
                 ? null
@@ -311,6 +314,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
           aboveNavigation: widget.aboveNavigation,
           searchOffered: widget.searchOffered?.call(renderedSession),
           onFindAlbum: () => _albumFinds.value++,
+          newAlbum: _newAlbum,
           libraryRequests: _libraryRequests,
           onSearch: widget.onSearch == null
               ? null

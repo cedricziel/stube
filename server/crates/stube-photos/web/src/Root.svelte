@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
+  import { Button, EmptyState, Icon, Menu, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Albums from "./Albums.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
@@ -19,6 +19,7 @@
   } from "./rows.ts";
   import PhotosNav from "./PhotosNav.svelte";
   import Uploads from "./Uploads.svelte";
+  import { askable, asksForMenu, asksToFavourite, besideTile, itemMenu, type Point } from "./item-menu.ts";
   import SelectionBar, { type SelectionAction } from "./SelectionBar.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
@@ -28,14 +29,7 @@
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
   import PhotosSidebar from "./PhotosSidebar.svelte";
   import { parseAssetRoute } from "./routes.ts";
-  import {
-    bulkBody,
-    bulkFailure,
-    bulkLabels,
-    bulkSummary,
-    parseResults,
-    problemTitle,
-  } from "./bulk.ts";
+  import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
@@ -301,14 +295,18 @@
   /** The album picker is open for `addIds`, the selection as it was when the member asked. */
   let adding = $state(false);
   let addIds: readonly string[] = $state.raw([]);
-  function openAdd(): void {
-    if (bulkBusy || selection.ids.size === 0) return;
-    const block = addBlock(selection.ids.size);
+  /** `addIds` is one item from its menu, with no selection behind it. */
+  let addingOne = false;
+  function openAdd(one?: string): void {
+    const ids = one === undefined ? [...selection.ids] : [one];
+    if (bulkBusy || ids.length === 0) return;
+    const block = addBlock(ids.length);
     if (block !== null) {
       void announce(block);
       return;
     }
-    addIds = [...selection.ids];
+    addIds = ids;
+    addingOne = one !== undefined;
     adding = true;
   }
   // The picker answers for the selection it was opened with, on the screen it was opened on. Once
@@ -316,10 +314,12 @@
   $effect(() => {
     if (!adding) return;
     const same =
-      selecting &&
       !onAlbums &&
-      selection.ids.size === addIds.length &&
-      addIds.every((id) => selection.ids.has(id));
+      (addingOne
+        ? !selecting
+        : selecting &&
+          selection.ids.size === addIds.length &&
+          addIds.every((id) => selection.ids.has(id)));
     if (!same) adding = false;
   });
   // A picker that closed without an add that worked asked its dialog to hand focus back to the
@@ -441,9 +441,12 @@
    * Writes one flag of the selected assets in one request. Only what was sent leaves the selection
    * when it is done, so a choice made meanwhile stays; a failure changes nothing but the status.
    */
-  async function bulk(flag: StateFlag, value: boolean): Promise<void> {
-    if (bulkBusy || selection.ids.size === 0) return;
-    const ids = [...selection.ids];
+  async function bulk(
+    flag: StateFlag,
+    value: boolean,
+    ids: readonly string[] = [...selection.ids],
+  ): Promise<void> {
+    if (bulkBusy || ids.length === 0) return;
     const started = generation;
     // A newer write takes the run: what an older one still has to do after its answer is not done.
     const run = ++bulkRun;
@@ -457,30 +460,11 @@
     const baseline = intent;
     let own = 0;
     bulkBusy = true;
-    const fail = (title = ""): void => {
+    const counts = await writeState(ctx.api, ids, flag, value, ctx.signal);
+    if ("failed" in counts) {
       if (!current()) return;
       bulkBusy = false;
-      void announce(title || bulkFailure(flag, value));
-    };
-    let counts: ReturnType<typeof parseResults>;
-    try {
-      const response = await ctx.api.fetch("/api/photos/v1/assets/state", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(bulkBody(ids, flag, value)),
-        signal: ctx.signal,
-      });
-      if (!response.ok) {
-        fail(await problemTitle(response));
-        return;
-      }
-      counts = parseResults(await response.json());
-    } catch {
-      fail();
-      return;
-    }
-    if (!counts) {
-      fail();
+      void announce(counts.failed);
       return;
     }
     if (!current()) return;
@@ -1243,6 +1227,40 @@
     void loadAround(entry.monthIndex);
   }
 
+  /** The item whose menu is open, and where. A selection has its own bar instead. */
+  let menu: { asset: TimelineAsset; at: Point } | null = $state.raw(null);
+  const menuId = $props.id();
+  function askMenu(tile: Element, at: Point): boolean {
+    const asset = gridEntries.find((candidate) => tileId(candidate.asset) === tile.id)?.asset;
+    if (!asset || selecting) return false;
+    viewport?.focus();
+    activeAssetId = asset.id;
+    menu = { asset, at };
+    return true;
+  }
+  const favouriteOne = (asset: TimelineAsset): void => {
+    void bulk("favourite", !asset.favourite, [asset.id]);
+  };
+  const menuItems = $derived.by(() => {
+    if (!menu) return [];
+    const { asset } = menu;
+    return itemMenu(asset.favourite, {
+      open: () => {
+        viewerOpen = true;
+      },
+      add: albumsAllowed
+        ? () => {
+            openAdd(asset.id);
+          }
+        : undefined,
+      favourite: members
+        ? () => {
+            favouriteOne(asset);
+          }
+        : undefined,
+    });
+  });
+
   function onTimelineClick(event: MouseEvent): void {
     const tile = (event.target as Element).closest("[role=option]");
     const asset = gridEntries.find((candidate) => tileId(candidate.asset) === tile?.id)?.asset;
@@ -1275,7 +1293,14 @@
     };
     const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : null;
     const step = vertical === null ? steps[event.key] : verticalStep(vertical);
-    if (step !== undefined) {
+    if (asksForMenu(event) && gridActive) {
+      event.preventDefault();
+      const tile = viewport?.querySelector(`[id="${tileId(gridActive.asset)}"]`);
+      if (tile) askMenu(tile, besideTile(tile));
+    } else if (asksToFavourite(event) && members && !selecting && gridActive) {
+      event.preventDefault();
+      favouriteOne(gridActive.asset);
+    } else if (step !== undefined) {
       event.preventDefault();
       const before = gridActive?.asset.id;
       moveActive(step);
@@ -1671,6 +1696,7 @@
       tabindex="0"
       onscroll={onScroll}
       onkeydown={onTimelineKeydown}
+      use:askable={askMenu}
       onclick={onTimelineClick}
     >
       {#each monthLayouts as layout (layout.bucket.key)}
@@ -1767,6 +1793,15 @@
       </div>
     {/if}
     </div>
+    <Menu
+      id="{menuId}-item"
+      label="Photo actions"
+      items={menuItems}
+      at={menu?.at ?? null}
+      ontoggle={(open: boolean) => {
+        if (!open) menu = null;
+      }}
+    />
     <Viewer
       bind:open={viewerOpen}
       bind:assetId={activeAssetId}
@@ -1911,47 +1946,50 @@
     white-space: nowrap;
   }
   /* On a phone the scrubber is a strip beside the grid, so the grid's own width leaves it out. */
+  /* The column is slim; the slider stays a touch wide, reaching into the grid's own padding. */
   .rail {
     position: relative;
     display: flex;
     flex: none;
-    inline-size: var(--touch-target);
+    inline-size: var(--space-8);
     padding-block: var(--space-2);
     box-sizing: border-box;
   }
   .rail input {
+    position: relative;
+    flex: none;
     appearance: none;
     writing-mode: vertical-lr;
     width: var(--touch-target);
     height: 100%;
-    margin: 0;
+    margin: 0 0 0 calc(var(--space-8) - var(--touch-target));
     background: transparent;
     touch-action: none;
   }
   .rail input::-webkit-slider-runnable-track {
     width: var(--touch-target);
-    background: var(--surface-sunken);
-    border-radius: var(--radius-full);
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-3)
+      center / var(--space-2) 100% no-repeat;
   }
   .rail input::-moz-range-track {
     width: var(--touch-target);
-    background: var(--surface-sunken);
-    border-radius: var(--radius-full);
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-3)
+      center / var(--space-2) 100% no-repeat;
   }
   .rail input::-webkit-slider-thumb {
     appearance: none;
     width: var(--touch-target);
     height: var(--touch-target);
-    background: var(--accent);
+    background: linear-gradient(var(--accent), var(--accent)) right var(--space-3) center /
+      var(--space-2) 100% no-repeat;
     border: 0;
-    border-radius: var(--radius-full);
   }
   .rail input::-moz-range-thumb {
     width: var(--touch-target);
     height: var(--touch-target);
-    background: var(--accent);
+    background: linear-gradient(var(--accent), var(--accent)) right var(--space-3) center /
+      var(--space-2) 100% no-repeat;
     border: 0;
-    border-radius: var(--radius-full);
   }
   .bubble {
     position: absolute;

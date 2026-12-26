@@ -442,10 +442,7 @@ void main() {
       case 'shared-album-photo':
         await tester.pump();
         await settle(tester);
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .onSelectionChanged!
-            .call({true});
+        await tester.tap(find.text('Shared with me'));
         await tester.pump();
         await settle(tester);
         expect(find.text('Shared by Sam · 3 items'), findsNWidgets(2));
@@ -474,7 +471,10 @@ void main() {
       case 'album-edit':
         await tester.pump();
         if (screen == 'album-new') {
-          await tester.tap(find.text('New album'));
+          final named = find.text('New album');
+          await tester.tap(
+            named.evaluate().isEmpty ? find.byTooltip('New album') : named,
+          );
           await tester.pump();
           await settle(tester);
         } else {

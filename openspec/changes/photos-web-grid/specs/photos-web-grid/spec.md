@@ -46,6 +46,38 @@ The web module SHALL say in words when a part it fetches on demand cannot be loa
 - **WHEN** a part cannot be loaded while dropped files wait to be uploaded
 - **THEN** no reload button is offered and the member is told the files are not uploaded yet
 
+### Requirement: Asking for the menu of an item
+
+In the timeline and in an album, a right click or a long press on an item, or the menu key or Shift+F10 on the active item, SHALL open its menu. While a selection is being made the menu SHALL not open. Closing it SHALL give focus back to the grid.
+
+#### Scenario: The menu key
+
+- **WHEN** a member presses Shift+F10 on the active item and then Escape
+- **THEN** the menu opens and closes, and the grid has focus
+
+### Requirement: What the menu offers
+
+The menu SHALL offer only the actions that exist there and that the person may do: Open, Set as album cover, Add to album, Favourite or Unfavourite, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item.
+
+#### Scenario: An album of one's own
+
+- **WHEN** the owner asks for the menu of a photo of theirs in an album
+- **THEN** it offers Open, Set as album cover, Favourite and Remove from album
+
+#### Scenario: An album shared to look at
+
+- **WHEN** a person who may only view asks for the menu of a photo
+- **THEN** it offers neither Set as album cover nor Remove from album
+
+### Requirement: A slim month strip
+
+On a phone the month strip SHALL take less of the width than a touch target, and its slider SHALL stay a touch target wide without covering an item.
+
+#### Scenario: At 390 px
+
+- **WHEN** the timeline is shown at 390 px
+- **THEN** the strip is at most 32 px wide and the slider covers no item
+
 ### Requirement: One bar while selecting
 
 While a selection is being made in the timeline, one selection bar SHALL take the toolbar's place without moving the grid: a control to leave, the count, the actions on the selection and the month's selection. It SHALL keep one line, with what does not fit in "More". On a wide window the month jump SHALL stay. Escape and the leave control SHALL end the selection and give focus to Select.

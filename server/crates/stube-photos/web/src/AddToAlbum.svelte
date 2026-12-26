@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
-  import AlbumPicker from "./AlbumPicker.svelte";
+  import Lazy from "./Lazy.svelte";
   import {
     addBlock,
     addOutcome,
@@ -54,4 +54,14 @@
   }
 </script>
 
-<AlbumPicker bind:open {api} {signal} onsubmit={add} {ondone} />
+<Lazy
+  load={() => import("./AlbumPicker.svelte")}
+  wanted={open}
+  onfailed={() => {
+    open = false;
+  }}
+>
+  {#snippet children({ default: AlbumPicker })}
+    <AlbumPicker bind:open {api} {signal} onsubmit={add} {ondone} />
+  {/snippet}
+</Lazy>

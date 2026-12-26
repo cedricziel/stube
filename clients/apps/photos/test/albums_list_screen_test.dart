@@ -483,6 +483,8 @@ void main() {
       200,
       scrollable: list,
     );
+    await tester.ensureVisible(find.text('Licences'));
+    await tester.pumpAndSettle();
     expect(find.text('Licences').hitTestable(), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Sign out'),
@@ -1829,5 +1831,29 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the_two_lists_are_chosen_with_the_librarys_pills', (
+    tester,
+  ) async {
+    final asked = <String?>[];
+    final client = MockClient((request) async {
+      asked.add(request.url.queryParameters['filter']);
+      return page([album('a1', 'Family')]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+
+    ChoiceChip pill(String label) =>
+        tester.widget(find.widgetWithText(ChoiceChip, label));
+    expect(find.byType(SegmentedButton<bool>), findsNothing);
+    expect(pill('My albums').selected, isTrue);
+    expect(pill('My albums').showCheckmark, isFalse);
+    expect(pill('Shared with me').selected, isFalse);
+
+    await tapAndSettle(tester, find.text('Shared with me'));
+    expect(pill('Shared with me').selected, isTrue);
+    expect(asked, contains('shared'));
   });
 }

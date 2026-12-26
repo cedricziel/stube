@@ -93,7 +93,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |
 | `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
-| `Menu`        | A list of commands with arrow keys and type-ahead.                                                                 |
+| `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
@@ -186,6 +186,8 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 ## Mac offline folder
 
 Keep the local stop available from Hub Settings even when Files is unavailable. Use the account route guard and the sandboxed offline channel. Keep pending counts local to the account and binding. A last check is not proof of upload. Run core’s `test/mac_journal_test.dart`, General’s `test/mac_folder_test.dart` and verify Finder and exclusive installation on macOS.
+
+For a reviewed Mac edit, keep the exact document, destination, account, household and directory together in `EditConsent`. Test the page with the actual controller and synthetic transport in General’s `test/mac_edit_integration_test.dart`. The harness alone does not enable uploads in Hub.
 
 ## Linux Files
 

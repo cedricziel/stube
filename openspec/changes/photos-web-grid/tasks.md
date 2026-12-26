@@ -7,6 +7,13 @@
 - [x] 1.5 A part that cannot be loaded is said; prove with `tests/lazy.test.ts`.
 - [ ] 1.6 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
 
+## 2. The menu and the month strip (scope `photos`)
+
+- [x] 2.1 Menu at a point; prove with `web/packages/ui/test/browser/menu-at.test.ts`.
+- [x] 2.2 The menu of an item; prove with `tests/browser/item-menu.browser.test.ts`.
+- [x] 2.3 A slim month strip; prove with `tests/browser/phone.browser.test.ts` (`scrubber_rail_is_slim_while_its_touch_target_covers_no_tile`).
+- [ ] 2.4 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
+
 ## 3. The selection bar (scope `photos`)
 
 - [x] 3.1 One bar while selecting; prove with `tests/browser/selection-bar.browser.test.ts`.
