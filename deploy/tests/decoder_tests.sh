@@ -12,6 +12,10 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 RUN_ID=stube-decoder-tests-$$
 OUT=$(mktemp -d)
+# mktemp makes it 0700 and the tests run as user 10001, which must be able to reach the
+# mounted files: without this the launcher is not found and every decoder test reports
+# sandbox-unavailable.
+chmod 0755 "$OUT"
 cd "$ROOT"
 
 cleanup() {
@@ -72,5 +76,25 @@ run() {
     -e RUST_TEST_THREADS=2 \
     -v "$OUT:/out:ro" --entrypoint "/out/$1" "$RUN_ID" "${@:2}"
 }
+# Before the tests, ask the launcher to confine one harmless program as the tests will, so a
+# launcher that cannot be reached or cannot confine says why here and not as
+# `sandbox-unavailable` inside a test. A launcher with its weak mode off must succeed.
+preflight() {
+  local request='{"executable":"/usr/bin/true","stage":"thumbnail","arguments":[],"input":"/etc/hostname","output_dir":"/tmp","memory_bytes":268435456,"cpu_seconds":10,"output_bytes":1048576,"allow_weak_sandbox":false}'
+  local status=0
+  docker run --rm --user 10001:10001 --tmpfs /tmp -v "$OUT:/out:ro" \
+    --entrypoint /out/stube-photos-sandbox "$RUN_ID" "$request" >"$OUT/preflight.log" 2>&1 || status=$?
+  if [ "$status" -eq 0 ]; then
+    echo "launcher check: ok"
+    return
+  fi
+  echo "launcher check failed (exit $status); the launcher said:" >&2
+  cat "$OUT/preflight.log" >&2
+  echo "the launcher's directory and file, as user 10001 sees them:" >&2
+  docker run --rm --user 10001:10001 -v "$OUT:/out:ro" --entrypoint /bin/sh "$RUN_ID" \
+    -c 'id; ls -ld /out /out/stube-photos-sandbox; uname -r; cat /sys/kernel/security/lsm; echo' >&2 || true
+  exit 1
+}
+preflight
 run photos --include-ignored derive_worker
 run pdf_text --ignored real_
