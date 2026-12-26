@@ -110,11 +110,13 @@ struct OfflineSnapshotTest {
     let renamedWinner = try Data(contentsOf: root.appendingPathComponent("trip.txt"))
     precondition(!renamedRollbackEdit && renamedWinner == renamedEdit)
     precondition(unlinkat(directory, "trip.txt", 0) == 0)
-    precondition(renameat(directory, "rename-link", directory, name) == 0)
+    precondition(unlinkat(directory, "rename-link", 0) == 0)
+    try bytes.write(to: path)
+    let beforeSecondSave = try OfflineSnapshot.read(directory, name)!
 
     let latest = Data("second save".utf8)
     let restored = try OfflineSnapshot.update(
-      directory, archive, name, beforeHardLink.identity, bytes, incoming,
+      directory, archive, name, beforeSecondSave.identity, bytes, incoming,
       beforeRestore: { try latest.write(to: path, options: .atomic) },
       beforeExchange: {
         precondition(linkat(directory, name, directory, "rollback-link", 0) == 0)
