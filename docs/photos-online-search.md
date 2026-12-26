@@ -21,6 +21,8 @@ Search matches words in what the server already knows about a photo or video:
 - the city, region and country of the place the photo shows, in German and in English: a photo taken in Munich is found by `München`, `Munich`, `Bayern`, `Bavaria`, `Deutschland` and `Germany`. The server finds the place from the photo's coordinates with place names built into it; no coordinate leaves your server. The names come from [GeoNames](https://www.geonames.org/) (see [third-party notices](third-party-notices.md)). A photo gets its place when it is added or when its location changes, and photos already in the library are filled in by themselves in the hours after an update.
 - the word `video`, for videos
 
+Albums are found by their own title and description, as results of their own that open the album, not as photos. The server checks again on every search that you may view the album: an album shared with you is found, and one that was shared and then ended no longer is. A photo is not found by the name of the album it is in.
+
 Search does not look at people or faces, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no counts and no "similar photos": it is a plain word search.
 
 ## Whose photos it finds

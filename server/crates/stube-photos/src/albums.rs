@@ -210,6 +210,7 @@ pub(crate) async fn create(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    crate::album_search::sync(ctx, tx, id).await?;
 
     let global = global_id(id)?;
     let owner = TupleWrite::permanent(TupleKey::new(
@@ -1161,6 +1162,8 @@ pub(crate) mod tests {
         pub(crate) events: Arc<EventRecorder>,
         pub(crate) activity: Arc<ActivityRecorder>,
         pub(crate) changes: Arc<ChangesRecorder>,
+        /// The album documents and removals the index was asked to queue.
+        pub(crate) search: Arc<crate::search::tests::Queue>,
     }
 
     pub(crate) fn harness(db: &stube_db::Db) -> Harness {
@@ -1178,7 +1181,9 @@ pub(crate) mod tests {
             Capability::Authz,
             Capability::Activity,
             Capability::Jobs,
+            Capability::Search,
         ]);
+        let search = Arc::new(crate::search::tests::Queue::default());
         let jobs: Arc<dyn stube_sdk::jobs::Jobs> =
             Arc::new(crate::extract::tests::JobsRecorder::default());
         let authz: Arc<dyn Authz> = wrap(Arc::new(stube_authz::ModuleAuthz::new(
@@ -1198,6 +1203,7 @@ pub(crate) mod tests {
             .service(Capability::Jobs, jobs)
             .activity(activity_service)
             .changes(changes_service)
+            .search(search.clone())
             .tx_source(Arc::new(
                 stube_db::ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
             ))
@@ -1214,6 +1220,7 @@ pub(crate) mod tests {
             events,
             activity,
             changes,
+            search,
         }
     }
 
