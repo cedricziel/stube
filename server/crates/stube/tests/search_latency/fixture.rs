@@ -164,10 +164,9 @@ pub(crate) async fn seed(f: &Fixture, corpus: &Corpus) -> Result<Seeded, String>
         sqlx::query(
             "INSERT INTO core.search_documents \
                (household_id, object_id, kind, revision, title, body, lang, facets, \
-                created_at, updated_at, generation, tsv) \
+                created_at, updated_at, generation, tsv, fold) \
              SELECT $1, x.o, 'notes/note', 1, x.t, x.b, 'simple', '{}'::jsonb, e.at, e.at, 1, \
-                    setweight(to_tsvector('simple', x.t), 'A') \
-                      || setweight(to_tsvector('simple', x.b), 'C') \
+                    core.search_tsv('simple', x.t, x.b), $6 \
              FROM unnest($2::uuid[], $3::text[], $4::text[], $5::bigint[]) AS x(o, t, b, u), \
                   LATERAL (SELECT timestamptz '2026-01-01 00:00:00+00' \
                                   + x.u * interval '1 second' AS at) e",
@@ -177,6 +176,7 @@ pub(crate) async fn seed(f: &Fixture, corpus: &Corpus) -> Result<Seeded, String>
         .bind(&titles)
         .bind(&bodies)
         .bind(&secs)
+        .bind(stube_search::INDEX_FOLD)
         .execute(tx.conn())
         .await
         .map_err(failed)?;
@@ -402,6 +402,30 @@ mod tests {
             plain.embed_query("term03").await.unwrap(),
             corpus.query_vector(3)
         );
+    }
+
+    /// The refold job rewrites rows of an older index version and then reindexes the
+    /// household, whose sweep deletes rows no module lists: seeded rows must not look old.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn seeded_documents_are_in_the_current_index_version() {
+        let corpus = Corpus::new(crate::seed::EXACT_TOTAL);
+        let state = EmbedderState::new(&corpus, false);
+        let f = Fixture::with_modules(vec![Box::new(LatencyNotes(Arc::clone(&state)))]).await;
+        seed(&f, &corpus).await.unwrap();
+
+        let mut tx = ModuleTxSource::core(f.db().clone())
+            .begin(&TxScope::for_job(f.home, "search.test"))
+            .await
+            .unwrap();
+        let old: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.search_documents WHERE fold < $1")
+                .bind(stube_search::INDEX_FOLD)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+
+        assert_eq!(old, 0);
+        f.stop().await;
     }
 
     #[test]
