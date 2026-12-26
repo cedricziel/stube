@@ -28,6 +28,8 @@ pub type KnownMigrations = BTreeMap<String, u32>;
 enum Error {
     Config,
     Destination,
+    /// Another backup holds the destination's lock.
+    Running,
     /// The destination has no room left for the backup.
     Full,
     Key,
@@ -80,7 +82,11 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
         }
         ["backup", "verify", set] => verify::verify(set, false).await,
         ["backup", "verify", set, "--deep"] => verify::verify(set, true).await,
-        ["backup", "create", "--with-blobs"] => snapshot::create("manual", None).await,
+        ["backup", "create", "--with-blobs"] => {
+            let result = snapshot::create("manual", None).await;
+            snapshot::report(&result).await;
+            result
+        }
         _ => Err(Error::Config),
     };
     match result {
@@ -91,6 +97,7 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
         Err(error) => {
             let (code, message) = match error {
                 Error::Full => (1, FULL.to_owned()),
+                Error::Running => (1, "another backup is running on this destination".into()),
                 Error::Destination => (1,"reconnect the backup destination with its .stube-backup marker and restart backup".into()),
                 Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
                 Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
