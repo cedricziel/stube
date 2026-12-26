@@ -134,14 +134,7 @@ impl Module for Files {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
-        contributions.add(stube_sdk::mcp::ResourceSpec::new(
-            "file",
-            "application/octet-stream",
-            false,
-        ));
-        for tool in mcp::tools().map_err(|e| ModuleError(e.to_string()))? {
-            contributions.add(tool);
-        }
+        mcp::contribute(contributions).map_err(|error| ModuleError(error.to_string()))?;
         for def in authz::types() {
             contributions.add(def);
         }
