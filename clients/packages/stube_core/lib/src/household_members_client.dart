@@ -51,11 +51,11 @@ final class HouseholdMembersClient {
   MemberInvitation inviteMember({DateTime Function()? now}) =>
       MemberInvitation._(this, now ?? DateTime.now);
 
-  CoreApi get _api => CoreApi(_client);
+  CoreApi get _api => CoreApi(_client(httpClient));
 
-  StubeClient get _client => StubeClient(
+  StubeClient _client(http.Client transport) => StubeClient(
     baseUrl: session.server.origin,
-    httpClient: httpClient,
+    httpClient: transport,
     auth: AccountSessionAuthHandler(
       session,
       isCurrent: isCurrent,
@@ -98,13 +98,13 @@ final class MemberInvitation {
 
   /// Creates or recovers the same private link. Never log the result.
   Future<String> create() async {
-    if (!_active) throw StateError('Household changed');
-    if (expired) throw TimeoutException('Invitation retry window ended');
-    final response = await _members._client.post<Object?>(
-      '/api/v1/household/invitations',
-      body: {'role': 'member', 'max_uses': 1, 'expires_in_days': 7},
-      idempotencyKey: _key,
-    );
+    final response = await _members
+        ._client(_InvitationTransport(this))
+        .post<Object?>(
+          '/api/v1/household/invitations',
+          body: {'role': 'member', 'max_uses': 1, 'expires_in_days': 7},
+          idempotencyKey: _key,
+        );
     if (!_active) throw StateError('Household changed');
     if (response case {
       'url': final String link,
@@ -118,5 +118,21 @@ final class MemberInvitation {
       }
     }
     throw const FormatException('Unexpected invitation');
+  }
+}
+
+// StubeClient can replay after a transport failure, a conflict or a token refresh.
+// Check the original household and deadline on every send, including after suspension.
+final class _InvitationTransport extends http.BaseClient {
+  _InvitationTransport(this.attempt);
+  final MemberInvitation attempt;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (!attempt._active) throw StateError('Household changed');
+    if (attempt.expired) {
+      throw TimeoutException('Invitation retry window ended');
+    }
+    return attempt._members.httpClient.send(request);
   }
 }

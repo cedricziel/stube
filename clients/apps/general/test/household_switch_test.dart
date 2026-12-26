@@ -178,6 +178,21 @@ void main() {
     expect(find.byTooltip('Share invitation address'), findsNothing);
   });
 
+  test('invite_expired_during_post_stops_automatic_retry', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    final client = HouseholdMembersClient(
+      session: session,
+      httpClient: server.client,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+    );
+    final attempt = client.inviteMember(now: () => now);
+    server.lostInvites = 1;
+    server.onInvite = () => now = now.add(const Duration(hours: 24));
+    await expectLater(attempt.create(), throwsA(isA<TimeoutException>()));
+    expect(server.inviteKeys, hasLength(1));
+  });
+
   test('invite_expired_attempt_cannot_post_again', () async {
     var now = DateTime.utc(2026, 12, 1);
     final client = HouseholdMembersClient(

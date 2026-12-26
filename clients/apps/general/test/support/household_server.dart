@@ -102,6 +102,9 @@ class HouseholdServer {
   /// Number of creation responses lost in transit.
   int lostInvites = 0;
 
+  /// Simulates suspension during invitation creation.
+  void Function()? onInvite;
+
   /// Optional refusal of the session list.
   int? listSessionsStatus;
 
@@ -306,6 +309,7 @@ class HouseholdServer {
           return _problem(400);
         }
         inviteKeys.add(request.headers['idempotency-key']);
+        onInvite?.call();
         if (inviteStatus case final status?) return _problem(status);
         if (lostInvites > 0) {
           lostInvites--;
