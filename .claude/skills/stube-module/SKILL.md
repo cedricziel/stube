@@ -143,7 +143,7 @@ the module's REST event path and the complete ID for MCP.
 Pass the global file ID to `files_read` with Files read access. Encode
 `content` as UTF-8 or decode `content_base64` and compare the bytes with
 the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
-Larger downloads use the authorized REST content path in the 413 problem.
+Use `resources/read` with the same URI through 4 MiB. Larger downloads use the authorized REST content path in the 413 problem.
 Leave encrypted bytes intact and keep the key on the member's device.
 
 ### MCP resource reads

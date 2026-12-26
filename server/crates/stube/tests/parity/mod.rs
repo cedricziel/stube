@@ -469,9 +469,18 @@ impl Fixture {
     }
 
     pub async fn approve_client(&self, account: AccountId, client: &str) {
+        self.approve_client_in(account, client, self.home).await;
+    }
+
+    pub async fn approve_client_in(
+        &self,
+        account: AccountId,
+        client: &str,
+        household: HouseholdId,
+    ) {
         let source = ModuleTxSource::core(self.db.db().clone());
         let mut tx = source
-            .begin(&TxScope::for_job(self.home, "parity"))
+            .begin(&TxScope::for_job(household, "parity"))
             .await
             .unwrap();
         sqlx::query(
@@ -481,7 +490,7 @@ impl Fixture {
              VALUES ($1, $2, $3, $4, $5, $6, true)",
         )
         .bind(Uuid::now_v7())
-        .bind(self.home)
+        .bind(household)
         .bind(account)
         .bind(client)
         .bind(vec![

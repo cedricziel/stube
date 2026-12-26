@@ -9,7 +9,21 @@ use stube_sdk::{CoreProblem, FieldError, ModuleCtx, Problem};
 
 use crate::{folders, nodes, uploads};
 
-pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
+pub(crate) fn contribute(
+    contributions: &mut stube_sdk::Contributions,
+) -> Result<(), IncompleteTool> {
+    contributions.add(stube_sdk::mcp::ResourceSpec::new(
+        "file",
+        "application/octet-stream",
+        false,
+    ));
+    for tool in tools()? {
+        contributions.add(tool);
+    }
+    Ok(())
+}
+
+fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     let node = json!({"type":"object","required":["id","kind","name","size","blake3"],
         "properties":{"id":{"type":"string"},"kind":{"enum":["folder","file"]},
         "name":{"type":"string"},"size":{"type":["integer","null"]},"blake3":{"type":["string","null"]}}});
