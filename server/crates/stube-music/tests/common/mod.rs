@@ -423,6 +423,9 @@ fn world_validators(production_files: bool) -> stube_sdk::contributions::Validat
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
     validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
+    validators
 }
 
 fn world_with_file_module(

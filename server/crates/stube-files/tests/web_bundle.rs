@@ -47,6 +47,9 @@ fn contributes_the_files_web_bundle() {
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let bundles: Vec<_> = collected.contributions.get::<WebBundle>().collect();
@@ -93,6 +96,9 @@ fn contributes_the_purge_and_retention_jobs() {
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
         .unwrap();
     let collected = collect(&order, &validators).unwrap();
 

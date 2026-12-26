@@ -1147,6 +1147,9 @@ pub fn app_with_authenticators(
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
@@ -1244,6 +1247,9 @@ pub fn contributions() -> stube_sdk::AllContributions {
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
         .unwrap();
     stube_sdk::contributions::collect(&order, &validators)
         .unwrap()
