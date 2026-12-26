@@ -528,8 +528,10 @@ class PhotosSendCopyService {
     Rect? origin,
     bool removeMetadata = false,
     bool preview = false,
+    bool video = false,
   }) => _deliver(
     preview: preview,
+    video: video,
     client: client,
     assetId: assetId,
     transfer: transfer,
@@ -614,7 +616,9 @@ class PhotosSendCopyService {
     required bool Function() isCurrent,
     void Function()? onCommitting,
     bool withMotion = false,
+    bool video = false,
   }) => _deliver(
+    video: video,
     client: client,
     assetId: assetId,
     transfer: transfer,
@@ -686,6 +690,7 @@ class PhotosSendCopyService {
   Future<PhotosSendCopyResult> _deliver({
     bool preview = false,
     bool withMotion = false,
+    bool video = false,
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
@@ -725,6 +730,7 @@ class PhotosSendCopyService {
       if (early != null) return PhotosSendCopyResult(early);
       final file = await _fetch(
         preview: preview,
+        ofVideo: video,
         client: client,
         assetId: assetId,
         transfer: transfer,
@@ -795,6 +801,7 @@ class PhotosSendCopyService {
   Future<Object> _fetch({
     bool preview = false,
     bool motion = false,
+    bool ofVideo = false,
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
@@ -850,9 +857,14 @@ class PhotosSendCopyService {
 
     void open() {
       final bytes = head.toBytes();
-      final kind = motion
-          ? PhotosCopyKind.clip(bytes)
-          : PhotosCopyKind.of(bytes);
+      var kind = motion ? PhotosCopyKind.clip(bytes) : PhotosCopyKind.of(bytes);
+      // The library says it is a video, so an MP4 brand not listed here is one too.
+      if (ofVideo &&
+          kind == PhotosCopyKind.unknown &&
+          bytes.length >= 8 &&
+          String.fromCharCodes(bytes.sublist(4, 8)) == 'ftyp') {
+        kind = PhotosCopyKind.clip(bytes);
+      }
       final video = !motion && kind.mimeType.startsWith('video/');
       if (video) limit = maxVideoBytes;
       final name =
@@ -891,7 +903,8 @@ class PhotosSendCopyService {
         // The source may reuse its buffer for the next chunk: keep our own copy.
         final chunk = Uint8List.fromList(iterator.current);
         total += chunk.length;
-        if (total > (sink == null ? maxVideoBytes : limit)) {
+        // Until the kind is known, only the larger limit can be held against it.
+        if (total > (sink == null ? max(maxBytes, maxVideoBytes) : limit)) {
           return PhotosSendCopyStatus.tooLarge;
         }
         final writing = sink;

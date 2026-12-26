@@ -141,6 +141,7 @@ class PhotosSendCopyController extends ChangeNotifier {
   var _savedBefore = false;
   var _hasMotion = false;
   var _video = false;
+  var _refused = false;
   String? _failure;
   String? _notice;
   ThumbnailTransfer? _transfer;
@@ -171,6 +172,9 @@ class PhotosSendCopyController extends ChangeNotifier {
 
   /// Whether the photo has a motion clip that a save takes along.
   bool get hasMotion => _hasMotion;
+
+  /// Whether the server refused a copy: this account no longer gets the file.
+  bool get refused => _refused;
 
   /// Whether the copy is of a video, which goes as the original alone.
   bool get video => _video;
@@ -299,6 +303,7 @@ class PhotosSendCopyController extends ChangeNotifier {
               transfer: transfer,
               isCurrent: () => isCurrent() && !transfer.isCancelled,
               withMotion: withMotion,
+              video: _video,
               onCommitting: () {
                 _committing = true;
                 if (identical(_transfer, transfer) && !_disposed) {
@@ -315,6 +320,7 @@ class PhotosSendCopyController extends ChangeNotifier {
               origin: origin,
               preview: _preview,
               removeMetadata: removeMetadata,
+              video: _video,
             );
     } on Object {
       result = const PhotosSendCopyResult(PhotosSendCopyStatus.failed);
@@ -329,6 +335,9 @@ class PhotosSendCopyController extends ChangeNotifier {
     }
     _transfer = null;
     _phase = PhotosSendCopyPhase.idle;
+    _refused =
+        result.status == PhotosSendCopyStatus.unavailable ||
+        result.status == PhotosSendCopyStatus.signInRequired;
     _failure = photosSendCopyFailureMessage(
       result.status,
       action: _action,

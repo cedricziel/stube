@@ -27,6 +27,8 @@ void main() {
     WidgetTester tester, {
     PhotosSendCopyService? service,
     bool motion = false,
+    List<int>? original,
+    int Function()? originalStatus,
   }) async {
     await tester.runAsync(() async {
       work = await Directory.systemTemp.createTemp('photos-video-copy');
@@ -57,7 +59,17 @@ void main() {
               OwnerAlbumContentsClient(
                 session: session,
                 httpClient: MockClient((request) async {
-                  return http.Response.bytes(video, 200);
+                  final status = originalStatus?.call() ?? 200;
+                  if (!request.url.path.endsWith('/original') ||
+                      status == 200) {
+                    return http.Response.bytes(original ?? video, 200);
+                  }
+                  return http.Response(
+                    '{"type":"urn:stube:problem:forbidden","title":"Forbidden",'
+                    '"status":$status}',
+                    status,
+                    headers: {'content-type': 'application/problem+json'},
+                  );
                 }),
                 isCurrent: isCurrent,
                 onAuthenticationFailure: (_) async {},
@@ -72,7 +84,10 @@ void main() {
   }
 
   Future<void> run(WidgetTester tester) async {
-    for (var i = 0; i < 40; i++) {
+    // Ends as soon as a copy arrived; a loaded machine needs the rest.
+    for (var i = 0; i < 200; i++) {
+      if (i >= 40 && (saver.saved.isNotEmpty || sharer.shared.isNotEmpty))
+        break;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
@@ -122,6 +137,38 @@ void main() {
     await run(tester);
 
     expect(sharer.shared.single.file.name, 'Video.mp4');
+  });
+
+  testWidgets('a video of an uncommon MP4 kind is still a video', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      original: [0, 0, 0, 24, ...ascii.encode('ftypmp71'), 1, 2, 3, 4, 5, 6],
+    );
+
+    await tester.tap(find.byTooltip('Save to device'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+    await run(tester);
+
+    expect(saver.saved.single.file.mimeType, 'video/mp4');
+  });
+
+  testWidgets('a refused copy takes the actions away', (tester) async {
+    var status = 200;
+    await open(tester, originalStatus: () => status);
+    // Access ends while the video is open.
+    status = 403;
+
+    await tester.tap(find.byTooltip('Save to device'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+    await run(tester);
+
+    expect(saver.saved, isEmpty);
+    expect(find.byTooltip('Save to device'), findsNothing);
+    expect(find.byTooltip('Send copy'), findsNothing);
   });
 
   testWidgets('a motion clip offers neither', (tester) async {

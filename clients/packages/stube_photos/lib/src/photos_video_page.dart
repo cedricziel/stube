@@ -322,23 +322,25 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
                 ListenableBuilder(
                   listenable: copy,
                   builder: (context, _) => Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Send copy',
-                        icon: const Icon(Icons.share),
-                        onPressed: copy.busy
-                            ? null
-                            : () => _askCopy(PhotosCopyAction.send),
-                      ),
-                      if (widget.copies?.saver != null)
-                        IconButton(
-                          tooltip: 'Save to device',
-                          icon: const Icon(Icons.download),
-                          onPressed: copy.busy
-                              ? null
-                              : () => _askCopy(PhotosCopyAction.save),
-                        ),
-                    ],
+                    children: copy.refused
+                        ? const []
+                        : [
+                            IconButton(
+                              tooltip: 'Send copy',
+                              icon: const Icon(Icons.share),
+                              onPressed: copy.busy
+                                  ? null
+                                  : () => _askCopy(PhotosCopyAction.send),
+                            ),
+                            if (widget.copies?.saver != null)
+                              IconButton(
+                                tooltip: 'Save to device',
+                                icon: const Icon(Icons.download),
+                                onPressed: copy.busy
+                                    ? null
+                                    : () => _askCopy(PhotosCopyAction.save),
+                              ),
+                          ],
                   ),
                 ),
               if (widget.removal != null && !_askingRemoval)

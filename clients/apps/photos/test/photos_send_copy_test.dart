@@ -209,6 +209,22 @@ void main() {
     expect(await of(_jpegWithMetadata(500)), PhotosSendCopyStatus.tooLarge);
   });
 
+  test('a small video limit does not shrink the photo limit', () async {
+    service = PhotosSendCopyService(
+      sharer: sharer,
+      tempRoot: () async => root,
+      sweepsShareCache: false,
+      maxBytes: 1000,
+      maxVideoBytes: 100,
+    );
+
+    final result = await send(
+      clientOver((_) async => ok(_jpegWithMetadata(500))),
+    );
+
+    expect(result.status, PhotosSendCopyStatus.shared);
+  });
+
   test(
     'send_copy_streams_a_large_original_in_chunks_without_changing_it',
     () async {
