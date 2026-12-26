@@ -152,3 +152,40 @@ test("the same list keeps its draft across aliases and rejected writes", async (
   expect(view.getByDisplayValue("Milk").hasAttribute("disabled")).toBe(false);
   expect(view.getByText("New list").hasAttribute("disabled")).toBe(false);
 });
+
+test("list names count Unicode characters after trimming", async () => {
+  const ctx = createTestContext();
+  const view = render(Root, {
+    ctx: {
+      ...ctx,
+      api: {
+        ...ctx.api,
+        fetch: (path: string) =>
+          Promise.resolve(
+            Response.json({
+              items: path.endsWith("/lists")
+                ? [
+                    {
+                      id: "one",
+                      legacy: "shopping",
+                      name: "Market",
+                      revision: 2,
+                    },
+                  ]
+                : [],
+              next_cursor: null,
+            }),
+          ),
+      },
+    },
+  });
+  await view.findByText("Your list is empty.");
+  await fireEvent.click(view.getByText("New list"));
+  const field = view.getByLabelText("List name");
+  const name = "🌱".repeat(80);
+  await fireEvent.input(field, { target: { value: name + "x" } });
+  expect(view.getByText("Create").hasAttribute("disabled")).toBe(true);
+  await fireEvent.input(field, { target: { value: " " + name + " " } });
+  expect(view.getByText("Create").hasAttribute("disabled")).toBe(false);
+  expect(field.hasAttribute("maxlength")).toBe(false);
+});

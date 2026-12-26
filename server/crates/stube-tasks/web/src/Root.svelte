@@ -49,6 +49,7 @@
   const selected = $derived(resolveList(route));
   let editing = $state<List | "new">();
   let title = $state("");
+  const nameTooLong = $derived(Array.from(title.trim()).length > 80);
   let weekly = $state(false);
   function openList(id: string) {
     ctx.navigate("/lists/stube:tasks:list:" + id);
@@ -92,6 +93,9 @@
   let retry = $state.raw<Write>();
   const locked = $derived(saving || !!retry);
   let reading = $state(false);
+  const nameBlocked = $derived(
+    locked || reading || stale || !title.trim() || nameTooLong,
+  );
   let generation = 0;
   const blocked = $derived(!rows || reading || saving || !!retry || stale);
 
@@ -209,7 +213,7 @@
     );
   }
   function saveName() {
-    if (!editing || locked || reading || stale || !title.trim()) return;
+    if (!editing || nameBlocked) return;
     const name = title.trim();
     if (editing === "new") send(api + "lists", "POST", { name });
     else
@@ -421,7 +425,7 @@
             <div class="grow">
               <TextField
                 label="List name"
-                maxlength={80}
+                error={nameTooLong ? "Use 80 characters or fewer." : undefined}
                 disabled={locked}
                 bind:value={title}
               />
@@ -429,11 +433,7 @@
             <Button disabled={locked} onclick={() => (editing = undefined)}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={locked || reading || stale || !title.trim()}
-            >
+            <Button type="submit" variant="primary" disabled={nameBlocked}>
               {editing === "new" ? "Create" : "Save"}
             </Button>
           </form>
