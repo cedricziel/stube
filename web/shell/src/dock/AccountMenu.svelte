@@ -121,9 +121,10 @@
 />
 
 {#if pending}
+  {@const action = pending}
   <Dialog
     open
-    title="{pending.label}?"
+    title="{action.label}?"
     description="Other Stube tabs in this browser will restart. Save any unsaved work in those tabs before continuing."
     onclose={() => {
       pending = undefined;
@@ -140,11 +141,11 @@
       <Button
         variant="primary"
         onclick={() => {
-          pending?.run();
+          action.run();
           pending = undefined;
         }}
       >
-        {pending.label}
+        {action.label}
       </Button>
     {/snippet}
   </Dialog>

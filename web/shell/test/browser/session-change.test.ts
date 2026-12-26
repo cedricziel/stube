@@ -89,3 +89,28 @@ it("hides the old desktop when storage writes fail and navigation stalls", async
     frame.remove();
   }
 });
+
+it("restarts a cached page after a failed marker write and missed broadcast", () => {
+  localStorage.removeItem("stube.session-change");
+  const restart = vi.fn();
+  const off = watchSession(window, restart);
+  const blocked = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Full");
+    });
+  try {
+    sessionChanged();
+    blocked.mockRestore();
+    // A new desktop may already have established a fresh baseline.
+    const stop = watchSession(window, vi.fn());
+    stop();
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    expect(restart).toHaveBeenCalledOnce();
+  } finally {
+    blocked.mockRestore();
+    off();
+  }
+});

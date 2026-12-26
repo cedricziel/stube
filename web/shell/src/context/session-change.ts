@@ -13,6 +13,11 @@ export function sessionChanged() {
   try {
     localStorage.setItem(key, crypto.randomUUID());
   } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage may be disabled entirely.
+    }
     // Even a full storage quota must not trap the member on the old desktop.
     try {
       const channel = new BroadcastChannel(key);
@@ -27,7 +32,7 @@ export function sessionChanged() {
 export function watchSession(page: Window, restart: () => void) {
   if (marker(page) === null) {
     try {
-      page.localStorage.setItem(key, "initial");
+      page.localStorage.setItem(key, crypto.randomUUID());
     } catch {
       // A read-only store cannot record a baseline for history restoration.
     }
