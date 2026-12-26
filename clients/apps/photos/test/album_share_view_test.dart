@@ -260,6 +260,26 @@ void main() {
     await tap(tester, find.widgetWithText(ListTile, to.label).last);
   }
 
+  testWidgets('stop_sharing_asks_first', (tester) async {
+    roles.list.add((id: 'b', subject: _bea, role: AlbumRole.view, etag: null));
+    await open(tester, sharing: roles);
+    final question = find.text(
+      'They lose the album, and the others no longer see what they added. '
+      'Copies they saved stay with them.',
+    );
+
+    await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+    expect(find.text('Stop sharing with Bea?'), findsOneWidget);
+    expect(question, findsOneWidget);
+    await tap(tester, find.widgetWithText(TextButton, 'Cancel'));
+    expect(roles.list, hasLength(1));
+    expect(question, findsNothing);
+
+    await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
+    expect(roles.list, isEmpty);
+  });
+
   testWidgets('changes_who_may_add', (tester) async {
     await open(tester, sharing: roles);
     expect(role('Bea', AlbumRole.view), findsOneWidget);
@@ -344,6 +364,7 @@ void main() {
         client: _server(beaRole: beaRole),
       );
       await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+      await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
       expect(find.text(notice), findsOneWidget);
     });
   }

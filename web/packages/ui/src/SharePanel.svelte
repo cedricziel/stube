@@ -65,6 +65,17 @@
   .panel :global(.sharing li.changes > :last-child) {
     grid-row: 2;
   }
+  .panel :global(.sharing li.asking > *) {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    margin: 0;
+  }
+  .panel :global(.sharing .answers) {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding-block-start: var(--space-2);
+  }
   .panel :global(.sharing .who) {
     flex: 1;
     min-inline-size: 0;

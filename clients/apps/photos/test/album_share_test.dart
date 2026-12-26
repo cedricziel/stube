@@ -227,6 +227,7 @@ void main() {
 
     home.notShown = 0;
     await tap(tester, action('Remove', 'Bea'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
     expect(find.text('Others see every photo in this album.'), findsOneWidget);
   });
 
@@ -260,6 +261,7 @@ void main() {
     expect(find.text('Only you'), findsNothing);
 
     await tap(tester, action('Remove', 'Bea'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
     expect(home.sent.last, '/api/v1/shares/stube:core:share:${_id(_bea)}');
     expect(find.text('Only you'), findsOneWidget);
     expect(action('Share', 'Bea'), findsOneWidget);

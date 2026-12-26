@@ -7,7 +7,7 @@
 
 <script lang="ts">
   import { type ModuleContext, ProblemError } from "@stube/sdk";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import Button from "./Button.svelte";
   import IconButton from "./IconButton.svelte";
   import Select from "./Select.svelte";
@@ -37,6 +37,7 @@
     changeRoles = false,
     onchange,
     heading = true,
+    confirmRemove,
   }: {
     ctx: ModuleContext;
     object: string;
@@ -64,7 +65,38 @@
     onchange?: (() => void) | undefined;
     /** Shows the "Sharing" heading; a dialog that already has a title leaves it out. The section keeps its name. */
     heading?: boolean;
+    /**
+     * The question asked before a share is removed, naming who loses it. Without one it is removed
+     * at once.
+     */
+    confirmRemove?: ((who: string) => string) | undefined;
   } = $props();
+
+  /** The share whose removal is being asked about. */
+  let asking = $state<string | null>(null);
+  let list: HTMLElement | undefined = $state();
+
+  async function cancelRemove(id: string): Promise<void> {
+    asking = null;
+    await tick();
+    list
+      ?.querySelector<HTMLElement>(
+        `[data-share="${id}"] button[aria-label="Remove access"]`,
+      )
+      ?.focus();
+  }
+
+  /** Escape closes the question alone, not a dialog around the panel. */
+  const escapeBacksOut = (id: string) => (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    void cancelRemove(id);
+  };
+
+  const focus = (node: HTMLElement) => {
+    node.querySelector("button")?.focus();
+  };
 
   const EXPIRY_OPTIONS = [
     { value: "1", label: "1 day" },
@@ -440,37 +472,64 @@
           <p class="note">Only you</p>
         {/if}
         {#if access.shares.length > 0}
-          <ul>
+          <ul bind:this={list}>
             {#each access.shares as share (share.id)}
               {@const who = subjectOf(share, access.names)}
               {@const more = householdGives(share)}
-              <li class:changes={changeable}>
-                <span class="who">{who}</span>
-                {#if changeable && roles[share.role] !== undefined}
-                  <Select
-                    label={`Access for ${who}`}
-                    hideLabel
-                    options={roleOptions}
-                    disabled={removing.has(share.id)}
-                    bind:value={
-                      () => wanted.get(share.id) ?? share.role,
-                      (next) => void changeRole(share, next)
-                    }
+              {#if asking === share.id && confirmRemove}
+                <li class="asking">
+                  <p>{confirmRemove(who)}</p>
+                  <div class="answers" {@attach focus}>
+                    <Button
+                      onkeydown={escapeBacksOut(share.id)}
+                      onclick={() => void cancelRemove(share.id)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="danger"
+                      onkeydown={escapeBacksOut(share.id)}
+                      onclick={() => {
+                        asking = null;
+                        void remove("shares", share.id);
+                      }}
+                    >
+                      Stop sharing
+                    </Button>
+                  </div>
+                </li>
+              {:else}
+                <li class:changes={changeable} data-share={share.id}>
+                  <span class="who">{who}</span>
+                  {#if changeable && roles[share.role] !== undefined}
+                    <Select
+                      label={`Access for ${who}`}
+                      hideLabel
+                      options={roleOptions}
+                      disabled={removing.has(share.id)}
+                      bind:value={
+                        () => wanted.get(share.id) ?? share.role,
+                        (next) => void changeRole(share, next)
+                      }
+                    />
+                  {:else}
+                    <span class="meta">{roles[share.role] ?? share.role}</span>
+                  {/if}
+                  {#if more}
+                    <span class="meta">{more} through “{EVERYONE}”</span>
+                  {/if}
+                  <IconButton
+                    label="Remove access"
+                    icon="close"
+                    size="sm"
+                    disabled={removing.has(share.id) || wanted.has(share.id)}
+                    onclick={() => {
+                      if (confirmRemove) asking = share.id;
+                      else void remove("shares", share.id);
+                    }}
                   />
-                {:else}
-                  <span class="meta">{roles[share.role] ?? share.role}</span>
-                {/if}
-                {#if more}
-                  <span class="meta">{more} through “{EVERYONE}”</span>
-                {/if}
-                <IconButton
-                  label="Remove access"
-                  icon="close"
-                  size="sm"
-                  disabled={removing.has(share.id) || wanted.has(share.id)}
-                  onclick={() => void remove("shares", share.id)}
-                />
-              </li>
+                </li>
+              {/if}
             {/each}
           </ul>
         {/if}

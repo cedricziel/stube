@@ -56,7 +56,7 @@
     : "People you share with can look at the photos and videos. They cannot add, change or remove any."}>
   {#if open}
     {#key id}
-      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} onchange={() => onchange?.(openedFor)} />
+      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} confirmRemove={(who: string) => `Stop sharing with ${who}? They lose the album, and the others no longer see what they added.`} onchange={() => onchange?.(openedFor)} />
     {/key}
     <div aria-live="polite">
       {#if count}<p class="count">{count}</p>{/if}

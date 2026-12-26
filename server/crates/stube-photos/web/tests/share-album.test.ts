@@ -67,6 +67,27 @@ describe("The share screen of an album", () => {
     ).not.toBeNull();
   });
 
+  it("stop_sharing_asks_first", async () => {
+    const sam = "stube:core:account:0190aa00-0000-7000-8000-0000000000a1";
+    server({}, [
+      {
+        id: "stube:core:share:0190aa00-0000-7000-8000-000000000071",
+        subject: sam,
+        role: "viewer",
+      },
+    ]);
+    const dialog = await openShare();
+
+    await fireEvent.click(await within(dialog).findByRole("button", { name: "Remove access" }));
+
+    expect(
+      within(dialog).getByText(
+        "Stop sharing with Sam? They lose the album, and the others no longer see what they added.",
+      ),
+    ).not.toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Stop sharing" })).not.toBeNull();
+  });
+
   it("when_others_see_every_photo_it_says_so", async () => {
     server({ not_shown_to_others: 0 });
 

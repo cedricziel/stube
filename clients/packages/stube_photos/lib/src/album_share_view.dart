@@ -225,13 +225,38 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     );
   }
 
-  void _remove(AlbumShare share, String name) => unawaited(
-    _run(
+  Future<void> _remove(AlbumShare share, String name) async {
+    final stop = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          _isHousehold(share.subject)
+              ? 'Stop sharing with everyone in the household?'
+              : 'Stop sharing with $name?',
+        ),
+        content: const Text(
+          'They lose the album, and the others no longer see what they '
+          'added. Copies they saved stay with them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Stop sharing'),
+          ),
+        ],
+      ),
+    );
+    if (!_current || stop != true) return;
+    await _run(
       () => _repository.end(share.id),
       failure: 'Could not remove access.',
       done: () => _removed(share.subject, name),
-    ),
-  );
+    );
+  }
 
   /// What to say once the share with [subject] is gone.
   String _removed(String subject, String name) => _stillCovered(subject)
@@ -442,7 +467,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           name: name,
           everyone: _isHousehold(share.subject),
           action: 'Remove',
-          onPressed: (name) => _remove(share, name),
+          onPressed: (name) => unawaited(_remove(share, name)),
         ),
         if (_adding)
           if (share.role case final role?)
