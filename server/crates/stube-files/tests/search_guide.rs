@@ -26,7 +26,7 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "They are not counted in your household's storage figure.",
         "the server's log never holds a document's text or name",
         "An older version of Stube does not read the words of a PDF, and it refuses to start on a database that a newer version has already changed.",
-        "restored with the older image",
+        "followed by the older image",
     ] {
         assert!(text.contains(sentence), "the guide lost: {sentence}");
     }
@@ -42,7 +42,19 @@ fn the_backup_guide_says_the_way_back_is_the_copy_from_before_the_update() -> st
         "## Going back to an older version",
         "An older server refuses to start on a database that a newer one has already changed.",
         "Do not edit the database to make it start.",
-        "Starting the new image does not make that copy for you, so take it first.",
+        "With a backup destination, the update makes that copy for you.",
+        "If you change `STUBE_IMAGE` and keep your old `compose.yaml`, the update goes on as before and makes no copy.",
+        "The copy that counts is the one `up -d` makes: when the image changes, Compose stopped the old server before it started the step",
+        "Compose files of a newer version run `stube upgrade`, which an older image does not have",
+        "docker compose pull && docker compose run --rm --no-deps upgrade && docker compose up -d",
+        "Keep the `&&`: a block pasted without it runs `up -d` even when the step failed.",
+        "docker compose up -d --wait db && docker compose run --rm --no-deps upgrade && recover backup verify",
+        "about 40 seconds for a library of 200,000 photos",
+        "Plain `docker compose up -d` works too, but if the copy fails it can leave the server stopped",
+        "the message \"unknown argument `upgrade`\"",
+        "**Photos added after the copy may exist only on a phone**",
+        "(#after-a-restore-phones-and-computers)",
+        "Restore with the **newer** image",
         "Everything added after the copy is gone with it",
     ] {
         assert!(text.contains(sentence), "the backup guide lost: {sentence}");
