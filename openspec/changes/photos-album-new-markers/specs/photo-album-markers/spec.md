@@ -47,3 +47,17 @@ The album list SHALL tell the caller whether an album shared with them was never
 
 - **WHEN** a person who cannot view the album marks it seen
 - **THEN** the answer is `not-found`
+
+### Requirement: An open Photos window on the web stays current
+
+The Photos web app SHALL read what it shows again when the page comes to the front and, while the page is visible, about every 30 s for an open album and every 60 s for the timeline and the album lists. It SHALL NOT ask while the page is hidden, SHALL NOT run two checks at once, and SHALL wait longer after a failed one. A check SHALL keep the member's place.
+
+#### Scenario: Someone adds a photo
+
+- **WHEN** a photo arrives while the timeline or an album list is open and visible
+- **THEN** it, or the album's marker, appears within about a minute without a reload
+
+#### Scenario: A hidden page
+
+- **WHEN** the page is hidden
+- **THEN** no check is sent until it is visible again

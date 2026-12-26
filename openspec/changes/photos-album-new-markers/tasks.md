@@ -10,6 +10,7 @@
 Requires: photos-album-new-markers group 1
 
 - [x] 2.1 Mark albums in "My albums" and "Shared with me", count the new ones on the latter's switch, and mark an album seen once its photos are shown; prove with the module's web tests.
+- [x] 2.2 Keep an open window current on return and every 30 or 60 s, one check at a time for the app; prove with `fresh.test.ts`, `refresh.test.ts` and `album-photos-refresh.test.ts`.
 
 ## 3. The apps show it (scope `app-photos`)
 
