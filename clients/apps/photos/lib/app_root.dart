@@ -24,7 +24,6 @@ import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/native_account_cleanup.dart';
 import 'backup/native_uploads.dart';
 import 'backup/overdue_backup.dart';
-import 'backup/phone_albums_run.dart';
 import 'backup/restore_attention.dart';
 import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
@@ -3457,11 +3456,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   Future<bool> _filledByBackup(AccountSession session, String album) async {
     final services = _services;
-    if (services == null) return false;
+    if (services == null || !_backupAllowed || !_isActiveSession(session)) {
+      return false;
+    }
     final record = session.record;
-    final albums = await albumsFedByBackup(
+    final albums = await _backupFor(session, services.directories).filledAlbums(
       services.directories.durableFor(record.server, record.accountId),
-      backupScopeFor(record.server, record.accountId),
     );
     return albums.contains(album);
   }

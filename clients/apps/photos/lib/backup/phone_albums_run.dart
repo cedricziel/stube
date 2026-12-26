@@ -80,28 +80,43 @@ Future<Set<String>> appearPhoneAlbums({
 }
 
 /// The albums of Stube that backup on this phone puts new photos into, by their ids. Another
-/// phone's are not known here.
+/// phone's are not known here. With all photos, those are the phone albums [source] lists and
+/// the ticked shared ones: the record keeps an album that was unticked. Where [source] cannot
+/// list, every album of the record counts, so that the warning is not lost.
 Future<Set<String>> albumsFedByBackup(
   Directory durable,
-  AccountScope scope,
-) async {
+  AccountScope scope, {
+  required LibrarySource source,
+}) async {
   final setup = await readBackupSetup(durable, scope);
   if (setup == null || setup.off) return const {};
   final chosen = setup.albums;
   final record = PhoneAlbumRecord.of(durable);
   try {
     if (!await record.enabled(selected: chosen != null)) return const {};
+    final made = await record.made();
+    final filled = chosen ?? await _ordinaryAlbums(source);
     return {
-      for (final MapEntry(key: phone, value: album)
-          in (await record.made()).entries)
-        if (chosen == null ||
-            chosen.contains(phone) ||
+      for (final MapEntry(key: phone, value: album) in made.entries)
+        if ((filled?.contains(phone) ?? true) ||
             (setup.sharedAlbums?.contains(phone) ?? false))
           album,
     };
   } on PhoneAlbumsUnreadable {
     // Nothing is put into any album then.
     return const {};
+  }
+}
+
+Future<Set<String>?> _ordinaryAlbums(LibrarySource source) async {
+  if (source is! LibraryAlbumSource) return null;
+  try {
+    return {
+      for (final album in await source.albums())
+        if (!album.automatic) album.id,
+    };
+  } on Exception {
+    return null;
   }
 }
 

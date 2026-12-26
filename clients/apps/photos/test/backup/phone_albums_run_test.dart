@@ -178,7 +178,8 @@ void main() {
         },
       }),
     );
-    Future<Set<String>> fed() => albumsFedByBackup(dir, _scope);
+    Future<Set<String>> fed() =>
+        albumsFedByBackup(dir, _scope, source: library);
 
     made();
     expect(await fed(), isEmpty, reason: 'no backup set up');
@@ -197,6 +198,36 @@ void main() {
     chosen(null);
     File('${dir.path}/phone-albums.json').writeAsStringSync('not json');
     expect(await fed(), isEmpty, reason: 'nothing is filled then');
+  });
+
+  test('with all photos an unticked shared album is not filled', () async {
+    File('${dir.path}/phone-albums.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'albums': {
+          for (final (phone, album) in [
+            ('camera', 'stube:photos:album:1'),
+            ('party', 'stube:photos:album:2'),
+            ('other', 'stube:photos:album:3'),
+          ])
+            phone: {
+              'key': phone,
+              'title': phone,
+              'album': album,
+              'gone': false,
+              'added': <String>[],
+              'assets': <String>[],
+            },
+        },
+      }),
+    );
+    await choose(on: true);
+    chosen(null, shared: ['party']);
+
+    expect(await albumsFedByBackup(dir, _scope, source: library), {
+      'stube:photos:album:1',
+      'stube:photos:album:2',
+    });
   });
 
   test('only the selected albums appear', () async {

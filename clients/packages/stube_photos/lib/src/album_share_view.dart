@@ -355,6 +355,21 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             if (_notice case final notice?
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),
+            // Known from this phone, so said even when who has access could not be read.
+            if (_backupFills)
+              Padding(
+                padding: inset.add(
+                  EdgeInsets.only(
+                    top: Theme.of(context).extension<StubeTokens>()!.space3,
+                  ),
+                ),
+                child: const StubeMessageBlock.info(
+                  message:
+                      'Backup adds new photos from your phone’s album to this '
+                      'album. Everyone it is shared with sees them, with the '
+                      'location they carry.',
+                ),
+              ),
             if (_busy && _changing == null)
               const StubeLoading(label: 'Updating who can see it'),
             if (sharing != null)
@@ -408,20 +423,6 @@ class _AlbumShareViewState extends State<AlbumShareView> {
         everyone == null || (roles && everyone.role == AlbumRole.view);
     final offerEveryone = everyone == null && household != null;
     return [
-      if (_backupFills)
-        Padding(
-          padding: _inset.add(
-            EdgeInsets.only(
-              top: Theme.of(context).extension<StubeTokens>()!.space3,
-            ),
-          ),
-          child: const StubeMessageBlock.info(
-            message:
-                'Backup adds new photos from your phone’s album to this '
-                'album. Everyone it is shared with sees them, with the '
-                'location they carry.',
-          ),
-        ),
       StubeSettingsGroup(
         title: 'Who can see it',
         children: [

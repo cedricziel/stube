@@ -284,6 +284,16 @@ void main() {
     );
   });
 
+  testWidgets('says it also when the people could not be read', (tester) async {
+    await open(
+      tester,
+      client: MockClient((_) async => http.Response('', 500)),
+      filledByBackup: (_) async => true,
+    );
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.textContaining('Backup adds new photos'), findsOneWidget);
+  });
+
   testWidgets('says_nothing_about_backup_for_another_album', (tester) async {
     await open(tester, sharing: roles, filledByBackup: (_) async => false);
     expect(find.textContaining('Backup adds'), findsNothing);

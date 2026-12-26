@@ -35,6 +35,7 @@ void main() {
     bool? phoneAlbums,
     ScheduleFailure? scheduleFailure,
     Future<List<SharedPhoneAlbum>> Function()? sharedWith,
+    bool off = false,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -51,8 +52,11 @@ void main() {
                 knowsEmpty: knowsEmpty,
                 shared: shared == null ? null : () async => shared,
               ),
-              read: () async =>
-                  PhotosBackupChoices(albums: saved, phoneAlbums: phoneAlbums),
+              read: () async => PhotosBackupChoices(
+                albums: saved,
+                phoneAlbums: phoneAlbums,
+                off: off,
+              ),
               save:
                   save ??
                   (picked) async {
@@ -118,6 +122,41 @@ void main() {
     await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
     expect(notice, findsNothing);
+  });
+
+  testWidgets('asks again who sees the albums after saving', (tester) async {
+    await show(
+      tester,
+      phoneAlbums: true,
+      sharedWith: () async => [
+        if (saves.isNotEmpty) (title: 'Trips', people: 1, household: false),
+      ],
+    );
+    expect(find.textContaining('“Trips” is shared'), findsNothing);
+
+    await tester.tap(find.text('Selected albums'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_camera.name));
+    await tester.pumpAndSettle();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('“Trips” is shared'), findsOneWidget);
+  });
+
+  testWidgets('asks again who sees the albums after turning backup on', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      off: true,
+      sharedWith: () async => [
+        if (turned.isNotEmpty) (title: 'Camera', people: 1, household: false),
+      ],
+    );
+    await tester.tap(find.text('Turn backup on'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('“Camera” is shared'), findsOneWidget);
   });
 
   testWidgets('says when it could not check who sees the albums', (

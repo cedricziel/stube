@@ -156,8 +156,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
   }
 
   Future<void> _read() async {
-    final sharedWith = widget.settings.sharedWith;
-    _shared = sharedWith == null ? null : (Future.sync(sharedWith)..ignore());
+    _askShared();
     setState(() {
       _saved = null;
       _unreadable = false;
@@ -228,7 +227,14 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     setState(() {
       _outcome = outcome;
       if (outcome != _Outcome.failed) _saved = _choices = then;
+      // Who sees the albums depends on which ones backup fills now.
+      _askShared();
     });
+  }
+
+  void _askShared() {
+    final sharedWith = widget.settings.sharedWith;
+    _shared = sharedWith == null ? null : (Future.sync(sharedWith)..ignore());
   }
 
   void _change(PhotosBackupChoices choices) => setState(() {

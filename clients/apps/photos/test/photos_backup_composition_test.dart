@@ -380,6 +380,8 @@ void main() {
       }),
     );
     await PhoneAlbumRecord.of(durableOfAccount()).setEnabled(on: true);
+    // With all photos, the albums the phone lists are the ones filled.
+    w.source.members = {'camera': const {}, 'trips': const {}};
     w.routes = (url) => switch (url.path) {
       '/api/photos/v1/albums' => {
         'items': [

@@ -531,9 +531,13 @@ base class PhotosBackup {
     _attached?.call(progress);
   }
 
+  /// The albums of Stube that backup on this phone puts new photos into.
+  Future<Set<String>> filledAlbums(Directory durable) =>
+      albumsFedByBackup(durable, scope, source: _source);
+
   /// The albums backup fills that are shared, with who sees each.
   Future<List<SharedPhoneAlbum>> _sharedPhoneAlbums(Directory durable) async {
-    final fed = await albumsFedByBackup(durable, scope);
+    final fed = await filledAlbums(durable);
     if (fed.isEmpty) return const [];
     final albums = PhotosAlbumsClient.forSession(
       session,
