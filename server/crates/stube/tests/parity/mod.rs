@@ -453,6 +453,7 @@ impl Fixture {
             "files:read".to_owned(),
             "files:write".to_owned(),
             "tasks:read".to_owned(),
+            "contacts:read".to_owned(),
             "tasks:write".to_owned(),
             "photos:read".to_owned(),
             "photos:write".to_owned(),
@@ -463,6 +464,7 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "tasks_list_shopping".to_owned(),
+                    "contacts_list_cards".to_owned(),
                     "tasks_list_chores".to_owned(),
                     "tasks_add_chore".to_owned(),
                     "tasks_complete_chore".to_owned(),

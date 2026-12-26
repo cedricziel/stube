@@ -67,6 +67,7 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 12. **Errors** are `Problem`s: core slugs, or `Problem::module("<module>", "<slug>", status, title)`, which renders as `urn:stube:problem:<module>:<slug>`.
 
 Build the server with `--features contacts` to register CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
+Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
 
 For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the

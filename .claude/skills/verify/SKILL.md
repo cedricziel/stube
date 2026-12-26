@@ -342,6 +342,8 @@ if grep -qF "$password" "$work/server.log"; then echo "database password leaked 
 echo "verify: ok"
 ```
 
+For builds with Contacts, run `cargo test -p stube --features contacts --test contacts` against the throwaway test database. This checks the optional directory alongside CardDAV, including guest denial through REST and MCP.
+
 ## Verify Flutter iOS builds
 
 Copy `clients/` into a temporary directory before building. FVM selects the Flutter version in `.fvmrc`. The lanes use Flutter's `--no-codesign` option to build unsigned `.app` products without creating or uploading IPAs.
