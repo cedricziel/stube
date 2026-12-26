@@ -5630,6 +5630,7 @@ dependencies = [
  "stube-sdk",
  "stube-search",
  "stube-web",
+ "stube-web-embed",
  "tokio",
  "tracing",
  "unicode-normalization",

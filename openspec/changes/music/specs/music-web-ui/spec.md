@@ -15,7 +15,13 @@ The module SHALL ship a web bundle that implements the client-architecture modul
 - **WHEN** a member opens Music from the dock
 - **THEN** a Music window shows the albums view of the member's visible library
 
-#### Scenario: Open an audio file from Files
+#### Scenario: Open file metadata before playback is available
+
+- **WHEN** a member uses Open with Music on a file
+- **THEN** the library resolves the Files global ID through the authorized tracks filter and opens the visible track with all artist credits in order, or shows an unavailable state when there is no visible match
+- **AND** the metadata view requests no audio
+
+#### Scenario: Open an audio file from Files with playback enabled
 
 - **WHEN** a member chooses "Open with Music" on an indexed FLAC file in a Files window
 - **THEN** the track starts playing in the mini-player and a Music window shows the track
@@ -33,6 +39,14 @@ The module SHALL ship a web bundle that implements the client-architecture modul
 ### Requirement: Library views
 
 The Music window SHALL offer albums (artwork grid), artists (grouped by initial), tracks (virtualised, sortable table), genres, playlists, favourites and history views, album, artist and playlist detail pages, and a filter box, all showing only what the module's API returns for the signed-in member, with empty, loading, error and populated states. Errors SHALL be shown from the problem `title` and `detail`, keyed by problem `type`.
+
+#### Scenario: Browse in Hub and reopen a track
+
+- **WHEN** a member opens Music on the desktop or inside Hub
+- **THEN** the same bundle lets them browse visible artists, albums and tracks, filter tracks by title and open metadata without starting playback or leaving the client
+- **WHEN** they open the same server's `/app/music/track/{global-id}` address in Hub
+- **THEN** the bundle requests the detail again under the active account and household and clears prior metadata on denial (404 `urn:stube:problem:not-found` or 403 `urn:stube:problem:forbidden`)
+- **AND** a different origin cannot select a track in this session
 
 #### Scenario: Large library
 

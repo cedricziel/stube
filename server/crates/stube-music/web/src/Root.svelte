@@ -1,0 +1,310 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import {
+    isGlobalId,
+    matchRoute,
+    ProblemError,
+    type ModuleContext,
+    type Route,
+  } from "@stube/sdk";
+  import {
+    Button,
+    TextField,
+    EmptyState,
+    Spinner,
+    ProblemView,
+  } from "@stube/ui";
+
+  let { ctx }: { ctx: ModuleContext } = $props();
+  const views = ["Albums", "Artists", "Tracks"];
+  interface Entry {
+    id: string;
+    name?: string;
+    title?: string;
+    year?: number;
+    file_name?: string;
+    artists?: Entry[];
+    album?: Entry;
+    albums?: Entry[];
+    appears_on?: Entry[];
+    discs?: { number: number; tracks: Entry[] }[];
+    track_count?: number;
+  }
+  interface Page {
+    items: Entry[];
+    next_cursor?: string;
+  }
+  let collection = $state("albums");
+  let id = $state("");
+  let file = $state("");
+  let query = $state("");
+  let draft = $state("");
+  let rows = $state<Entry[]>([]);
+  let detail = $state<Entry>();
+  let cursor = $state<string>();
+  let problem = $state<ProblemError>();
+  let loading = $state(false);
+  let generation = 0;
+
+  async function load(more = false) {
+    const current = ++generation;
+    problem = undefined;
+    loading = true;
+    if (!more) {
+      rows = [];
+      detail = undefined;
+      cursor = undefined;
+    }
+    if (!collection) {
+      loading = false;
+      return;
+    }
+    const params = new URLSearchParams({
+      ...(file ? { file } : {}),
+      ...(query ? { q: query } : {}),
+      ...(cursor ? { cursor } : {}),
+    }).toString();
+    const suffix = id ? "/" + id : params ? "?" + params : "";
+    try {
+      const response = await ctx.api.fetch(
+        "/api/music/v1/" + collection + suffix,
+        { signal: ctx.signal },
+      );
+      if (!response.ok)
+        throw (
+          (await ProblemError.fromResponse(response)) ??
+          new Error("Missing problem")
+        );
+      const data = (await response.json()) as Page | Entry;
+      if (current !== generation) return;
+      if ("items" in data) {
+        if (file && data.items[0]) {
+          ctx.navigate("/track/" + data.items[0].id, { replace: true });
+          return;
+        }
+        rows = [...rows, ...data.items];
+        cursor = data.next_cursor;
+      } else detail = data;
+    } catch (error) {
+      if (current !== generation) return;
+      rows = [];
+      cursor = undefined;
+      detail = undefined;
+      problem =
+        error instanceof ProblemError
+          ? error
+          : new ProblemError(
+              {
+                type: "urn:stube:problem:internal",
+                title: "Couldn’t load music",
+              },
+              new Response(null, { status: 500 }),
+            );
+    } finally {
+      if (current === generation) loading = false;
+    }
+  }
+
+  function show(route: Route) {
+    const match = matchRoute(
+      ["/album/{id}", "/artist/{id}", "/track/{id}", "/play/file/{id}"],
+      route.path,
+    );
+    const candidate = match?.params["id"];
+    const kind = match?.pattern.split("/")[1] ?? "";
+    file =
+      candidate &&
+      kind === "play" &&
+      isGlobalId(candidate) &&
+      candidate.startsWith("stube:files:file:")
+        ? candidate
+        : "";
+    id =
+      kind !== "play" &&
+      candidate &&
+      isGlobalId(candidate) &&
+      candidate.startsWith("stube:music:" + kind + ":")
+        ? candidate
+        : "";
+    collection = id
+      ? kind + "s"
+      : file
+        ? "tracks"
+        : route.path === "/"
+          ? "albums"
+          : ["/albums", "/artists", "/tracks"].includes(route.path)
+            ? route.path.slice(1)
+            : "";
+    query =
+      !file && !id && collection === "tracks"
+        ? (route.query.get("q") ?? "")
+        : "";
+    draft = query;
+    void load();
+  }
+  onMount(() => {
+    const off = ctx.onRouteChange(show);
+    show(ctx.route);
+    function refresh() {
+      void load();
+    }
+    const unfocus = ctx.window.onStateChange((state) => {
+      if (state.focused) refresh();
+    });
+    window.addEventListener("focus", refresh);
+    return () => {
+      generation++;
+      off();
+      unfocus();
+      window.removeEventListener("focus", refresh);
+    };
+  });
+</script>
+
+{#snippet entry(item: Entry)}
+  <Button
+    class="music-item"
+    variant="quiet"
+    onclick={() => {
+      ctx.navigate("/" + (item.id.split(":")[2] ?? "") + "/" + item.id);
+    }}
+  >
+    <span class="row">
+      <span class="title">{item.title ?? item.name}</span>
+      {#if item.artists?.length}<span>
+          {item.artists.map((a) => a.name).join(", ")}
+        </span>
+      {:else if item.year}<span>{item.year}</span>
+      {:else if item.track_count !== undefined}<span>
+          {item.track_count}
+          {item.track_count === 1 ? "track" : "tracks"}
+        </span>{/if}
+    </span>
+  </Button>
+{/snippet}
+
+<section aria-label="Music library">
+  <nav aria-label="Library">
+    {#each views as view (view)}
+      <Button
+        variant={collection === view.toLowerCase() ? "primary" : "quiet"}
+        aria-current={collection === view.toLowerCase() ? "page" : undefined}
+        onclick={() => {
+          ctx.navigate("/" + view.toLowerCase());
+        }}
+      >
+        {view}
+      </Button>
+    {/each}
+  </nav>
+  {#if collection === "tracks" && !id && !file}
+    <form
+      onsubmit={(e) => {
+        e.preventDefault();
+        ctx.navigate(
+          "/tracks" +
+            (draft.trim()
+              ? "?" + new URLSearchParams({ q: draft.trim() }).toString()
+              : ""),
+        );
+      }}
+    >
+      <TextField type="search" label="Track title" bind:value={draft} />
+      <Button type="submit">Find</Button>
+    </form>
+  {/if}
+  {#if problem}
+    <ProblemView {problem} onretry={() => void load()} />
+  {:else if !collection || (file && !loading)}
+    <EmptyState
+      icon="music"
+      title={file ? "Track unavailable" : "Page unavailable"}
+      description="Choose a library view to continue."
+    />
+  {:else if detail}
+    <h2>{detail.title ?? detail.name}</h2>
+    {#if detail.year}<p>{detail.year}</p>{/if}
+    {#each detail.artists ?? [] as artist, position (position)}{@render entry(
+        artist,
+      )}{/each}
+    {#if detail.album}{@render entry(detail.album)}{/if}
+    {#if detail.file_name}<p>{detail.file_name}</p>{/if}
+    {#each detail.albums ?? [] as album (album.id)}{@render entry(album)}{/each}
+    {#if detail.appears_on?.length}
+      <h3>Appears on</h3>
+      {#each detail.appears_on as album (album.id)}{@render entry(album)}{/each}
+    {/if}
+    {#each detail.discs ?? [] as disc (disc.number)}
+      <h3>Disc {disc.number}</h3>
+      {#each disc.tracks as track (track.id)}{@render entry(track)}{/each}
+    {/each}
+  {:else}
+    {#each rows as row (row.id)}{@render entry(row)}{/each}
+    {#if loading}<Spinner label="Loading music" />
+    {:else if cursor}<Button onclick={() => void load(true)}>Show more</Button>
+    {:else if !rows.length}
+      <EmptyState
+        icon="music"
+        title={query ? "No matching tracks" : "No " + collection + " yet"}
+        description={query
+          ? "Try another title."
+          : "Add audio files to Files to see them here."}
+      />
+    {/if}
+  {/if}
+</section>
+
+<style>
+  section {
+    box-sizing: border-box;
+    height: 100%;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    color: var(--ink);
+    background: var(--surface);
+    font: var(--type-body);
+    overflow-wrap: anywhere;
+  }
+  section > :global(button.music-item) {
+    flex: none;
+    justify-content: space-between;
+    min-height: var(--control-lg);
+    height: auto;
+    padding-block: var(--space-2);
+    text-align: start;
+  }
+  nav,
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    align-items: end;
+  }
+  form > :global(:first-child) {
+    flex: 1;
+    min-width: 0;
+  }
+  .row {
+    display: grid;
+    width: 100%;
+    text-align: start;
+    gap: var(--space-1);
+    font: var(--type-meta);
+  }
+  .title {
+    color: var(--ink);
+    font: var(--type-body-strong);
+  }
+  span {
+    color: var(--ink-muted);
+    min-width: 0;
+  }
+  p,
+  h2,
+  h3 {
+    margin: 0;
+  }
+</style>

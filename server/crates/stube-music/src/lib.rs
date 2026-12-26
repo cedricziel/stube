@@ -75,6 +75,7 @@ impl Module for Music {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::ArtistResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));
         contributions.add(surface::surface());
+        contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
         for tool in mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
