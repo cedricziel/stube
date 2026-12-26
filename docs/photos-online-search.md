@@ -6,7 +6,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Find a photo and a document together on the web
 
-Open **Launcher** with **Ctrl+K** or **Command+K**. Type at least two characters. For example, try a place name that appears in a photo description and a travel itinerary. Up to eight matches appear under **Results**. Use the arrow keys and **Enter**, or select a result to open it in its app.
+Open **Launcher** with **Ctrl+K** or **Command+K**. Type at least two characters. For example, try a place name that appears in a photo description and a travel itinerary. Up to eight matches appear under **Results**. An album whose name or description matches appears first, under **Albums**, and one press of **Enter** opens it. Use the arrow keys and **Enter**, or select a result to open it in its app.
 
 Open Launcher again and repeat the search to see changes to your access. A revoked share disappears from fresh results, and the server checks access again when you open a match.
 
@@ -20,6 +20,8 @@ Search matches words in what the server already knows about a photo or video:
 - the month and year it was taken, in English words: a photo from July 2026 is found by `July` and `2026`
 - the city, region and country of the place the photo shows, in German and in English: a photo taken in Munich is found by `München`, `Munich`, `Bayern`, `Bavaria`, `Deutschland` and `Germany`. The server finds the place from the photo's coordinates with place names built into it; no coordinate leaves your server. The names come from [GeoNames](https://www.geonames.org/) (see [third-party notices](third-party-notices.md)). A photo gets its place when it is added or when its location changes, and photos already in the library are filled in by themselves in the hours after an update.
 - the word `video`, for videos
+
+Albums are found by their own title and description, as results of their own that open the album, not as photos. The server checks again on every search that you may view the album: an album shared with you is found, and one that was shared and then ended no longer is. A photo is not found by the name of the album it is in.
 
 Search does not look at people or faces, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no counts and no "similar photos": it is a plain word search.
 

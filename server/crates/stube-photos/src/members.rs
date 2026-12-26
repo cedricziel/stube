@@ -417,6 +417,7 @@ mod tests {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Authz,
+                Capability::Search,
             ]);
             let authz: Arc<dyn Authz> =
                 Arc::new(stube_authz::ModuleAuthz::new(Arc::new(engine()), "photos"));
@@ -430,6 +431,7 @@ mod tests {
                 .service(Capability::Events, events)
                 .service(Capability::Jobs, jobs_service)
                 .service(Capability::Authz, authz)
+                .search(Arc::new(crate::search::tests::Queue::default()))
                 .changes(Arc::new(ChangesRecorder::default()))
                 .sealer(Arc::new(stube_testkit::fakes::NoSealer))
                 .household_modules(Arc::new(TestModules(on)))
