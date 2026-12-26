@@ -81,6 +81,12 @@ class HouseholdServer {
   /// A problem status for `GET /me/households`, or null to list them.
   int? householdsStatus;
 
+  /// Optional refusal of the current household roster.
+  int? rosterStatus;
+
+  /// Hold a roster read across repeated reload gestures.
+  Completer<void>? holdRoster;
+
   /// Optional refusal of the session list.
   int? listSessionsStatus;
 
@@ -275,6 +281,23 @@ class HouseholdServer {
         otherSignedIn = false;
         if (loseDeleteResponses) throw http.ClientException('Lost reply');
         return http.Response('', 204);
+      case '/api/v1/household/members':
+        if (household != homeId) return _problem(403);
+        if (holdRoster case final gate?) await gate.future;
+        if (rosterStatus case final status?) return _problem(status);
+        return _json({
+          'items': [
+            {
+              'id': 'stube:core:account:00000000-0000-7000-8000-000000000003',
+              'kind': 'person',
+              'username': 'alex',
+              'display_name': 'Alex Lake',
+              'email': 'hidden@example.test',
+              'role': 'admin',
+            },
+          ],
+          'next_cursor': null,
+        });
       case '/api/v1/me/households':
         final status = householdsStatus;
         if (status != null) return _problem(status);
