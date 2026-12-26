@@ -101,6 +101,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
 | `Breadcrumbs` | The path to the current location; the last item has `aria-current="page"`.                                         |
 | `ProgressBar` | Determinate or indeterminate progress with a label.                                                                |
+| `UploadPanel` | Uploads in progress as rows with progress, errors, Retry and Cancel; the pause button only for a queue with pause, "Clear list" once nothing is active. |
 | `Spinner`     | Short waits where progress is unknown.                                                                             |
 | `EmptyState`  | An empty list or view: one icon in a soft tile, a title and an optional action.                                    |
 | `ProblemView` | A server problem: shows its `title` and `detail` and picks actions by problem `type`, never by status.             |
@@ -178,6 +179,10 @@ documented keyboard, focus and accessibility behavior.
 
 Run the focused local checks for what changed. Dart analysis is strict and `--fatal-infos`, and CI does not select `make check-dart-visuals`, so run it after Dart visual changes. Run the `verify` skill before opening the PR, then make every applicable required CI check pass.
 
+## Linux Files
+
+The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage` and the same locked `Pair` as the terminal. Keep consent, progress and disconnect in the window. Only system-browser PKCE leaves the app. Run `flutter test test/window_test.dart` from that package.
+
 ## Household shopping
 
 The Tasks web window uses the shell session. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
@@ -189,3 +194,15 @@ Hub mounts Tasks through `hubNativeModules` and the household client in `NativeM
 ## Hub account sessions
 
 Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the current phone on the existing local sign-out and cleanup path. Confirm another sign-in by client and time, then reload because ending a grant can also end its linked web sessions.
+
+Use the active membership in `HouseholdSwitcher` for Hub's Household members page. The roster comes from `HouseholdMembersClient`. Clear it during reload and on denial. A household role never implies instance administration.
+
+Keep one `MemberInvitation` through retries in Hub. Share the link only on a separate tap with a non-secret widget key. Do not put an invitation token in a route, clipboard, log or model response.
+
+Web Settings → Households uses the `readOnly` variant of `web/system/src/admin/Members.svelte`. Keep management actions and email addresses confined to Admin.
+
+### Photos phone reports
+
+In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.
+
+On the web, Photos → Phone backups opens the same account reports in a dialog. Abort outstanding reads when the dialog closes or the module unmounts.

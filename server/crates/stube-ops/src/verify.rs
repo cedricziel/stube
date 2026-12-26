@@ -59,7 +59,11 @@ fn hexadecimal(value: &str, length: usize) -> bool {
 }
 
 pub(super) fn inventory(set: &Path) -> Result<Manifest> {
-    let manifest = set.join("manifest.json");
+    read_inventory(set, "manifest.json")
+}
+
+fn read_inventory(set: &Path, name: &str) -> Result<Manifest> {
+    let manifest = set.join(name);
     let file = super::regular(&manifest)?;
     let m: Manifest = serde_json::from_reader(file).map_err(|_| damaged(&manifest))?;
     let dir = set.join("blobs");
@@ -130,7 +134,11 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
 }
 
 pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
-    let m = inventory(set)?;
+    inspect_manifest(set, "manifest.json").await
+}
+
+pub(super) async fn inspect_manifest(set: &Path, name: &str) -> Result<Manifest> {
+    let m = read_inventory(set, name)?;
     let dump = set.join("database.dump");
     if checksum(&dump)? != m.database.sha256 {
         return Err(damaged(&dump));

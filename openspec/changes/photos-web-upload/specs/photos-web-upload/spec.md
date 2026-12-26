@@ -20,6 +20,11 @@ The timeline page SHALL offer a member with a home space a button that opens the
 - **WHEN** a member drops two photos on the timeline
 - **THEN** both are uploaded as if chosen with the button
 
+#### Scenario: The upload appears on the open timeline
+
+- **WHEN** an upload is done and its asset appears within 2 minutes, with the timeline open and no events from the host
+- **THEN** the timeline shows it without a reload, and keeps the member's scroll position and selection
+
 #### Scenario: Denied without a home space
 
 - **WHEN** a person without a home space opens the timeline and drops a photo
@@ -38,6 +43,21 @@ The client SHALL accept the media types Photos indexes. When the browser gives n
 
 - **WHEN** a member chooses a PDF and a JPEG
 - **THEN** the PDF is named as not supported, nothing is sent for it, and the JPEG is uploaded
+
+#### Scenario: Denied after a household switch
+
+- **WHEN** a member switches account or household in another tab, before choosing files or while chosen files wait, upload, or wait for "Upload anyway" or Retry
+- **THEN** those files fail with "You switched to another account or household. Reload this page, then choose the files again.", no file is created and nothing is added to an album
+
+#### Scenario: Home space gained after the page loaded
+
+- **WHEN** a person had no home space when the page loaded, gets one and opens Photos again
+- **THEN** uploads work without a reload, and nothing says they switched
+
+#### Scenario: Unknown home space
+
+- **WHEN** files are chosen before the page knows its home space
+- **THEN** they fail with "Could not check where to upload. Try again." and nothing is sent
 
 ### Requirement: Identical content is sent once
 
@@ -133,6 +153,25 @@ The client SHALL show progress per file and overall, let the person cancel one f
 
 - **WHEN** the member reloads while an upload runs, and again after all have finished
 - **THEN** the browser warns the first time only
+
+### Requirement: Readable upload list
+
+The upload panel SHALL keep this in Photos and in Files. While a file is read before its first byte is sent, its row SHALL show "Preparing…" with the share read, SHALL announce this to a screen reader once and not at each step, and SHALL allow cancel, which stops the reading. When files failed, the overall line SHALL count them, and SHALL NOT read "0 of 0 uploaded", also when every file was cancelled. A file name SHALL stay readable at phone width, with a row's message below it.
+
+#### Scenario: Large video
+
+- **WHEN** the browser is still reading a chosen video and nothing has been sent
+- **THEN** its row says "Preparing… 40%", and cancel stops the reading
+
+#### Scenario: Failed files
+
+- **WHEN** 2 of 5 files upload and 3 fail, and later every file of another list fails
+- **THEN** the panels say "2 of 5 uploaded, 3 failed" and "3 uploads failed"
+
+#### Scenario: Long name at phone width
+
+- **WHEN** a file with a long name fails at a width of 390 px
+- **THEN** the name is shown, the reason is below it and the page does not scroll sideways
 
 ### Requirement: Named upload failures
 
