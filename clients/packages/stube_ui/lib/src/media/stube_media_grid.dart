@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart' show RenderSliverGrid;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_tokens/stube_tokens.dart';
 
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
@@ -186,7 +187,7 @@ class StubeMediaGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
-    final gap = tokens?.space1 ?? 0;
+    final gap = (tokens?.space1 ?? 0) / 2;
     scroller?._sections = sections;
     return StubeMediaGridDensity(
       initialColumns: columns,
@@ -200,7 +201,7 @@ class StubeMediaGrid extends StatelessWidget {
                 delegate: _SectionHeader(title: section.title),
               ),
             SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: margin ?? gap),
+              padding: EdgeInsets.symmetric(horizontal: margin ?? 0),
               sliver: SliverGrid(
                 key: scroller?._keyOf(index),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -434,13 +435,9 @@ class StubeMediaTile extends StatelessWidget {
           minHeight: tokens?.targetMin ?? 0,
         ),
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
-        ),
+        decoration: BoxDecoration(color: scheme.surfaceContainerHighest),
         foregroundDecoration: ring
             ? BoxDecoration(
-                borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
                 border: Border.all(
                   color: Theme.of(context).focusColor,
                   width: (tokens?.space1 ?? 0) / 2,
@@ -489,18 +486,12 @@ class StubeMediaTile extends StatelessWidget {
               ),
             if (item.favourite)
               Align(
-                alignment: Alignment.topLeft,
+                alignment: Alignment.topRight,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: ExcludeSemantics(
+                  child: const ExcludeSemantics(
                     key: favouriteBadgeKey,
-                    child: _BadgeBacking(
-                      child: StubeIcon(
-                        'favourite',
-                        size: tokens?.iconSm,
-                        color: scheme.onInverseSurface,
-                      ),
-                    ),
+                    child: _OnPictureIcon(name: 'favourite'),
                   ),
                 ),
               ),
@@ -509,49 +500,29 @@ class StubeMediaTile extends StatelessWidget {
                 alignment: Alignment.bottomLeft,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: ExcludeSemantics(
-                    child: _BadgeBacking(
-                      child: Icon(
-                        Icons.motion_photos_on,
-                        size: tokens?.iconSm,
-                        color: scheme.onInverseSurface,
-                      ),
-                    ),
-                  ),
+                  child: const ExcludeSemantics(child: _OnPictureMotion()),
                 ),
               ),
             if (item.video && duration != null)
               Align(
-                alignment: Alignment.bottomLeft,
+                alignment: Alignment.bottomRight,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.bottomLeft,
+                    alignment: Alignment.bottomRight,
                     child: ExcludeSemantics(
                       key: durationBadgeKey,
-                      child: _BadgeBacking(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            StubeIcon(
-                              'play',
-                              size: tokens?.iconSm,
-                              color: scheme.onInverseSurface,
-                            ),
-                            SizedBox(width: tokens?.space1 ?? 0),
-                            MediaQuery.withClampedTextScaling(
-                              maxScaleFactor: badgeTextScaleMax,
-                              child: Text(
-                                duration,
-                                maxLines: 1,
-                                softWrap: false,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: scheme.onInverseSurface),
-                              ),
-                            ),
-                          ],
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const _OnPictureIcon(name: 'play'),
+                          SizedBox(width: tokens?.space1 ?? 0),
+                          MediaQuery.withClampedTextScaling(
+                            maxScaleFactor: badgeTextScaleMax,
+                            child: _OnPictureText(duration),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -559,30 +530,15 @@ class StubeMediaTile extends StatelessWidget {
               )
             else if (item.video)
               Align(
-                alignment: Alignment.bottomLeft,
+                alignment: Alignment.bottomRight,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.scrim,
-                      borderRadius: BorderRadius.circular(
-                        tokens?.radiusXs ?? 0,
-                      ),
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                      child: StubeIcon(
-                        'play',
-                        size: tokens?.iconSm,
-                        color: scheme.onInverseSurface,
-                      ),
-                    ),
-                  ),
+                  child: const _OnPictureIcon(name: 'play'),
                 ),
               ),
             if (selected)
               Align(
-                alignment: Alignment.topRight,
+                alignment: Alignment.topLeft,
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
                   child: DecoratedBox(
@@ -650,26 +606,67 @@ class _TileFocusState extends State<_TileFocus> {
   }
 }
 
-/// The solid chip behind a tile badge, so the badge reads on any picture.
-///
-/// It is the opaque inverse surface with its own on-colour for the glyph or text, which the theme
-/// keeps apart in both Day and Evening whatever the thumbnail shows.
-class _BadgeBacking extends StatelessWidget {
-  const _BadgeBacking({required this.child});
+/// The white of a badge and the dark under it, the same in Day and Evening: a badge sits on
+/// the picture, not on the page.
+({Color on, Color under}) _badgeColours(BuildContext context) {
+  final colors = Theme.of(context).extension<StubeTokens>()?.colors;
+  return (
+    on: Color((colors ?? StubeColors.light).onMedia),
+    under: Color((colors ?? StubeColors.light).media),
+  );
+}
 
-  final Widget child;
+class _OnPictureIcon extends StatelessWidget {
+  const _OnPictureIcon({required this.name});
+
+  final String name;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>();
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.inverseSurface,
-        borderRadius: BorderRadius.circular(tokens?.radiusXs ?? 0),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(tokens?.space1 ?? 0),
-        child: child,
+    final colours = _badgeColours(context);
+    return StubeIcon(
+      name,
+      size: Theme.of(context).extension<StubeTokens>()?.iconSm,
+      color: colours.on,
+      shadow: colours.under,
+    );
+  }
+}
+
+class _OnPictureMotion extends StatelessWidget {
+  const _OnPictureMotion();
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = _badgeColours(context);
+    return Icon(
+      Icons.motion_photos_on,
+      size: Theme.of(context).extension<StubeTokens>()?.iconSm,
+      color: colours.on,
+      shadows: <Shadow>[
+        Shadow(color: colours.under, blurRadius: StubeIcon.shadowBlur * 2),
+      ],
+    );
+  }
+}
+
+class _OnPictureText extends StatelessWidget {
+  const _OnPictureText(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colours = _badgeColours(context);
+    return Text(
+      text,
+      maxLines: 1,
+      softWrap: false,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: colours.on,
+        shadows: <Shadow>[
+          Shadow(color: colours.under, blurRadius: StubeIcon.shadowBlur * 2),
+        ],
       ),
     );
   }

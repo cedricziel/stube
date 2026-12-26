@@ -507,8 +507,9 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
             final cut = _cut(
               PhotosTimelineMetrics(
                 columns: columns,
-                tileExtent: (inner - tokens.space1 * (columns - 1)) / columns,
-                rowSpacing: tokens.space1,
+                tileExtent:
+                    (width - tokens.space1 / 2 * (columns - 1)) / columns,
+                rowSpacing: tokens.space1 / 2,
                 monthHeadingExtent:
                     padding +
                     (actions
@@ -668,32 +669,28 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       case PhotosTimelineRowKind.tiles:
         final size = cut.rows.metrics.tileExtent;
         final group = groups?[row.day!];
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.space5),
-          child: Align(
-            alignment: AlignmentDirectional.topStart,
-            child: SizedBox(
-              height: size,
-              child: Row(
-                // An unloaded tile has no content to give it a height.
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < row.count; i++) ...[
-                    if (i > 0) SizedBox(width: tokens.space1),
-                    SizedBox(
-                      width: size,
-                      child: group == null
-                          ? ExcludeSemantics(
-                              child: ColoredBox(
-                                color:
-                                    theme.colorScheme.surfaceContainerHighest,
-                              ),
-                            )
-                          : _tile(group.items[row.first + i], group.day),
-                    ),
-                  ],
+        return Align(
+          alignment: AlignmentDirectional.topStart,
+          child: SizedBox(
+            height: size,
+            child: Row(
+              // An unloaded tile has no content to give it a height.
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < row.count; i++) ...[
+                  if (i > 0) SizedBox(width: tokens.space1 / 2),
+                  SizedBox(
+                    width: size,
+                    child: group == null
+                        ? ExcludeSemantics(
+                            child: ColoredBox(
+                              color: theme.colorScheme.surfaceContainerHighest,
+                            ),
+                          )
+                        : _tile(group.items[row.first + i], group.day),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         );

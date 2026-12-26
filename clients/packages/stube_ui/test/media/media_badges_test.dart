@@ -1,7 +1,4 @@
-import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -242,11 +239,11 @@ void main() {
   });
 
   for (final (name, dark) in _themes) {
-    testWidgets('badges_sit_on_an_opaque_backing_that_reads_in_$name', (
+    testWidgets('badges_are_white_on_the_picture_with_a_shadow_in_$name', (
       tester,
     ) async {
       final theme = _theme(dark);
-      final scheme = theme.colorScheme;
+      final colors = theme.extension<StubeTokens>()!.colors;
       await tester.pumpWidget(
         _app(
           _tile(
@@ -261,111 +258,79 @@ void main() {
           theme: theme,
         ),
       );
-
-      Color backingOf(Key key) {
-        final decorated = tester.widget<DecoratedBox>(
+      for (final key in <Key>[_favouriteKey, _durationKey]) {
+        expect(
           find.descendant(
             of: find.byKey(key),
-            matching: find.byType(DecoratedBox),
-          ),
-        );
-        return (decorated.decoration as BoxDecoration).color!;
-      }
-
-      final heartBacking = backingOf(_favouriteKey);
-      final durationBacking = backingOf(_durationKey);
-      expect(heartBacking.a, 1, reason: 'opaque: no picture shows through');
-      expect(durationBacking.a, 1);
-
-      final heart = tester.widget<StubeIcon>(_heart(find.byKey(_favouriteKey)));
-      final text = tester.widget<Text>(
-        find.descendant(
-          of: find.byKey(_durationKey),
-          matching: find.text('1:05'),
-        ),
-      );
-      final textColour = text.style?.color ?? scheme.onInverseSurface;
-      expect(_contrast(heart.color!, heartBacking), greaterThanOrEqualTo(3));
-      expect(_contrast(textColour, durationBacking), greaterThanOrEqualTo(4.5));
-    });
-
-    testWidgets('rendered_backing_is_the_same_over_white_and_black_in_$name', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(400, 400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final theme = _theme(dark);
-      final backing = theme.colorScheme.inverseSurface;
-      // The worst cases for a badge: the lightest and the darkest picture there is.
-      for (final level in <int>[255, 0]) {
-        final bytes = (await tester.runAsync(() => _solidPng(level)))!;
-        final provider = MemoryImage(bytes);
-        final boundary = GlobalKey();
-        await tester.pumpWidget(
-          _app(
-            RepaintBoundary(
-              key: boundary,
-              child: _tile(
-                StubeMediaItem(
-                  id: 'v',
-                  caption: 'Day',
-                  thumb: provider,
-                  video: true,
-                  favourite: true,
-                  duration: const Duration(seconds: 65),
-                ),
-              ),
+            matching: find.byWidgetPredicate(
+              (w) => w is DecoratedBox || w is ColoredBox,
             ),
-            theme: theme,
           ),
+          findsNothing,
+          reason: 'no box hides the picture',
         );
-        await tester.runAsync(
-          () => precacheImage(
-            provider,
-            tester.element(find.byType(StubeMediaTile)),
-          ),
-        );
-        await tester.pump();
-        final render = tester.renderObject<RenderRepaintBoundary>(
-          find.byKey(boundary),
-        );
-        final image = (await tester.runAsync(render.toImage))!;
-        final data = (await tester.runAsync(
-          () => image.toByteData(format: ui.ImageByteFormat.rawRgba),
-        ))!;
-        final origin = tester.getTopLeft(find.byKey(boundary));
-
-        List<int> pixel(Offset at) {
-          final x = (at.dx - origin.dx).round();
-          final y = (at.dy - origin.dy).round();
-          final i = (y * image.width + x) * 4;
-          return <int>[
-            data.getUint8(i),
-            data.getUint8(i + 1),
-            data.getUint8(i + 2),
-          ];
-        }
-
-        int byte(double channel) => (channel * 255).round();
-
-        final tile = tester.getRect(find.byType(StubeMediaTile));
-        expect(pixel(tile.center), <int>[
-          level,
-          level,
-          level,
-        ], reason: 'the picture itself is the worst case');
-        for (final key in <Key>[_favouriteKey, _durationKey]) {
-          final chip = tester.getRect(find.byKey(key));
-          expect(pixel(Offset(chip.left + 2, chip.center.dy)), <int>[
-            byte(backing.r),
-            byte(backing.g),
-            byte(backing.b),
-          ], reason: '$key over a $level picture');
-        }
       }
+      final onMedia = Color(colors.onMedia);
+      final icon = tester.widget<StubeIcon>(_heart(find.byKey(_favouriteKey)));
+      expect(icon.color, onMedia);
+      expect(icon.shadow, Color(colors.media));
+      final text = tester.widget<Text>(find.text('1:05'));
+      expect(text.style!.color, onMedia);
+      expect(text.style!.shadows, isNotEmpty);
+      // Evening and Day alike: the badge never follows the page's ink.
+      expect(_contrast(onMedia, Color(colors.media)), greaterThan(7));
+
+      final tile = tester.getRect(find.byType(StubeMediaTile));
+      final heart = tester.getRect(find.byKey(_favouriteKey));
+      final duration = tester.getRect(find.byKey(_durationKey));
+      expect(heart.center.dx, greaterThan(tile.center.dx), reason: 'right');
+      expect(heart.center.dy, lessThan(tile.center.dy), reason: 'top');
+      expect(duration.center.dx, greaterThan(tile.center.dx), reason: 'right');
+      expect(duration.center.dy, greaterThan(tile.center.dy), reason: 'bottom');
     });
   }
+
+  testWidgets('tiles_are_square_cornered_and_two_pixels_apart_edge_to_edge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _app(
+        const StubeMediaGrid(
+          sections: <StubeMediaSection>[
+            StubeMediaSection(
+              title: '',
+              items: <StubeMediaItem>[
+                StubeMediaItem(id: 'a', caption: 'A'),
+                StubeMediaItem(id: 'b', caption: 'B'),
+                StubeMediaItem(id: 'c', caption: 'C'),
+              ],
+            ),
+          ],
+          columns: 3,
+        ),
+      ),
+    );
+    final [a, b, c] = [
+      for (final id in ['a', 'b', 'c'])
+        tester.getRect(
+          find.byWidgetPredicate((w) => w is StubeMediaTile && w.item.id == id),
+        ),
+    ];
+    expect(a.left, 0);
+    expect(c.right, 390);
+    expect(b.left - a.right, 2);
+    for (final box in tester.widgetList<Container>(
+      find.descendant(
+        of: find.byType(StubeMediaTile),
+        matching: find.byType(Container),
+      ),
+    )) {
+      expect((box.decoration! as BoxDecoration).borderRadius, isNull);
+    }
+  });
 
   for (final (name, dark) in _themes) {
     for (final (width, scale) in <(double, double)>[
@@ -437,22 +402,4 @@ void main() {
       );
     }
   }
-}
-
-Future<Uint8List> _solidPng(int level) async {
-  final pixels = Uint8List.fromList(<int>[
-    for (var i = 0; i < 16 * 16; i++) ...<int>[level, level, level, 255],
-  ]);
-  final done = Completer<ui.Image>();
-  ui.decodeImageFromPixels(
-    pixels,
-    16,
-    16,
-    ui.PixelFormat.rgba8888,
-    done.complete,
-  );
-  final data = await (await done.future).toByteData(
-    format: ui.ImageByteFormat.png,
-  );
-  return data!.buffer.asUint8List();
 }
