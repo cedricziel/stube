@@ -335,6 +335,8 @@ Offline copies stay on this Mac even if someone revokes your access to the folde
 
 In Hub, go to **Settings → Offline folder**. Choose a folder directly in Files Home, then choose **Create private copy**. Hub creates a new folder in its own Documents area. Choose **Open in Finder** to locate it.
 
+When Hub is in front, it checks the paired folder on launch, when you return to Hub and when the Mac regains a network connection. You can stay in another Hub screen. Checks pause while you review an edit. Hub never sends your edits automatically. If only the server was offline, choose **Check now** when it returns.
+
 Choose **Check now** to receive missing documents up to 16 MiB. Hub skips subfolders. When only Files changed, Hub updates your unchanged copy and keeps the previous file in a separate **Recovery-** folder in Hub’s Documents. Choose **Open recovery copies** to find earlier versions and any edits saved during an update. Each update keeps a separate copy until you remove it. If both sides changed before the check, Hub leaves your edited file untouched. New files stay local. Save them separately before removing Hub. To end the pairing, note the folder location in Finder and choose **Stop and keep files**. This works even if Files denies access. Hub saves interrupted sends in separate **Unsent-** folders in Hub’s Documents before disconnecting or sending a newer edit.
 
 Reopen **Offline folder** to see edits since the last check, even without Wi-Fi. **Pending** counts local changes to previously verified documents. **Need review** includes unavailable files and differences with no trusted baseline. Neither count means Hub has uploaded anything.

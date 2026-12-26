@@ -338,6 +338,46 @@ void main() {
     expect(writes, 0);
   }
 
+  for (final scenario in [
+    'old_household_cannot_resume',
+    'reconnect_during_review_never_sends',
+  ]) {
+    testWidgets(scenario, (t) async {
+      await pending(t);
+      final review = scenario.startsWith('reconnect');
+      if (review) {
+        await tap(t, 'Review edit');
+      } else {
+        await t.pumpWidget(const SizedBox());
+      }
+      var current = true;
+      final pass = MacReconnect(
+        session: session,
+        household: session.tokens.household!,
+        storage: phone.sessions().durableFor(session),
+        httpClient: transport,
+        isCurrent: () => current,
+        onAuthenticationFailure: (_) async {},
+      );
+      final before = lookups;
+      final queued = pass.check();
+      if (!review) {
+        current = false;
+        pass.stop();
+        current = true;
+      }
+      await queued;
+      await pass.check();
+      await t.pumpAndSettle();
+      expect(lookups, before);
+      expect(downloads, 1);
+      expect(uploads.seen, isEmpty);
+      expect(writes, 0);
+      expect(local, 'Draft');
+      if (review) expect(find.text('Send'), findsOneWidget);
+    });
+  }
+
   testWidgets('hub_reduced_grant_keeps_readable_draft', (t) async {
     await pending(t, reduced: true);
     expect(find.text('Review edit'), findsNothing);

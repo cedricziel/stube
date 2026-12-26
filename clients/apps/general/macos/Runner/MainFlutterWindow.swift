@@ -1,8 +1,16 @@
 import UniformTypeIdentifiers
 import Cocoa
 import FlutterMacOS
+import Network
 
 class MainFlutterWindow: NSWindow {
+  private let network = NWPathMonitor()
+  private var lostPath = false
+
+  deinit {
+    network.cancel()
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -29,6 +37,20 @@ class MainFlutterWindow: NSWindow {
         result(response == .OK ? panel.url?.path : nil)
       }
     }
+
+    let reconnect = FlutterMethodChannel(
+      name: "dev.stube.general/reconnect",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    network.pathUpdateHandler = { [weak self] path in
+      guard let self else { return }
+      let online = path.status == .satisfied
+      if online && self.lostPath {
+        reconnect.invokeMethod("online", arguments: nil)
+      }
+      self.lostPath = !online
+    }
+    network.start(queue: .main)
 
     super.awakeFromNib()
   }
