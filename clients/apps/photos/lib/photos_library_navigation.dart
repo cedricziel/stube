@@ -274,11 +274,16 @@ class _NewAlbumButton extends StatelessWidget {
           ? null
           : () => action.onPressed?.call();
       if (MediaQuery.sizeOf(context).width < tokens.breakpointCompact) {
+        final scheme = Theme.of(context).colorScheme;
         return IconButton.filled(
           focusNode: action.focusNode,
           tooltip: 'New album',
           onPressed: onPressed,
-          icon: const Icon(Icons.add),
+          // The bar's icon colour would otherwise sit on the filled circle.
+          icon: Icon(
+            Icons.add,
+            color: onPressed == null ? null : scheme.onPrimary,
+          ),
         );
       }
       return FilledButton.icon(

@@ -78,6 +78,11 @@ void main() {
     final add = inBar(find.byTooltip('New album'));
     expect(add, findsOneWidget);
     expect(find.text('New album'), findsNothing);
+    // The plus is drawn in the colour made to sit on the button.
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.add)).color,
+      StubeTheme.light().colorScheme.onPrimary,
+    );
     expect(
       tester.getSize(find.ancestor(of: add, matching: find.byType(IconButton))),
       const Size(48, 48),
