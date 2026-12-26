@@ -774,13 +774,15 @@ pub(crate) mod tests {
     // pgvector. Nothing runs them by default. To repeat them in a container of the server image:
     //
     //   1. Build the test binary and the launcher in a `rust:<stable version>-trixie` container
-    //      with the repository mounted read-only:
+    //      with the repository mounted read-only and `CARGO_TARGET_DIR` (and `CARGO_HOME`)
+    //      pointing at writable folders:
     //      `cargo test --locked -p stube-photos --lib --no-run` and
     //      `cargo build --locked -p stube-photos-sandbox`; copy both out of the target folder.
     //   2. Start `pgvector/pgvector:pg16` on a Docker network and note its admin URL.
     //   3. Run the test binary in `ghcr.io/cedricziel/stube:edge` (entrypoint overridden, user
     //      10001) on that network with `STUBE_TEST_DATABASE_URL=<admin URL>`,
-    //      `STUBE_PHOTOS_SANDBOX=<path of the launcher>` and `-- --include-ignored derive_worker`.
+    //      `STUBE_PHOTOS_SANDBOX=<path of the launcher>`, passing `--include-ignored derive_worker`
+    //      to the test binary itself (no `--` before it).
     //
     // Remove the containers, volumes and network afterwards.
     #[tokio::test]
