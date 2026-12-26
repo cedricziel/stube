@@ -307,6 +307,8 @@ struct QueryCandidates {
     visible_pairs: BTreeSet<(String, Uuid)>,
     facets_exact: bool,
     facet_ids: Vec<Uuid>,
+    /// Near titles were added to the lexical list.
+    near: bool,
 }
 
 struct QueryContext<'a> {
@@ -665,14 +667,12 @@ impl SearchService {
         } else {
             SearchMode::Lexical
         };
-        let (lists, browse) = if ranked {
-            (
-                self.ranked_candidates(tx, context, mode, embedder).await?,
-                None,
-            )
+        let (lists, browse, near) = if ranked {
+            let (lists, near) = self.ranked_candidates(tx, context, mode, embedder).await?;
+            (lists, None, near)
         } else {
             let (lists, continuation) = self.browse_candidates(tx, context).await?;
-            (lists, Some(continuation))
+            (lists, Some(continuation), false)
         };
         let already_authorized = !ranked && visible.is_none();
         let lists = if let Some(visible) = visible {
@@ -700,7 +700,8 @@ impl SearchService {
                     .map(|candidate| (candidate.kind.clone(), candidate.object_id)),
             );
         }
-        let facets_exact = visible.is_some() && (!ranked || matches!(mode, SearchMode::Lexical));
+        let facets_exact =
+            visible.is_some() && !near && (!ranked || matches!(mode, SearchMode::Lexical));
         let facet_ids = if facets_exact {
             visible_ids.unwrap_or_default()
         } else {
@@ -720,6 +721,7 @@ impl SearchService {
             visible_pairs,
             facets_exact,
             facet_ids,
+            near,
         })
     }
 
@@ -735,7 +737,7 @@ impl SearchService {
         context: &QueryContext<'_>,
         mode: SearchMode,
         embedder: Option<&dyn QueryEmbedder>,
-    ) -> Result<Vec<Vec<Candidate>>, Problem> {
+    ) -> Result<(Vec<Vec<Candidate>>, bool), Problem> {
         let query = context.query;
         let filters = context.filters;
         let language = context.language;
@@ -750,8 +752,9 @@ impl SearchService {
         } else {
             usize::try_from(self.config.scan_window).unwrap_or(usize::MAX)
         };
+        let mut near = false;
         let lexical = if matches!(mode, SearchMode::Lexical | SearchMode::Hybrid) {
-            crate::query::lexical_candidates(
+            let mut lexical = crate::query::lexical_candidates(
                 tx,
                 language,
                 &query.text,
@@ -760,7 +763,26 @@ impl SearchService {
                 candidate_limit,
             )
             .await
-            .map_err(|error| Problem::internal(&error))?
+            .map_err(|error| Problem::internal(&error))?;
+            if lexical.len() < crate::query::NEAR_BELOW {
+                let found: Vec<Uuid> = lexical
+                    .iter()
+                    .map(|candidate| candidate.object_id)
+                    .collect();
+                let titles = crate::query::fuzzy_titles(
+                    tx,
+                    &query.text,
+                    filters,
+                    visible_ids.as_deref(),
+                    &found,
+                    candidate_limit.min(crate::query::NEAR_LIMIT),
+                )
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+                near = !titles.is_empty();
+                lexical.extend(titles);
+            }
+            lexical
         } else {
             Vec::new()
         };
@@ -790,7 +812,7 @@ impl SearchService {
         } else {
             Vec::new()
         };
-        Ok(vec![lexical, semantic])
+        Ok((vec![lexical, semantic], near))
     }
 
     async fn browse_candidates(
@@ -1193,7 +1215,9 @@ impl SearchService {
         candidates: &QueryCandidates,
     ) -> Result<(Vec<stube_sdk::search::FacetValues>, bool), Problem> {
         let query = context.query;
-        let facet_query = if matches!(candidates.mode, SearchMode::Hybrid | SearchMode::Semantic) {
+        let facet_query = if candidates.near
+            || matches!(candidates.mode, SearchMode::Hybrid | SearchMode::Semantic)
+        {
             ""
         } else {
             query.text.as_str()

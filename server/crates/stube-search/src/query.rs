@@ -189,6 +189,126 @@ pub(crate) async fn lexical_candidates(
     Ok(rows.into_iter().map(candidate).collect())
 }
 
+/// The lexical list holds fewer documents than this, and the search also looks for near
+/// titles.
+pub(crate) const NEAR_BELOW: usize = 5;
+
+/// The most near titles one search adds.
+pub(crate) const NEAR_LIMIT: usize = 50;
+
+/// The fewest letters (and digits) of a query that is checked against titles for a near match.
+const NEAR_MIN_LETTERS: usize = 4;
+
+/// How much of the query must lie inside a title (`pg_trgm.word_similarity_threshold`): one
+/// slipped key in a seven-letter word and a word inside a compound both stay above it.
+const NEAR_THRESHOLD: &str = "0.5";
+
+/// Titles that nearly match the query: its trigrams lie within some stretch of the title
+/// (`core.search_trigram_text`, as indexed), best match first. Titles only. `$1` visible
+/// ids, `$2` the query, `$3` documents the word search already holds, `$4` types, `$5`
+/// facets, `$6`/`$7` the `updated_at` window, `$8` the limit.
+const NEAR_SQL: &str = "\
+  SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d \
+  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
+    AND core.search_trigram_text($2) <% core.search_trigram_text(d.title) \
+    AND d.object_id <> ALL($3::uuid[]) \
+    AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
+    AND NOT EXISTS ( \
+          SELECT 1 FROM jsonb_each($5::jsonb) AS f(key, values) \
+          WHERE NOT EXISTS ( \
+            SELECT 1 FROM jsonb_array_elements(f.values) AS v \
+            WHERE d.facets @> jsonb_build_object(f.key, jsonb_build_array(v)))) \
+    AND ($6::timestamptz IS NULL OR d.updated_at >= $6) \
+    AND ($7::timestamptz IS NULL OR d.updated_at <= $7) \
+  ORDER BY word_similarity(core.search_trigram_text($2), core.search_trigram_text(d.title)) DESC, \
+           d.updated_at DESC, d.object_id DESC \
+  LIMIT $8";
+
+/// Set once the first near-title statement failed and was reported.
+static NEAR_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The query as a near-title match sees it, or `None` when it asks for exactly what it says:
+/// a quoted phrase or an excluded word, or fewer than four letters.
+fn near_text(query: &str) -> Option<&str> {
+    let query = query.trim();
+    let exact_intent =
+        query.contains('"') || query.split_whitespace().any(|term| term.starts_with('-'));
+    let letters = query.chars().filter(|c| c.is_alphanumeric()).count();
+    (!exact_intent && letters >= NEAR_MIN_LETTERS).then_some(query)
+}
+
+/// Documents whose title nearly matches `query` (a slipped key, or a word inside a longer
+/// one), best first, leaving out `exclude` (what the word search already found). Empty for
+/// a query that asks for exactly what it says.
+///
+/// This never fails the search: without the trigram extension, or when its statement errors
+/// for any other reason, the answer is empty, with a warning that does not carry the query.
+///
+/// # Errors
+///
+/// The savepoint around the statement could not be set or undone: the transaction is unusable.
+pub(crate) async fn fuzzy_titles(
+    tx: &mut HouseholdTx,
+    query: &str,
+    filters: &Filters,
+    visible: Option<&[Uuid]>,
+    exclude: &[Uuid],
+    limit: usize,
+) -> Result<Vec<Candidate>, sqlx::Error> {
+    let Some(text) = near_text(query) else {
+        return Ok(Vec::new());
+    };
+    if limit == 0 || visible.is_some_and(<[Uuid]>::is_empty) {
+        return Ok(Vec::new());
+    }
+    sqlx::query("SAVEPOINT stube_search_near")
+        .execute(tx.conn())
+        .await?;
+    let attempt = async {
+        sqlx::query("SELECT set_config('pg_trgm.word_similarity_threshold', $1, true)")
+            .bind(NEAR_THRESHOLD)
+            .execute(&mut *tx.conn())
+            .await?;
+        sqlx::query_as::<_, Row>(NEAR_SQL)
+            .persistent(false)
+            .bind(visible)
+            .bind(text)
+            .bind(exclude)
+            .bind(&filters.types)
+            .bind(facets(filters))
+            .bind(filters.updated_after)
+            .bind(filters.updated_before)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .fetch_all(&mut *tx.conn())
+            .await
+    }
+    .await;
+    match attempt {
+        Ok(rows) => {
+            sqlx::query("RELEASE SAVEPOINT stube_search_near")
+                .execute(tx.conn())
+                .await?;
+            Ok(rows.into_iter().map(candidate).collect())
+        }
+        Err(error) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT stube_search_near")
+                .execute(tx.conn())
+                .await?;
+            if !NEAR_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let sqlstate = error
+                    .as_database_error()
+                    .and_then(sqlx::error::DatabaseError::code)
+                    .map(std::borrow::Cow::into_owned);
+                tracing::warn!(
+                    ?sqlstate,
+                    "near-title search is unavailable; answering from words"
+                );
+            }
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// The `visible` documents matching `filters` with no query text, newest `updated_at`
 /// first (D5's browse), taking the keyset `after` when the caller continues a page.
 ///
@@ -1353,5 +1473,166 @@ mod tests {
         // The other spellings wait for the rewrite.
         assert_eq!(found(&fx, "Muller").await, Vec::<Uuid>::new());
         assert_eq!(found(&fx, "Mueller").await, Vec::<Uuid>::new());
+    }
+    /// The near-title list for `query`, the way the service asks for it: no word hits to
+    /// exclude, every document visible.
+    async fn near(fx: &Fixture, query: &str) -> Vec<Uuid> {
+        let mut tx = fx.begin().await;
+        let visible = fx.visible().await;
+        let hits = fuzzy_titles(&mut tx, query, &Filters::default(), Some(&visible), &[], 10)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        hits.iter().map(|c| c.object_id).collect()
+    }
+
+    /// Queries that must reach a title: a slipped key, a word inside a compound, transliteration.
+    const NEAR: &[(&str, &str)] = &[
+        ("Mietvertrag.pdf", "Mietvertag"),
+        ("Mietvertrag.pdf", "Mitevertrag"),
+        ("Mietvertrag.pdf", "vertrag"),
+        ("Mietvertrag Entwurf.pdf", "vertrag"),
+        ("Rechnung.pdf", "Rechnug"),
+        ("Kündigung.pdf", "Kuendigung"),
+        ("Müller Rechnung.pdf", "Mueller Rechnug"),
+        ("Haftpflichtversicherung.pdf", "versicherung"),
+    ];
+
+    #[tokio::test]
+    async fn near_titles_find_the_title() {
+        for (title, query) in NEAR {
+            let (fx, ids) = names_in(None, &[title, "Urlaub.jpg", "Zahlungsplan.docx"]).await;
+            assert_eq!(
+                near(&fx, query).await,
+                [ids[0]],
+                "`{query}` should reach `{title}`"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn titles_that_differ_are_not_near() {
+        let (fx, _) = names_in(
+            None,
+            &["Zahlungsplan.docx", "Urlaub.jpg", "Reise Strand.txt"],
+        )
+        .await;
+        for query in ["Vertrag", "Mietvertrag", "Rechnung", "Kuendigung"] {
+            assert_eq!(near(&fx, query).await, Vec::<Uuid>::new(), "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_intent_gets_no_near_titles() {
+        let (fx, _) = names_in(None, &["Mietvertrag.pdf"]).await;
+        assert_eq!(near(&fx, "vertrag").await.len(), 1);
+        for query in [
+            "\"vertrag\"",
+            "-vertrag draft",
+            "vertrag -draft",
+            "ver",
+            " ve ",
+        ] {
+            assert_eq!(near(&fx, query).await, Vec::<Uuid>::new(), "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_title_the_word_hits_already_hold_is_not_added_again() {
+        let (fx, ids) = names_in(None, &["Mietvertrag.pdf", "Kaufvertrag.pdf"]).await;
+        let mut tx = fx.begin().await;
+        let visible = fx.visible().await;
+        let hits = fuzzy_titles(
+            &mut tx,
+            "vertrag",
+            &Filters::default(),
+            Some(&visible),
+            &[ids[0]],
+            10,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            hits.iter().map(|c| c.object_id).collect::<Vec<_>>(),
+            [ids[1]]
+        );
+    }
+
+    #[tokio::test]
+    async fn near_titles_honour_the_visible_set_and_the_filters() {
+        let (fx, ids) = names_in(None, &["Mietvertrag.pdf", "Mietvertrag Kopie.pdf"]).await;
+        let mut tx = fx.begin().await;
+        let only_second = Filters {
+            types: vec!["files/file".to_owned()],
+            ..Filters::default()
+        };
+        let none = fuzzy_titles(&mut tx, "Mietvertag", &only_second, Some(&ids), &[], 10)
+            .await
+            .unwrap();
+        let one = fuzzy_titles(
+            &mut tx,
+            "Mietvertag",
+            &Filters::default(),
+            Some(&ids[1..]),
+            &[],
+            10,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        // The fixture's documents are notes: the type filter excludes them, the visible set
+        // narrows to one.
+        assert_eq!(none.len(), 0);
+        assert_eq!(
+            one.iter().map(|c| c.object_id).collect::<Vec<_>>(),
+            [ids[1]]
+        );
+    }
+
+    /// Removes the extension and the right to create it, as on a database whose role may not.
+    async fn without_trigram_support(fx: &Fixture) {
+        let mut admin = <sqlx::PgConnection as sqlx::Connection>::connect(fx.test_db.admin_url())
+            .await
+            .unwrap();
+        let name: String = sqlx::query_scalar("SELECT current_database()")
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        sqlx::query("DROP EXTENSION pg_trgm CASCADE")
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "REVOKE CREATE ON DATABASE {name} FROM {name}"
+        )))
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn ensure_trigram_returns_false_without_privilege() {
+        let (fx, _) = names_in(None, &["Mietvertrag.pdf"]).await;
+        without_trigram_support(&fx).await;
+        let mut tx = fx.begin().await;
+
+        let ready: bool = sqlx::query_scalar("SELECT core.search_ensure_trigram()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+
+        tx.commit().await.unwrap();
+        assert!(!ready);
+    }
+
+    #[tokio::test]
+    async fn search_works_without_trigram_support() {
+        let (fx, ids) = names_in(None, &["Mietvertrag.pdf"]).await;
+        without_trigram_support(&fx).await;
+
+        // No near title, no error, and the word search is untouched.
+        assert_eq!(near(&fx, "Mietvertag").await, Vec::<Uuid>::new());
+        assert_eq!(found(&fx, "Mietvertrag").await, [ids[0]]);
     }
 }

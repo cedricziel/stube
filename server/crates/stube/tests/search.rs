@@ -576,6 +576,117 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn near_titles_come_after_word_hits() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let create = |name: &str| {
+                let id = create_markdown(&f, &token, &root, name, "");
+                (name.to_owned(), format!("stube:files:file:{id}"), id)
+            };
+            let word = create("Vertrag.pdf");
+            let compound = create("Mietvertrag.pdf");
+            let other = create("Urlaub.jpg");
+            for (name, _, id) in [&word, &compound, &other] {
+                wait_for_document(&f, "files/file", *id, true, name).await;
+            }
+
+            // The word first, then the compound; the unrelated name never.
+            assert_eq!(
+                hit_ids(&f, &token, "vertrag"),
+                [word.1.clone(), compound.1.clone()]
+            );
+            // A slipped key reaches the title; the same through the quotes does not.
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertag"),
+                std::slice::from_ref(&compound.1)
+            );
+            assert_eq!(hit_ids(&f, &token, "\"Mietvertag\""), Vec::<String>::new());
+            // The facet counts cover what is shown.
+            let response = f.rest(
+                &token,
+                "GET",
+                "/api/v1/search?query=vertrag&facets=kind",
+                None,
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            let counted: u64 = response.body["facets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|facet| facet["key"] == "kind")
+                .flat_map(|facet| facet["values"].as_array().unwrap())
+                .map(|value| value["count"].as_u64().unwrap())
+                .sum();
+            assert_eq!(counted, 2, "{}", response.text);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn enough_word_hits_add_nothing() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let mut words = Vec::new();
+            for number in 1..=5 {
+                let name = format!("Vertrag {number}.pdf");
+                let id = create_markdown(&f, &token, &root, &name, "");
+                wait_for_document(&f, "files/file", id, true, &name).await;
+                words.push(format!("stube:files:file:{id}"));
+            }
+            let compound = create_markdown(&f, &token, &root, "Mietvertrag.pdf", "");
+            wait_for_document(&f, "files/file", compound, true, "Mietvertrag.pdf").await;
+
+            let mut found = hit_ids(&f, &token, "vertrag");
+
+            found.sort();
+            words.sort();
+            assert_eq!(found, words);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_near_title_the_caller_may_not_see_is_not_found() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let visible = f.seed_search_note("Mietvertrag Wohnung", "").await;
+            // Indexed, but nobody holds a `viewer` tuple on it.
+            let hidden = uuid::Uuid::now_v7();
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv, fold) \
+                 VALUES ($1, $2, 'notes/note', 1, 'Mietvertrag Geheim', '', 'simple', '{}', \
+                         now(), now(), 1, core.search_tsv3('simple', 'Mietvertrag Geheim', ''), $3)",
+            )
+            .bind(f.home)
+            .bind(hidden)
+            .bind(stube_search::INDEX_FOLD)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let token = f.token("user", "core:read notes:read", "/api", f.home);
+
+            let response = f.rest(&token, "GET", "/api/v1/search?query=Mietvertag", None);
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            let ids: Vec<&str> = response.body["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, [visible.to_string()]);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn words_of_a_file_name_are_found_across_separators() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);
@@ -670,17 +781,18 @@ mod http {
 
             // Typing a name: from three characters on the last word is a prefix.
             for (query, expected) in [
-                ("mietver", vec![id(contract)]),
+                // The prefix finds the contract; with so few hits the name that only
+                // starts alike (a near title) follows.
+                ("mietver", vec![id(contract), id(outside)]),
                 ("Miet", vec![id(contract), id(outside)]),
                 ("mie", vec![id(contract), id(outside)]),
                 ("txt mietver", vec![id(contract)]),
                 ("mi", vec![]),
-                // A finished word, a quoted word and an excluded word are not prefixes.
-                ("mietver ", vec![]),
+                // A quoted word and an excluded word are not prefixes, and not near titles.
                 ("\"mietver\"", vec![]),
                 ("txt -miet", vec![id(contract), id(bill), id(outside)]),
                 // Whatever is typed is a query, never an error.
-                ("miet:*", vec![]),
+                ("miet:*", vec![id(contract), id(outside)]),
                 ("miet & | ! \\ ' \"", vec![]),
             ] {
                 assert_eq!(
