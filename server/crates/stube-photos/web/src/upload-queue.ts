@@ -29,6 +29,8 @@ export interface UploadItem {
   readonly id: string;
   readonly name: string;
   readonly size: number;
+  /** The album it is also added to. */
+  readonly album: string | null;
   /** Bytes the server holds. */
   readonly sent: number;
   readonly state: UploadState;
@@ -146,6 +148,7 @@ export class UploadQueue {
       id: item.id,
       name: item.file.name,
       size: item.file.size,
+      album: item.batch.album,
       sent: item.sent,
       state: item.state,
       note: item.note,

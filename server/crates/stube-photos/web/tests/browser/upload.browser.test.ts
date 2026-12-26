@@ -2,8 +2,10 @@ import { waitFor } from "@testing-library/svelte";
 import { createTestContext } from "@stube/sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { albumPath } from "../../src/albums.ts";
 import { mount } from "../../src/index.ts";
 import { uploads } from "../../src/uploads.ts";
+import { album, detailOf, json, open, pageOf } from "../albums-helpers.ts";
 import { ROOT } from "../upload-fake.ts";
 import { fakeServer } from "../upload-server.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
@@ -91,5 +93,47 @@ describe("Upload in a real browser", () => {
       expect(document.body.textContent).toContain("1 of 1 uploaded");
     });
     fits();
+  });
+
+  it("add_dialog_keeps_its_buttons_on_a_phone", async () => {
+    await page.viewport(390, 844);
+    const audience = { everyone: false, accounts: [] };
+    const shared = album(2, { title: "Lake", role: "contributor", shared: true });
+    const server = fakeServer();
+    const opened = open(albumPath(shared.id), {
+      albums: () => pageOf([shared]),
+      detail: () =>
+        json(detailOf(2, { title: "Lake", role: "contributor", audience })),
+      other: (url, init) => {
+        if (url.pathname === "/api/v1/household/members")
+          return json({ items: [], next_cursor: null });
+        return url.pathname.startsWith("/api/files/")
+          ? server.api.fetch(url.pathname, init)
+          : undefined;
+      },
+    });
+    opened.element.style.height = "100vh";
+    await waitFor(() => {
+      expect(server.routes("GET /api/files/v1/spaces")).toHaveLength(1);
+      expect(button("Add photos")).toBeDefined();
+    });
+    button("Add photos")?.click();
+    await waitFor(() => {
+      expect(button("Choose from your computer")).toBeDefined();
+    });
+    const files = Array.from(
+      { length: 20 },
+      (_, n) =>
+        new File(["a"], `${String(n)}-${long}`, { type: "image/jpeg" }),
+    );
+    await userEvent.upload(picker(), files);
+    await waitFor(() => {
+      expect(button("Upload and add 20")?.disabled).toBe(false);
+    });
+    fits();
+    for (const name of ["Upload and add 20", "Cancel"])
+      expect(button(name)?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        window.innerHeight,
+      );
   });
 });
