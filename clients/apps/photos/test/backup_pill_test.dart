@@ -9,6 +9,8 @@ import 'package:photos/backup_pill.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/bundled_font.dart';
+
 void main() {
   final ran = DateTime(2026, 7, 19, 12);
   PhotosBackupStatus status({
@@ -162,14 +164,6 @@ void main() {
       expect(find.text('Backed up 4 min ago'), findsOneWidget);
     });
 
-    testWidgets('takes two lines where one does not fit', (tester) async {
-      answer = BackupSummary(BackupPillKind.backedUp, at: ran);
-      await show(tester, width: 560);
-
-      expect(find.text('Backed up\n4 min ago'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-
     testWidgets('is a named icon where the words do not fit', (tester) async {
       final semantics = tester.ensureSemantics();
       tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -180,6 +174,131 @@ void main() {
       expect(find.bySemanticsLabel('Backing up 7'), findsOneWidget);
       expect(tester.takeException(), isNull);
       semantics.dispose();
+    });
+  });
+
+  group('on a 390 dp phone, beside the title and two buttons', () {
+    setUpAll(() async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      await loadBundledFont();
+    });
+
+    final minutes = ran.add(const Duration(minutes: 4));
+    final days = ran.add(const Duration(days: 3, hours: 2));
+    final cases = <String, (BackupSummary, DateTime, String, String)>{
+      'full words that fit': (
+        const BackupSummary(BackupPillKind.backingUp, count: 7),
+        minutes,
+        'Backing up 7',
+        'Backing up 7',
+      ),
+      'a backup of the last day': (
+        BackupSummary(BackupPillKind.backedUp, at: ran),
+        minutes,
+        'Backed up',
+        'Backed up 4 min ago',
+      ),
+      'an older one never looks fresh': (
+        BackupSummary(BackupPillKind.backedUp, at: ran),
+        days,
+        '3 days ago',
+        'Backed up Sun, Jul 19 at 12:00 PM',
+      ),
+      'what needs the person': (
+        const BackupSummary(BackupPillKind.needsYou),
+        minutes,
+        'Needs you',
+        'Backup needs you',
+      ),
+      'a record that cannot be read, whose words just fit': (
+        const BackupSummary(BackupPillKind.unreadable),
+        minutes,
+        'Backup problem',
+        'Backup problem',
+      ),
+    };
+    final heights = <double>{};
+    for (final MapEntry(key: name, value: (summary, now, shown, spoken))
+        in cases.entries) {
+      testWidgets(name, (tester) async {
+        final semantics = tester.ensureSemantics();
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                appBar: AppBar(
+                  title: Text(
+                    'Library',
+                    style: Theme.of(context).textTheme.displaySmall,
+                  ),
+                  actions: [
+                    BackupPill(
+                      read: () async => summary,
+                      running: () => false,
+                      onOpen: () {},
+                      now: () => now,
+                    ),
+                    const SizedBox.square(dimension: 48),
+                    const SizedBox.square(dimension: 56),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text(shown), findsOneWidget);
+        expect(find.bySemanticsLabel(spoken), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        heights.add(
+          tester
+              .getSize(
+                find.descendant(
+                  of: find.byType(BackupPill),
+                  matching: find.byType(DecoratedBox),
+                ),
+              )
+              .height,
+        );
+        expect(heights, hasLength(1), reason: 'one height in every case');
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('a record that cannot be read, with larger text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: Scaffold(
+            appBar: AppBar(
+              actions: [
+                BackupPill(
+                  read: () async =>
+                      const BackupSummary(BackupPillKind.unreadable),
+                  running: () => false,
+                  onOpen: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Problem'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

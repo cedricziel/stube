@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -290,8 +291,15 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
     final style = theme.textTheme.bodySmall!.copyWith(color: ink);
     final words = [
       label,
-      _inTwoLines(context, summary, label),
+      ?_shortWords(summary),
     ].where((text) => _fits(context, text, style)).firstOrNull;
+    // One height for words and icon alike, at any text size.
+    final height = math.max(
+      tokens.space8,
+      MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+              (style.height ?? 1) +
+          2 * tokens.space1,
+    );
     return Semantics(
       button: true,
       label: label,
@@ -313,11 +321,9 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
                   color: soft,
                   shape: const StadiumBorder(),
                 ),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: tokens.space3,
-                    vertical: tokens.space1,
-                  ),
+                child: Container(
+                  height: height,
+                  padding: EdgeInsets.symmetric(horizontal: tokens.space3),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
@@ -337,22 +343,18 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
     );
   }
 
-  /// [label] broken once: the time under "Backed up", else at the space nearest its middle.
-  String _inTwoLines(
-    BuildContext context,
-    BackupSummary summary,
-    String label,
-  ) {
-    if (summary.kind == BackupPillKind.backedUp) {
-      return label.replaceFirst('Backed up ', 'Backed up\n');
-    }
-    final spaces = ' '.allMatches(label).map((match) => match.start).toList()
-      ..sort(
-        (a, b) => (2 * a - label.length).abs() - (2 * b - label.length).abs(),
-      );
-    if (spaces.isEmpty) return label;
-    return label.replaceRange(spaces.first, spaces.first + 1, '\n');
-  }
+  /// What is said where the full words do not fit, or null for only the icon. An old backup
+  /// says its age, so that it never looks fresh.
+  String? _shortWords(BackupSummary summary) => switch (summary.kind) {
+    BackupPillKind.needsYou => 'Needs you',
+    BackupPillKind.unreadable => 'Problem',
+    BackupPillKind.backedUp => switch (widget.now().difference(summary.at!)) {
+      < const Duration(days: 1) => 'Backed up',
+      < const Duration(days: 2) => '1 day ago',
+      final age => '${age.inDays} days ago',
+    },
+    _ => null,
+  };
 
   /// Whether the words fit beside the large title, the account and Go to month.
   bool _fits(BuildContext context, String label, TextStyle style) {
