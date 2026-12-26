@@ -302,8 +302,8 @@ for path in \
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# How the backups went is for a signed-in instance admin only.
-curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/system" | grep -q '^401$'
+# How the backups went needs a signed-in web session.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/system/backup" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # Asking for a mount rescan needs a signed-in household admin too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \

@@ -75,14 +75,15 @@ describe("Admin: overview", () => {
   });
 
   const backups = async (backup: unknown, instanceAdmin = true) => {
-    openAdmin({
+    const opened = openAdmin({
       api: {
         "GET /api/v1/household": json(household, 200, { etag: '"3"' }),
         "GET /api/v1/me": { instance_admin: instanceAdmin },
-        "GET /api/v1/admin/system": { backup },
+        "GET /api/v1/system/backup": { backup },
       },
     });
     await screen.findByRole("textbox", { name: "Household name" });
+    return opened;
   };
   const hoursAgo = (hours: number) =>
     new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -107,9 +108,19 @@ describe("Admin: overview", () => {
     expect(screen.queryByText(/Last good backup/)).toBeNull();
   });
 
-  it("says_when_no_backup_has_run", async () => {
+  it("says_when_no_backup_is_recorded", async () => {
     await backups(null);
-    expect(await screen.findByText("No backup has run yet")).toBeTruthy();
+    expect(await screen.findByText("No backup recorded yet")).toBeTruthy();
+  });
+
+  // Anything under /api/v1/admin/ makes the shell ask for an admin sign-in.
+  it("opening_it_asks_for_no_admin_sign_in", async () => {
+    const { ctx } = await backups(null);
+    await screen.findByText("No backup recorded yet");
+    expect(ctx.calls.api).toContain("GET /api/v1/system/backup");
+    expect(ctx.calls.api.filter((c) => c.includes("/api/v1/admin/"))).toEqual(
+      [],
+    );
   });
 
   it("only_instance_admins_hear_about_backups", async () => {

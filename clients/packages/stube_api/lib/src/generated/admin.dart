@@ -88,12 +88,6 @@ class AdminApi {
             IdentityProvider.fromJson(json as Map<String, dynamic>),
       );
 
-  /// getSystemStatus
-  Future<SystemStatus> getSystemStatus() => _client.get<SystemStatus>(
-    '/api/v1/admin/system',
-    decode: (json) => SystemStatus.fromJson(json as Map<String, dynamic>),
-  );
-
   /// listAdminMounts
   Future<AdminMounts> listAdminMounts() => _client.get<AdminMounts>(
     '/api/v1/admin/files/mounts',

@@ -917,6 +917,23 @@
         ],
         "type": "string"
       },
+      "BackupReport": {
+        "description": "What `GET /api/v1/system/backup` returns.",
+        "properties": {
+          "backup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupStatus",
+                "description": "How the backups went; `null` while no attempt is recorded."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "BackupStatus": {
         "description": "How the backups went.",
         "properties": {
@@ -4398,23 +4415,6 @@
           "start_ms",
           "text"
         ],
-        "type": "object"
-      },
-      "SystemStatus": {
-        "description": "The state of the server, as `GET /api/v1/admin/system` returns it.",
-        "properties": {
-          "backup": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/BackupStatus",
-                "description": "How the backups went; `null` when none has run on this instance yet."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
         "type": "object"
       },
       "Toggle": {
@@ -11718,63 +11718,6 @@
         ]
       }
     },
-    "/api/v1/admin/system": {
-      "get": {
-        "operationId": "getSystemStatus",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SystemStatus"
-                }
-              }
-            },
-            "description": "The state of the server"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing or invalid credentials"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing scope or permission"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Rate limit exceeded"
-          }
-        },
-        "security": [
-          {
-            "oidc": [
-              "instance:admin"
-            ]
-          }
-        ],
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/v1/authz/audit": {
       "get": {
         "operationId": "listAuthzAudit",
@@ -17619,6 +17562,63 @@
       "get": {
         "operationId": "getStorageUsage",
         "responses": {
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/system/backup": {
+      "get": {
+        "operationId": "getBackupStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupReport"
+                }
+              }
+            },
+            "description": "How the backups went"
+          },
           "401": {
             "content": {
               "application/problem+json": {

@@ -1,13 +1,17 @@
-//! What an instance admin should know about the server itself. So far: how the backups
-//! went, as the backup service recorded them in the database. The server has no access
-//! to the backups, so it cannot tell whether a set still exists.
+//! How the backups went, as the backup service recorded them in the database. The server
+//! has no access to the backups, so it cannot tell whether a set still exists.
+//!
+//! The route is not an `/api/v1/admin/` one: those need an admin sign-in, and an instance
+//! admin should see this without being asked for one.
 
 use axum::Extension;
 use axum::Json;
 use axum::http::Method;
 use axum::routing::get;
 use serde::Serialize;
-use stube_db::backups;
+use stube_db::{Db, backups};
+use stube_identity::accounts::Accounts;
+use stube_identity::oauth::clients::WEB_CLIENT_ID;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::{Components, Content, Ref};
@@ -15,15 +19,16 @@ use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
-    Contributions, CoreProblem, ModuleError, Principal, Problem, RouteMeta, RouteSpec,
+    Contributions, CoreProblem, ModuleError, Principal, PrincipalKind, Problem, RouteMeta,
+    RouteSpec,
 };
 
 use crate::household_jobs::InstanceApiHandle;
 
-/// The state of the server, as `GET /api/v1/admin/system` returns it.
+/// What `GET /api/v1/system/backup` returns.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct SystemStatus {
-    /// How the backups went; `null` when none has run on this instance yet.
+pub struct BackupReport {
+    /// How the backups went; `null` while no attempt is recorded.
     pub backup: Option<BackupStatus>,
 }
 
@@ -58,15 +63,36 @@ fn rfc3339(at: OffsetDateTime) -> Result<String, Problem> {
         .map_err(|error| Problem::internal(&error))
 }
 
+/// Admits an instance admin in the web app. The account answers, as it is now: a web
+/// session belongs to a household and its token never carries `instance:admin`.
+async fn require_web_instance_admin(db: &Db, principal: &Principal) -> Result<(), Problem> {
+    let forbidden = || Problem::core(CoreProblem::Forbidden);
+    let web = principal.kind() == PrincipalKind::User
+        && principal
+            .client_id()
+            .is_some_and(|client| client.as_str() == WEB_CLIENT_ID);
+    let account = principal
+        .account_id()
+        .filter(|_| web)
+        .ok_or_else(forbidden)?;
+    let account = Accounts::new(db.clone())
+        .get(account)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    if account.is_some_and(|account| account.instance_admin) {
+        Ok(())
+    } else {
+        Err(forbidden())
+    }
+}
+
 async fn read(
     Extension(handle): Extension<InstanceApiHandle>,
     principal: Principal,
-) -> Result<Json<SystemStatus>, Problem> {
-    if principal.household_id().is_some() || !principal.is_instance_admin() {
-        return Err(Problem::core(CoreProblem::Forbidden));
-    }
-    let mut tx = handle
-        .db()?
+) -> Result<Json<BackupReport>, Problem> {
+    let db = handle.db()?;
+    require_web_instance_admin(db, &principal).await?;
+    let mut tx = db
         .instance_tx()
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -86,24 +112,24 @@ async fn read(
             })
         })
         .transpose()?;
-    Ok(Json(SystemStatus { backup }))
+    Ok(Json(BackupReport { backup }))
 }
 
 fn route(handle: &InstanceApiHandle) -> RouteSpec {
-    let mut response = Response::new("The state of the server");
+    let mut response = Response::new("How the backups went");
     response.content.insert(
         "application/json".to_owned(),
-        Content::new(Some(Ref::from_schema_name("SystemStatus"))).into(),
+        Content::new(Some(Ref::from_schema_name("BackupReport"))).into(),
     );
     let op = OperationBuilder::new()
-        .operation_id(Some("getSystemStatus"))
+        .operation_id(Some("getBackupStatus"))
         .tag("system")
         .response("200", response)
         .build();
     let mut components = Components::new();
     components
         .schemas
-        .insert("SystemStatus".to_owned(), SystemStatus::schema());
+        .insert("BackupReport".to_owned(), BackupReport::schema());
     components
         .schemas
         .insert("BackupStatus".to_owned(), BackupStatus::schema());
@@ -113,12 +139,11 @@ fn route(handle: &InstanceApiHandle) -> RouteSpec {
     RouteSpec::new(
         1,
         Method::GET,
-        "/system",
+        "/system/backup",
         get(read).layer(Extension(handle.clone())),
         op,
     )
     .with_meta(RouteMeta::rest(&Method::GET))
-    .with_instance_admin()
     .with_components(components)
 }
 

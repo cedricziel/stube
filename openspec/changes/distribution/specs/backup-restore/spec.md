@@ -36,12 +36,17 @@ When a backup fails for lack of room, the command SHALL say that the destination
 
 ### Requirement: An instance admin sees how old the last good backup is
 
-`stube backup` SHALL record each attempt in the database. `GET /api/v1/admin/system` SHALL return the last attempt, its outcome and the last success to instance admins only. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
+`stube backup` SHALL record each attempt in the database. `GET /api/v1/system/backup` SHALL return the last attempt, its outcome and the last success only to the web session of an account that is an instance admin now, without an admin sign-in. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
 
 #### Scenario: A full destination after a good backup
 
 - **WHEN** an attempt finds no room
 - **THEN** the admin sees the cause and the age of the last good backup
+
+#### Scenario: Another credential
+
+- **WHEN** a household owner or member, a share link, a connected app or a token of the admin that is not their web session asks
+- **THEN** the answer is 403, or 401 where the credential is not one for `/api`
 
 #### Scenario: Recording fails
 
@@ -159,7 +164,7 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 #### Scenario: Failure is visible
 
 - **WHEN** the dump fails because the database is down
-- **THEN** the scheduler logs the error, retries later, and `GET /api/v1/admin/system` shows that the attempt failed and when the last good backup ended
+- **THEN** the scheduler logs the error, retries later, and `GET /api/v1/system/backup` shows that the attempt failed and when the last good backup ended
 
 ### Requirement: Backups can be verified, shallowly and deeply
 

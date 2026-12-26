@@ -13,7 +13,7 @@
 
   let backup: Backup | null = $state(null);
 
-  /** Only an instance admin may read the server's state; anyone else sees nothing. */
+  /** Only an instance admin may read how the backups went; anyone else sees nothing. */
   async function isInstanceAdmin(): Promise<boolean> {
     try {
       const { data } = await call<{ readonly instance_admin: boolean }>(
@@ -32,7 +32,7 @@
     const { data } = await call<{ readonly backup: Backup | null }>(
       ctx.api,
       "GET",
-      "/admin/system",
+      "/system/backup",
       { signal: ctx.signal },
     );
     backup = data.backup;
@@ -45,7 +45,7 @@
       <h3 class="type-heading">Backups</h3>
       <Loaded {load}>
         {#if !backup}
-          <p>No backup has run yet</p>
+          <p>No backup recorded yet</p>
         {:else}
           {#if backup.last_success_at}
             <p>

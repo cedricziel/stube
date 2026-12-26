@@ -839,6 +839,22 @@ enum BackupOutcome {
   String toJson() => wire;
 }
 
+/// What `GET /api/v1/system/backup` returns.
+class BackupReport {
+  const BackupReport({this.backup});
+
+  factory BackupReport.fromJson(Map<String, dynamic> json) => BackupReport(
+    backup: json['backup'] == null
+        ? null
+        : BackupStatus.fromJson(json['backup'] as Map<String, dynamic>),
+  );
+
+  final BackupStatus? backup;
+  Map<String, dynamic> toJson() => {
+    if (backup != null) 'backup': backup!.toJson(),
+  };
+}
+
 /// How the backups went.
 class BackupStatus {
   const BackupStatus({
@@ -4222,22 +4238,6 @@ class SyncedLyric {
   final int startMs;
   final String text;
   Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
-}
-
-/// The state of the server, as `GET /api/v1/admin/system` returns it.
-class SystemStatus {
-  const SystemStatus({this.backup});
-
-  factory SystemStatus.fromJson(Map<String, dynamic> json) => SystemStatus(
-    backup: json['backup'] == null
-        ? null
-        : BackupStatus.fromJson(json['backup'] as Map<String, dynamic>),
-  );
-
-  final BackupStatus? backup;
-  Map<String, dynamic> toJson() => {
-    if (backup != null) 'backup': backup!.toJson(),
-  };
 }
 
 /// The body of `PUT /household/modules/{id}`.
