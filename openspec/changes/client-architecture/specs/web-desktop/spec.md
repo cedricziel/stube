@@ -118,6 +118,25 @@ The dock SHALL show the launcher, the pinned apps, apps with open windows that a
 - **WHEN** a Files window sets its badge to 3
 - **THEN** the Files dock item shows 3
 
+### Requirement: The dock offers the mark, search and the time
+
+The launcher button SHALL be the Stube mark and each app a tile in its own colour. The dock SHALL offer search with its shortcut, and show the time and date as the person's language and region write them. However many apps are shown, search SHALL stay reachable, as an icon where there is no room for the field. Compact mode SHALL keep the mark, search, the open windows and the account.
+
+#### Scenario: Many apps
+
+- **WHEN** more apps are shown than the dock has room for
+- **THEN** the apps scroll and search stays in view
+
+#### Scenario: Phone
+
+- **WHEN** a member uses Stube at 390 px
+- **THEN** the bar at the bottom has the Stube mark, search and the account, and the open windows once there are any
+
+#### Scenario: German
+
+- **WHEN** the person's browser is set to German
+- **THEN** the clock shows a 24-hour time and a German date
+
 ### Requirement: The launcher opens apps
 
 The launcher SHALL list the household's apps with navigation entries and the system apps the person may use, filtered as the person types, and SHALL open or focus the chosen app.
