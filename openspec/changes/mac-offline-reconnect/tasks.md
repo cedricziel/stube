@@ -17,7 +17,7 @@ Each group is a separate reviewed PR. Start each task with the named failing tes
 
 ## 4. Send reviewed edits from Hub
 
-- [ ] 4.1 Fail `only_confirmed_documents_publish`, `check_now_verifies_both_copies` and `unsupported_server_stays_receive_only`, `legacy_refusal_never_downgrades_or_drops_draft`, `readable_revoked_write_sends_zero_bytes` and `substituted_file_requires_consent`. Add local consent, guarded manual publication, progress and stop. No local additions or privileges by default.
+- [ ] 4.1 Fail `only_confirmed_documents_publish`, `check_now_verifies_both_copies` and `unsupported_server_stays_receive_only`, `legacy_refusal_never_downgrades_or_drops_draft`, `readable_revoked_write_sends_zero_bytes`, `missing_ambiguous_stale_or_unsupported_check_sends_zero_bytes`, `resume_requires_fresh_204_and_final_guard` and `substituted_file_requires_consent`. Add local consent, guarded manual publication, progress and stop. No local additions or privileges by default.
 
 ## 5. Bring back remote edits and keep both drafts
 

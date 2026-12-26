@@ -71,3 +71,9 @@ Hub SHALL reconcile only eligible existing documents while open, verify both cop
 - **WHEN** local identity, exact name, reviewed digest or server version changes before confirmation
 - **THEN** the old decision cannot publish either copy and Hub asks for fresh review
 - **AND** HTTP 404 `urn:stube:problem:not-found` leaves local drafts intact without further transfers
+
+#### Scenario: Check before transferring draft bytes
+
+- **WHEN** a new or resumed transfer checks the exact target with the current session and original content precondition
+- **THEN** only a fresh HTTP 204 permits draft upload and final replacement independently rechecks authorization, location and version
+- **AND** a missing, ambiguous or unsupported response, HTTP 403 `urn:stube:problem:forbidden`, HTTP 404 `urn:stube:problem:not-found` or HTTP 412 `urn:stube:problem:precondition-failed` sends zero draft bytes
