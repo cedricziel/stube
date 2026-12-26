@@ -13,6 +13,7 @@ import 'album_page.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_album_card.dart';
+import 'photos_album_cover_slot.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
 import 'photos_search_albums_controller.dart';
@@ -301,6 +302,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     if (oldWidget.findRequests != widget.findRequests) {
       oldWidget.findRequests?.removeListener(_findAlbum);
       widget.findRequests?.addListener(_findAlbum);
+    }
+    if (!identical(oldWidget.session, widget.session)) {
+      // The next card reads them as the new account.
+      _covers?.dispose();
+      _covers = null;
     }
   }
 
@@ -1472,39 +1478,37 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     );
   }
 
-  Widget _card(PhotosAlbumSummary album, Set<String> seen) => PhotosAlbumCard(
+  Widget _card(PhotosAlbumSummary album, Set<String> seen) {
     // The card keeps its focus through a refresh. Pages can repeat an album.
-    key: seen.add(album.id) ? ValueKey(album.id) : ObjectKey(album),
-    focusNode: album.id == _albumRowId ? _albumRow : null,
-    title: album.title,
-    details: _albumDetails(album),
-    cover: _coverOf(album),
-    onOpen: () => _openOwnerAlbum(album),
-  );
-
-  /// The cover pictures of this account, read as their cards are built.
-  PhotosLibraryThumbnailLoader? _covers;
-
-  ImageProvider? _coverOf(PhotosAlbumSummary album) {
-    final id = albumCoverAssetId(album.cover);
-    if (id == null) return null;
-    final covers = _covers ??= _coverLoader(widget.session);
-    final item = PhotosTimelineBucketItem(
-      archived: false,
-      favourite: false,
-      hasMotion: false,
-      id: id,
-      kind: 'image',
-      takenLocal: '',
-      thumbV: '',
+    final key = seen.add(album.id) ? ValueKey(album.id) : ObjectKey(album);
+    Widget card(BuildContext context, ImageProvider? cover) => PhotosAlbumCard(
+      focusNode: album.id == _albumRowId ? _albumRow : null,
+      title: album.title,
+      details: _albumDetails(album),
+      cover: cover,
+      onOpen: () => _openOwnerAlbum(album),
     );
-    if (_remaining == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) covers.demand(item);
-      });
-    }
-    return covers.failureFor(item) == null ? covers.imageFor(item) : null;
+    final id = albumCoverAssetId(album.cover);
+    if (id == null) return KeyedSubtree(key: key, child: card(context, null));
+    return PhotosAlbumCoverSlot(
+      key: key,
+      loader: _covers ??= _coverLoader(widget.session),
+      item: PhotosTimelineBucketItem(
+        archived: false,
+        favourite: false,
+        hasMotion: false,
+        id: id,
+        kind: 'image',
+        takenLocal: '',
+        thumbV: '',
+      ),
+      waiting: _remaining != null,
+      builder: card,
+    );
   }
+
+  /// The cover pictures of this account; each card reads its own.
+  PhotosLibraryThumbnailLoader? _covers;
 
   PhotosLibraryThumbnailLoader _coverLoader(AccountSession session) {
     bool current() =>
@@ -1534,14 +1538,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             transfer: transfer,
           ),
       now: widget.now,
-    )..addListener(() {
-      if (!mounted) return;
-      WidgetsBinding.instance
-        ..addPostFrameCallback((_) {
-          if (mounted) setState(() {});
-        })
-        ..ensureVisualUpdate();
-    });
+    );
   }
 
   Widget _page() {

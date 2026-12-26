@@ -1730,4 +1730,104 @@ void main() {
       findsNWidgets(8),
     );
   });
+
+  testWidgets('covers_are_read_again_for_another_account', (tester) async {
+    const cover = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    final asked = <String?>[];
+    final client = MockClient((request) async {
+      if (request.url.path.contains('/thumbnail/')) {
+        asked.add(request.headers['authorization']);
+        return http.Response.bytes(jpegBaseline420, 200);
+      }
+      return page([
+        {...album('a1', 'Family'), 'cover': 'stube:photos:asset:$cover'},
+      ]);
+    });
+    addTearDown(client.close);
+    final first = await session(tester);
+    final second = await session(
+      tester,
+      account: 'stube:identity:account:sam',
+      token: 'access-sam',
+    );
+    // No key: the same section lives on for the other account.
+    Future<void> show(AccountSession account) => tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              session: account,
+              httpClient: NoHouseholdOwner(client),
+              isSessionActive: (_) => true,
+              onAuthenticationFailure: (_) async {},
+              retryDeadline: (_) => null,
+              onRetryAfter: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(first);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+    expect(asked, ['Bearer $accessToken']);
+
+    await show(second);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+    expect(asked, ['Bearer $accessToken', 'Bearer access-sam']);
+  });
+
+  testWidgets('only_covers_near_the_screen_are_read_and_kept', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    String cover(int i) =>
+        '018f0f3e-8b2a-7c11-9a4d-${i.toString().padLeft(12, '0')}';
+    final asked = <String>{};
+    final client = MockClient((request) async {
+      if (request.url.path.contains('/thumbnail/')) {
+        asked.add(request.url.pathSegments[4]);
+        return http.Response.bytes(jpegBaseline420, 200);
+      }
+      return page([
+        for (var i = 0; i < 40; i++)
+          {
+            ...album('a$i', 'Album $i'),
+            'cover': 'stube:photos:asset:${cover(i)}',
+          },
+      ]);
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+    int shown() => find
+        .descendant(
+          of: find.byType(PhotosAlbumCard, skipOffstage: false),
+          matching: find.byType(Image, skipOffstage: false),
+        )
+        .evaluate()
+        .length;
+
+    expect(asked, contains(cover(0)));
+    expect(asked, isNot(contains(cover(39))));
+    expect(shown(), lessThan(16));
+
+    await tester.ensureVisible(find.text('Album 39'));
+    await tester.pump();
+    await loadAlbums(tester);
+    await loadAlbums(tester);
+
+    expect(asked, contains(cover(39)));
+    expect(shown(), lessThan(16));
+    expect(
+      find.descendant(
+        of: find.widgetWithText(PhotosAlbumCard, 'Album 39'),
+        matching: find.byType(Image),
+      ),
+      findsOneWidget,
+    );
+  });
 }
