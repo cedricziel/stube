@@ -3,7 +3,8 @@
   import { ICON_NAMES } from "@stube/tokens/icons";
   import type { Shell } from "../context/shell.ts";
   import { expectOk } from "../context/http.ts";
-  import { Dialog, Icon, Spinner } from "@stube/ui";
+  import { Dialog, Icon, RadioGroup, Spinner } from "@stube/ui";
+  import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
 
   let {
@@ -15,7 +16,7 @@
   }: {
     open?: boolean;
     apps: readonly LauncherApp[];
-    shell: Pick<Shell, "api" | "objects">;
+    shell: Pick<Shell, "api" | "objects" | "windows">;
     /** Opens or focuses the chosen app. */
     onopen: (app: LauncherApp) => void;
     /** A full page with touch-sized rows, in compact mode. */
@@ -39,14 +40,65 @@
   let albums = $state<Hit[]>([]);
   let pending = $state(false);
   let failure = $state("");
+  /** The app whose results are shown, or everything. */
+  let only = $state("all");
+  const appOf = (hit: Hit) => hit.type.split("/")[0] ?? hit.type;
+  const moduleApp = (id: string) => apps.find((app) => app.module?.id === id);
+  const appName = (id: string) =>
+    moduleApp(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+  /** The apps that returned something, in the order of their best hit. */
+  const answered = $derived([...new Set([...results, ...albums].map(appOf))]);
+  const filters = $derived(
+    ["all", ...answered].map((value) => ({
+      value,
+      label: value === "all" ? "All" : appName(value),
+    })),
+  );
+
+  /** A row of the list: an app to open, a hit, or an app's own full list of results. */
+  interface Option {
+    key: string;
+    group: string;
+    /** The module the group belongs to, for its tile. */
+    app?: string;
+    item: LauncherApp | Hit | { showAll: LauncherApp };
+  }
   const matches = $derived(filterApps(apps, query));
-  const options = $derived([...matches, ...albums, ...results]);
-  const groupOf = (index: number) =>
-    index < matches.length
-      ? "Apps"
-      : index < matches.length + albums.length
-        ? "Albums"
-        : "Results";
+  const options = $derived.by((): Option[] => {
+    const shown = (app: string) => only === "all" || only === app;
+    const hitOption = (hit: Hit, group: string): Option => ({
+      key: hit.id,
+      group,
+      item: hit,
+    });
+    return [
+      ...(only === "all" ? matches : []).map((app) => ({
+        key: app.id,
+        group: "Apps",
+        item: app,
+      })),
+      ...albums
+        .filter((hit) => shown(appOf(hit)))
+        .map((hit) => hitOption(hit, "Albums")),
+      ...answered.filter(shown).flatMap((id) => {
+        const found = results.filter((hit) => appOf(hit) === id);
+        if (!found.length) return [];
+        const group = appName(id);
+        const rows = found.map((hit) => ({
+          ...hitOption(hit, group),
+          app: id,
+        }));
+        // Files is the one app with a full list of results to hand the words to.
+        const all = id === "files" ? moduleApp(id) : undefined;
+        return all
+          ? [
+              ...rows,
+              { key: `all:${id}`, group, app: id, item: { showAll: all } },
+            ]
+          : rows;
+      }),
+    ];
+  });
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
 
@@ -93,6 +145,7 @@
     const text = query.trim();
     results = [];
     albums = [];
+    only = "all";
     failure = "";
     const shouldSearch = open && Array.from(text).length >= 2;
     pending = shouldSearch;
@@ -107,11 +160,14 @@
     };
   });
 
-  let chosen: LauncherApp | Hit | null = null;
+  let chosen: Option["item"] | null = null;
+  /** The words as they were when a full list was asked for; closing clears the field. */
+  let chosenQuery = "";
 
-  function choose(item: LauncherApp | Hit | undefined): void {
-    if (!item) return;
-    chosen = item;
+  function choose(option: Option | undefined): void {
+    if (!option) return;
+    chosen = option.item;
+    chosenQuery = query.trim();
     open = false;
   }
 
@@ -138,45 +194,82 @@
 <Dialog
   bind:open
   {fullscreen}
+  variant="panel"
   title="Launcher"
   onclose={() => {
     query = "";
     active = 0;
+    only = "all";
     // Opening after the dialog returned focus lets the new window take focus last.
-    const app = chosen;
+    const item = chosen;
     chosen = null;
-    if (app && "deep_link" in app) {
-      const { id, type, deep_link } = app;
+    if (!item) return;
+    if ("deep_link" in item) {
+      const { id, type, deep_link } = item;
       void shell.objects.open({ id, type, deep_link });
-    } else if (app) onopen(app);
+    } else if ("showAll" in item) {
+      const module = item.showAll.module;
+      if (!module) return;
+      const words = new URLSearchParams({ q: chosenQuery });
+      shell.windows.open(module, {
+        route: `/${module.id}/search?${words.toString()}`,
+      });
+    } else onopen(item);
   }}
 >
-  <input
-    class="query"
-    type="search"
-    role="combobox"
-    aria-label="Search apps and household content"
-    aria-expanded={options.length > 0}
-    aria-controls="{id}-apps"
-    aria-autocomplete="list"
-    aria-activedescendant={selected && optionId(active)}
-    autocomplete="off"
-    placeholder="Search apps and household content"
-    bind:value={query}
-    oninput={() => {
-      active = 0;
-    }}
-    {onkeydown}
-  />
+  <div class="ask">
+    <Icon name="search" />
+    <input
+      class="query"
+      type="search"
+      role="combobox"
+      aria-label="Search apps and household content"
+      aria-expanded={options.length > 0}
+      aria-controls="{id}-apps"
+      aria-autocomplete="list"
+      aria-activedescendant={selected && optionId(active)}
+      autocomplete="off"
+      placeholder="Search apps and household content"
+      bind:value={query}
+      oninput={() => {
+        active = 0;
+      }}
+      {onkeydown}
+    />
+    {#if !fullscreen}<kbd>Esc</kbd>{/if}
+  </div>
+  {#if answered.length}
+    <div class="filters">
+      <RadioGroup
+        variant="chips"
+        legend="Show results from"
+        options={filters}
+        bind:value={only}
+        onchange={() => {
+          active = 0;
+        }}
+      />
+    </div>
+  {/if}
   <ul
     id="{id}-apps"
     class:touch={fullscreen}
     role="listbox"
     aria-label="Apps and results"
   >
-    {#each options as item, i (item.id)}
-      {#if i === 0 || groupOf(i) !== groupOf(i - 1)}
-        <li role="presentation" class="section">{groupOf(i)}</li>
+    {#each options as option, i (option.key)}
+      {@const item = option.item}
+      {#if option.group !== options[i - 1]?.group}
+        <li role="presentation" class="section">
+          {#if option.app}
+            <AppTile
+              app={option.app}
+              icon={moduleApp(option.app)?.icon ?? "search"}
+              small
+            />
+          {/if}
+          {option.group}
+        </li>
       {/if}
       <!-- The combobox keeps focus and handles the keys. -->
       <li
@@ -185,10 +278,12 @@
         aria-selected={i === active}
         onmousedown={(event) => {
           event.preventDefault();
-          choose(item);
+          choose(option);
         }}
       >
-        {#if "deep_link" in item}
+        {#if "showAll" in item}
+          <span class="all">Show all in {item.showAll.name}</span>
+        {:else if "deep_link" in item}
           <Icon
             name={ICON_NAMES.find((name) => name === item.icon) ?? "search"}
           />
@@ -200,7 +295,7 @@
               </span>{/if}
           </span>
         {:else}
-          <Icon name={item.icon} />
+          <AppTile app={item.module?.id ?? item.id} icon={item.icon} small />
           {item.name}
         {/if}
       </li>
@@ -215,28 +310,76 @@
       <p class="empty">No apps or results match “{query.trim()}”.</p>
     {/if}
   </div>
+  {#if !fullscreen}
+    <p class="keys">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> to move</span>
+      <span><kbd>Enter</kbd> to open</span>
+      <span><kbd>Esc</kbd> to close</span>
+    </p>
+  {/if}
 </Dialog>
 
 <style>
-  .query {
-    box-sizing: border-box;
-    inline-size: 100%;
-    block-size: var(--control-lg);
-    padding: 0 var(--space-3);
-    border: 1px solid var(--edge);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
+  .ask {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-block-end: 1px solid var(--line);
+    color: var(--ink-muted);
   }
 
-  .query:focus-visible {
+  .ask:focus-within {
+    border-color: var(--accent);
+  }
+
+  .query {
+    flex: 1;
+    min-inline-size: 0;
+    block-size: var(--control-lg);
+    padding: 0;
+    border: 0;
     outline: none;
-    box-shadow: var(--focus-ring);
+    background: transparent;
+    color: var(--ink);
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+
+  kbd {
+    padding: 0 var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xs);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+
+  .filters {
+    padding: var(--space-3) var(--space-4) 0;
+  }
+
+  [role="status"] {
+    padding-inline: var(--space-4);
+  }
+
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    margin: 0;
+    padding: var(--space-2) var(--space-4);
+    border-block-start: 1px solid var(--line);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
   }
 
   .section {
-    margin: var(--space-4) 0 var(--space-1);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-3) 0 var(--space-1);
+    padding-inline: var(--space-3);
     color: var(--ink-muted);
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
@@ -244,8 +387,14 @@
 
   ul {
     margin: 0;
-    padding: 0;
+    padding: 0 var(--space-2) var(--space-2);
     list-style: none;
+  }
+
+  .all {
+    color: var(--accent-ink);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
   }
 
   .hit {
