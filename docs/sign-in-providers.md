@@ -60,7 +60,7 @@ To stop everyone signing in through a provider, turn off its switch under **Sign
 
 Unlinking or turning off a provider only stops new sign-ins. Browsers and apps that are already signed in stay signed in, for up to 90 days while they are in use. Disabling the person's account at the provider does not end them either.
 
-- **Your own sessions:** open **Settings → Sessions and devices** in the web app and choose **Sign out everywhere**, for example when you lost your phone. The device you are using stays signed in unless you untick **Keep this device signed in**. App passwords and access tokens keep working unless you tick the choice to revoke them. To end a single session, choose **Sign out** next to it.
+- **Your own sessions:** open **Settings → Sessions and devices** in the web app and choose **Sign out everywhere**, for example when you lost your phone. The device you are using stays signed in unless you untick **Keep this device signed in**. App passwords and access tokens keep working unless you tick the choice to revoke them. To end one other session, choose **Sign out** next to it. Check the app or browser and sign-in time, then confirm **Sign out**.
 - **Somebody else's sessions:** as an owner or administrator of the household, open **Admin → Members** and choose **Sign out** next to the person. Stube may ask you to sign in again first. Their browsers, apps and connected devices lose access to this household at once, until they sign in again. App passwords and access tokens keep working unless you tick the choice to revoke them. They stay a member, and their other households are not affected. If they should no longer have access, choose **Remove** instead. Their Stube account and any other households they belong to stay.
 
 ## Troubleshooting

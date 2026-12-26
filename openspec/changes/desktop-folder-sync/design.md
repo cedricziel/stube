@@ -20,3 +20,7 @@ Prove that a person can finish editing one existing document on a train and see 
 ## Risks / Trade-offs
 
 Offline copies remain on a lost or shared computer after revocation. Tell the member before pairing and on disconnect. An interrupted or full disk can leave the journal behind the files. Reconcile from verified contents and pause on uncertainty. Removing the client leaves ordinary documents on both sides.
+
+## Linux window
+
+Reuse the pilot's system browser PKCE login, in-memory credentials, private journal and exclusive lock. The callback returns to the same setup task. Only the server origin, subject and household that own a journal can resume it. Send results to the active window or terminal. Keep all folder choices, consent, checks and disconnect in the app. No new API, MCP tool or schema. Remote monitoring remains separate work.

@@ -31,7 +31,7 @@ extension Additions on Pair {
         if (hash != pending['hash']) throw StateError('Damaged pending draft');
         final result = await _upload(key, hash, bytes);
         if (result != null) {
-          stdout.writeln('$result ${jsonEncode(path)}');
+          _report('$result ${jsonEncode(path)}');
           return false;
         }
         node = await api.createFile(
@@ -48,12 +48,12 @@ extension Additions on Pair {
         if (encoded != null) {
           final copy = home.createTempSync('Unsent-');
           install(copy, name, base64Decode(encoded));
-          stdout.writeln('Name taken. Unsent copy in ${copy.path}');
+          _report('Name taken. Unsent copy in ${copy.path}');
         }
         _data.remove('creating');
         _save();
       }
-      stdout.writeln('Waiting for a fresh listing of ${jsonEncode(path)}');
+      _report('Waiting for a fresh listing of ${jsonEncode(path)}');
       return false;
     }
     if (node.parent != parent ||
@@ -72,7 +72,7 @@ extension Additions on Pair {
     }
     _data.remove('creating');
     _save();
-    stdout.writeln('Created ${jsonEncode(path)}');
+    _report('Created ${jsonEncode(path)}');
     return true;
   }
 

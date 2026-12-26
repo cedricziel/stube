@@ -11,7 +11,7 @@ const excludeFromBackupMethod = 'excludeFromBackup';
 
 /// How far the app's folder is known to be kept out of device backups.
 enum BackupExclusion {
-  /// The Runner confirmed it set the exclusion flag on the folder (iOS).
+  /// The Apple Runner confirmed it set the exclusion flag on the folder.
   excluded,
 
   /// The manifest's backup rules exclude the folder (Android). Nothing is
@@ -125,7 +125,7 @@ class AppStorage {
       case TargetPlatform.android:
         exclusion = BackupExclusion.rules;
         problem = null;
-      case TargetPlatform.iOS:
+      case TargetPlatform.iOS || TargetPlatform.macOS:
         problem = await _exclude(channel, root);
         exclusion = problem == null
             ? BackupExclusion.excluded
