@@ -147,6 +147,9 @@ final class OfflineDraft {
     return draft;
   }
 
+  /// Compare a reviewed local copy without releasing the staged bytes.
+  bool matches(List<int> local) => digest(local) == _hash;
+
   /// Never use the response to an earlier PUT as current confirmation.
   DraftDecision reconcile(FilesNode node, List<int> local) {
     if (!sameDocument(
