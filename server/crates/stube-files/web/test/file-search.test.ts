@@ -10,13 +10,17 @@ import {
 import {
   FAMILY,
   HOME,
+  SEARCH,
   SPACES,
   fileId,
   filesContext,
   folderId,
   node,
+  page,
   pathPath,
   problem,
+  searchKey,
+  searchHit as hit,
 } from "./fixtures.ts";
 
 const HOME_SPACE: Space = {
@@ -34,31 +38,6 @@ const FAMILY_SPACE: Space = {
   state: "s1",
 };
 const SPACE_LIST = [HOME_SPACE, FAMILY_SPACE];
-
-const SEARCH = "/api/files/v1/search";
-/** The request key of a search, in the order the client writes its parameters. */
-const searchKey = (params: Record<string, string>): string =>
-  `GET ${SEARCH}?${new URLSearchParams(params).toString()}`;
-
-/** A search hit as the Files route answers it. */
-const hit = (id: string, title: string, snippet = "") => ({
-  id,
-  type: id.startsWith("stube:files:folder:") ? "files/folder" : "files/file",
-  title,
-  subtitle: "Home",
-  icon: "file",
-  mime: id.startsWith("stube:files:folder:") ? null : "text/plain",
-  updated_at: "2026-12-01T10:00:00Z",
-  deep_link: `/files/file/${id}`,
-  web_url: null,
-  snippet,
-  score: 1,
-});
-const page = (items: unknown[], next_cursor: string | null = null) => ({
-  items,
-  next_cursor,
-  truncated: false,
-});
 
 const CONTRACT = hit(fileId(10), "Mietvertrag.txt");
 const DOCS = node(folderId(3), "Docs");
@@ -521,5 +500,76 @@ describe("Files search route", () => {
       text: "x",
       folder: null,
     });
+  });
+});
+
+describe("Files search places go stale", () => {
+  const inDocs = hit(fileId(10), "tax.pdf");
+  const answers = (calls: { path: number }) => ({
+    [searchKey({ q: "tax" })]: page([inDocs]),
+    [pathPath(inDocs.id)]: () => {
+      calls.path += 1;
+      return Response.json({ items: calls.path === 1 ? [ROOT, DOCS] : [ROOT] });
+    },
+  });
+
+  it("names_the_folder_a_hit_is_in_by_its_id", async () => {
+    const { search } = harness({
+      [searchKey({ q: "tax" })]: page([inDocs]),
+      [pathPath(inDocs.id)]: { items: [ROOT, DOCS] },
+    });
+    search.query("tax", null);
+    await settle(200);
+    expect(search.state.rows[0]?.parent).toBe(DOCS.id);
+  });
+
+  it("a_hit_without_a_visible_parent_has_none", async () => {
+    const { search } = harness({
+      [searchKey({ q: "tax" })]: page([inDocs]),
+      [pathPath(inDocs.id)]: { items: [] },
+    });
+    search.query("tax", null);
+    await settle(200);
+    expect(search.state.rows[0]).toMatchObject({
+      location: "Shared with me",
+      parent: null,
+    });
+  });
+
+  it("forgetting_the_places_asks_again_for_the_rows_shown", async () => {
+    const calls = { path: 0 };
+    const { search } = harness(answers(calls));
+    search.query("tax", null);
+    await settle(200);
+    expect(search.state.rows[0]?.location).toBe("Home / Docs");
+    search.forgetPlaces();
+    await settle(0);
+    expect(calls.path).toBe(2);
+    expect(search.state.rows[0]?.location).toBe("Home");
+    expect(search.state.rows[0]?.parent).toBe(HOME);
+  });
+
+  it("a_place_older_than_half_a_minute_is_asked_again_by_the_next_search", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const calls = { path: 0 };
+    const { search } = harness({
+      ...answers(calls),
+      [searchKey({ q: "taxe" })]: page([inDocs]),
+    });
+    search.query("tax", null);
+    await settle(200);
+    await settle(31_000);
+    search.query("taxe", null);
+    await settle(200);
+    expect(calls.path).toBe(2);
+    expect(search.state.rows[0]?.location).toBe("Home");
+  });
+
+  it("forgetting_with_nothing_shown_asks_for_nothing", async () => {
+    const calls = { path: 0 };
+    const { search } = harness(answers(calls));
+    search.forgetPlaces();
+    await settle(0);
+    expect(calls.path).toBe(0);
   });
 });
