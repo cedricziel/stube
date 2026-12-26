@@ -5684,6 +5684,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "getrandom 0.4.4",
  "http",
  "image",
  "nix 0.32.0",

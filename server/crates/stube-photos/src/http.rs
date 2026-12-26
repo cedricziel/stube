@@ -204,6 +204,7 @@ pub fn routes() -> Vec<RouteSpec> {
     ]
     .into_iter()
     .chain(crate::albums_rest::routes())
+    .chain(crate::downloads::routes())
     .chain(crate::phone_backups::routes())
     .collect()
 }
@@ -3556,6 +3557,7 @@ pub(crate) mod tests {
                 "/albums/{id}/assets",
                 "/albums/{id}/assets/remove",
                 "/albums/{id}/seen",
+                "/downloads",
                 "/phone-backups",
                 "/phone-backups",
             ]
