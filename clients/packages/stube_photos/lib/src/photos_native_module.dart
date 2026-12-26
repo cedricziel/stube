@@ -14,6 +14,7 @@ import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_visibility.dart';
 import 'photos_linked_photo.dart';
+import 'photos_search_albums_host.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
@@ -391,6 +392,24 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         snapshot: () => discovery.snapshot,
         snapshots: discovery.snapshots,
         gate: _gate,
+        albums: PhotosSearchAlbumsHost(
+          session: _session,
+          httpClient: _module.httpClient,
+          isSessionActive: (account) => _live && identical(account, _session),
+          onAuthenticationFailure: (account) async {
+            if (_live && identical(account, _session)) {
+              _module.onSignInAgain?.call();
+            }
+          },
+          retryDeadline: (_) => _albumRetryAfter,
+          onRetryAfter: (account, deadline) {
+            if (_live &&
+                identical(account, _session) &&
+                (_albumRetryAfter?.isBefore(deadline) ?? true)) {
+              _albumRetryAfter = deadline;
+            }
+          },
+        ),
         foregroundStarted: _started.stream,
         foregroundConfirmed: _confirmed.stream,
         createClient: (generation) => PhotosSearchClient(

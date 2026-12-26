@@ -206,7 +206,18 @@ class SearchRig {
 
   late final http.Client client = _client();
 
+  /// What the screen needs to show albums, over the rig's transport and session.
+  PhotosSearchAlbumsHost albumsHost() => PhotosSearchAlbumsHost(
+    session: session,
+    httpClient: client,
+    isSessionActive: (_) => current,
+    onAuthenticationFailure: (_) async {},
+    retryDeadline: (_) => null,
+    onRetryAfter: (_, _) {},
+  );
+
   Widget screen({
+    bool albums = false,
     int? pushedGeneration,
     DateTime Function()? now,
     VoidCallback? onReauthenticate,
@@ -240,6 +251,7 @@ class SearchRig {
       foregroundStarted: foregroundStart.stream,
       foregroundConfirmed: foreground.stream,
       gate: gate,
+      albums: albums ? albumsHost() : null,
       now: now,
       createClient: (generation) => PhotosSearchClient(
         session: session,
@@ -261,6 +273,7 @@ class SearchRig {
   );
 
   Future<void> pump({
+    bool albums = false,
     ThemeData? theme,
     DateTime Function()? now,
     VoidCallback? onReauthenticate,
@@ -274,6 +287,7 @@ class SearchRig {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       screen(
+        albums: albums,
         theme: theme,
         now: now,
         onReauthenticate: onReauthenticate,

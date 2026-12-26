@@ -154,6 +154,7 @@ class _SearchAlbumPageState extends State<_SearchAlbumPage> {
             filledByBackup: host.filledByBackup,
             contributions: host.contributions,
             fillsPage: true,
+            backLabel: 'Back to search results',
             innerBack: _inner,
             onMembershipChanged: () => _changed = true,
             onLeft: () {
