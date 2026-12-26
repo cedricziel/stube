@@ -37,11 +37,9 @@ impl InstanceApiHandle {
         let _ = self.db.set(db);
     }
 
-    /// Names the file `stube upgrade` leaves about the last update, if one is configured.
-    pub fn set_update_record(&self, file: Option<std::path::PathBuf>) {
-        if let Some(file) = file {
-            let _ = self.update_record.set(file);
-        }
+    /// Names the file `stube upgrade` leaves about the last update.
+    pub fn set_update_record(&self, file: std::path::PathBuf) {
+        let _ = self.update_record.set(file);
     }
 
     pub(crate) fn update_record(&self) -> Option<&std::path::Path> {

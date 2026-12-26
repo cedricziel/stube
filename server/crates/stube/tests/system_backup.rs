@@ -298,13 +298,9 @@ async fn private_redirect_and_its_handoff_are_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_without_a_copy_is_reported() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("update.json");
-    let f = Fixture::with_modules_and_env(
-        vec![Box::new(Demo::new())],
-        &[("STUBE_SERVER__UPDATE_RECORD_FILE", file.to_str().unwrap())],
-    )
-    .await;
+    let f = fixture().await;
+    // `stube upgrade` leaves its record next to the master key file; there is no setting for it.
+    let file = f.data_dir().join("update.json");
     set_instance_admin(&f, true).await;
     let token = web(&f, f.account).await;
     let last_update = || {

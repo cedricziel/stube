@@ -48,8 +48,7 @@ fresh_database
 ops() { # the offline commands, as the Compose `upgrade` service runs them
     env STUBE_OPS__SECRETS_DIR="${SECRETS:-$work/keys/db}" STUBE_OPS__DB_HOST=127.0.0.1 STUBE_OPS__DB_PORT=$db_port \
         STUBE_OPS__ADMIN_USER=postgres STUBE_OPS__ADMIN_PASSWORD_FILE="$work/pw" \
-        STUBE_SERVER__DATA_DIR="$work/data" STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key" \
-        STUBE_SERVER__UPDATE_RECORD_FILE="$work/update.json" "$@"
+        STUBE_SERVER__DATA_DIR="$work/data" STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key" "$@"
 }
 upgrade() { SECRETS=$work/keyb/db ops "$@"; }
 sets() { ls "$work/dest/pre-upgrade" 2>/dev/null | grep -v '^\.' || true; }
@@ -93,15 +92,15 @@ test -z "$(sets)" || fail "the plan wrote a set"
 out=$(upgrade env -u STUBE_BACKUP__DIR "$new" upgrade 2>&1) || fail "no destination must not stop the update: $out"
 echo "$out" | grep -q 'runs without a copy' || fail "no destination is not said: $out"
 test -z "$(sets)" || fail "a set was written without a destination"
-grep -q '"outcome":"no_destination"' "$work/update.json" || fail "the record does not say no destination: $(cat "$work/update.json")"
+grep -q '"outcome":"no_destination"' "$work/keys/update.json" || fail "the record does not say no destination: $(cat "$work/keys/update.json")"
 
 rm "$work/dest/.stube-backup"
 if out=$(upgrade env STUBE_BACKUP__DIR="$work/dest" "$new" upgrade 2>&1); then fail "a destination without its marker must stop the update"; else code=$?; fi
 test "$code" = 2 || fail "exit status $code, expected 2: $out"
 echo "$out" | grep -q 'before anything was changed' || fail "the stop is not clear: $out"
 upgrade env STUBE_BACKUP__DIR="$work/dest" STUBE_UPGRADE__WITHOUT_COPY=true "$new" upgrade 2>&1 | grep -q 'updating without a copy' || fail "the switch does not go on"
-grep -q '"outcome":"without_copy"' "$work/update.json" || fail "the record does not say without a copy: $(cat "$work/update.json")"
-grep -q 'marker' "$work/update.json" || fail "the record does not say why: $(cat "$work/update.json")"
+grep -q '"outcome":"without_copy"' "$work/keys/update.json" || fail "the record does not say without a copy: $(cat "$work/keys/update.json")"
+grep -q 'marker' "$work/keys/update.json" || fail "the record does not say why: $(cat "$work/keys/update.json")"
 test -z "$(sets)" || fail "a set was written without a marker"
 touch "$work/dest/.stube-backup"
 
@@ -109,8 +108,8 @@ set_path=$(upgrade env STUBE_BACKUP__DIR="$work/dest" "$new" upgrade 2>"$work/up
 test -s "$set_path/database.dump" && test -s "$set_path/manifest.json" || fail "no complete set: $set_path"
 test ! -d "$set_path/blobs" || fail "a copy before an update must hold no files"
 grep -q '"kind":"pre-upgrade"' "$set_path/manifest.json" || fail "wrong kind"
-grep -q '"outcome":"copied"' "$work/update.json" || fail "the record does not say copied: $(cat "$work/update.json")"
-test ! -e "$work/update.json.tmp" || fail "a temporary record is left"
+grep -q '"outcome":"copied"' "$work/keys/update.json" || fail "the record does not say copied: $(cat "$work/keys/update.json")"
+test ! -e "$work/keys/update.json.tmp" || fail "a temporary record is left"
 echo "set: $(du -sh "$set_path" | cut -f1)"
 # A retry always copies anew; sets of the same state collapse to the newest one.
 again=$(upgrade env STUBE_BACKUP__DIR="$work/dest" "$new" upgrade 2>/dev/null)

@@ -126,7 +126,13 @@ Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrad
 
 ### Requirement: An instance admin sees whether the last update had a copy
 
-`stube upgrade` SHALL leave what became of an update that changes the schema in the file named by `STUBE_SERVER__UPDATE_RECORD_FILE`, replacing the record of the update before: when it ran, `copied`, `no_destination` or `without_copy`, and the cause for the last. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return it as `last_update`, `null` when there is none. It SHALL NOT be a value of `alert`, which shipped clients decode strictly. A record that cannot be read is no record.
+`stube upgrade` SHALL leave what became of an update that changes the schema in `update.json` next to the master key file, and `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return it as `last_update`, `null` when there is none. It SHALL NOT be a value of `alert`, which shipped clients decode strictly.
+
+#### Scenario: What the record holds
+
+- **WHEN** an update that changes the schema ran `stube upgrade`
+- **THEN** the record holds when it ran, `copied`, `no_destination` or `without_copy` (with the cause for the last), replaces the record of the update before, and needs no setting that an older server would refuse
+- **AND** a record that cannot be read is no record
 
 #### Scenario: The switch was needed
 

@@ -23,13 +23,29 @@ pub struct ServerConfig {
     pub data_dir: PathBuf,
     /// The master key file; defaults to `<data_dir>/master.key`.
     pub master_key_file: Option<PathBuf>,
-    /// Where `stube upgrade` leaves what became of the last update, for the backup overview.
-    pub update_record_file: Option<PathBuf>,
     /// Reverse proxies whose forwarding headers are trusted.
     pub trusted_proxies: Vec<IpNet>,
     /// How long graceful shutdown waits for in-flight requests.
     #[serde(deserialize_with = "super::duration::deserialize")]
     pub shutdown_timeout: Duration,
+}
+
+impl ServerConfig {
+    /// The master key file: the configured one, else `<data_dir>/master.key`.
+    #[must_use]
+    pub fn key_file(&self) -> PathBuf {
+        self.master_key_file
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("master.key"))
+    }
+
+    /// Where `stube upgrade` leaves what became of the last update: `update.json` next to the
+    /// master key file, which both of them already know, so no setting is needed (an older
+    /// server refuses a setting it does not know).
+    #[must_use]
+    pub fn update_record_file(&self) -> PathBuf {
+        self.key_file().with_file_name("update.json")
+    }
 }
 
 impl Default for ServerConfig {
@@ -39,7 +55,6 @@ impl Default for ServerConfig {
             public_url: None,
             data_dir: PathBuf::from("./data"),
             master_key_file: None,
-            update_record_file: None,
             trusted_proxies: Vec::new(),
             shutdown_timeout: Duration::from_secs(30),
         }

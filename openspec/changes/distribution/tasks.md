@@ -57,7 +57,7 @@ Requires: core-foundation group 7 ("`stube-db`: pool and migration runner"); cor
 Requires: distribution group 8 ("Upgrade command and plan")
 
 - [x] 9.1 The Compose `upgrade` service runs `stube upgrade` with the destination mounted; prove with `scripts/tests/test_check_deploy.py::test_upgrade_service_runs_the_copy_step`, `::test_backup_overlay_gives_the_copy_step_the_destination` and `::test_the_switch_reaches_the_copy_step`
-- [x] 9.2 `stube upgrade` leaves what became of the update in `STUBE_SERVER__UPDATE_RECORD_FILE`, and `GET /api/v1/system/backup` and MCP `core_backup_status` return it as `last_update`; prove with `upgrade::tests::what_became_of_an_update_is_left_for_the_server` and `tests/system_backup.rs::an_update_without_a_copy_is_reported`
+- [x] 9.2 `stube upgrade` leaves what became of the update in `update.json` next to the master key file, and `GET /api/v1/system/backup` and MCP `core_backup_status` return it as `last_update`; prove with `upgrade::tests::what_became_of_an_update_is_left_for_the_server` and `tests/system_backup.rs::an_update_without_a_copy_is_reported`
 - [ ] 9.3 The admin overview (`web/system`) says whether the last update had a copy; prove with `web/system/test/admin/overview.test.ts::says_whether_the_last_update_had_a_copy`
 
 ## 10. Admin system endpoints
