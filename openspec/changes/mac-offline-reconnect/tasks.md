@@ -25,7 +25,7 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 
 ### 4.2 Read the exact Mac entry
 
-- [ ] 4.2 Fail `same_bytes_do_not_hide_atomic_replacement` and `case_and_unicode_aliases_are_unavailable`. Read identity and bytes together from the sandboxed folder.
+- [x] 4.2 Fail `same_bytes_do_not_hide_atomic_replacement` and `case_and_unicode_aliases_are_unavailable`. Read identity and bytes together from the sandboxed folder.
 
 ### 4.3 Transfer once and stop promptly
 

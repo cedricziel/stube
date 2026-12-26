@@ -27,7 +27,7 @@ void main() {
   late bool active, allow, loseReply, hidden;
   late String identity, entry;
   late List<String> events, keys, bodies;
-  void Function()? duringCheck, afterTransfer;
+  void Function()? duringConsent, duringCheck, afterTransfer;
   setUp(() async {
     base = await Directory.systemTemp.createTemp();
     status = 204;
@@ -41,7 +41,7 @@ void main() {
     events = [];
     keys = [];
     bodies = [];
-    duringCheck = afterTransfer = null;
+    duringConsent = duringCheck = afterTransfer = null;
   });
   tearDown(() => base.deleteSync(recursive: true));
   Future<EditOutcome> run() {
@@ -108,6 +108,7 @@ void main() {
         events.add('consent');
         expect(review.document, doc);
         expect(review.folder, folder);
+        duringConsent?.call();
         return allow;
       },
       transferOnce: (bytes) async {
@@ -148,6 +149,13 @@ void main() {
     expect(await run(), EditOutcome.verified);
     expect(events, ['stat', 'consent', 'check', 'bytes', 'guard', 'stat']);
     expect(keys.single, matches(RegExp(r'^"[A-Za-z0-9_-]{32}"$')));
+  });
+  test('same_byte_atomic_replacement_invalidates_consent', () async {
+    duringConsent = () => identity = 'new-inode';
+    expect(await run(), EditOutcome.review);
+    expect(live, 2);
+    expect(events, ['stat', 'consent']);
+    expect(await OfflineDraft.restore(base), isNull);
   });
   test('substituted_file_requires_consent', () async {
     for (final change in [
