@@ -13,4 +13,4 @@
 ## 3. Find and export from Files
 
 - [x] 3.1 Start with `finds a printed phrase locally and exports the original` and `clears matches when export is denied`. Reuse Home and the Linux pair format in a consent-based dialog.
-- [ ] 3.2 Run focused Files checks, spec validation and verify before PR. Require CI and isolated review.
+- [x] 3.2 Run focused Files checks, spec validation and verify before PR. Require CI and isolated review.
