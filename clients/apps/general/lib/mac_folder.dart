@@ -103,8 +103,8 @@ class _MacFolderState extends State<MacFolderPage> {
     return Directory('${widget.storage.path}/edit-$key');
   }
 
-  Directory _base(VerifiedDocument doc) =>
-      Directory('${_drafts.path}/${digest(utf8.encode(doc.id))}');
+  Directory _base(String id) =>
+      Directory('${_drafts.path}/${digest(utf8.encode(id))}');
 
   Future<LocalEdit?> _read(VerifiedDocument doc) => readMacSnapshot(
     scope: _scope,
@@ -141,7 +141,7 @@ class _MacFolderState extends State<MacFolderPage> {
     final run = _generation;
     if (!_active(run) || _consent != approved) return EditOutcome.retained;
     final doc = approved.review.document;
-    final base = _base(doc);
+    final base = _base(doc.id);
     final attempt = _attempt = _source(run).reviewedEdit(
       approved: approved,
       current: () => _active(run) ? _live : null,
@@ -182,7 +182,7 @@ class _MacFolderState extends State<MacFolderPage> {
       final draft = await OfflineDraft.restore(base);
       if (draft == null || !_active(run)) continue;
       if (draft.folder != _binding!['folder'] ||
-          _base(draft.document).path != base.path) {
+          _base(draft.document.id).path != base.path) {
         throw const FormatException('Unexpected draft');
       }
       final documents = await widget.documents();
@@ -327,7 +327,21 @@ class _MacFolderState extends State<MacFolderPage> {
           if (!_active(run)) throw StateError('Stopped');
           journal = _journal();
         },
-        observed: (node, matched) => journal.record(node, matched),
+        observed: (node, matched) async {
+          final base = _base(node.id);
+          if (base.existsSync()) {
+            final draft = await OfflineDraft.restore(base);
+            if (!_active(run)) return;
+            if (draft != null && draft.confirmedBy(node)) {
+              // The downloaded bytes match the staged copy even if the
+              // editor has already moved on to the next revision.
+              journal.record(node, true);
+              await draft.finish();
+              return;
+            }
+          }
+          journal.record(node, matched);
+        },
         install: (name, bytes) async =>
             await _channel.invokeMethod<bool>('install', {
               ..._args,

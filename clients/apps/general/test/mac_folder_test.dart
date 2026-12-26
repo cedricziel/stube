@@ -39,13 +39,15 @@ void main() {
   late List<String> reports;
   late String local;
   late FakeUploadServer uploads;
-  late bool refuseWrite;
+  late bool refuseWrite, loseReply;
+  String remote = 'Train';
   late int writes, checks;
   setUp(() async {
     phone = await Phone.create();
     session = (await phone.seed())!;
     uploads = FakeUploadServer();
-    refuseWrite = false;
+    refuseWrite = loseReply = false;
+    remote = 'Train';
     writes = checks = 0;
     denied = false;
     download = null;
@@ -104,18 +106,20 @@ void main() {
         final body = jsonDecode(request.body) as Map;
         if (body.containsKey('check')) {
           expect(request.headers['idempotency-key'], isNull);
-          expect(request.headers['if-match'], '"1"');
+          expect(request.headers['if-match'], '"${writes + 1}"');
           checks++;
           return http.Response('', refuseWrite ? 403 : 204);
         }
         expect(body['guarded'], {
           'name': 'Trip: notes.txt',
           'parent': folder.split(':').last,
-          'blob': digest(utf8.encode('Draft')),
+          'blob': digest(utf8.encode(local)),
         });
         expect(request.headers['idempotency-key'], isNotNull);
-        expect(request.headers['if-match'], '"1"');
+        expect(request.headers['if-match'], '"${writes + 1}"');
+        remote = local;
         writes++;
+        if (loseReply) throw http.ClientException('Lost reply');
         return http.Response('{}', 200);
       }
       if (request.method == 'POST') {
@@ -124,7 +128,7 @@ void main() {
       }
       if (path.endsWith('/content')) {
         await download?.future;
-        return http.Response(writes == 0 ? 'Train' : 'Draft', 200);
+        return http.Response(remote, 200);
       }
       final items = path.endsWith('/spaces')
           ? [
@@ -149,7 +153,7 @@ void main() {
                 'origin': 'managed',
                 'size': 5,
                 'content_version': writes + 1,
-                'blake3': digest(utf8.encode(writes == 0 ? 'Train' : 'Draft')),
+                'blake3': digest(utf8.encode(remote)),
               },
             ];
       return http.Response(
@@ -362,6 +366,39 @@ void main() {
           'Draft',
         );
         expect(local, 'Later edit');
+      }
+    });
+  }
+
+  for (final before in [true, false]) {
+    testWidgets('hub_lost_response_edit_before_check_$before', (t) async {
+      await pending(t);
+      loseReply = true;
+      for (final version in [1, 2]) {
+        await tap(t, 'Review edit');
+        await t.tap(find.text('Send'));
+        await settleOrFail(
+          t,
+          done: () => find.text('Close').evaluate().isNotEmpty,
+          what: 'send outcome',
+        );
+        expect(writes, version);
+        expect(remote, version == 1 ? 'Draft' : 'Later');
+        await tap(t, 'Close');
+        if (version == 2) break;
+        loseReply = false;
+        if (before) local = 'Later';
+        await tap(t, 'Check now');
+        await settleOrFail(
+          t,
+          done: () => find.text('Check now').evaluate().isNotEmpty,
+          what: 'fresh verification',
+        );
+        expect(writes, 1);
+        local = 'Later';
+        await t.pumpWidget(const SizedBox());
+        await open(t);
+        expect(find.text('Review edit'), findsOneWidget);
       }
     });
   }

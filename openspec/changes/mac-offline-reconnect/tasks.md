@@ -45,7 +45,7 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 
 ### 4.6b Open the reviewed edit from Hub
 
-- [x] 4.6b Fail `hub_review_verified_document`, `hub_denied_review_keeps_draft` and `hub_stop_keeps_pending_edit`. Connect the account-scoped offline folder to review, persist verified history and document manual publication. Repeat `check_now_verifies_both_copies` against the integrated path. No local additions or privileges by default.
+- [x] 4.6b Fail `hub_review_verified_document`, `hub_denied_review_keeps_draft` `hub_stop_keeps_pending_edit` and both `hub_lost_response_edit_before_check` orderings. Connect the account-scoped offline folder to review, persist verified history and document manual publication. Repeat `check_now_verifies_both_copies` against the integrated path. No local additions or privileges by default.
 
 ## 5. Bring back remote edits and keep both drafts
 

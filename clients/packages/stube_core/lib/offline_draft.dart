@@ -157,6 +157,17 @@ final class OfflineDraft {
   /// Compare a reviewed local copy without releasing the staged bytes.
   bool matches(List<int> local) => digest(local) == _hash;
 
+  /// A fresh, verified download can settle a lost replacement response.
+  bool confirmedBy(FilesNode node) =>
+      sameDocument(
+        node,
+        id: document.id,
+        parent: folder,
+        name: document.name,
+      ) &&
+      (node.contentVersion ?? 0) > document.version &&
+      node.blake3 == _hash;
+
   /// Never use the response to an earlier PUT as current confirmation.
   DraftDecision reconcile(FilesNode node, List<int> local) {
     if (!sameDocument(
