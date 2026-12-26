@@ -15,6 +15,9 @@ import 'support/send_copy_fixture.dart';
 
 const _assetId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001';
 
+const _cannotStore =
+    "Your phone can't store this kind of video. Send a copy instead.";
+
 void main() {
   late Directory work;
   late AccountSession session;
@@ -84,12 +87,9 @@ void main() {
   }
 
   Future<void> run(WidgetTester tester) async {
-    // Ends as soon as a copy arrived; a loaded machine needs the rest.
+    // The copy is written, handed over and cleared away with real file work, which a loaded
+    // machine does slowly.
     for (var i = 0; i < 200; i++) {
-      final arrived = saver.saved.isNotEmpty || sharer.shared.isNotEmpty;
-      if (i >= 40 && arrived) {
-        break;
-      }
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
@@ -175,28 +175,105 @@ void main() {
     expect(saver.saved.single.file.mimeType, 'video/quicktime');
   });
 
-  testWidgets('a video of a type the app cannot name points to the browser', (
-    tester,
-  ) async {
-    // The start of a WebM file.
-    await open(
-      tester,
-      original: [0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-    );
+  // What ffmpeg writes: the EBML header, its four limits, then the DocType.
+  List<int> ebml(String docType) => [
+    0x1A,
+    0x45,
+    0xDF,
+    0xA3,
+    0x01,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0x23,
+    0x42,
+    0x86,
+    0x81,
+    1,
+    0x42,
+    0xF7,
+    0x81,
+    1,
+    0x42,
+    0xF2,
+    0x81,
+    4,
+    0x42,
+    0xF3,
+    0x81,
+    8,
+    0x42,
+    0x82,
+    0x80 | docType.length,
+    ...ascii.encode(docType),
+    0x42,
+    0x87,
+    0x81,
+    4,
+  ];
 
-    await tester.tap(find.byTooltip('Save to device'));
+  Future<void> copy(WidgetTester tester, String action) async {
+    await tester.tap(find.byTooltip(action));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
     await run(tester);
+  }
+
+  for (final (kind, head, type, name) in [
+    ('WebM', ebml('webm'), 'video/webm', 'Video.webm'),
+    ('Matroska', ebml('matroska'), 'video/x-matroska', 'Video.mkv'),
+    (
+      'AVI',
+      [...ascii.encode('RIFF'), 9, 0, 0, 0, ...ascii.encode('AVI LIST')],
+      'video/x-msvideo',
+      'Video.avi',
+    ),
+  ]) {
+    testWidgets('a $kind video is sent with its own type', (tester) async {
+      await open(tester, original: head);
+
+      await copy(tester, 'Send copy');
+
+      expect(sharer.shared.single.file.mimeType, type);
+      expect(sharer.shared.single.file.name, name);
+    });
+
+    testWidgets('a $kind video the phone refuses says to send it instead', (
+      tester,
+    ) async {
+      await open(tester, original: head);
+      saver.failure = PhotosCopySaveFailure.unsupported;
+
+      await copy(tester, 'Save to device');
+
+      expect(find.text(_cannotStore), findsOneWidget);
+    });
+  }
+
+  testWidgets('a video of an unknown kind is sent without an invented type', (
+    tester,
+  ) async {
+    await open(tester, original: List.filled(80, 7));
+
+    await copy(tester, 'Send copy');
+
+    expect(sharer.shared.single.file.mimeType, 'application/octet-stream');
+    expect(sharer.shared.single.file.name, 'Video');
+  });
+
+  testWidgets('a video of an unknown kind is not offered to the phone', (
+    tester,
+  ) async {
+    await open(tester, original: List.filled(80, 7));
+
+    await copy(tester, 'Save to device');
 
     expect(saver.saved, isEmpty);
-    expect(
-      find.text(
-        'This video cannot be saved here. Open Stube in a browser to '
-        'download it.',
-      ),
-      findsOneWidget,
-    );
+    expect(saver.accessRequests, 0);
+    expect(find.text(_cannotStore), findsOneWidget);
   });
 
   testWidgets('a refused copy takes the actions away', (tester) async {
