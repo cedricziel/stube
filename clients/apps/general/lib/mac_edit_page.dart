@@ -14,6 +14,7 @@ class MacEditPage extends StatefulWidget {
     required this.send,
     required this.stop,
     required this.close,
+    this.showSibling,
     super.key,
   });
 
@@ -25,6 +26,9 @@ class MacEditPage extends StatefulWidget {
 
   /// Cancel the current attempt, keeping any uncertain draft.
   final VoidCallback stop;
+
+  /// Reveal the saved server version outside the paired directory.
+  final Future<void> Function()? showSibling;
 
   /// Dismiss without starting another attempt.
   final VoidCallback close;
@@ -124,6 +128,23 @@ class _MacEditPageState extends State<MacEditPage> {
               'Home / ${widget.consent.destination}',
               style: theme.textTheme.titleMedium,
             ),
+            if (widget.showSibling case final show?) ...[
+              const Text(
+                'Both copies changed. Keep both leaves the Mac file in place and the Files copy in recovery.',
+              ),
+              StubeValueTile(
+                title:
+                    'Files version ${widget.consent.review.document.version}',
+                value: 'Show saved copy in Finder',
+                onTap: () async {
+                  try {
+                    await show();
+                  } on Exception {
+                    if (mounted) setState(() => _outcome = EditOutcome.review);
+                  }
+                },
+              ),
+            ],
             Semantics(liveRegion: true, child: Text(_message)),
           ],
         ),
@@ -144,11 +165,13 @@ class _MacEditPageState extends State<MacEditPage> {
             TextButton(
               autofocus: true,
               onPressed: widget.close,
-              child: const Text('Cancel'),
+              child: Text(widget.showSibling == null ? 'Cancel' : 'Keep both'),
             ),
             FilledButton(
               onPressed: () => unawaited(_send()),
-              child: const Text('Send'),
+              child: Text(
+                widget.showSibling == null ? 'Send' : 'Send Mac copy',
+              ),
             ),
           ],
         ],

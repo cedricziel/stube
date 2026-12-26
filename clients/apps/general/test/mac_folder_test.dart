@@ -88,6 +88,25 @@ void main() {
               'identity': '1:2',
               'name': 'Stube-Test',
             };
+          case 'saveSibling':
+          case 'readSibling':
+          case 'showSibling':
+            expect(args['identity'], '1:2');
+            final sibling = File(
+              '${phone.support.path}/Files-${args['slot']}/${args['name']}',
+            );
+            if (call.method == 'saveSibling') {
+              if (!sibling.existsSync()) {
+                sibling.parent.createSync();
+                sibling.writeAsBytesSync(args['bytes'] as Uint8List);
+              }
+              return true;
+            }
+            if (call.method == 'showSibling') {
+              opened = true;
+              return null;
+            }
+            return sibling.readAsBytesSync();
           case 'openRecovery':
             opened = true;
             return null;
@@ -474,22 +493,54 @@ void main() {
     'local_digest_changed_during_review',
     'denied_resolution_preserves_drafts',
     'publish_reviewed_mac_edit',
+    'denied_then_remote_change',
+    'saved_sibling_changed',
   ]) {
     testWidgets(scenario, (t) async {
       await pending(t);
+      if (scenario == 'denied_then_remote_change') {
+        refuseWrite = true;
+        await tap(t, 'Review edit');
+        await t.tap(find.text('Send'));
+        await settleOrFail(
+          t,
+          done: () => find.text('Close').evaluate().isNotEmpty,
+          what: 'initial denial',
+        );
+        await tap(t, 'Close');
+        refuseWrite = false;
+      }
       remote = 'Plane';
       writes = 1;
       await tap(t, 'Check now');
+      await settleOrFail(
+        t,
+        done: () => reports.length == 2,
+        what: 'initial check',
+      );
       expect(reports.last, 'conflict');
       expect(local, 'Draft');
       expect(find.text('Review both copies'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       await open(t);
       await tap(t, 'Check now');
+      await settleOrFail(
+        t,
+        done: () => reports.length == 3,
+        what: 'second check',
+      );
       expect(find.text('Review both copies'), findsOneWidget);
       expect(find.text('Review edit'), findsNothing);
       await tap(t, 'Review both copies');
       expect(find.text('Files version 2'), findsOneWidget);
+      await tap(t, 'Files version 2');
+      expect(opened, isTrue);
+      final sibling = phone.support
+          .listSync()
+          .whereType<Directory>()
+          .singleWhere((d) => d.path.contains('/Files-'));
+      final saved = File('${sibling.path}/Trip: notes.txt');
+      expect(saved.readAsStringSync(), 'Plane');
       if (scenario == 'two_writers_keep_both') {
         await tap(t, 'Keep both');
         expect(local, 'Draft');
@@ -503,6 +554,9 @@ void main() {
       }
       if (scenario == 'local_digest_changed_during_review') local = 'Later';
       refuseWrite = scenario == 'denied_resolution_preserves_drafts';
+      if (scenario == 'saved_sibling_changed') {
+        saved.writeAsStringSync('Edited');
+      }
       final before = writes;
       await t.tap(find.text('Send Mac copy'));
       await settleOrFail(
@@ -511,7 +565,13 @@ void main() {
         what: 'resolution',
       );
       await tap(t, 'Close');
-      if (scenario == 'publish_reviewed_mac_edit') {
+      expect(
+        saved.readAsStringSync(),
+        scenario == 'saved_sibling_changed' ? 'Edited' : 'Plane',
+      );
+      if (scenario == 'publish_reviewed_mac_edit' ||
+          scenario == 'denied_then_remote_change') {
+        expect(writes, before + 1);
         await settleOrFail(
           t,
           done: () => reports.last == 'checked',

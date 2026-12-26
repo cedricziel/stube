@@ -191,6 +191,8 @@ Keep the local stop available from Hub Settings even when Files is unavailable. 
 
 For a reviewed Mac edit, keep the exact document, destination, account, household and directory together in `EditConsent`. Test the page with the actual controller and synthetic transport in General’s `test/mac_edit_integration_test.dart`. Exercise the signed-in entry, grant denial, interruption, recovery and verified history in `test/mac_folder_test.dart`. Check now never consents to a send. Preserve displaced Mac files with a descriptor-relative atomic swap and verify exact spelling after exchange and keep recovery accessible from the pairing. Run the standalone Swift harness in `macos/Tests/OfflineSnapshotTest.swift` on macOS.
 
+Keep conflict copies outside the paired folder. Only offer a conflict send after comparing a verified sibling and the current Mac entry. Check both again on Send and refresh the folder observation after confirmation.
+
 ## Linux Files
 
 The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage` and the same locked `Pair` as the terminal. Keep consent, progress and disconnect in the window. Only system-browser PKCE leaves the app. Run `flutter test test/window_test.dart` from that package.
