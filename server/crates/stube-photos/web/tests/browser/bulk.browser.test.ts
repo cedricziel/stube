@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { screen, waitFor } from "@testing-library/svelte";
-import { userEvent } from "vitest/browser";
+import { screen, waitFor, within } from "@testing-library/svelte";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import { pageStatus } from "../status.ts";
@@ -36,6 +36,7 @@ const mounted: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
+  return page.viewport(414, 896);
 });
 
 const json = (body: unknown, etag: string) =>
@@ -111,6 +112,7 @@ describe("Photos bulk state in a real browser", () => {
     });
     // Back from the grid to the toolbar, whose one tab stop is its action.
     await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{ArrowRight}");
     const favourite = screen.getByRole("button", { name: "Favourite" });
     await waitFor(() => {
       expect(document.activeElement).toBe(favourite);
@@ -137,6 +139,7 @@ describe("Photos bulk state in a real browser", () => {
 
   it("bulk_archive_by_keyboard_focus_and_status", async () => {
     const first = tile(1);
+    await page.viewport(1280, 800);
     start([first, tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
@@ -150,13 +153,15 @@ describe("Photos bulk state in a real browser", () => {
     });
     // Back from the grid to the toolbar, then along it to Archive.
     await userEvent.tab({ shift: true });
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{ArrowRight}");
     const favourite = screen.getByRole("button", { name: "Favourite" });
     await waitFor(() => {
       expect(document.activeElement).toBe(favourite);
     });
     await userEvent.keyboard("{ArrowRight}");
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
+      expect(document.activeElement).toBe(within(screen.getByRole("toolbar")).getByRole("button", { name: "Archive" }));
     });
 
     await userEvent.keyboard(" ");
@@ -193,6 +198,7 @@ describe("Photos bulk state in a real browser", () => {
       expect(pageStatus().textContent).toBe("3 selected");
     });
     await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{ArrowRight}");
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Unfavourite" }));
     });

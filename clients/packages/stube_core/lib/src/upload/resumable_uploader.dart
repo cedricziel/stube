@@ -138,9 +138,13 @@ class ResumableUploader {
   /// refusal is [UploadFailureKind.authRetry]. No other failure asks it, and none clears
   /// the saved state. The app resets a known revocation when a new sign-in stores a token
   /// (see [uploadSessionFrom]).
+  ///
+  /// Set [retryInterrupted] to false when resuming or restarting after a
+  /// failure requires renewed consent. A later call can still use saved state.
   ResumableUploader({
     required this._client,
     required this._store,
+    this._retryInterrupted = true,
     int chunkBytes = defaultUploadChunkBytes,
     String Function()? newIdempotencyKey,
     this._session,
@@ -157,6 +161,7 @@ class ResumableUploader {
 
   final StubeClient _client;
   final UploadStateStore _store;
+  final bool _retryInterrupted;
   final String Function() _newKey;
   final Future<UploadSession> Function()? _session;
   final UploadTimeouts _timeouts;
@@ -355,7 +360,8 @@ class ResumableUploader {
         if (stop.fromHandoff) rethrow;
         final failure = stop.failure;
         final kind = failure.kind;
-        if (kind == UploadFailureKind.uploadGone &&
+        if (_retryInterrupted &&
+            kind == UploadFailureKind.uploadGone &&
             call.state.uploadPath != null &&
             !call.restarted) {
           // The upload is gone: forget it, then start over once under a new key. When it
@@ -381,7 +387,11 @@ class ResumableUploader {
           call.restart(fresh);
           continue;
         }
-        if (_recoverable.contains(kind) && call.progress.failed()) continue;
+        if (_retryInterrupted &&
+            _recoverable.contains(kind) &&
+            call.progress.failed()) {
+          continue;
+        }
         if (failure is UploadServerFailure &&
             !failure.retryable &&
             failure.status != 409 &&

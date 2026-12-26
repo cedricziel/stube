@@ -77,3 +77,12 @@ On a phone the month strip SHALL take less of the width than a touch target, and
 
 - **WHEN** the timeline is shown at 390 px
 - **THEN** the strip is at most 32 px wide and the slider covers no item
+
+### Requirement: One bar while selecting
+
+While a selection is being made in the timeline, one selection bar SHALL take the toolbar's place without moving the grid: a control to leave, the count, the actions on the selection and the month's selection. It SHALL keep one line, with what does not fit in "More". On a wide window the month jump SHALL stay. Escape and the leave control SHALL end the selection and give focus to Select.
+
+#### Scenario: A phone
+
+- **WHEN** two photos are selected at 390 px
+- **THEN** the bar is one line, the rest is in "More" and the grid has not moved

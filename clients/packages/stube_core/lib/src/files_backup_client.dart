@@ -392,13 +392,16 @@ final class FilesBackupClient {
   /// `GET /nodes/{id}`: the node with the global id [id]; a [StubeProblem] with status 404
   /// when it is gone or not visible. An [id] that is not a Files global id is an
   /// [ArgumentError] before any request.
-  Future<FilesNode> getNode(String id) async {
+  Future<FilesNode> getNode(String id, {Future<void>? abortTrigger}) async {
     final match = _globalId.firstMatch(id);
     if (match == null) {
       throw ArgumentError.value(id, 'id', 'not a Files node id');
     }
     final node = FilesNode.parse(
-      await _client.get<Object?>('$_filesApi/nodes/${match.group(2)}'),
+      await _client.get<Object?>(
+        '$_filesApi/nodes/${match.group(2)}',
+        abortTrigger: abortTrigger,
+      ),
       'getNode',
     );
     if (node.id != id) throw const FilesAnswerMalformed('getNode');

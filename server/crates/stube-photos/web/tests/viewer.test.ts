@@ -2817,6 +2817,7 @@ describe("Photos preview viewer", () => {
 
   describe("Selection", () => {
     const selectButton = () => screen.getByRole("button", { name: "Select" });
+    const selecting = () => screen.queryByRole("toolbar", { name: "Selection" }) !== null;
     const grid = () => screen.getByRole("listbox", { name: "Photo timeline" });
     const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
     const picked = (n: number) => tile(n)?.getAttribute("aria-selected");
@@ -2891,7 +2892,7 @@ describe("Photos preview viewer", () => {
       expect([...document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "false", "false"]);
 
       await fireEvent.click(selectButton());
-      expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+      expect(selecting()).toBe(true);
       expect(grid().getAttribute("aria-multiselectable")).toBe("true");
       await fireEvent.click(present(tile(2)));
 
@@ -2958,7 +2959,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(screen.queryByRole("dialog")).toBeNull();
       });
-      expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+      expect(selecting()).toBe(true);
       expect(picked(1)).toBe("true");
     });
 
@@ -3007,7 +3008,7 @@ describe("Photos preview viewer", () => {
       });
       const record = recordStatus(pageStatus());
 
-      await fireEvent.click(selectButton());
+      await fireEvent.click(screen.getByRole("button", { name: "Leave selection" }));
 
       await waitFor(() => {
         expect(count()).toBe("0 selected");
@@ -3021,7 +3022,7 @@ describe("Photos preview viewer", () => {
       await start();
       const record = recordStatus(pageStatus());
 
-      await fireEvent.click(selectButton());
+      await fireEvent.click(screen.getByRole("button", { name: "Leave selection" }));
 
       await waitFor(() => {
         expect(count()).toBe("0 selected");
@@ -3613,7 +3614,7 @@ describe("Photos preview viewer", () => {
       expect(button.getAttribute("aria-pressed")).toBe("false");
     });
 
-    it("escape_from_month_control_focuses_grid", async () => {
+    it("escape_from_month_control_focuses_select", async () => {
       await start();
       const button = monthButton();
       button.focus();
@@ -3624,7 +3625,7 @@ describe("Photos preview viewer", () => {
         expect(selectButton().getAttribute("aria-pressed")).toBe("false");
       });
       await waitFor(() => {
-        expect(document.activeElement).toBe(grid());
+        expect(document.activeElement).toBe(selectButton());
       });
     });
 
@@ -4029,7 +4030,6 @@ describe("Photos preview viewer", () => {
       // The selection, the mode and the focus stay.
       expect([1, 2].map(picked)).toEqual(["true", "true"]);
       expect(toolbar()).not.toBeNull();
-      expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("true");
       expect(document.activeElement).toBe(button);
       expect(button.getAttribute("aria-busy")).toBeNull();
     });
@@ -4167,7 +4167,6 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect([1, 2, 3, 4].map(picked)).toEqual(["false", "false", "true", "false"]);
       });
-      expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("true");
       expect(toolbar()).not.toBeNull();
     });
 
@@ -4784,23 +4783,23 @@ describe("Photos preview viewer", () => {
       expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
     });
 
-    it("bulk_toolbar_absent_outside_select_mode_or_empty", async () => {
+    it("bulk_actions_absent_outside_select_mode_or_empty", async () => {
       open(plain(1, 2), gone);
       await tiles();
       expect(toolbar()).toBeNull();
 
       await fireEvent.click(screen.getByRole("button", { name: "Select" }));
-      expect(toolbar()).toBeNull();
+      expect(within(present(toolbar() ?? undefined)).queryByRole("button", { name: "Archive" })).toBeNull();
 
       await fireEvent.click(present(tile(1)));
       expect(toolbar()).not.toBeNull();
       expect(toolbar()?.textContent).toContain("1 selected");
 
       await fireEvent.click(present(tile(1)));
-      expect(toolbar()).toBeNull();
+      expect(within(present(toolbar() ?? undefined)).queryByRole("button", { name: "Archive" })).toBeNull();
       await fireEvent.click(present(tile(2)));
       expect(toolbar()).not.toBeNull();
-      await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Leave selection" }));
       expect(toolbar()).toBeNull();
     });
   });
@@ -6519,6 +6518,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.scroll(timeline);
       const record = recordStatus(pageStatus());
 
+      await fireEvent.click(screen.getByRole("button", { name: "Leave selection" }));
       await fireEvent.click(radio("Videos"));
 
       await waitFor(() => {
@@ -6600,6 +6600,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(app.writes).toHaveLength(1);
       });
+      await fireEvent.click(screen.getByRole("button", { name: "Leave selection" }));
       radio("Videos").focus();
       await fireEvent.click(radio("Videos"));
       await waitFor(() => {

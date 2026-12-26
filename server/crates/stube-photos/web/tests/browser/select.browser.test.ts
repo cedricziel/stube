@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { screen, waitFor } from "@testing-library/svelte";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import { pageStatus } from "../status.ts";
@@ -24,6 +24,7 @@ const mounted: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
+  return page.viewport(414, 896);
 });
 
 const json = (body: unknown, etag: string) =>
@@ -95,7 +96,7 @@ describe("Photos selection in a real browser", () => {
     await userEvent.keyboard(" ");
 
     await waitFor(() => {
-      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.queryByRole("toolbar", { name: "Selection" })).not.toBeNull();
     });
     const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
     expect(listbox.getAttribute("aria-multiselectable")).toBe("true");
@@ -108,11 +109,10 @@ describe("Photos selection in a real browser", () => {
       expect(pageStatus().textContent).toBe("0 selected");
     });
     expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(document.activeElement).toBe(listbox);
-    button.focus();
+    expect(document.activeElement).toBe(button);
     await userEvent.keyboard(" ");
     await waitFor(() => {
-      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.queryByRole("toolbar", { name: "Selection" })).not.toBeNull();
     });
     listbox.focus();
     await userEvent.keyboard("{ArrowRight}{ArrowRight} ");
@@ -137,10 +137,11 @@ describe("Photos selection in a real browser", () => {
     });
     expect(selected()).toHaveLength(0);
     expect(listbox.getAttribute("aria-multiselectable")).toBeNull();
-    expect(document.activeElement).toBe(listbox);
+    expect(document.activeElement).toBe(button);
   });
 
   it("keyboard_range_across_months", async () => {
+    await page.viewport(1280, 800);
     start([tile(1), tile(2), tile(3, "2026-06"), tile(4, "2026-06")]);
     await waitFor(() => {
       expect(options()).toHaveLength(4);
@@ -173,6 +174,7 @@ describe("Photos selection in a real browser", () => {
   });
 
   it("keyboard_month_selection_via_button", async () => {
+    await page.viewport(1280, 800);
     start([tile(1), tile(2), tile(3, "2026-06"), tile(4, "2026-06")]);
     await waitFor(() => {
       expect(options()).toHaveLength(4);
@@ -183,7 +185,10 @@ describe("Photos selection in a real browser", () => {
     await waitFor(() => {
       expect(toggle.getAttribute("aria-pressed")).toBe("true");
     });
-    await userEvent.tab();
+    // Past the month jump, which keeps its own keys, into the bar.
+    await userEvent.tab({ shift: true });
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(monthButton());
     expect(monthButton().textContent.trim()).toBe("Select July 2026");
 
@@ -209,6 +214,7 @@ describe("Photos selection in a real browser", () => {
   });
 
   it("keyboard_escape_from_month_control_keeps_focus", async () => {
+    await page.viewport(1280, 800);
     start([tile(1), tile(2), tile(3, "2026-06")]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
@@ -217,7 +223,10 @@ describe("Photos selection in a real browser", () => {
     const toggle = screen.getByRole("button", { name: "Select" });
     toggle.focus();
     await userEvent.keyboard(" ");
-    await userEvent.tab();
+    // Past the month jump, which keeps its own keys, into the bar.
+    await userEvent.tab({ shift: true });
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(monthButton());
     const active = listbox.getAttribute("aria-activedescendant");
 
@@ -227,9 +236,9 @@ describe("Photos selection in a real browser", () => {
       expect(toggle.getAttribute("aria-pressed")).toBe("false");
     });
     expect(screen.queryByRole("button", { name: MONTH_BUTTON })).toBeNull();
-    // The control went, and the focus went to the grid, not to the page.
+    // The control went, and the focus went to Select, not to the page.
     await waitFor(() => {
-      expect(document.activeElement).toBe(listbox);
+      expect(document.activeElement).toBe(toggle);
     });
     expect(listbox.getAttribute("aria-activedescendant")).toBe(active);
     await waitFor(() => {

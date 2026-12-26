@@ -79,7 +79,12 @@ extension _Publication on Pair {
       if ([408, 409, 429].contains(e.status)) return 'Publication pending';
       if (e.status != 412) rethrow;
       final latest = await FilesBackupClient(client).getNode(node.id);
-      if (latest.parent != node.parent || latest.name != node.name) {
+      if (!sameDocument(
+        latest,
+        id: node.id,
+        parent: node.parent,
+        name: node.name,
+      )) {
         return 'Moved in Files';
       }
       if (latest.blake3 != hash) {
@@ -100,12 +105,16 @@ extension _Publication on Pair {
     entry.remove('pending');
     _save();
     final latest = await FilesBackupClient(client).getNode(node.id);
-    if (latest.name != node.name ||
-        latest.parent != node.parent ||
+    if (!sameDocument(
+          latest,
+          id: node.id,
+          parent: node.parent,
+          name: node.name,
+        ) ||
         latest.blake3 != hash) {
       return 'Files changed again';
     }
     final live = _read(dir, node.name, pairing: this);
-    return live != null && digest(live) == hash ? null : 'Later edit pending';
+    return hasLaterEdit(live, hash) ? 'Later edit pending' : null;
   }
 }

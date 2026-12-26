@@ -131,8 +131,15 @@ class FilesApi {
       _client.patch<void>('/api/files/v1/spaces/${id}');
 
   /// replaceFileContent
-  Future<void> replaceFileContent({required String id}) =>
-      _client.put<void>('/api/files/v1/files/${id}/content');
+  Future<void> replaceFileContent({
+    required String id,
+    String? ifMatch,
+    required Map<String, dynamic> body,
+  }) => _client.put<void>(
+    '/api/files/v1/files/${id}/content',
+    body: body,
+    ifMatch: ifMatch,
+  );
 
   /// reportFolderSync
   Future<void> reportFolderSync({
