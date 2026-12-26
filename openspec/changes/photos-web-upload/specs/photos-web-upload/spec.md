@@ -20,6 +20,11 @@ The timeline page SHALL offer a member with a home space a button that opens the
 - **WHEN** a member drops two photos on the timeline
 - **THEN** both are uploaded as if chosen with the button
 
+#### Scenario: The upload appears on the open timeline
+
+- **WHEN** an upload is done and its asset appears within 2 minutes, with the timeline open and no events from the host
+- **THEN** the timeline shows it without a reload, and keeps the member's scroll position and selection
+
 #### Scenario: Denied without a home space
 
 - **WHEN** a person without a home space opens the timeline and drops a photo

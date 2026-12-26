@@ -75,6 +75,8 @@ interface Item {
   /** The folder `createKey` was sent with. */
   parent: string | null;
   addKey: string;
+  /** Its asset is already waited for. */
+  watched: boolean;
 }
 
 const TASK = "photos-upload";
@@ -82,6 +84,8 @@ const PARALLEL = 3;
 const CHUNK = 8 * 1024 * 1024;
 /** How long an upload may take to show up in the library before the album step gives up. */
 const ASSET_WAIT = 2 * 60_000;
+/** The most hashes one lookup takes. */
+const LOOKUP_MAX = 1000;
 const KNOWN = "Already in your library";
 
 /** A failure the queue words itself. */
@@ -127,6 +131,7 @@ export class UploadQueue {
   #view: readonly UploadItem[] | null = null;
   readonly #listeners = new Set<() => void>();
   #idle: (() => void)[] = [];
+  readonly #landed = new Set<() => void>();
 
   constructor(options: UploadOptions) {
     this.#options = options;
@@ -161,6 +166,12 @@ export class UploadQueue {
     return () => this.#listeners.delete(cb);
   }
 
+  /** Tells when photos of a settled batch have appeared in the library. */
+  onLanded(cb: () => void): () => void {
+    this.#landed.add(cb);
+    return () => this.#landed.delete(cb);
+  }
+
   add(files: readonly File[], { album }: { album?: string } = {}): void {
     // Finished rows make room for this batch; failed ones stay, with their Retry.
     if (!this.busy)
@@ -193,6 +204,7 @@ export class UploadQueue {
         createKey: `"${crypto.randomUUID()}"`,
         parent: null,
         addKey: crypto.randomUUID(),
+        watched: false,
       });
     }
     this.#pump();
@@ -274,8 +286,44 @@ export class UploadQueue {
       });
     }
     this.#changed();
-    if (this.#settled())
+    if (this.#settled()) {
+      void this.#watchSaved();
       for (const resolve of this.#idle.splice(0)) resolve();
+    }
+  }
+
+  /**
+   * A photo is in the library a little after its file is created, and the shell may send no events:
+   * the batch's new hashes are looked up with growing pauses until their assets exist. It runs
+   * behind the rows, which are done; leaving the page loses nothing.
+   */
+  async #watchSaved(): Promise<void> {
+    const api = this.#host?.api;
+    // A file that no create was sent for was in the library before.
+    const fresh = this.#items.filter(
+      (item) => item.saved && item.parent !== null && !item.watched,
+    );
+    const pending = new Set<string>();
+    for (const item of fresh) {
+      item.watched = true;
+      if (item.hash) pending.add(item.hash);
+    }
+    if (!api || pending.size === 0) return;
+    const now = this.#options.now ?? (() => Date.now());
+    const pause = this.#options.pause ?? sleep;
+    const { signal } = new AbortController();
+    const deadline = now() + ASSET_WAIT;
+    for (let wait = 1000; ; wait *= 2) {
+      // A look that fails is one of many; the next one asks again.
+      const found = await this.#lookUp(api, [...pending], signal).catch(
+        (): Record<string, string> => ({}),
+      );
+      const appeared = [...pending].filter((hash) => found[hash]);
+      for (const hash of appeared) pending.delete(hash);
+      if (appeared.length > 0) for (const cb of this.#landed) cb();
+      if (pending.size === 0 || now() >= deadline) return;
+      await pause(Math.min(wait, 16_000), signal);
+    }
   }
 
   #changed(): void {
@@ -354,7 +402,7 @@ export class UploadQueue {
     );
     let sent = false;
     try {
-      if (await this.#lookUp(api, hash, signal)) this.#known(item);
+      if (await this.#assetOf(api, hash, signal)) this.#known(item);
       else await this.#send(api, item, parent, signal);
       sent = true;
     } finally {
@@ -397,21 +445,34 @@ export class UploadQueue {
     return batch.folder;
   }
 
-  async #lookUp(
+  async #assetOf(
     api: ApiAccess,
     hash: string,
     signal: AbortSignal,
   ): Promise<string | null> {
-    const response = await send(api, "/api/photos/v1/assets/lookup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ blake3: [hash] }),
-      signal,
-    });
-    const { found } = (await response.json()) as {
-      found: Record<string, string>;
-    };
-    return found[hash] ?? null;
+    return (await this.#lookUp(api, [hash], signal))[hash] ?? null;
+  }
+
+  /** The assets that exist, by hash. */
+  async #lookUp(
+    api: ApiAccess,
+    hashes: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Record<string, string>> {
+    const all: Record<string, string> = {};
+    for (let at = 0; at < hashes.length; at += LOOKUP_MAX) {
+      const response = await send(api, "/api/photos/v1/assets/lookup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ blake3: hashes.slice(at, at + LOOKUP_MAX) }),
+        signal,
+      });
+      const { found } = (await response.json()) as {
+        found: Record<string, string>;
+      };
+      Object.assign(all, found);
+    }
+    return all;
   }
 
   async #send(
@@ -498,11 +559,11 @@ export class UploadQueue {
     const now = this.#options.now ?? (() => Date.now());
     const pause = this.#options.pause ?? sleep;
     const deadline = now() + ASSET_WAIT;
-    let asset = await this.#lookUp(api, item.hash, signal);
+    let asset = await this.#assetOf(api, item.hash, signal);
     for (let wait = 1000; !asset && now() < deadline; wait *= 2) {
       await pause(Math.min(wait, 16_000), signal);
       signal.throwIfAborted();
-      asset = await this.#lookUp(api, item.hash, signal);
+      asset = await this.#assetOf(api, item.hash, signal);
     }
     if (!asset) throw new Stop("Uploaded, not yet in the album");
     let skipped;

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
 import { uploads } from "../src/uploads.ts";
 import { ROOT } from "./upload-fake.ts";
-import { fakeServer } from "./upload-server.ts";
+import { fakeServer, HASH } from "./upload-server.ts";
 
 const mounted: (() => void)[] = [];
 
@@ -32,6 +32,8 @@ function open(state: Parameters<typeof fakeServer>[0] = {}) {
   });
   const context: ModuleContext = {
     ...base,
+    // As the web shell has it today: no event ever arrives.
+    events: { subscribe: () => () => undefined },
     api: {
       ...base.api,
       fetch: (path: string, init?: RequestInit) => server.api.fetch(path, init),
@@ -95,22 +97,90 @@ describe("Upload on the timeline", () => {
     });
   });
 
-  // The web shell sends no events, so nothing else would show the upload.
-  it("timeline_is_read_again_after_a_batch", async () => {
+  it("timeline_is_read_only_once_the_asset_exists", async () => {
     const { server, element } = open();
+    server.answer.indexes = false;
     const reads = (): number =>
       server.routes("GET /api/photos/v1/timeline/buckets").length;
     await found(element, "Upload");
     await choose(element, [photo()]);
     await uploads.idle();
     const before = reads();
-    // More than once: the asset is made after the upload is done.
+    // Longer than the first looks: nothing has changed, so nothing is read.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(reads()).toBe(before);
+    server.found[HASH] = "stube:photos:asset:new";
     await waitFor(
       () => {
-        expect(reads()).toBeGreaterThanOrEqual(before + 2);
+        expect(reads()).toBe(before + 1);
       },
-      { timeout: 6000 },
+      { timeout: 4000 },
     );
+  }, 10_000);
+
+  it("landed_upload_keeps_scroll_and_selection", async () => {
+    const { server, element } = open();
+    const asset = (n: number, month: string) => ({
+      id: `stube:photos:asset:00000000-0000-7000-8000-00000000000${String(n)}`,
+      taken_local: `${month}-12T10:00:00`,
+      w: 1200,
+      h: 800,
+      kind: "photo",
+      favourite: false,
+      archived: false,
+      thumbhash: null,
+      thumb_v: "v1",
+    });
+    let landed = false;
+    const rest = server.answer.on.bind(server.answer);
+    server.answer.on = (call) => {
+      if (call.route === "POST /api/files/v1/files") landed = true;
+      const months = landed ? ["2026-08", "2026-07"] : ["2026-07"];
+      if (call.route === "GET /api/photos/v1/timeline/buckets")
+        return Response.json({
+          buckets: months.map((key) => ({
+            key,
+            count: 1,
+            etag: `"${key}"`,
+          })),
+        });
+      const month = call.route.split("/timeline/buckets/")[1];
+      return month
+        ? Response.json({
+            items: [asset(month === "2026-07" ? 1 : 2, month)],
+          })
+        : rest(call);
+    };
+    await fireEvent.click(await found(element, "Select"));
+    const tile = await waitFor(() => {
+      const at = element.querySelector<HTMLElement>("[role=option]");
+      if (!at) throw new Error("no tile");
+      return at;
+    });
+    await fireEvent.click(tile);
+    const scroller = element.querySelector<HTMLElement>("[role=listbox]");
+    if (!scroller) throw new Error("no timeline");
+    scroller.scrollTop = 100;
+    await fireEvent.scroll(scroller);
+    await choose(element, [photo()]);
+    const above = await waitFor(
+      () => {
+        const at = element.querySelector<HTMLElement>(
+          '[data-month-key="2026-08"]',
+        );
+        if (!at) throw new Error("not read yet");
+        return at;
+      },
+      { timeout: 4000 },
+    );
+    await waitFor(() => {
+      expect(scroller.scrollTop).toBe(100 + parseFloat(above.style.height));
+    });
+    expect(
+      element
+        .querySelector(`#${tile.id}`)
+        ?.getAttribute("aria-selected"),
+    ).toBe("true");
   }, 10_000);
 
   it("finished_upload_appears_on_the_open_timeline", async () => {

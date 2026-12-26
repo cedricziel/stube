@@ -1021,10 +1021,16 @@
     return { firstItem: firstRow * columns, lastItem: lastRow * columns };
   }
 
+  /** Where a tile's row starts in the scroller. */
+  function tileTop({ monthIndex, offset }: { monthIndex: number; offset: number }): number {
+    const layout = monthLayouts[monthIndex];
+    return layout ? layout.top + headerHeight + Math.floor(offset / columns) * rowHeight : 0;
+  }
+
   function revealActive(): void {
     const layout = gridActive && monthLayouts[gridActive.monthIndex];
     if (!gridActive || !layout || !viewport) return;
-    const top = layout.top + headerHeight + Math.floor(gridActive.offset / columns) * rowHeight;
+    const top = tileTop(gridActive);
     const bottom = top + rowHeight;
     let next = scrollTop;
     if (top - headerHeight < scrollTop) next = top - headerHeight;
@@ -1128,40 +1134,27 @@
   }
   let redirected: Route | null = null;
 
-  /**
-   * The web shell sends no events yet, and a photo is in the library a little after its upload is
-   * done: once a batch has settled, the timeline reads itself again a few times.
-   */
-  const REREADS = [1000, 3000, 10_000, 30_000];
-  function rereadAfterUploads(): () => void {
-    const done = () => uploads.items.filter((item) => item.state === "done");
-    const seen = new SvelteSet(done().map((item) => item.id));
-    let timers: ReturnType<typeof setTimeout>[] = [];
-    const clear = () => {
-      for (const timer of timers) clearTimeout(timer);
-    };
-    const stop = uploads.subscribe(() => {
-      const busy = uploads.items.some((item) =>
-        ["queued", "uploading", "adding"].includes(item.state),
-      );
-      const fresh = done().filter((item) => !seen.has(item.id));
-      if (busy || fresh.length === 0) return;
-      for (const item of fresh) seen.add(item.id);
-      clear();
-      timers = REREADS.map((ms) =>
-        setTimeout(() => {
-          if (timelineStarted) void revalidate();
-        }, ms),
-      );
-    });
-    return () => {
-      stop();
-      clear();
-    };
+  /** Reads the timeline again for new uploads, with the member's place kept under them. */
+  async function showLanded(): Promise<void> {
+    const top = scrollTop;
+    // At the very top the member stays there and sees what is new.
+    const anchor =
+      top > 0 ? gridEntries.find((entry) => tileTop(entry) + rowHeight > top) : undefined;
+    const before = anchor ? tileTop(anchor) : 0;
+    await revalidate();
+    await tick();
+    if (!anchor || !viewport) return;
+    const now = gridEntries.find((entry) => entry.asset.id === anchor.asset.id);
+    if (!now) return;
+    // By how far the tile moved, so a scroll made meanwhile stays.
+    viewport.scrollTop += tileTop(now) - before;
+    scrollTop = viewport.scrollTop;
   }
 
   onMount(() => {
-    const stopUploads = rereadAfterUploads();
+    const stopUploads = uploads.onLanded(() => {
+      if (timelineStarted) void showLanded();
+    });
     const focus = () => {
       void checkHome();
       if (timelineStarted) void revalidate();

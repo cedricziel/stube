@@ -258,8 +258,11 @@ describe("UploadQueue", () => {
   it("cancel_after_the_save_says_it_is_in_the_library", async () => {
     const server = fakeServer();
     server.answer.indexes = false;
+    let clock = 0;
     const queue: UploadQueue = new UploadQueue({
       hash: () => Promise.resolve(HASH),
+      // The watch for the asset asks on; its time has to run out.
+      now: () => (clock += 1000),
       pause: () => {
         queue.cancel(queue.items[0]?.id ?? "");
         return Promise.resolve();
@@ -411,5 +414,75 @@ describe("UploadQueue", () => {
     const [first, second] = server.routes(ADDS);
     expect(second?.key).toBe(first?.key);
     expect(states()).toEqual(["done"]);
+  });
+});
+
+describe("after a batch", () => {
+  /** A queue whose assets exist only after `after` pauses of the watch; `Infinity` for never. */
+  function late(after: number) {
+    const server = fakeServer();
+    server.answer.indexes = false;
+    const hashes = ["b".repeat(64), "c".repeat(64)];
+    const pauses: number[] = [];
+    let clock = 0;
+    const queue = new UploadQueue({
+      hash: (file) => Promise.resolve(hashes[file.name === "a.jpg" ? 0 : 1] ?? null),
+      now: () => clock,
+      pause: (ms) => {
+        clock += ms;
+        pauses.push(ms);
+        if (pauses.length === after)
+          for (const hash of hashes) server.found[hash] = `asset-${hash}`;
+        return Promise.resolve();
+      },
+      retryDelay: () => 0,
+    });
+    queue.attach({ api: server.api, progress: vi.fn() });
+    const landed = vi.fn();
+    queue.onLanded(landed);
+    const lookups = () => server.routes("POST /api/photos/v1/assets/lookup");
+    return { server, queue, landed, pauses, lookups, hashes, clock: () => clock };
+  }
+
+  it("asks_for_the_whole_batch_in_one_lookup_until_the_assets_exist", async () => {
+    const { queue, landed, pauses, lookups, hashes } = late(3);
+    queue.add([photo("a.jpg"), photo("b.jpg")]);
+    await queue.idle();
+    // The rows are over, and leaving loses nothing.
+    expect(queue.items.map((item) => item.state)).toEqual(["done", "done"]);
+    expect(queue.busy).toBe(false);
+    await vi.waitFor(() => {
+      expect(landed).toHaveBeenCalledTimes(1);
+    });
+    expect(pauses).toEqual([1000, 2000, 4000]);
+    // One per file before its upload, then one for the batch per look.
+    expect(lookups()).toHaveLength(6);
+    expect(lookups().at(-1)?.body).toEqual({ blake3: hashes });
+  });
+
+  it("stops_asking_after_two_minutes", async () => {
+    const { queue, landed, lookups, clock } = late(Infinity);
+    queue.add([photo("a.jpg")]);
+    await queue.idle();
+    await vi.waitFor(() => {
+      expect(clock()).toBeGreaterThanOrEqual(120_000);
+    });
+    const asked = lookups().length;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(lookups()).toHaveLength(asked);
+    expect(landed).not.toHaveBeenCalled();
+  });
+
+  it("does_not_watch_a_photo_the_library_already_had", async () => {
+    const server = fakeServer();
+    server.found[HASH] = "stube:photos:asset:old";
+    const { queue } = setup(server);
+    const landed = vi.fn();
+    queue.onLanded(landed);
+    queue.add([photo()]);
+    await queue.idle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(server.routes("POST /api/photos/v1/assets/lookup")).toHaveLength(1);
+    expect(landed).not.toHaveBeenCalled();
   });
 });

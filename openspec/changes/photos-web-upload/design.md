@@ -23,6 +23,8 @@ The change owns no schema or table, has no migration, and adds no event. Files e
 5. `POST /api/files/v1/files` with `on_conflict: "rename"` and `modified_at` from the file's last-modified time.
 6. For an album, wait for the asset by repeating the lookup with growing pauses, for at most 2 minutes. Then `POST /api/photos/v1/albums/{id}/assets`.
 
+After a batch settles, the queue asks the lookup for all its newly created hashes in one call, with the pauses and the 2-minute limit of step 6. Each time new assets appear, the open timeline is read again, anchored on the first tile in view; at the very top it stays at the top. This runs behind the rows, which count as done and raise no leave warning. The web shell delivers no events yet (`client-architecture` task 22.1).
+
 If the browser cannot hash, step 3 is skipped and step 6 uses the hash the finished upload returns.
 
 A retry starts at the step that failed. The create and the album add each keep their `Idempotency-Key` when the answer was lost or may pass, by the rule in `retriesWithSameKey` (`albums.ts`). After any other refusal a retry takes a new key, because the server would replay the stored refusal.
