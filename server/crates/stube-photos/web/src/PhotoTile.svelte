@@ -29,6 +29,7 @@
     active = false,
     picked = false,
     selecting = false,
+    corners,
   }: {
     asset: TimelineAsset;
     api: ApiAccess;
@@ -44,7 +45,20 @@
     active?: boolean;
     picked?: boolean;
     selecting?: boolean;
+    /** Set in rows, which space the tiles themselves: the corners this tile rounds. */
+    corners?: string;
   } = $props();
+
+  const length = $derived.by(() => {
+    if (asset.kind !== "video" || !asset.duration_ms) return null;
+    const seconds = Math.max(1, Math.round(asset.duration_ms / 1000));
+    const two = (n: number): string => String(n).padStart(2, "0");
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    return hours
+      ? `${String(hours)}:${two(minutes)}:${two(seconds % 60)}`
+      : `${String(minutes)}:${two(seconds % 60)}`;
+  });
 
   const placeholder = $derived(thumbHashDataUrl(asset.thumbhash));
   const thumbnail = $derived(thumbnailUrl(api, asset));
@@ -56,10 +70,14 @@
   class="tile"
   class:active
   class:selected={picked}
+  class:flush={corners !== undefined}
+  style:--corners={corners}
   role="option"
   aria-selected={picked}
   tabindex="-1"
-  aria-label="{assetLabel(asset)}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
+  aria-label="{assetLabel(asset)}{length ? `, ${length}` : ''}{asset.favourite
+    ? ', favourite'
+    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
   style:top="{top}px"
   style:left="{left}%"
   style:width="{width}%"
@@ -84,6 +102,14 @@
       onload={() => failed.delete(thumbnail)}
       onerror={() => failed.add(thumbnail)}
     />
+  {/if}
+  {#if asset.favourite}
+    <span class="badge favourite" aria-hidden="true"><Icon name="favourite" size="sm" /></span>
+  {/if}
+  {#if asset.kind === "video"}
+    <span class="badge video" aria-hidden="true">
+      <Icon name="play" size="sm" />{#if length}<span>{length}</span>{/if}
+    </span>
   {/if}
   {#if selecting}
     <span class="mark" aria-hidden="true">{#if picked}<Icon name="check" size="sm" />{/if}</span>
@@ -156,6 +182,61 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .badge {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-sm);
+    background: var(--scrim);
+    color: var(--on-accent);
+    font: var(--type-meta);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .badge.favourite {
+    inset-block-start: var(--space-2);
+    inset-inline-end: var(--space-2);
+    z-index: 1;
+  }
+  .badge.video {
+    inset-block-end: var(--space-2);
+    inset-inline-end: var(--space-2);
+    z-index: 1;
+  }
+  .tile.flush {
+    padding: 0;
+  }
+  .tile.flush img,
+  .tile.flush .unavailable {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--corners);
+  }
+  .tile.flush.selected {
+    box-shadow: none;
+  }
+  /* The frame lies over the picture: accent outside, a light line inside it. */
+  .tile.flush.selected::before {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    border: 2px solid var(--accent);
+    border-radius: var(--corners);
+    box-shadow: inset 0 0 0 1px var(--surface-raised);
+    pointer-events: none;
+  }
+  .tile.flush .mark {
+    z-index: 2;
+  }
+  .tile.flush.active::after {
+    inset: 0;
+    border-radius: var(--corners);
+    z-index: 2;
   }
   .tile .placeholder {
     filter: blur(var(--space-1));
