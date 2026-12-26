@@ -5348,6 +5348,7 @@ dependencies = [
  "stube-identity",
  "stube-sdk",
  "stube-testkit",
+ "stube-web-embed",
  "tokio",
  "tower",
  "uuid",

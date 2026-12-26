@@ -1,0 +1,26 @@
+{
+  "name": "@stube/contacts-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The shared household address book.",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@stube/sdk": "workspace:*",
+    "@stube/ui": "workspace:*",
+    "svelte": "catalog:"
+  },
+  "devDependencies": {
+    "@stube/vite-plugin": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "axe-core": "4.14.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/svelte": "5.4.2",
+    "@vitest/browser-playwright": "5.1.2",
+    "playwright": "1.65.1",
+    "vite": "catalog:",
+    "vitest": "5.1.2"
+  }
+}

@@ -5,6 +5,18 @@ Every member except guests can read, change and delete every card in
 **Household**. Keep your personal account as the default destination.
 Stube cannot distinguish a private card deliberately saved to Household.
 
+## Find a number in Stube
+
+With Contacts enabled, open **Contacts** on the web desktop.
+Search by name or number. Spaces, parentheses and dashes in a number
+do not affect the search. Only the first number on each card appears.
+Choose **Refresh** to see a change from another device. Stube does not
+read your phone’s personal address book.
+
+For a cross-client check, repeat the search after step 2 below in two web sessions. Verify that **Private test** never appears. Change the second
+account to a guest and refresh both sessions. The previous results should
+disappear. Use a disposable household for this role change.
+
 ## Connect
 
 1. On a test server built with `cargo build -p stube --features contacts`,

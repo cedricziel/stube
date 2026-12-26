@@ -146,6 +146,12 @@ impl Module for Contacts {
 
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
+        contributions.add(stube_web_embed::bundle!("web/dist"));
+        contributions.add(
+            stube_sdk::surface::ClientSurface::new()
+                .nav("Contacts", "user")
+                .route("/contacts/cards"),
+        );
         contributions.add(stube_sdk::WellKnownClaim::new("carddav", "/dav/contacts/"));
         for route in dav::routes() {
             contributions.add(route);
