@@ -8,6 +8,7 @@
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
+  import PhoneBackups from "./PhoneBackups.svelte";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, canUseAlbums, parseAlbumRoute } from "./albums.ts";
   import { parseAssetRoute } from "./routes.ts";
@@ -1233,6 +1234,7 @@
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
   <header class="topbar">
     <h1>Photos</h1>
+    {#if albumsAllowed}<PhoneBackups api={ctx.api} signal={ctx.signal} />{/if}
     {#if members}
       <div class="views" bind:this={views}>
         <RadioGroup
