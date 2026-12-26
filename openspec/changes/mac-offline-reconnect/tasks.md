@@ -13,7 +13,7 @@ Each group is a separate reviewed PR. Start each task with the named failing tes
 
 ## 3. Recover interrupted edits before exposing upload
 
-- [ ] 3.1 Fail `lost_reply_keeps_later_edit`, `stop_exports_unsent_snapshot` and `revocation_blocks_resume`. Share reconciliation decisions with Linux, stage exact retries and protect recovery through process death. Update stube-feature and run Linux regressions.
+- [x] 3.1 Fail `lost_reply_keeps_later_edit`, `stop_exports_unsent_snapshot` and `revocation_blocks_resume`. Share reconciliation decisions with Linux, stage exact retries and protect recovery through process death. Update stube-feature and run Linux regressions.
 
 ## 4. Send reviewed edits from Hub
 
