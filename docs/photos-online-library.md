@@ -16,7 +16,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
 
-A tile can carry small white marks. Each has a dark outline, so it reads on any picture:
+A tile can carry small white marks. The heart and the motion badge have a dark outline, and a video’s play glyph and length sit on a small dark pill, so each reads on any picture:
 
 - A **heart** at the top right means the server has that photo or video marked as a favourite.
 - A **motion photo** has a circular badge at the bottom left. The second photo in the first row shows this badge and a favourite heart. Opening it shows the still image; choose **Play motion** to play its short clip.

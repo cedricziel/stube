@@ -503,7 +503,7 @@ class StubeMediaTile extends StatelessWidget {
                   child: const ExcludeSemantics(child: _OnPictureMotion()),
                 ),
               ),
-            if (item.video && duration != null)
+            if (item.video)
               Align(
                 alignment: Alignment.bottomRight,
                 child: Padding(
@@ -512,28 +512,12 @@ class StubeMediaTile extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.bottomRight,
                     child: ExcludeSemantics(
-                      key: durationBadgeKey,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const _OnPictureIcon(name: 'play'),
-                          SizedBox(width: tokens?.space1 ?? 0),
-                          MediaQuery.withClampedTextScaling(
-                            maxScaleFactor: badgeTextScaleMax,
-                            child: _OnPictureText(duration),
-                          ),
-                        ],
+                      child: _VideoPill(
+                        key: duration == null ? null : durationBadgeKey,
+                        duration: duration,
                       ),
                     ),
                   ),
-                ),
-              )
-            else if (item.video)
-              Align(
-                alignment: Alignment.bottomRight,
-                child: Padding(
-                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: const _OnPictureIcon(name: 'play'),
                 ),
               ),
             if (selected)
@@ -626,6 +610,60 @@ List<Shadow> _ring(Color colour) => <Shadow>[
     ),
 ];
 
+/// The play glyph and a video's length on one small dark pill, which carries their contrast.
+class _VideoPill extends StatelessWidget {
+  const _VideoPill({required this.duration, super.key});
+
+  /// The length in words, or null when it is not known.
+  final String? duration;
+
+  /// Dark enough for white text at 4.5:1 over a white picture.
+  static const _depth = 0.65;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    final colours = _markColours(context);
+    final space = tokens?.space1 ?? 0;
+    // Six and two logical pixels on the 4 px grid.
+    final down = space / 2;
+    final across = space + down;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: colours.under.withValues(alpha: _depth),
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: across, vertical: down),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            StubeIcon(
+              'play',
+              size: tokens?.iconSm,
+              color: colours.on,
+              filled: true,
+            ),
+            if (duration case final length?) ...<Widget>[
+              SizedBox(width: space),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
+                child: Text(
+                  length,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colours.on),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _OnPictureIcon extends StatelessWidget {
   const _OnPictureIcon({required this.name});
 
@@ -651,24 +689,6 @@ class _OnPictureMotion extends StatelessWidget {
     color: _markColours(context).on,
     shadows: _ring(_markColours(context).under),
   );
-}
-
-class _OnPictureText extends StatelessWidget {
-  const _OnPictureText(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final colours = _markColours(context);
-    return Text(
-      text,
-      maxLines: 1,
-      softWrap: false,
-      style: Theme.of(context).textTheme.bodySmall
-          ?.copyWith(color: colours.on, shadows: _ring(colours.under)),
-    );
-  }
 }
 
 class _SectionHeader extends SliverPersistentHeaderDelegate {

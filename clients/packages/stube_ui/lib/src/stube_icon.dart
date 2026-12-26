@@ -34,7 +34,7 @@ class StubeIcon extends StatelessWidget {
   final bool filled;
 
   /// How far [outline] reaches past a stroke on each side, in logical pixels.
-  static const outlineWidth = 1.3;
+  static const outlineWidth = 1.0;
 
   /// The shared set draws on a grid of this many units.
   static const _grid = 24.0;

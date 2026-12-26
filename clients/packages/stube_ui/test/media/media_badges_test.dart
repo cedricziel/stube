@@ -261,18 +261,14 @@ void main() {
           theme: theme,
         ),
       );
-      for (final key in <Key>[_favouriteKey, _durationKey]) {
-        expect(
-          find.descendant(
-            of: find.byKey(key),
-            matching: find.byWidgetPredicate(
-              (w) => w is DecoratedBox || w is ColoredBox,
-            ),
-          ),
-          findsNothing,
-          reason: 'no box hides the picture',
-        );
-      }
+      expect(
+        find.descendant(
+          of: find.byKey(_favouriteKey),
+          matching: find.byType(DecoratedBox),
+        ),
+        findsNothing,
+        reason: 'no box behind a glyph',
+      );
       final onMedia = Color(colors.onMedia);
       final icon = tester.widget<StubeIcon>(_heart(find.byKey(_favouriteKey)));
       expect(icon.color, onMedia);
@@ -280,7 +276,17 @@ void main() {
       expect(icon.filled, isTrue, reason: 'a favourite, not an empty button');
       final text = tester.widget<Text>(find.text('1:05'));
       expect(text.style!.color, onMedia);
-      expect(text.style!.shadows, isNotEmpty);
+      expect(text.style!.shadows, isNull);
+      final play = tester.widget<StubeIcon>(_play(find.byKey(_durationKey)));
+      expect(play.color, onMedia);
+      expect(play.outline, isNull);
+      final box = find.descendant(
+        of: find.byKey(_durationKey),
+        matching: find.byType(DecoratedBox),
+      );
+      final pill =
+          tester.widget<DecoratedBox>(box).decoration as ShapeDecoration;
+      expect(pill.shape, isA<StadiumBorder>());
       // Evening and Day alike: the badge never follows the page's ink.
       expect(_contrast(onMedia, Color(colors.media)), greaterThan(7));
 
@@ -356,11 +362,27 @@ void main() {
             marked: true,
             motion: motion,
           );
+          if (!motion) {
+            // The length and its glyph sit on a pill; measure the pill around them.
+            final pill = tester.getRect(find.byKey(_durationKey));
+            for (final at in <Offset>[
+              pill.centerLeft + const Offset(3, 0),
+              pill.centerRight - const Offset(3, 0),
+              pill.topCenter + const Offset(0, 1),
+              pill.bottomCenter - const Offset(0, 1),
+            ]) {
+              expect(
+                _contrast(onMedia, shot(at)),
+                greaterThanOrEqualTo(4.5),
+                reason: 'the pill at $at over a $level picture',
+              );
+            }
+            final text = tester.getRect(find.text('1:05'));
+            expect(shot(text.center - Offset(text.width / 8, 0)), onMedia);
+          }
           for (final (mark, needed) in <(Finder, double)>[
             (find.byKey(_favouriteKey), 3),
             if (motion) (find.byIcon(Icons.motion_photos_on), 3),
-            if (!motion) (_play(find.byType(StubeMediaTile)), 3),
-            if (!motion) (find.text('1:05'), 4.5),
           ]) {
             final area = tester.getRect(mark);
             var edges = 0;
@@ -423,6 +445,22 @@ void main() {
       }
     });
   }
+
+  testWidgets('a_video_without_a_length_keeps_the_pill_round_its_glyph', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(_tile(const StubeMediaItem(id: 'v', caption: 'Day', video: true))),
+    );
+    final pill = find.ancestor(
+      of: _play(find.byType(StubeMediaTile)),
+      matching: find.byWidgetPredicate(
+        (w) => w is DecoratedBox && w.decoration is ShapeDecoration,
+      ),
+    );
+    expect(pill, findsOneWidget);
+    expect(find.byKey(_durationKey), findsNothing);
+  });
 
   testWidgets('a_tile_without_marks_is_the_picture_alone', (tester) async {
     tester.view.physicalSize = const Size(400, 400);
