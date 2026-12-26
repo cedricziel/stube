@@ -2,6 +2,11 @@ import { armor, Decrypter, Encrypter } from "age-encryption";
 import type { ModuleContext } from "@stube/sdk";
 import { blake3Hex } from "./blake3.ts";
 
+export interface Snapshot {
+  text: string;
+  copy: string;
+}
+
 export interface Note {
   name: string;
   text: string;
@@ -40,12 +45,15 @@ export async function deviceDraft(
   }
 
   return {
+    current: () => localStorage.getItem(key) === saved,
     get saved() {
       return saved;
     },
-    async save(note: Note, phrase: string) {
-      if (saved !== null || !phrase.trim()) throw new Error("Cannot save");
-      check(null);
+    async save(note: Note, phrase: string, replace = false) {
+      const previous = saved;
+      if ((previous !== null) !== replace || !phrase.trim())
+        throw new Error("Cannot save");
+      check(previous);
       validate(note);
       const writer = new Encrypter();
       writer.setPassphrase(phrase);
@@ -53,9 +61,10 @@ export async function deviceDraft(
         await writer.encrypt(JSON.stringify({ owner, ...note })),
       );
       await navigator.locks.request(key, () => {
-        check(null);
+        check(previous);
         localStorage.setItem(key, copy);
         saved = copy;
+        window.dispatchEvent(new Event("stube-draft"));
       });
     },
     async unlock(phrase: string): Promise<Note> {
@@ -79,6 +88,7 @@ export async function deviceDraft(
         check(copy);
         localStorage.removeItem(key);
         saved = null;
+        window.dispatchEvent(new Event("stube-draft"));
       });
     },
   };

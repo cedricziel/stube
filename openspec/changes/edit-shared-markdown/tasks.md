@@ -29,3 +29,4 @@
 
 - [x] 5.1 Fail `recovers_encrypted_draft` in the Hub host after reload and `isolates_draft` in Chromium. Save a private snapshot explicitly, unlock only within its original scope, refuse stale replacement and allow confirmed removal.
 - [ ] 5.2 Run the focused browser, module and spec checks and verify. Keep physical iPhone and iPad proof separate from simulated touch input and require green CI.
+- [x] 5.3 Fail `replaces_atomically` and extend `recovers_encrypted_draft`. Preserve the previous snapshot on failure and invalidate stale confirmation.

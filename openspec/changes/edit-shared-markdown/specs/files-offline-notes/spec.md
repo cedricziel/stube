@@ -78,3 +78,9 @@ persisted by this feature. Recovery SHALL never start a transfer.
 - **WHEN** a different window has already saved a snapshot for the same folder
 - **THEN** the editor cannot silently replace or delete that snapshot
 - **AND** the member can explicitly confirm removal of the current device copy
+
+#### Scenario: Update a locked snapshot safely
+
+- **WHEN** a member explicitly confirms replacing the locked copy
+- **THEN** a failed write preserves the previous snapshot
+- **AND** later edits or another tab changing the copy invalidate the save confirmation

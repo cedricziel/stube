@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
-  import { deviceDraft, type Note } from "./device-draft.ts";
+  import { deviceDraft, type Note, type Snapshot } from "./device-draft.ts";
 
   let {
     ctx,
@@ -10,6 +10,7 @@
     name,
     text,
     busy = $bindable(),
+    snapshot = $bindable(),
     restore,
   }: {
     ctx: ModuleContext;
@@ -17,6 +18,7 @@
     name: string;
     text: string;
     busy: boolean;
+    snapshot: Snapshot | undefined;
     restore: (note: Note) => void;
   } = $props();
 
@@ -26,18 +28,32 @@
   let keeping = $state(false);
   let removing = $state(false);
   let error = $state("");
-  let status = $state("");
+  let removed = $state(false);
+  function refresh() {
+    if (draft && !draft.current()) {
+      draft = undefined;
+      phrase = "";
+      snapshot = undefined;
+      removed = false;
+      error = "Device copy changed. Close and reopen the editor.";
+    }
+  }
   const leave = new AbortController();
   onMount(() => {
     void deviceDraft(ctx, parent, leave.signal)
       .then((result) => {
         draft = result;
+        if (snapshot?.copy !== result.saved) snapshot = undefined;
         saved = result.saved !== null;
       })
       .catch(() => {
         error = "Device storage unavailable.";
       });
+    window.addEventListener("storage", refresh);
+    window.addEventListener("stube-draft", refresh);
     return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("stube-draft", refresh);
       leave.abort();
       busy = false;
     };
@@ -46,24 +62,29 @@
   async function change() {
     if (!draft || busy) return;
     busy = true;
-    error = status = "";
+    error = "";
+    removed = false;
     try {
       if (removing) {
         await draft.remove();
-        status = "Locked copy removed.";
-      } else if (saved) {
+        snapshot = undefined;
+        removed = true;
+      } else if (saved && !keeping) {
         const note = await draft.unlock(phrase);
-        if (!name && !leave.signal.aborted && !ctx.signal.aborted)
+        if (!name && !leave.signal.aborted && !ctx.signal.aborted) {
+          if (draft.saved) snapshot = { text: note.text, copy: draft.saved };
           restore(note);
+        }
       } else {
-        await draft.save({ name, text }, phrase);
-        status = "Locked copy saved on this device.";
+        const edited = text;
+        await draft.save({ name, text }, phrase, saved);
+        if (draft.saved) snapshot = { text: edited, copy: draft.saved };
       }
       saved = draft.saved !== null;
       keeping = removing = false;
     } catch {
       error =
-        saved && !removing
+        saved && !removing && !keeping
           ? "Could not unlock this draft. Check your passphrase and folder."
           : "Could not change the device copy. Check storage and reopen the editor.";
     } finally {
@@ -88,11 +109,20 @@
       Confirm removal
     </Button>
   {:else}
-    {#if saved && name}
+    {#if saved && name && !keeping}
       <p>
         This folder has a locked copy. Editing or discarding this draft leaves
         that copy unchanged.
       </p>
+      {#if snapshot !== undefined}
+        <Button
+          onclick={() => {
+            keeping = true;
+          }}
+        >
+          Update locked copy
+        </Button>
+      {/if}
     {:else if saved || keeping}
       <TextField
         type="password"
@@ -100,12 +130,16 @@
         label="Draft passphrase"
         bind:value={phrase}
         disabled={busy}
-        description={saved
+        description={saved && !keeping
           ? "Unlock the copy for this folder."
           : "Use a long, unique passphrase. It cannot be reset. Only the current note is saved, without the map."}
       />
       <Button disabled={busy || !phrase.trim()} onclick={change}>
-        {saved ? "Unlock draft" : "Lock draft"}
+        {saved
+          ? keeping
+            ? "Confirm replacement"
+            : "Unlock draft"
+          : "Lock draft"}
       </Button>
     {:else if name}
       <Button
@@ -116,7 +150,17 @@
         Keep on device
       </Button>
     {/if}
-    {#if saved}
+    {#if keeping}
+      <Button
+        disabled={busy}
+        onclick={() => {
+          phrase = "";
+          keeping = false;
+        }}
+      >
+        Cancel
+      </Button>
+    {:else if saved}
       <Button
         variant="quiet"
         disabled={busy}
@@ -131,5 +175,12 @@
   {/if}
 {/if}
 {#if busy}<p role="status">Working on device copy…</p>{/if}
-{#if status}<p role="status">{status}</p>{/if}
+{#if removed}<p role="status">Locked copy removed.</p>{/if}
+{#if draft && snapshot !== undefined}
+  <p role="status">
+    {text === snapshot.text
+      ? "Locked copy saved on this device."
+      : "Later edits are unsaved."}
+  </p>
+{/if}
 {#if error}<p role="alert">{error}</p>{/if}

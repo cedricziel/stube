@@ -182,6 +182,14 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
     await page.getByRole("button", { name: "Lock draft" }).tap();
     await page.getByText("Locked copy saved on this device.").waitFor();
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await page.getByRole("button", { name: "Resume note", exact: true }).tap();
+    await editor.fill("# Private detour updated");
+    await page.getByText("Later edits are unsaved.").waitFor();
+    await page.getByRole("button", { name: "Update locked copy" }).tap();
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Confirm replacement" }).tap();
+    await page.getByText("Locked copy saved on this device.").waitFor();
     const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
     expect(stored).toContain("AGE ENCRYPTED FILE");
     for (const secret of ["Private detour", NOTE.name, "separate synthetic test phrase"])
@@ -195,12 +203,12 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
     await page.getByRole("button", { name: "Unlock draft" }).tap();
     await editor.waitFor();
-    expect(await editor.inputValue()).toBe("# Private detour");
+    expect(await editor.inputValue()).toBe("# Private detour updated");
     await page.getByRole("button", { name: "Remove locked copy" }).tap();
     await page.getByRole("button", { name: "Confirm removal" }).tap();
     await page.getByText("Locked copy removed.").waitFor();
     expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("AGE ENCRYPTED FILE");
-    expect(await editor.inputValue()).toBe("# Private detour");
+    expect(await editor.inputValue()).toBe("# Private detour updated");
     expect(errors).toEqual([]);
   }, 60000);
 

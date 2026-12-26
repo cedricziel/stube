@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Note } from "./device-draft.ts";
+  import type { Note, Snapshot } from "./device-draft.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { fileContent, toProblem, type FileNode } from "./api.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
@@ -48,6 +48,7 @@
   let error = $state("");
   let confirming = $state(false);
   let busy = $state(false);
+  let snapshot = $state.raw<Snapshot>();
   let reading = $state(false);
   let map = $state.raw<File>();
   let url = $state("");
@@ -192,7 +193,7 @@
       {#await recovery then module}
         {#if module}
           {@const DraftCopy = module.default}
-          <DraftCopy {ctx} {parent} {name} {text} bind:busy restore={(note: Note) => {
+          <DraftCopy {ctx} {parent} {name} {text} bind:busy bind:snapshot restore={(note: Note) => {
             name = note.name;
             text = note.text;
             error = "";
