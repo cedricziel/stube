@@ -181,6 +181,7 @@ async fn write(
     let mut file = private(&tmp)?;
     file.write_all(manifest.to_string().as_bytes())?;
     file.sync_all()?;
+    super::verify::inspect_manifest(set, ".manifest").await?;
     fs::rename(tmp, set.join("manifest.json"))?;
     File::open(set)?.sync_all()?;
     Ok(())
