@@ -18,6 +18,16 @@ class _Server extends NativeServer {
   _Server(super.households);
   bool bought = false, added = false;
   String? due;
+  String? garden;
+  String name = 'Shopping';
+  int listRevision = 1;
+  String addedTo = 'home', assignedTo = 'home';
+  Map<String, Object?> list(String id, String title) => {
+    'id': id,
+    'name': title,
+    'revision': listRevision,
+    'legacy': id == 'home' ? 'shopping' : null,
+  };
   bool denyRoster = false, left = false;
   int status = 200;
   final writes = <(String?, String)>[];
@@ -50,15 +60,31 @@ class _Server extends NativeServer {
           'title': 'Failed',
         });
       }
+      final input = jsonDecode(body) as Map<String, dynamic>;
+      if (path.endsWith('/lists')) {
+        expect(request.method, 'POST');
+        expect(input, {'name': 'Garden'});
+        garden = 'Garden';
+        return reply(list('garden', garden!));
+      }
+      if (path.endsWith('/lists/garden')) {
+        expect(request.method, 'PUT');
+        expect(input, {'name': 'Yard', 'revision': 1});
+        listRevision++;
+        garden = 'Yard';
+        return reply(list('garden', garden!));
+      }
       if (path.endsWith('/shopping')) {
-        expect(jsonDecode(body), {'label': 'Rice'});
+        addedTo = input.remove('list_id') as String;
+        expect(input, {'label': 'Rice'});
         added = true;
       } else if (path.endsWith('/milk/checked')) {
         expect(request.method, 'PUT');
         expect(jsonDecode(body), {'revision': 3, 'checked': true});
         bought = true;
       } else if (path.endsWith('/chores')) {
-        expect(jsonDecode(body), {
+        assignedTo = input.remove('list_id') as String;
+        expect(input, {
           'title': 'Bins',
           'due_on': '2026-12-29',
           'assignee': 'sam',
@@ -71,20 +97,34 @@ class _Server extends NativeServer {
       }
       return reply({});
     }
+    final id = request.url.queryParameters['list_id'];
+    if (path.endsWith('/lists')) {
+      final next = request.url.queryParameters['cursor'] == 'next';
+      return reply({
+        'items': [
+          if (!next)
+            list('home', name)
+          else if (garden != null)
+            list('garden', garden!),
+        ],
+        'next_cursor': next ? null : 'next',
+      });
+    }
     return reply({
       'items': switch (path) {
         '/api/tasks/v1/shopping' => [
-          {
-            'id': 'milk',
-            'label': 'Milk',
-            'checked': bought,
-            'revision': bought ? 4 : 3,
-          },
-          if (added)
+          if (id == 'home')
+            {
+              'id': 'milk',
+              'label': 'Milk',
+              'checked': bought,
+              'revision': bought ? 4 : 3,
+            },
+          if (added && addedTo == id)
             {'id': 'rice', 'label': 'Rice', 'checked': false, 'revision': 1},
         ],
         '/api/tasks/v1/chores' => [
-          if (due != null)
+          if (due != null && assignedTo == id)
             {'id': 'bins', 'title': 'Bins', 'due_on': due, 'assignee': 'sam'},
         ],
         '/api/v1/household/members' => [
@@ -166,18 +206,76 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('native household tasks', (t) async {
-    await open(t);
-    await tap(t, 'Buy');
-    expect(find.text('Undo'), findsOneWidget);
+  Future<void> assign(WidgetTester t) async {
     await tap(t, 'Weekly chore');
     await t.enterText(find.byType(TextField).first, 'Bins');
     await t.enterText(find.byType(TextField).last, '2026-12-29');
-    await t.tap(find.byType(DropdownButton<String>));
+    await t.tap(find.byType(DropdownButton<String>).last);
     await t.pumpAndSettle();
     expect(find.text('Guest'), findsNothing);
     await tap(t, 'Sam');
     await tap(t, 'Assign weekly');
+  }
+
+  Future<void> newList(WidgetTester t) async {
+    await tap(t, 'New list');
+    await t.enterText(find.byType(TextField), 'Garden');
+    await tap(t, 'Create');
+  }
+
+  Future<void> select(WidgetTester t, String name) async {
+    await t.tap(find.byType(DropdownButton<String>).first);
+    await t.pumpAndSettle();
+    await t.tap(find.text(name).last);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('mixed named lists', (t) async {
+    await open(t);
+    await newList(t);
+    expect(find.text('Milk'), findsNothing);
+    await t.enterText(find.byType(TextField), 'Rice');
+    await tap(t, 'Add');
+    await assign(t);
+    await tap(t, 'Rename');
+    await t.enterText(find.byType(TextField), 'Yard');
+    await tap(t, 'Save');
+    await select(t, 'Shopping');
+    expect(find.text('Milk'), findsOneWidget);
+    expect(find.text('Rice'), findsNothing);
+    expect(find.text('Bins'), findsNothing);
+    await select(t, 'Yard');
+    expect(find.text('Bins'), findsOneWidget);
+    expect(find.text('Rice'), findsOneWidget);
+  });
+  testWidgets('stale rename', (t) async {
+    await open(t);
+    await tap(t, 'Rename');
+    await t.enterText(find.byType(TextField), 'Food');
+    server.name = 'Pantry';
+    server.listRevision++;
+    server.status = 409;
+    await tap(t, 'Save');
+    expect(jsonDecode(server.writes.first.$2), {'name': 'Food', 'revision': 1});
+    expect(find.text('Pantry'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+  });
+  testWidgets('denied list retry', (t) async {
+    await open(t);
+    server.status = 503;
+    await newList(t);
+    server.status = 403;
+    await tap(t, 'Retry');
+    expect(server.writes.last, server.writes.first);
+    expect(find.text('Shopping'), findsNothing);
+    expect(find.text('Garden'), findsNothing);
+    expect(find.text('Tasks unavailable'), findsOneWidget);
+  });
+  testWidgets('native household tasks', (t) async {
+    await open(t);
+    await tap(t, 'Done');
+    expect(find.text('Undo'), findsOneWidget);
+    await assign(t);
     await tap(t, 'Complete');
     expect(find.text('Sam · 2027-01-05'), findsOneWidget);
     expect(find.text('Undo'), findsOneWidget);
@@ -198,7 +296,7 @@ void main() {
     await open(t);
     server.bought = true;
     server.status = 409;
-    await tap(t, 'Buy');
+    await tap(t, 'Done');
     expect(find.text('Undo'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(find.textContaining('list changed'), findsOneWidget);

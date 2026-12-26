@@ -1,0 +1,22 @@
+## ADDED Requirements
+
+### Requirement: Shared named task lists in Hub
+
+Hub SHALL offer the household’s named lists, including existing defaults, and let authorized members mix simple and weekly tasks in any list.
+
+#### Scenario: Organize a project
+
+- **WHEN** a member creates Garden, adds seeds and weekly watering, renames the list and switches away and back
+- **THEN** the same list contains both tasks and another list shows its own contents
+- **AND** the same member sees the same confirmed state via REST, MCP and web Tasks
+
+#### Scenario: Retry and conflict
+
+- **WHEN** a list creation or rename has an uncertain outcome
+- **THEN** Retry keeps its original body and Idempotency-Key
+- **AND** on 409 urn:stube:problem:conflict with a changed revision Hub shows the current name before another edit
+
+#### Scenario: Revoke access
+
+- **WHEN** a read, write or retry returns 403 urn:stube:problem:forbidden
+- **THEN** Hub clears names, rows and drafts, and the same user is denied on REST, MCP and web
