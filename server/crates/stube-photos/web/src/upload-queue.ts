@@ -209,9 +209,11 @@ export class UploadQueue {
       this.#next += 1;
       const refused = !ok
         ? "Not a photo or video that Photos can show"
-        : this.#page
-          ? null
-          : UNKNOWN;
+        : file.size === 0
+          ? "This file is empty"
+          : this.#page
+            ? null
+            : UNKNOWN;
       this.#items.push({
         id: `photo-${String(this.#next)}`,
         file,
@@ -219,7 +221,7 @@ export class UploadQueue {
         sent: 0,
         state: refused ? "failed" : "queued",
         note: refused,
-        retryable: ok,
+        retryable: ok && file.size > 0,
         controller: new AbortController(),
         hash: null,
         preparing: null,
