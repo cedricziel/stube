@@ -458,6 +458,13 @@ pub(crate) fn index_request(
     Ok(EnqueueRequest::typed(&request)?.dedup_key(format!("node:{}", id.uuid())))
 }
 
+/// Whether `name` is a file the Mac leaves beside the one copied: an `AppleDouble` companion
+/// (`._name`) or `.DS_Store`. Such a file is stored and served but never a search result;
+/// other dotfiles are searchable.
+fn is_mac_helper(name: &str) -> bool {
+    name == ".DS_Store" || name.starts_with("._")
+}
+
 #[derive(Debug)]
 struct IndexEvents(Slot);
 
@@ -527,6 +534,9 @@ impl DocumentSource for FilesDocuments {
                 .flatten();
             let mut live = Vec::with_capacity(rows.len());
             for row in rows {
+                if is_mac_helper(&row.name) {
+                    continue;
+                }
                 if Chain::load(&mut tx, row.id)
                     .await?
                     .is_some_and(|chain| chain.is_live())
@@ -730,7 +740,7 @@ async fn index_node(
     let live = Chain::load(&mut tx, row.id)
         .await?
         .is_some_and(|chain| chain.is_live());
-    if live {
+    if live && !is_mac_helper(&row.name) {
         let document = document(ctx, scope, row).await?;
         ctx.search()
             .map_err(|error| Problem::internal(&error))?
@@ -768,6 +778,25 @@ mod tests {
         assert!(indexable_text("application/json"));
         assert!(!indexable_text("application/pdf"));
         assert!(!indexable_text("application/problem+json"));
+    }
+
+    #[test]
+    fn mac_helper_names_are_exactly_these() {
+        for name in [".DS_Store", "._Mietvertrag.txt", "._", "._.DS_Store"] {
+            assert!(is_mac_helper(name), "{name}");
+        }
+        for name in [
+            "Mietvertrag.txt",
+            ".gitignore",
+            ".env.example",
+            ".DS_Store.txt",
+            ".ds_store",
+            "a._b",
+            "_.txt",
+            ".",
+        ] {
+            assert!(!is_mac_helper(name), "{name}");
+        }
     }
 
     #[test]
