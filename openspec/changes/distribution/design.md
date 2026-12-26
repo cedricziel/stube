@@ -673,6 +673,11 @@ The Compose recovery slice uses the D3 command names and environment
 settings before the general configuration and upgrade commands land.
 On PostgreSQL 16 as well as newer clients select core and m_* schemas
 explicitly instead of --exclude-extension (vector lives in public). Provision btree_gin on the replacement too, since Search and Music index household UUIDs with GIN.
+When the exported snapshot has the trigram title index, also select the trusted
+pg_trgm extension in pg_dump. The archive records whether the operator class
+lives in core or public. Omit SQL comments in these dumps so the restricted
+restore login need not own an existing extension. The replacement needs the
+pg_trgm package for an indexed backup. Word-only backups do not request it.
 Use the exporting transaction itself for the object list. Record each
 household UUID, hash and size alongside row counts in the manifest for
 offline verification. The portable workflow requires --with-blobs and

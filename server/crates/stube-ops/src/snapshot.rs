@@ -145,7 +145,13 @@ async fn write(
     let version = env!("CARGO_PKG_VERSION");
     let dump = set.join("database.dump");
     let output = private(&dump)?;
-    pg::dump(url, snapshot, output.try_clone()?).await?;
+    // Check the same snapshot as the dump. Asking pg_dump for an absent
+    // extension would break backups on servers with word search alone.
+    let trigram: bool =
+        sqlx::query_scalar("SELECT to_regclass('core.search_documents_title_trgm') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+    pg::dump(url, snapshot, trigram, output.try_clone()?).await?;
     output.sync_all()?;
     let keys: Vec<(i32, String)> = sqlx::query_as("SELECT version, left(encode(sha256(key_check),'hex'),16) FROM core.sealing_keys ORDER BY version").fetch_all(&mut *tx).await?;
     if keys.is_empty() {

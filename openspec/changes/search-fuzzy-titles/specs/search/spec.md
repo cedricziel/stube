@@ -48,3 +48,17 @@ The core SHALL create the trigram extension and the title index only when the da
 
 - **WHEN** die Erweiterung fehlt
 - **THEN** antwortet die Suche aus Wörtern ohne Fehlermeldung
+
+### Requirement: Restoring a household preserves title search
+
+A backup made with the trigram title index SHALL include the trusted PostgreSQL extension needed to rebuild it in its original schema. Deep verification and clean restore SHALL use the existing restricted restore roles. A household without trigram support SHALL still be able to back up, verify and restore its word search.
+
+#### Scenario: An indexed title survives replacement
+
+- **WHEN** a household backs up a private file named `Mietvertrag.txt` and restores it on a clean server with trigram support
+- **THEN** the owner can still find it with `Mietvertag` and an invited member without access cannot
+
+#### Scenario: No trigram extension at backup
+
+- **WHEN** the server has no trigram extension
+- **THEN** deep verification and clean restore succeed without installing it and the owner can find the file by its full word

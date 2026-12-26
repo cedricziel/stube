@@ -12,3 +12,7 @@ One group, one PR, commit scope `core`. Each task names the failing test that pr
 
 - [x] 2.1 `core.search_ensure_trigram()` returns false and does not fail for a role that may not create the extension; prove with `query::tests::ensure_trigram_returns_false_without_privilege`.
 - [x] 2.2 With the extension absent, search answers from words alone and reports no error; prove with `query::tests::search_works_without_trigram_support`.
+
+## 3. Title search after household recovery
+
+- [x] 3.1 Preserve the trigram index dependency in the schema-filtered dump. Prove with `deploy/tests/recovery.sh` and its `check_title_search` before backup and after clean restore, including a private denial. Repeat with pg_trgm already in public and with the extension unavailable.

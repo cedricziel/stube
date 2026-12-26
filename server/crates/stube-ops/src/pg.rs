@@ -43,8 +43,18 @@ fn client(tool: &str, url: &Url) -> Result<(Command, NamedTempFile)> {
     Ok((cmd, file))
 }
 
-pub(super) async fn dump(url: &Url, snapshot: &str, output: std::fs::File) -> Result<()> {
+pub(super) async fn dump(
+    url: &Url,
+    snapshot: &str,
+    trigram: bool,
+    output: std::fs::File,
+) -> Result<()> {
     let (mut cmd, _file) = client("pg_dump", url)?;
+    if trigram {
+        // Schema filters omit extensions. Keep the operator class in its original
+        // schema, but never try to comment on an administrator's existing extension.
+        cmd.args(["--extension=pg_trgm", "--no-comments"]);
+    }
     cmd.args([
         "--format=custom",
         "--no-owner",
