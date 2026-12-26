@@ -91,14 +91,14 @@ final class MacJournal {
       _persist();
       return;
     }
-    _unverified.remove(node.id);
+    final cleared = _unverified.remove(node.id);
     _entries[node.id] = (
       id: node.id,
       name: node.name,
       hash: node.blake3!,
       version: node.contentVersion!,
     );
-    if (old != _entries[node.id] || _checked == null) _persist();
+    if (cleared || old != _entries[node.id] || _checked == null) _persist();
   }
 
   /// Commit a completed pass without exposing partially written metadata.

@@ -74,6 +74,17 @@ void main() {
       expect(reopen().checked, timestamp);
     },
   );
+  test('reappearing_remote_clears_review_before_interruption', () async {
+    save();
+    reopen().save();
+    expect(reopen().review, 1);
+    reopen().record(file, true);
+    final result = await reopen().inspect(
+      (_) async => Uint8List.fromList([42]),
+    );
+    expect(result.pending, 1);
+    expect(result.review, 0);
+  });
   test('absent_remote_needs_review', () async {
     save();
     reopen().save();
