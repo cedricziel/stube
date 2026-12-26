@@ -14,7 +14,8 @@
 #      container is untouched, nothing in the database changed, no set is left behind; then plain
 #      `up -d` with the same destination, which Compose answers by replacing the server's container
 #      before the step fails (nothing in the data changes, the older server is started again)
-#   3. the OLD Compose files with a NEW image (image-only change): the update goes on, no copy
+#   3. the OLD Compose files with a NEW image (image-only change): the update goes on, no copy, and
+#      the server records that the step did not run (and leaves that alone on a restart)
 #   4. the update as the guide says (`pull`, `run --rm --no-deps upgrade`, `up -d`) with the new
 #      Compose files, a destination and a changed database image (same PostgreSQL major): the old
 #      server answers until `up`, one database-only copy is left, the data survives
@@ -159,6 +160,12 @@ echo "== 3. old Compose files with the new image: the update goes on, without a 
 dc "$work/old" "$project_b" "$new_image" up -d --wait >/dev/null || fail "an image-only update did not start"
 ready "$port_b" || fail "the new server is not ready on the old Compose files"
 test "$(sets | wc -l | tr -d ' ')" = 0 || fail "an image-only update made a copy"
+# The step did not run for this update, so the server says so (and a restart leaves that as it is).
+record=$(dc "$work/old" "$project_b" "$new_image" exec -T stube cat /keys/update.json) || fail "the server left no record of an update without the step"
+grep -q '"outcome":"no_step"' <<<"$record" || fail "the record does not say that the step did not run: $record"
+dc "$work/old" "$project_b" "$new_image" restart stube >/dev/null
+ready "$port_b" || fail "the server did not come back after a restart"
+test "$(dc "$work/old" "$project_b" "$new_image" exec -T stube cat /keys/update.json)" = "$record" || fail "a restart changed the record"
 dc "$work/old" "$project_b" "$new_image" down --volumes >/dev/null
 
 #### A: the real update and the way back
@@ -199,6 +206,11 @@ test -s "$work/dest/pre-upgrade/$set_name/database.dump" || fail "no complete se
 grep -q '"kind":"pre-upgrade"' "$work/dest/pre-upgrade/$set_name/manifest.json" || fail "wrong kind"
 test ! -d "$work/dest/pre-upgrade/$set_name/blobs" || fail "the copy holds files"
 grep -q '"outcome":"copied"' <<<"$(dc "$work/new" "$project_a" "$new_image" exec -T stube cat /keys/update.json)" || fail "the update left no record of its copy"
+# A step that ran for this update is not taken for a missing one, also not after a restart.
+record_a=$(dc "$work/new" "$project_a" "$new_image" exec -T stube cat /keys/update.json)
+dc "$work/new" "$project_a" "$new_image" restart stube >/dev/null
+ready "$port_a" || fail "the server did not come back after a restart"
+test "$(dc "$work/new" "$project_a" "$new_image" exec -T stube cat /keys/update.json)" = "$record_a" || fail "a restart changed the record of the step"
 echo "set $set_name: $(du -sh "$work/dest/pre-upgrade/$set_name" | cut -f1)"
 STUBE_IMAGE=$new_image client change "$port_a" "$state"
 
