@@ -171,19 +171,39 @@ Originals SHALL be streamed as stored, with no rewriting. The ZIP SHALL give no 
 
 ### Requirement: Photos web offers the download
 
-Photos web SHALL offer **Download** for a selection and for an album, say what is coming before it starts, say "try again" when the address is gone, and download one selected photo as the file itself, not as a ZIP.
+Photos web SHALL offer **Download** where it works, ask for what B selected, say what is coming before it starts, and say "try again" when the download did not start.
 
 #### Scenario: Say what is coming
 
 - **WHEN** B chooses Download for 223 items of 1.8 GB
-- **THEN** the page says "223 items, 1.8 GB" and starts the download through the browser
+- **THEN** the page says "223 items, 1.8 GB" below the buttons, so that it moves none of them, and starts the download through the browser
 
 #### Scenario: One photo
 
 - **WHEN** B selects one photo and chooses Download
 - **THEN** the file is downloaded as it is today and no ZIP is requested
 
+#### Scenario: A selection larger than what is loaded
+
+- **WHEN** B has selected 3 photos of which the page has loaded 1, and chooses Download
+- **THEN** a ZIP of all 3 is requested by their ids; only a selection of exactly one photo that is loaded goes as the file itself
+
+#### Scenario: Not offered
+
+- **WHEN** B looks at an album that shows no photos, or opens Photos in a link session or in the Hub's web view
+- **THEN** there is no Download button; in the Hub's web view the link navigation that starts a download is cancelled
+
 #### Scenario: A Live Photo in a selection
 
 - **WHEN** B selects only one Live Photo and chooses Download
 - **THEN** it downloads as it does today, the still and then its clip, and no ZIP is requested
+
+#### Scenario: Nothing to download
+
+- **WHEN** B chooses Download and the answer says 0 items
+- **THEN** the page says there is nothing to download and opens no address
+
+#### Scenario: It did not start
+
+- **WHEN** the address is gone or the download could not be made
+- **THEN** the page says so and offers "Try again", which asks for a new address; a browser does not tell the page that a download it was handed failed, so the note of a started download offers "Didn't start? Try again"
