@@ -15,7 +15,7 @@ edges; update the explicit rules in `scripts/check-client-boundaries.py` when
 package ownership changes.
 
 - **Stube Photos** for automatic camera backup and a dedicated photo library.
-- **Stube Hub** (General) for household modules, including Files and the shared photo library. Prioritize iPhone, iPad and Mac. Keep Mac folder sync in Hub and adapt controls to platform capabilities.
+- **Stube Hub** (General) for household modules, including Files and the shared photo library. Prioritize iPhone, iPad and Mac. Build Mac folder sync into Hub and adapt controls to platform capabilities.
 - **One web shell** that hosts every module's web UI.
 - **Server-rendered pages** for login, consent and public shares.
 
