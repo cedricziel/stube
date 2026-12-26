@@ -100,6 +100,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.onToast,
     this.resolveObjects,
     this.saveObject,
+    this.folderArchives = false,
     this.progress,
     this._uploads,
     this._now = DateTime.now,
@@ -153,6 +154,9 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// household or the page it was asked in is gone reaches nothing and tells
   /// the page nothing.
   final Future<bool> Function(String id)? saveObject;
+
+  /// Whether [saveObject] accepts a folder ID for a ZIP archive.
+  final bool folderArchives;
 
   /// Where `ctx.progress` reports go, for example
   /// `ModuleProgressStore.openSource`; null answers it `unavailable`.
@@ -355,6 +359,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
           route: _route,
           theme: _theme,
           uploadsPending: uploads != null,
+          folderArchives: saveObject != null && folderArchives,
         ),
       );
     } on FormatException {

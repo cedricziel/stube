@@ -329,3 +329,80 @@ describe("Space previews in the real Files bundle in the host page", () => {
     expect(errors).toEqual([]);
   });
 });
+
+const PHONE = { width: 390, height: 844, hasTouch: true };
+
+async function enterReports() {
+  await option(REPORTS.name).tap();
+  await option(NOTES[0]!.name).waitFor();
+}
+
+it("hub_recovery", async () => {
+  const api = world.api;
+  const versions = `/api/files/v1/files/${local(NOTES[0]!.id)}/versions`;
+  let version = 1;
+  world.api = (req) => {
+    if (!req.path.startsWith(versions)) return api(req);
+    if (req.method === "POST") {
+      if (
+        req.path !== `${versions}/${version}/restore` ||
+        req.headers["if-match"] !== JSON.stringify(String(version + 1)) ||
+        !req.headers["idempotency-key"]
+      )
+        return { status: 412 };
+      version++;
+    }
+    return {
+      body: {
+        content_etag: JSON.stringify(String(version + 1)),
+        previous: { version, size: 1024, replaced_at: "2026-11-30T10:00:00Z" },
+      },
+    };
+  };
+  ({ page, errors } = await openFilesHost(browser, backend, PHONE));
+  await enterReports();
+  const row = option(NOTES[0]!.name);
+  const box = (await row.boundingBox())!;
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  const details = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Details" });
+  await details.waitFor();
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await details.tap();
+  for (const name of [
+    "Restore previous save",
+    "Restore",
+    "Undo restore",
+    "Restore",
+  ])
+    await page.getByRole("button", { name, exact: true }).tap();
+  await page.getByText("Restore undone.").waitFor();
+  expect(version).toBe(3);
+  expect(page.url()).toBe(backend.origin + "/__host");
+  expect(errors).toEqual([]);
+});
+
+it("hub_downloads_folder_by_id", async () => {
+  const host = await openFilesHost(browser, backend, PHONE, (message) =>
+    message.method === "objects.save" ? { result: { saved: true } } : undefined,
+  );
+  page = host.page;
+  await enterReports();
+  await page.getByRole("button", { name: "Details" }).tap();
+  await page.getByRole("button", { name: "Download ZIP" }).tap();
+  await expect
+    .poll(() =>
+      host.posted.filter((m) => m.method === "objects.save").map((m) => m.args),
+    )
+    .toEqual([{ object: REPORTS.id }]);
+  expect(page.url()).toBe(backend.origin + "/__host");
+  expect(host.errors).toEqual([]);
+});

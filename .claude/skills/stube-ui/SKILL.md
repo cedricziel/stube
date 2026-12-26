@@ -63,7 +63,7 @@ export default defineConfig({
 - `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
 - Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`. A host (shell, share page, webview) checks its context shape with `assertHostConformance` (only `dnd.draggable` and `dnd.dropTarget` may be unsupported; `contractVersion` is a version string) and proves `dnd.offer` with `assertHostBehavior` against a controlled fixture, never a real dialog. A passing shape check does not show a member works.
 
-Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download with `ctx.objects.save?.(id)` when the host has it (the Hub app, which opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page), else with `ctx.api.fetch`.
+Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download individual files and managed folder ZIPs with `ctx.objects.save?.(id)` when the host has it (folder ZIPs also require `ctx.objects.folderArchives` from web contract 1.4). The Hub app opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page. A browser without a save host uses `ctx.api.fetch`.
 
 A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
 
