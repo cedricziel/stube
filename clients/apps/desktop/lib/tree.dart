@@ -127,9 +127,7 @@ extension Tree on Pair {
           entry['pending'] != null ||
           entry['conflict'] == true;
       if (node?.id != known[path] || observed && _kind(path) != kind) {
-        _report(
-          'Rename or deletion unsupported. Restore ${jsonEncode(path)}',
-        );
+        _report('Rename or deletion unsupported. Restore ${jsonEncode(path)}');
         return;
       }
     }

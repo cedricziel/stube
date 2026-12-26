@@ -25,7 +25,7 @@
 
 ## 5. Share the signed-in Linux session with the window
 
-- [x] 5.1 Fail `window_receives_verified_results`, `loopback_redirect_survives_callback` and `wrong_household_stops_before_request` first. Share one login, exclusive lock and progress reporting so the graphical client can resume an existing pairing without a second sync engine. Run Dart tests, analysis, spec checks, verify and required CI.
+- [x] 5.1 Fail `concurrent_edits_keep_both_drafts`, `window_receives_verified_results`, `loopback_redirect_survives_callback` and `wrong_household_stops_before_request` first. Share one login, exclusive lock and progress reporting so the graphical client can resume an existing pairing without a second sync engine. Run Dart tests, analysis, spec checks, verify and required CI.
 
 ## 6. Pair and check from a Linux window
 

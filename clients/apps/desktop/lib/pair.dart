@@ -17,7 +17,7 @@ typedef _Json = Map<String, dynamic>;
 final class Pair {
   /// Opens a journal in the private application directory.
   Pair(this.home, this.client, this.owner, {void Function(String)? progress})
-    : _showPath = progress == null,
+    : _terminal = progress == null,
       _report = progress ?? stdout.writeln {
     if (_journal.existsSync()) {
       _data = jsonDecode(_journal.readAsStringSync()) as _Json;
@@ -27,7 +27,7 @@ final class Pair {
     }
   }
 
-  final bool _showPath;
+  final bool _terminal;
   final void Function(String) _report;
 
   /// Last pass where every paired file was verified.
@@ -93,8 +93,8 @@ final class Pair {
       _entries[node.name] = <String, dynamic>{'id': node.id};
     }
     _save();
-    if (_showPath) stdout.writeln('Offline folder ${docs.path}');
-    await _receive(items);
+    if (_terminal) stdout.writeln('Offline folder ${docs.path}');
+    await _receive(items, _report);
   }
 
   Future<List<int>> _download(FilesNode node) async {
@@ -118,10 +118,13 @@ final class Pair {
   Future<void> check({void Function(String)? report}) async {
     if (_data['folders'] != null) return _treeCheck(report ?? _report);
     final items = await children(FilesBackupClient(client), folder!);
-    await _receive(items);
+    await _receive(items, report ?? _report);
   }
 
-  Future<void> _receive(List<FilesNode> items) async {
+  Future<void> _receive(
+    List<FilesNode> items,
+    void Function(String) report,
+  ) async {
     _directory(local);
     var complete = true;
     for (final name in _entries.keys) {
@@ -133,15 +136,15 @@ final class Pair {
           ? 'Missing or moved in Files'
           : await _sync(entry, node, local);
       if (result != null) complete = false;
-      _report('${result ?? "Verified"} ${jsonEncode(name)}');
+      report('${result ?? "Verified"} ${jsonEncode(name)}');
     }
     for (final node in items.where((n) => !_entries.containsKey(n.name))) {
-      _report('Outside pairing in Files ${jsonEncode(node.name)}');
+      report('Outside pairing in Files ${jsonEncode(node.name)}');
     }
     for (final file in local.listSync(followLinks: false)) {
       final name = file.path.split('/').last;
       if (!_entries.containsKey(name)) {
-        _report('Outside pairing locally ${jsonEncode(name)}');
+        report('Outside pairing locally ${jsonEncode(name)}');
       }
     }
     if (complete) {

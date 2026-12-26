@@ -32,7 +32,9 @@ extension Resolution on Pair {
     if (entry['unsent'] != null) {
       _report('Earlier draft in ${entry["unsent"]}');
     }
-    return 'Conflict. Both drafts kept.';
+    return _terminal
+        ? 'Conflict. Both drafts kept. Stop and run compare for'
+        : 'Conflict. Both drafts kept.';
   }
 
   /// Save the remote version separately, remembering exactly what was reviewed.
