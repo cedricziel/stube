@@ -2,6 +2,7 @@
 /// Not connected to Hub until the Files guard and native consent checks land.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -12,6 +13,7 @@ import 'desktop_folder.dart';
 import 'mac_journal.dart';
 import 'offline_draft.dart';
 import 'stube_core.dart';
+import 'upload.dart';
 
 /// The native reader returns null for an unsafe or unstable entry.
 typedef LocalEdit = ({String name, String identity, Uint8List bytes});
@@ -43,28 +45,37 @@ enum EditOutcome {
 /// verified history is saved or the unsent snapshot is recovered on stop.
 final class ReviewedEdit {
   /// [_base] is private to one account, household and binding.
-  /// [_active] must cover that lifetime and the current attempt.
-  /// [transferOnce] must throw on failure, never retry internally, and observe
-  /// cancellation. Each resume needs a separate attempt and fresh permission.
+  /// [active] must cover that lifetime and the current attempt. Call [stop]
+  /// when it ends to abort in-flight transfers. Scope [store] to the account.
   ReviewedEdit({
     required this._client,
     required this._base,
     required this._folder,
     required this._document,
-    required this._active,
+    required bool Function() active,
     required this._read,
     required this._confirm,
-    required Future<void> Function(Uint8List) transferOnce,
-  }) : _transfer = transferOnce;
+    required this._store,
+    this._onProgress,
+  }) : _isCurrent = active;
 
   final StubeClient _client;
   final Directory _base;
   final String _folder;
   final VerifiedDocument _document;
-  final bool Function() _active;
+  final bool Function() _isCurrent;
   final Future<LocalEdit?> Function() _read;
   final Future<bool> Function(EditReview) _confirm;
-  final Future<void> Function(Uint8List) _transfer;
+  final UploadStateStore _store;
+  final void Function(int)? _onProgress;
+  final _stopped = Completer<void>();
+
+  bool _active() => !_stopped.isCompleted && _isCurrent();
+
+  /// Permanently cancel this controller without deleting the pending draft.
+  void stop() {
+    if (!_stopped.isCompleted) _stopped.complete();
+  }
 
   Future<LocalEdit?> _snapshot() async {
     if (!_active()) return null;
@@ -142,8 +153,23 @@ final class ReviewedEdit {
               digest(bytes) != review.hash) {
             return;
           }
-          await _transfer(bytes);
-          sent = true;
+          final result =
+              await ResumableUploader(
+                client: _client,
+                store: _store,
+                retryInterrupted: false,
+              ).upload(
+                itemKey: draft.key,
+                blake3: review.hash,
+                size: bytes.length,
+                source: _ReviewedSource(
+                  bytes,
+                  () async => await _unchanged(review) && _active(),
+                ),
+                cancel: _stopped.future,
+                onProgress: _onProgress,
+              );
+          sent = result is UploadCompleted || result is UploadAlreadyPresent;
         },
       );
       if (!allowed || !sent || !_active()) return EditOutcome.retained;
@@ -159,6 +185,7 @@ final class ReviewedEdit {
         },
         body: Stream.value(body),
         contentLength: body.length,
+        abortTrigger: _stopped.future,
       );
       if (!_active() || response.statusCode != 200) return EditOutcome.retained;
       final fresh = await files.getNode(_document.id);
@@ -184,5 +211,19 @@ final class ReviewedEdit {
       DraftDecision.retry => null,
       DraftDecision.review => EditOutcome.review,
     };
+  }
+}
+
+// Session creation or a resumed HEAD can outlive the approved local entry.
+final class _ReviewedSource implements UploadSource {
+  _ReviewedSource(this.bytes, this.current);
+
+  final Uint8List bytes;
+  final Future<bool> Function() current;
+
+  @override
+  Stream<List<int>> open(int offset, int length) async* {
+    if (!await current()) throw const FormatException();
+    yield Uint8List.sublistView(bytes, offset, offset + length);
   }
 }
