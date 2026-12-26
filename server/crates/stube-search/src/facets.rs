@@ -24,9 +24,12 @@ const FACET_DOCUMENTS_SQL: &str = "\
             WHERE d.facets @> jsonb_build_object(f.key, jsonb_build_array(v)))) \
     AND ($4::timestamptz IS NULL OR d.updated_at >= $4) \
     AND ($5::timestamptz IS NULL OR d.updated_at <= $5) \
-    AND ($6::text = '' OR d.tsv @@ ( \
+    AND ($6::text = '' OR (d.fold >= 2 AND d.tsv @@ ( \
+          websearch_to_tsquery($7::regconfig, core.search_fold_query($6)) \
+          || websearch_to_tsquery('simple', core.search_fold_query($6)))) \
+        OR (d.fold < 2 AND d.tsv @@ ( \
           websearch_to_tsquery($7::regconfig, $6) \
-          || websearch_to_tsquery('simple', $6)))";
+          || websearch_to_tsquery('simple', $6))))";
 
 pub(crate) async fn documents(
     tx: &mut HouseholdTx,
