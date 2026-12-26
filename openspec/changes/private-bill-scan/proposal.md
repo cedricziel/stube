@@ -22,3 +22,7 @@ None. Files already supports Home, WebDAV and download.
 ## Impact
 
 Use existing RFC 4918 WebDAV and RFC 9110 conditional writes. No core, REST endpoint, MCP tool or resource changes. No cloud OCR, camera control, PDF processing, shared search integration (#1615), assistant or reminders (#1616), bulk library or compatibility server.
+
+## Graphical retrieval (#1831)
+
+Members with scans in Home can find a printed phrase and export the original from Files without a terminal. Reuse Files REST listing and content reads with local age processing. No new endpoints or tools. Keep keys, phrases and plaintext out of server search and MCP.

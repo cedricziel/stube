@@ -108,6 +108,7 @@ class MusicApi {
   Future<TrackPage> listTracks({
     String? cursor,
     int? limit,
+    String? q,
     String? file,
     String? sort,
   }) => _client.get<TrackPage>(
@@ -115,6 +116,7 @@ class MusicApi {
     query: {
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
+      'q': q?.toString(),
       'file': file?.toString(),
       'sort': sort?.toString(),
     },
@@ -125,6 +127,7 @@ class MusicApi {
   Stream<TrackSummary> listTracksAll({
     String? cursor,
     int? limit,
+    String? q,
     String? file,
     String? sort,
   }) => _client.pages(
@@ -132,6 +135,7 @@ class MusicApi {
     query: {
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
+      'q': q?.toString(),
       'file': file?.toString(),
       'sort': sort?.toString(),
     },

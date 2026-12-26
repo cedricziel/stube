@@ -14,8 +14,8 @@ module's implementation. `make architecture` checks these Dart and web package
 edges; update the explicit rules in `scripts/check-client-boundaries.py` when
 package ownership changes.
 
-- **Specialized Flutter apps** (Photos, Files) for best-in-class native experiences.
-- **A general Flutter app** that hosts the other modules.
+- **Stube Photos** for automatic camera backup and a dedicated photo library.
+- **Stube Hub** (General) for household modules, including Files and the shared photo library. Prioritize iPhone, iPad and Mac. Build Mac folder sync into Hub and adapt controls to platform capabilities.
 - **One web shell** that hosts every module's web UI.
 - **Server-rendered pages** for login, consent and public shares.
 
@@ -182,3 +182,5 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 The Tasks web window uses the shell session. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
 
 The Tasks Chores view reads eligible names from the authorized household roster. Keep full dates as calendar dates on the client and send the displayed date on completion. Use the same refresh and denial handling as Shopping.
+
+Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.

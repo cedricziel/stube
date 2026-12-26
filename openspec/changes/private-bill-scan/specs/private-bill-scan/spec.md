@@ -58,3 +58,17 @@ The client SHALL match a nonempty phrase across line breaks and case in Home bil
 
 - **WHEN** another transcript cannot be decrypted
 - **THEN** the client preserves readable matches and warns that results are incomplete, while an authorization failure still stops the search
+
+### Requirement: Retrieve encrypted bills in Files
+
+Files SHALL require explicit local key selection and search confirmation and keep phrases, decrypted bytes and identities on the device.
+
+#### Scenario: Search and export
+
+- **WHEN** a member searches their Home with the matching identity and selects a result
+- **THEN** Files decrypts the matching original only on export and offers the unchanged image
+
+#### Scenario: Denied after search
+
+- **WHEN** content access is revoked before export (Files 403 or concealed 404)
+- **THEN** Files clears results and offers no download

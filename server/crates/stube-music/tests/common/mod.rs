@@ -418,10 +418,10 @@ fn world_validators(production_files: bool) -> stube_sdk::contributions::Validat
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     if production_files {
         stube_web::WebBundleValidator::register(&mut validators).unwrap();
-        validators
-            .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
-            .unwrap();
     }
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     validators
 }
 
@@ -435,7 +435,9 @@ fn world_with_file_module(
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(files).unwrap();
-    registry.register(Box::new(stube_music::Music)).unwrap();
+    registry
+        .register(Box::new(stube_music::Music::default()))
+        .unwrap();
     for capability in WORLD_CAPABILITIES {
         registry.provide(capability);
     }
