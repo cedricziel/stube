@@ -269,11 +269,10 @@ class _NewAlbumButton extends StatelessWidget {
     listenable: action,
     builder: (context, _) {
       if (!action.offered) return const SizedBox.shrink();
-      final tokens = Theme.of(context).extension<StubeTokens>()!;
       final onPressed = action.onPressed == null
           ? null
           : () => action.onPressed?.call();
-      if (MediaQuery.sizeOf(context).width < tokens.breakpointCompact) {
+      if (MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint) {
         final scheme = Theme.of(context).colorScheme;
         return IconButton.filled(
           focusNode: action.focusNode,

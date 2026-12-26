@@ -311,6 +311,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       oldWidget.findRequests?.removeListener(_findAlbum);
       widget.findRequests?.addListener(_findAlbum);
     }
+    if (oldWidget.newAlbum != widget.newAlbum) {
+      oldWidget.newAlbum?.withdraw(this);
+    }
     if (!identical(oldWidget.session, widget.session)) {
       // The next card reads them as the new account.
       _covers?.dispose();
@@ -322,6 +325,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.findRequests?.removeListener(_findAlbum);
+    widget.newAlbum?.withdraw(this);
     _deadlineTimer?.cancel();
     _sectionFocus.dispose();
     _ownNewAlbum.dispose();
@@ -1388,7 +1392,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       !_loading && !_loadingMore && !_busy && _remaining == null;
 
   void _startAlbum() {
-    if (!_canStartAlbum) return;
+    if (!mounted || !_canStartAlbum) return;
     final filter = _filter.text.trim();
     setState(() {
       if (_nextCursor == null && _matches(filter.toLowerCase()).isEmpty) {
@@ -1409,6 +1413,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       if (!mounted) return;
       final shown = !_creating && _editing == null && _openAlbum == null;
       action.offer(
+        owner: this,
         offered: !_shared && _error == null,
         onPressed: shown && !_leftBehindOpen && _canStartAlbum
             ? _startAlbum
