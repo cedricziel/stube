@@ -3047,6 +3047,76 @@ class PhotosNewAlbum {
   };
 }
 
+/// Resource counts for the selected, accessible media. A completed scan can still have failures.
+class PhotosPhoneBackup {
+  const PhotosPhoneBackup({
+    required this.completed,
+    required this.deviceId,
+    required this.done,
+    required this.failed,
+    this.lastCompletedMs,
+    required this.observedMs,
+    required this.queued,
+    required this.skipped,
+    required this.unreadShared,
+  });
+
+  factory PhotosPhoneBackup.fromJson(Map<String, dynamic> json) =>
+      PhotosPhoneBackup(
+        completed: json['completed'] as bool,
+        deviceId: json['device_id'] as String,
+        done: json['done'] as int,
+        failed: json['failed'] as int,
+        lastCompletedMs: json['last_completed_ms'] == null
+            ? null
+            : json['last_completed_ms'] as int,
+        observedMs: json['observed_ms'] as int,
+        queued: json['queued'] as int,
+        skipped: json['skipped'] as int,
+        unreadShared: json['unread_shared'] as int,
+      );
+
+  final bool completed;
+  final String deviceId;
+  final int done;
+  final int failed;
+  final int? lastCompletedMs;
+  final int observedMs;
+  final int queued;
+  final int skipped;
+  final int unreadShared;
+  Map<String, dynamic> toJson() => {
+    'completed': completed,
+    'device_id': deviceId,
+    'done': done,
+    'failed': failed,
+    if (lastCompletedMs != null) 'last_completed_ms': lastCompletedMs!,
+    'observed_ms': observedMs,
+    'queued': queued,
+    'skipped': skipped,
+    'unread_shared': unreadShared,
+  };
+}
+
+class PhotosPhoneBackups {
+  const PhotosPhoneBackups({required this.reports});
+
+  factory PhotosPhoneBackups.fromJson(Map<String, dynamic> json) =>
+      PhotosPhoneBackups(
+        reports: (json['reports'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosPhoneBackup.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosPhoneBackup> reports;
+  Map<String, dynamic> toJson() => {
+    'reports': reports.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// Photos to remove from an album, by global id.
 class PhotosRemoveAssets {
   const PhotosRemoveAssets({this.assets});
@@ -3124,6 +3194,28 @@ class PhotosRemovedAssets {
   Map<String, dynamic> toJson() => {
     'removed': removed.map((item) => item).toList(),
     'skipped': skipped.map((item) => item.toJson()).toList(),
+  };
+}
+
+class PhotosReportPhoneBackup {
+  const PhotosReportPhoneBackup({
+    required this.household,
+    required this.report,
+  });
+
+  factory PhotosReportPhoneBackup.fromJson(Map<String, dynamic> json) =>
+      PhotosReportPhoneBackup(
+        household: json['household'] as String,
+        report: PhotosPhoneBackup.fromJson(
+          json['report'] as Map<String, dynamic>,
+        ),
+      );
+
+  final String household;
+  final PhotosPhoneBackup report;
+  Map<String, dynamic> toJson() => {
+    'household': household,
+    'report': report.toJson(),
   };
 }
 

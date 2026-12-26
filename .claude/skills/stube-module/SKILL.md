@@ -131,3 +131,7 @@ on the locked path before publishing metadata, including on retries.
 For a single member-only collection, Calendar's `Store::open` checks
 `core/household#edit` even on reads. The household view audience includes
 guests. Keep the token scope check separate and reauthorize before replay.
+
+### Phone backup reports
+
+Photos reads the caller's latest per-enrollment summaries through GET `/api/photos/v1/phone-backups` and `photos_list_phone_backups`. POST is a device observation restricted to a user session and the ledger's household. Keep it free of names, media identifiers and permission state. An agent can read counts but cannot attest to a scan or start one.

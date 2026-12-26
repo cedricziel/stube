@@ -2741,3 +2741,102 @@ async fn photos_update_album_cover_refusals_match_rest() {
     assert_eq!(ok.status, 200, "{}", ok.text);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_backup_reports_are_private_and_monotone() {
+    const PATH: &str = "/api/photos/v1/phone-backups";
+    let f = fixture().await;
+    let writer = f.token_for(
+        f.account,
+        "user",
+        "core:read photos:read photos:write",
+        "/api",
+    );
+    let report = json!({
+        "device_id": Uuid::now_v7().to_string(), "observed_ms": 2000, "last_completed_ms": 1000,
+        "completed": false, "done": 12, "failed": 1, "queued": 2, "skipped": 3, "unread_shared": 4
+    });
+    let send = |body: Value, key: &str| {
+        f.rest_with_idempotency(
+            &writer,
+            "POST",
+            PATH,
+            Some(json!({"household": f.home.to_string(), "report": body})),
+            key,
+        )
+    };
+    let body = json!({"household": f.home.to_string(), "report": report});
+    let wrong = json!({"household": f.other.to_string(), "report": report});
+    let scopes = "core:read photos:read photos:write";
+    let guest = f.token_for(friend_with_role(&f, "guest").await, "user", scopes, "/api");
+    let agent = f.token_for(f.account, "agent", scopes, "/api");
+    for denied in [&guest, &agent] {
+        let reply = f.rest(denied, "POST", PATH, Some(body.clone()));
+        assert_eq!(reply.status, 403, "{}", reply.text);
+        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+    }
+    assert_eq!(
+        f.rest(&writer, "GET", PATH, None).body,
+        json!({"reports":[]})
+    );
+    assert_eq!(f.rest(&guest, "GET", PATH, None).status, 403);
+    assert_eq!(f.rest(&writer, "POST", PATH, Some(wrong)).status, 403);
+    let sent = send(report.clone(), "phone-1");
+    assert_eq!(sent.status, 204, "{}", sent.text);
+    assert_eq!(send(report.clone(), "phone-1").status, 204);
+    let mut older = report.clone();
+    older["observed_ms"] = json!(1500);
+    older["failed"] = json!(0);
+    assert_eq!(send(older, "phone-2").status, 204);
+    for (field, value) in [("failed", json!(-1)), ("name", json!("private.jpg"))] {
+        let mut bad = report.clone();
+        bad[field] = value;
+        let denied = send(bad, field);
+        assert_eq!(denied.status, 400, "{}", denied.text);
+        assert_eq!(denied.problem(), "urn:stube:problem:validation");
+    }
+    for (account, expected) in [(f.account, json!([report])), (friend(&f).await, json!([]))] {
+        let read = f.token_for(account, "user", "core:read photos:read", "/api");
+        let agent = f.token_for(account, "agent", "core:read photos:read", "/mcp");
+        let rest = f.rest(&read, "GET", PATH, None);
+        let mcp = f.mcp_call(&agent, "photos_list_phone_backups", &json!({}));
+        assert_eq!(rest.status, 200, "{}", rest.text);
+        assert_eq!(rest.body, json!({"reports": expected}));
+        assert_eq!(mcp.structured(), &rest.body, "{}", mcp.text);
+        assert_eq!(f.rest(&read, "POST", PATH, Some(body.clone())).status, 403);
+    }
+    let mut recovered = report.clone();
+    recovered["observed_ms"] = json!(3000);
+    recovered["completed"] = json!(true);
+    recovered["last_completed_ms"] = json!(3000);
+    for field in ["failed", "queued", "skipped", "unread_shared"] {
+        recovered[field] = json!(0);
+    }
+    assert_eq!(send(recovered.clone(), "recovered").status, 204);
+    assert_eq!(send(report, "phone-1").status, 204);
+    let agent = f.token_for(f.account, "agent", "core:read photos:read", "/mcp");
+    let latest = f.rest(&writer, "GET", PATH, None);
+    assert_eq!(latest.body, json!({"reports": [recovered]}));
+    assert_eq!(
+        f.mcp_call(&agent, "photos_list_phone_backups", &json!({}))
+            .structured(),
+        &latest.body
+    );
+    f.join_other().await;
+    let other = f.token("user", scopes, "/api", f.other);
+    assert_eq!(
+        f.rest(&other, "GET", PATH, None).body,
+        json!({"reports":[]})
+    );
+    f.leave_other().await;
+    assert_eq!(f.rest(&other, "GET", PATH, None).status, 401);
+    let user = f.token_for(f.account, "user", "core:read", "/api");
+    let agent = f.token_for(f.account, "agent", "core:read", "/mcp");
+    assert_eq!(f.rest(&user, "GET", PATH, None).status, 403);
+    assert_eq!(
+        f.mcp_call(&agent, "photos_list_phone_backups", &json!({}))
+            .status,
+        403
+    );
+    f.stop().await;
+}

@@ -297,6 +297,7 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT \
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The Photos timeline routes are registered, documented, and require a signed-in caller.
 for path in \
+  /api/photos/v1/phone-backups \
   /api/photos/v1/timeline/buckets \
   /api/photos/v1/timeline/buckets/2026-07; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
