@@ -1442,6 +1442,14 @@
   onblur={endScrub}
 />
 
+<!-- The bar's month button already names the month. -->
+{#snippet barJump()}
+  <label class="scrubber">
+    <span class="spoken">Jump to month</span>
+    {@render scrubber()}
+  </label>
+{/snippet}
+
 {#snippet monthJump(holding = false)}
   <label class="scrubber">
     <span class="spoken">Jump to month</span>
@@ -1630,7 +1638,7 @@
         <SelectionBar
           count={selection.ids.size}
           actions={selectionActions}
-          extra={buckets.length > 0 && !compact ? monthJump : undefined}
+          extra={buckets.length > 0 && !compact ? barJump : undefined}
           onleave={() => {
             leaveSelecting(true, true);
           }}
