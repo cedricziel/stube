@@ -259,6 +259,50 @@ class OwnerAlbumContentsClient {
   /// Library reads disable this and return the 401 to their scoped caller.
   final bool endSessionOnAuthenticationFailure;
 
+  /// Opens a fresh ZIP for the visible album, or null when nothing can be saved.
+  /// The short-lived address stays within this call. [onPlan] gets an estimate,
+  /// since the server checks access again when reading each original.
+  Future<Stream<List<int>>?> albumArchive(
+    String albumId, {
+    required ThumbnailTransfer transfer,
+    void Function(int items, int bytes)? onPlan,
+  }) async {
+    bool fresh() => !transfer.isCancelled;
+    try {
+      final id = _localId(albumId, 'album');
+      await _prepareReadForPolicy(isFresh: fresh);
+      final transport = _OwnerAlbumThumbnailSendGuard(
+        httpClient,
+        isCurrent: isCurrent,
+        isFresh: fresh,
+        canSendRequest: fresh,
+        transfer: transfer,
+        archive: true,
+      );
+      final api = PhotosApi(_client(transport: transport, isFresh: fresh));
+      final plan = await api.createDownload(
+        body: PhotosDownloadRequest(album: 'stube:photos:album:$id'),
+      );
+      _checkCurrent(isFresh: fresh);
+      if (plan.items == 0) return null;
+      final match = RegExp(r'^/api/photos/v1/downloads/([A-Za-z0-9_-]{43})$')
+          .firstMatch(plan.download);
+      if (match == null || plan.items < 0 || plan.bytes < 0) {
+        throw const FormatException('Invalid album download');
+      }
+      onPlan?.call(plan.items, plan.bytes);
+      _checkCurrent(isFresh: fresh);
+      final stream = await api.openDownload(token: match[1]!);
+      if (!isCurrent() || !fresh()) {
+        unawaited(_cancelStream(stream));
+        throw StateError('Album download ended');
+      }
+      return _guardStream(stream, isFresh: fresh);
+    } finally {
+      transfer._settle();
+    }
+  }
+
   /// The latest ledger observation from each phone in this account and household.
   Future<List<PhotosPhoneBackup>> listPhoneBackups() async {
     await _prepareRequest();
@@ -954,8 +998,10 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
     required this.isFresh,
     required this.canSendRequest,
     this.transfer,
+    this.archive = false,
   });
 
+  final bool archive;
   final http.Client _delegate;
   final ThumbnailTransfer? transfer;
   final bool Function() isCurrent;
@@ -997,7 +1043,7 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
             abortTrigger: transfer._abortTrigger,
           )
           ..headers.addAll(request.headers)
-          ..followRedirects = request.followRedirects
+          ..followRedirects = !archive && request.followRedirects
           ..maxRedirects = request.maxRedirects
           ..persistentConnection = request.persistentConnection
           ..bodyBytes = await request.finalize().toBytes();
@@ -1009,11 +1055,35 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
       response = await _delegate.send(copy);
     } on Object {
       transfer._sendFinished();
+      if (archive) {
+        _checkCurrent();
+        throw StateError('Album download failed');
+      }
       rethrow;
     }
     transfer._readFileName(response);
-    final body = transfer._track(response.stream);
+    // A transport exception may include the one-use URL.
+    final body = transfer._track(
+      archive
+          ? response.stream.handleError((Object _) {
+              throw StateError('Album transfer interrupted');
+            })
+          : response.stream,
+    );
     try {
+      if (archive &&
+          request.method == 'GET' &&
+          response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          (response.statusCode != 200 ||
+              response.headers['content-type']
+                      ?.split(';')
+                      .first
+                      .trim()
+                      .toLowerCase() !=
+                  'application/zip')) {
+        throw const FormatException('Expected an album ZIP');
+      }
       // Never read an error body, or refresh and replay, for a stale call.
       _checkCurrent();
     } on Object {

@@ -78,6 +78,178 @@ void main() {
   const albumUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
   const globalAlbumId = 'stube:photos:album:$albumUuid';
 
+  group('saving an album', () {
+    const path = '/api/photos/v1/downloads';
+    final token = 'a' * 43;
+    http.Response plan({String? address, int items = 2}) => http.Response(
+      jsonEncode({
+        'download': address ?? '$path/$token',
+        'items': items,
+        'bytes': 20,
+        'name': 'Holiday.zip',
+      }),
+      201,
+    );
+
+    test('album_zip_streams_for_this_session', () async {
+      final transfer = ThumbnailTransfer();
+      final calls = <String>[];
+      final contents = client(
+        MockClient((request) async {
+          calls.add('${request.method} ${request.url.path}');
+          expect(request.headers['authorization'], 'Bearer active-token');
+          expect(request.followRedirects, isFalse);
+          if (request.method == 'POST') {
+            expect(jsonDecode(request.body), {'album': globalAlbumId});
+            return plan();
+          }
+          return http.Response.bytes(
+            [80, 75],
+            200,
+            headers: {'content-type': 'application/zip'},
+          );
+        }),
+      );
+      final stream = await contents.albumArchive(
+        globalAlbumId,
+        transfer: transfer,
+      );
+      expect(await stream!.expand((chunk) => chunk).toList(), [80, 75]);
+      expect(calls, ['POST $path', 'GET $path/$token']);
+      await transfer.released;
+    });
+
+    test('album_zip_refuses_untrusted_address', () async {
+      for (final address in [
+        'https://other.invalid/$token',
+        '$path/../files',
+        '$path/$token?x',
+        '$path/$token/other',
+      ]) {
+        final contents = client(
+          MockClient((request) async {
+            expect(request.method, 'POST');
+            return plan(address: address);
+          }),
+        );
+        await expectLater(
+          contents.albumArchive(globalAlbumId, transfer: ThumbnailTransfer()),
+          throwsFormatException,
+        );
+      }
+    });
+
+    test('album_zip_stops_on_denial', () async {
+      for (final status in [403, 404]) {
+        final contents = client(
+          MockClient((request) async {
+            if (request.method == 'POST' && status == 404) return plan();
+            return http.Response('{}', status);
+          }),
+        );
+        await expectLater(
+          contents.albumArchive(globalAlbumId, transfer: ThumbnailTransfer()),
+          throwsA(
+            isA<StubeProblem>().having((p) => p.status, 'status', status),
+          ),
+        );
+      }
+    });
+
+    test('empty_album_and_stale_session_never_open', () async {
+      var active = true;
+      final contents = client(
+        MockClient((request) async {
+          expect(request.method, 'POST');
+          return plan(items: 0);
+        }),
+      );
+      expect(
+        await contents.albumArchive(
+          globalAlbumId,
+          transfer: ThumbnailTransfer(),
+        ),
+        isNull,
+      );
+      final stale = client(
+        MockClient((request) async {
+          expect(request.method, 'POST');
+          active = false;
+          return plan();
+        }),
+        isCurrent: () => active,
+      );
+      await expectLater(
+        stale.albumArchive(globalAlbumId, transfer: ThumbnailTransfer()),
+        throwsStateError,
+      );
+    });
+
+    test('album_zip_refuses_a_successful_html_page', () async {
+      final contents = client(
+        MockClient(
+          (r) async =>
+              r.method == 'POST' ? plan() : http.Response('login', 200),
+        ),
+      );
+      await expectLater(
+        contents.albumArchive(globalAlbumId, transfer: ThumbnailTransfer()),
+        throwsFormatException,
+      );
+    });
+
+    test('album_zip_redacts_transport_errors', () async {
+      for (final stage in ['headers', 'body', 'cancel']) {
+        final transfer = ThumbnailTransfer();
+        final contents = client(MockClient.streaming((request, _) async {
+          if (request.method == 'POST') {
+            return http.StreamedResponse(Stream.value(plan().bodyBytes), 201);
+          }
+          if (stage == 'cancel') {
+            transfer.cancel();
+            throw http.RequestAbortedException(request.url);
+          }
+          final error = http.ClientException('broken', request.url);
+          if (stage == 'headers') throw error;
+          return http.StreamedResponse(Stream.error(error), 200,
+              headers: {'content-type': 'application/zip'});
+        }));
+        await expectLater(() async {
+          final stream = await contents.albumArchive(globalAlbumId, transfer: transfer);
+          await stream!.drain<void>();
+        }, throwsA(isA<StateError>().having((e) => e.toString(), 'message', isNot(contains(token)))));
+        await transfer.released;
+      }
+    });
+
+    test('album_zip_cancel_stops_body', () async {
+      final transfer = ThumbnailTransfer();
+      final body = StreamController<List<int>>();
+      final contents = client(
+        MockClient.streaming((request, _) async {
+          if (request.method == 'POST') {
+            return http.StreamedResponse(Stream.value(plan().bodyBytes), 201);
+          }
+          return http.StreamedResponse(
+            body.stream,
+            200,
+            headers: {'content-type': 'application/zip'},
+          );
+        }),
+      );
+      final stream = await contents.albumArchive(
+        globalAlbumId,
+        transfer: transfer,
+      );
+      final done = expectLater(stream!.drain<void>(), throwsStateError);
+      transfer.cancel();
+      await done;
+      await transfer.released;
+      expect(body.hasListener, isFalse);
+      await body.close();
+    });
+  });
+
   test('invalid_album_id_sends_nothing', () async {
     final contents = client(
       MockClient((_) async => fail('unexpected request')),
