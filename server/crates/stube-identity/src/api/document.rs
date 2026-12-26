@@ -494,12 +494,12 @@ fn identity_provider_change() -> Schema {
     )
 }
 
-/// The sign-out body: which device stays, and whether app passwords and
 /// Whether a recovery code is left to use.
 fn recovery_code_status() -> Schema {
     object(&[("unused", inline(flag()))], &["unused"])
 }
 
+/// The sign-out body: which device stays, and whether app passwords and
 /// personal access tokens go too.
 fn sign_out_request() -> Schema {
     object(
