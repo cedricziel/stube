@@ -1772,6 +1772,49 @@ mod guarded {
     }
 
     #[tokio::test]
+    async fn direct_editor_cannot_confirm_hidden_home_parent() {
+        let world = World::home().await;
+        let id = create_file(&world, "notes.txt", b"first").await;
+        let hash = world.storage.upload(&world.alice, b"second", None).await;
+        let body = intent(&world, &hash);
+        assert_eq!(
+            put(&world, id, &body, r#""1""#, r#""save""#).await,
+            StatusCode::OK
+        );
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        revoke(
+            &mut tx,
+            &world.alice,
+            vec![(folder(world.root), "owner", account_of(&world.alice))],
+        )
+        .await;
+        grant(
+            &mut tx,
+            &world.alice,
+            vec![(file(id), "editor", account_of(&world.alice))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let next = world.storage.upload(&world.alice, b"third", None).await;
+        for parent in [world.root, Uuid::nil()] {
+            let check = json!({"check":{"parent":parent,"name":"notes.txt"}});
+            let mut publish = intent(&world, &next);
+            publish["guarded"]["parent"] = json!(parent);
+            for request in [check, publish] {
+                assert_eq!(
+                    put(&world, id, &request, r#""2""#, "").await,
+                    StatusCode::PRECONDITION_FAILED
+                );
+            }
+        }
+        assert_eq!(
+            put(&world, id, &body, r#""1""#, r#""save""#).await,
+            StatusCode::PRECONDITION_FAILED
+        );
+        assert_eq!(stored_version_and_refs(&world, id).await.0, 2);
+    }
+
+    #[tokio::test]
     async fn revoked_write_precedes_mismatch() {
         let world = World::home().await;
         let id = create_file(&world, "notes.txt", b"first").await;

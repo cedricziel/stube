@@ -6,6 +6,7 @@ use super::{
     Response, State, StatusCode, TxScope, Uuid, blob_hash, not_found, publish, read_only, replace,
     sqlx, writable_file,
 };
+use crate::tree::AuthzView;
 use http::{HeaderMap, header::IF_MATCH};
 use stube_sdk::StoredResponse;
 use stube_sdk::openapi::openapi::path::Operation;
@@ -82,7 +83,7 @@ pub(super) async fn replace_route(
         return Err(read_only());
     }
     crate::dav::locks::check_rest_lock(&mut tx, &principal, id).await?;
-    destination.check(&mut tx, &principal, id).await?;
+    destination.check(&ctx, &mut tx, &principal, id).await?;
     let expected = format!("\"{}\"", file.content_version);
     if let Some(Extension(stored)) = replay {
         if stored.status == 200
@@ -131,6 +132,7 @@ pub(super) async fn replace_route(
 impl Destination {
     async fn check(
         &self,
+        ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
         principal: &Principal,
         id: Uuid,
@@ -147,7 +149,13 @@ impl Destination {
         .fetch_optional(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        if chain.node().parent != Some(self.parent)
+        // Match only the parent stat exposes, even for an editor with a direct file grant.
+        let view = AuthzView {
+            authz: ctx.authz()?,
+            principal,
+        };
+        let path = chain.visible(tx, &view).await?.ok_or_else(not_found)?;
+        if path.parent().map(|parent| parent.id) != Some(self.parent)
             || chain.node().name != self.name
             || home != chain.nodes().last().map(|root| root.id)
         {
