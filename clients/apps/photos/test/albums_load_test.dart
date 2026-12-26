@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
@@ -225,6 +226,8 @@ void main() {
     await start(tester);
     await open(tester, 'Albums');
     await settle(tester);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
 
@@ -239,6 +242,8 @@ void main() {
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('Boat'), findsNothing);
     expect(server.asked, ['owned', 'owned@1', 'owned', 'owned@1']);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
     expect(find.text('Boat'), findsOneWidget);
@@ -250,6 +255,8 @@ void main() {
       await start(tester);
       await open(tester, 'Albums');
       await settle(tester);
+      await tester.ensureVisible(find.text('Family'));
+      await tester.pump();
       await tester.tap(find.text('Family'));
       await settle(tester);
 
@@ -349,7 +356,7 @@ void main() {
 
     expect(
       tester.getRect(find.byType(StubeFilterField)).left,
-      tester.getRect(find.byIcon(Icons.photo_album_outlined).first).left,
+      tester.getRect(find.byType(PhotosAlbumCover).first).left,
     );
   });
 }

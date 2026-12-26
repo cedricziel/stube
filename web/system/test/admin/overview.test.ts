@@ -158,6 +158,18 @@ describe("Admin: overview", () => {
     expect(line.className).not.toContain("error");
   });
 
+  it("says_when_the_update_ran_without_the_step", async () => {
+    await backups(null, true, {
+      at: hoursAgo(5),
+      outcome: "no_step",
+      reason: null,
+    });
+    const line = await screen.findByText(
+      "The last update (5 hours ago) ran without the copy step, so no copy of the database was made first. The backup guide describes how to get one.",
+    );
+    expect(line.className).not.toContain("error");
+  });
+
   it("says_nothing_of_updates_when_none_is_recorded", async () => {
     await backups(null);
     await screen.findByText("No backup recorded yet");

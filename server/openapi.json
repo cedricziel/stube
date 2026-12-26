@@ -4977,7 +4977,8 @@
         "enum": [
           "copied",
           "no_destination",
-          "without_copy"
+          "without_copy",
+          "no_step"
         ],
         "type": "string"
       },

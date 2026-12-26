@@ -23,6 +23,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/bundled_font.dart';
+import 'support/edit_album.dart';
 import 'support/library_capture_fixture.dart';
 import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
@@ -472,13 +473,16 @@ void main() {
       case 'album-new':
       case 'album-edit':
         await tester.pump();
-        await tester.tap(
-          screen == 'album-new'
-              ? find.text('New album')
-              : find.byTooltip('Edit album Family'),
-        );
-        await tester.pump();
-        await settle(tester);
+        if (screen == 'album-new') {
+          await tester.tap(find.text('New album'));
+          await tester.pump();
+          await settle(tester);
+        } else {
+          await openAlbumEditor(tester, 'Family', () async {
+            await tester.pump();
+            await settle(tester);
+          });
+        }
         expect(find.byType(StubePageBar), findsOneWidget);
         break;
       case 'album-share':

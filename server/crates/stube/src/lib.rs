@@ -23,6 +23,7 @@ pub mod settings;
 pub mod startup;
 pub mod system;
 pub mod telemetry;
+mod update_record;
 mod verifiers;
 pub mod worker;
 
