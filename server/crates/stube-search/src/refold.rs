@@ -447,6 +447,25 @@ mod tests {
         assert_eq!(fixture.unfolded(fixture.other).await, 3);
     }
 
+    /// What the job writes is what the indexer writes, so a row of either kind is current
+    /// for the other.
+    #[tokio::test]
+    async fn rewritten_documents_carry_the_version_the_indexer_writes() {
+        let fixture = Fixture::new().await;
+        fixture.legacy(fixture.household, "doc", 2).await;
+
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+
+        let mut tx = fixture.begin(fixture.household).await;
+        let versions: Vec<i16> =
+            sqlx::query_scalar("SELECT DISTINCT fold FROM core.search_documents")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(versions, [crate::INDEX_FOLD]);
+    }
+
     #[tokio::test]
     async fn a_run_with_nothing_to_rewrite_is_done() {
         let fixture = Fixture::new().await;

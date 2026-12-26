@@ -36,6 +36,31 @@ mod http {
             item["id"].as_str().unwrap().parse().unwrap()
         }
 
+        /// The refold job reindexes a household that holds rows of an older index version, and
+        /// that sweep deletes rows no module lists; a seeded note must not look old to it.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_seeded_note_is_in_the_current_index_version() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            f.seed_search_note("Invoice", "household invoice text")
+                .await;
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+
+            let old: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM core.search_documents WHERE fold < $1")
+                    .bind(stube_search::INDEX_FOLD)
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+
+            assert_eq!(old, 0);
+            f.stop().await;
+        }
+
         #[tokio::test(flavor = "multi_thread")]
         async fn search_returns_visible_items() {
             let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
@@ -1386,13 +1411,14 @@ mod http {
             .unwrap();
             sqlx::query(
                 "INSERT INTO core.search_documents \
-                 (household_id, object_id, kind, revision, title, body, lang, created_at, updated_at, generation, tsv) \
+                 (household_id, object_id, kind, revision, title, body, lang, created_at, updated_at, generation, tsv, fold) \
                  SELECT $1, id, 'files/folder', 1, 'outside-' || ord, '', 'simple'::regconfig, now(), now(), 1, \
-                        to_tsvector('simple', 'overflowtoken') \
+                        to_tsvector('simple', 'overflowtoken'), $3 \
                  FROM unnest($2::uuid[]) WITH ORDINALITY AS rows(id, ord)",
             )
             .bind(f.home)
             .bind(&node_ids)
+            .bind(stube_search::INDEX_FOLD)
             .execute(tx.conn())
             .await
             .unwrap();
