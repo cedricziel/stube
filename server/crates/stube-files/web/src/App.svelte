@@ -265,6 +265,8 @@
   // Each target loads afresh; leaving it cancels its requests.
   $effect(() => {
     const { at } = target;
+    acting = null;
+    sheetOpen = false;
     if (at.kind === "search") return;
     const leave = new AbortController();
     const { signal } = leave;

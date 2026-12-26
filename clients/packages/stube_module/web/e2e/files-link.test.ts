@@ -171,6 +171,15 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     expect(errors).toEqual([]);
   });
 
+  it("dismisses_note_actions_when_hub_changes_folders", async () => {
+    await openReports(COMPACT);
+    const sheet = await actions(NOTE.name);
+    await page.evaluate((path) => (window as any).__stubeBridgePush("route", { path }), `/folder/${HOME.id}`);
+    await page.locator(`[data-node="${REPORTS.id}"]`).waitFor();
+    expect(await sheet.count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   it("phone_actions_details_copy_link", async () => {
     await openReports(COMPACT);
     const sheet = await actions(MINE.name);

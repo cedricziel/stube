@@ -285,7 +285,9 @@ describe("Managed notes", () => {
     const {el} = open(DISK, fakeServer(), new Response("# Remote"));
     const ui = within(el);
     fireEvent.click(await ui.findByText("Route.MD"));
-    await waitFor(() => expect(el.querySelector('[aria-selected="true"]')?.textContent).toContain("Route.MD"));
+    await waitFor(() => {
+      expect(el.querySelector('[aria-selected="true"]')?.textContent).toContain("Route.MD");
+    });
     expect(ui.queryByRole("button", { name: "Edit note" })).toBeNull();
   });
 
