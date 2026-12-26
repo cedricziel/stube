@@ -1224,10 +1224,31 @@ pub fn request_bytes(
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
-    stream.write_all(body).unwrap();
+    let sent = stream.write_all(body);
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).unwrap();
-    split_response(&raw)
+    let received = stream.read_to_end(&mut raw);
+    // A server can reject an oversized upload and close while the client is
+    // still writing. Only a complete 413 can explain that early disconnect.
+    let reply = split_response(&raw);
+    for error in sent.err().into_iter().chain(received.err()) {
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ),
+            "HTTP exchange failed: {error}"
+        );
+        assert_eq!(reply.status, 413, "HTTP exchange failed: {error}");
+        assert_eq!(
+            reply
+                .headers
+                .get("content-length")
+                .and_then(|length| length.parse::<usize>().ok()),
+            Some(reply.bytes.len()),
+            "incomplete rejection: {error}"
+        );
+    }
+    reply
 }
 
 /// Splits a raw HTTP response into status, headers and body.
