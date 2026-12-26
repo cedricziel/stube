@@ -259,7 +259,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (mounted && run == _run) {
           _show(
             const _TryAgain(
-              "Stube Hub can't keep your sign-in out of this phone's backups, so it can't save it here. Nothing was stored.",
+              "Stube Hub can't keep your sign-in out of this device's backups, so it can't save it here. Nothing was stored.",
             ),
           );
         }

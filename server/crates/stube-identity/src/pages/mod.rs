@@ -19,6 +19,7 @@ mod tests;
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use askama::Template;
 use axum::extract::rejection::QueryRejection;
@@ -53,11 +54,31 @@ pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; 
 /// The one generic message for every failed sign-in.
 const FAILED: &str = "Those details did not sign you in. Check them and try again.";
 
-const STYLESHEET: &str = concat!(
-    include_str!("../../../../../web/packages/tokens/dist/tokens.css"),
-    "\n",
-    include_str!("../../static/pages.css")
-);
+/// The tokens, their typeface and the pages' own rules. The typeface's files are served
+/// beside it, so its addresses lose the `../` they have in the token package.
+static STYLESHEET: LazyLock<String> = LazyLock::new(|| {
+    [
+        include_str!("../../../../../web/packages/tokens/dist/tokens.css"),
+        &include_str!("../../../../../web/packages/tokens/dist/fonts.css")
+            .replace("url(\"../fonts/", "url(\"fonts/"),
+        include_str!("../../static/pages.css"),
+    ]
+    .join("\n")
+});
+
+macro_rules! font {
+    ($name:literal) => {
+        (
+            $name,
+            include_bytes!(concat!("../../../../../web/packages/tokens/fonts/", $name)),
+        )
+    };
+}
+const FONTS: [(&str, &[u8]); 3] = [
+    font!("atkinson-hyperlegible-next-latin.woff2"),
+    font!("atkinson-hyperlegible-next-latin-ext.woff2"),
+    font!("atkinson-hyperlegible-mono-latin.woff2"),
+];
 const WEBAUTHN_JS: &str = include_str!("../../static/webauthn.js");
 const CODES_JS: &str = include_str!("../../static/codes.js");
 
@@ -277,6 +298,7 @@ impl Pages {
                 get(authorize::authorize).post(authorize::decide),
             )
             .route("/static/stube.css", get(stylesheet))
+            .route("/static/fonts/{file}", get(font))
             .route("/static/webauthn.js", get(script))
             .route("/static/codes.js", get(codes_script))
             .fallback(page_not_found)
@@ -716,7 +738,26 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
 }
 
 async fn stylesheet() -> Response {
-    asset("text/css; charset=utf-8", STYLESHEET)
+    asset("text/css; charset=utf-8", &STYLESHEET)
+}
+
+#[derive(Deserialize)]
+struct FontPath {
+    file: String,
+}
+
+async fn font(Path(path): Path<FontPath>) -> Response {
+    match FONTS.iter().find(|(name, _)| *name == path.file) {
+        Some((_, bytes)) => (
+            [
+                (header::CONTENT_TYPE, "font/woff2"),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn codes_script() -> Response {

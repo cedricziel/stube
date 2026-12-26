@@ -14,6 +14,7 @@
   import BottomBar from "./dock/BottomBar.svelte";
   import BackupNotice from "./notice/BackupNotice.svelte";
   import Dock from "./dock/Dock.svelte";
+  import Mark from "./apps/Mark.svelte";
   import ProgressTray from "./dock/ProgressTray.svelte";
   import { compactQuery } from "./desktop/compact.ts";
   import { qualify } from "./context/windows.ts";
@@ -225,11 +226,16 @@
       {position}
       {apple}
       {end}
+      onsearch={() => {
+        launcher = true;
+      }}
     >
       {#snippet start()}
+        {#snippet mark()}<Mark />{/snippet}
         <IconButton
           label="Launcher"
-          icon="search"
+          icon="household"
+          face={mark}
           size="lg"
           aria-haspopup="dialog"
           onclick={() => {
@@ -256,6 +262,11 @@
     position: fixed;
     inset: 0;
     display: grid;
+    background:
+      linear-gradient(var(--desktop-tile) 1px, transparent 1px),
+      linear-gradient(90deg, var(--desktop-tile) 1px, transparent 1px),
+      var(--desktop);
+    background-size: var(--space-8) var(--space-8);
   }
 
   .dock-bottom {

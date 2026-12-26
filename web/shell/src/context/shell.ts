@@ -2,6 +2,7 @@
  * Puts the shell's services together after boot: windows, toasts, `ctx.api` with
  * re-authentication, `ctx.objects`, and the context factory the window components use.
  */
+import { places } from "../desktop/places.ts";
 import type { ModuleContext, Unsubscribe } from "@stube/sdk";
 import { type Booted, returnTarget } from "../boot/boot.ts";
 import type { Session } from "../boot/types.ts";
@@ -41,6 +42,8 @@ export interface ShellEnv {
   readonly origin: string;
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   readonly windowStorage: WindowLayoutStorage;
+  /** Outlives the tab; absent where the browser offers none. */
+  readonly deviceStorage?: Pick<Storage, "getItem" | "setItem"> | undefined;
   readonly compact: boolean;
   /** The system settings; the stored desktop preferences go on top once loaded. */
   readonly theme: ShellTheme;
@@ -103,6 +106,8 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     area: env.area,
     compact: env.compact,
     newId: env.newId,
+    places:
+      env.deviceStorage && places(env.deviceStorage, booted.session.account_id),
     toasts,
   });
   const modules = () => booted.manifest.modules;

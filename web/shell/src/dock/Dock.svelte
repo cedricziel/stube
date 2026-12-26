@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { IconButton, Menu, Toolbar } from "@stube/ui";
+  import { Icon, IconButton, Menu, Toolbar } from "@stube/ui";
   import type { Snippet } from "svelte";
+  import AppTile from "../apps/AppTile.svelte";
   import type { ManifestModule } from "../boot/types.ts";
   import type { Windows } from "../context/windows.ts";
   import type { DockPosition } from "../wm/index.ts";
+  import Clock from "./Clock.svelte";
   import { type DockItem, dockItems, iconOf, isMod, nameOf } from "./dock.ts";
 
   let {
@@ -12,6 +14,7 @@
     pinned,
     position = "bottom",
     apple,
+    onsearch,
     start,
     end,
   }: {
@@ -23,6 +26,8 @@
     position?: DockPosition;
     /** Whether `Mod` is ⌘ rather than Ctrl. */
     apple: boolean;
+    /** Opens search; without it there is no search field. */
+    onsearch?: (() => void) | undefined;
     /** Before the apps: the launcher button. */
     start?: Snippet;
     /** After the apps: tray, mini-player host and account menu. */
@@ -30,6 +35,7 @@
   } = $props();
 
   const id = $props.id();
+  const shortcut = $derived(apple ? "⌘K" : "Ctrl K");
   const items = $derived(dockItems(modules, pinned, windows));
   const active = $derived(windows.focusedEntry()?.module.id);
   const menuId = (item: DockItem) => `${id}-${item.module.id}-windows`;
@@ -61,99 +67,235 @@
 </script>
 
 <nav class="dock {position}" aria-label="Dock">
-  <Toolbar
-    label="Apps"
-    orientation={position === "bottom" ? "horizontal" : "vertical"}
-  >
-    {@render start?.()}
-    {#each items as item (item.module.id)}
-      {@const anchor = `--${id}-${item.module.id}`}
-      {@const several = item.windows.length > 1}
-      <span
-        class="item"
-        class:running={item.windows.length > 0}
-        class:active={item.module.id === active}
-      >
-        <IconButton
-          id={buttonId(item)}
-          label={label(item)}
-          icon={iconOf(item.module)}
-          size="lg"
-          title={nameOf(item.module)}
-          style="anchor-name: {anchor}"
-          popovertarget={several ? menuId(item) : undefined}
-          aria-haspopup={several ? "menu" : undefined}
-          aria-controls={several ? menuId(item) : undefined}
-          aria-expanded={several ? listed === item.module.id : undefined}
-          onclick={(event: MouseEvent) => {
-            activate(item, isMod(event, apple), event);
-          }}
-          onmousedown={(event: MouseEvent) => {
-            // Middle click would start autoscrolling.
-            if (event.button === 1) event.preventDefault();
-          }}
-          onauxclick={(event: MouseEvent) => {
-            if (event.button === 1) activate(item, true, event);
-          }}
-        />
-        {#if item.badge !== null}
-          <span class="badge" aria-hidden="true">
-            {item.badge > 99 ? "99+" : item.badge}
+  <div class="card">
+    <Toolbar
+      label="Apps"
+      orientation={position === "bottom" ? "horizontal" : "vertical"}
+    >
+      {@render start?.()}
+      {#if start}<span class="divider" aria-hidden="true"></span>{/if}
+      <!-- Scrolls when there are more apps than room, so search stays in reach. -->
+      <span class="apps">
+        {#each items as item (item.module.id)}
+          {@const anchor = `--${id}-${item.module.id}`}
+          {@const several = item.windows.length > 1}
+          <span
+            class="item"
+            class:running={item.windows.length > 0}
+            class:active={item.module.id === active}
+          >
+            <IconButton
+              id={buttonId(item)}
+              label={label(item)}
+              icon={iconOf(item.module)}
+              face={tile}
+              size="lg"
+              title={nameOf(item.module)}
+              style="anchor-name: {anchor}"
+              popovertarget={several ? menuId(item) : undefined}
+              aria-haspopup={several ? "menu" : undefined}
+              aria-controls={several ? menuId(item) : undefined}
+              aria-expanded={several ? listed === item.module.id : undefined}
+              onclick={(event: MouseEvent) => {
+                activate(item, isMod(event, apple), event);
+              }}
+              onmousedown={(event: MouseEvent) => {
+                // Middle click would start autoscrolling.
+                if (event.button === 1) event.preventDefault();
+              }}
+              onauxclick={(event: MouseEvent) => {
+                if (event.button === 1) activate(item, true, event);
+              }}
+            />
+            {#snippet tile()}
+              <AppTile app={item.module.id} icon={iconOf(item.module)} />
+            {/snippet}
+            {#if item.badge !== null}
+              <span class="badge" aria-hidden="true">
+                {item.badge > 99 ? "99+" : item.badge}
+              </span>
+            {/if}
+            {#if several}
+              <Menu
+                id={menuId(item)}
+                label="{nameOf(item.module)} windows"
+                {anchor}
+                items={item.windows.map((entry) => ({
+                  id: entry.id,
+                  label: entry.title,
+                  onselect: () => {
+                    windows.focus(entry.id);
+                  },
+                }))}
+                ontoggle={(open: boolean, restore: boolean) => {
+                  listed = open ? item.module.id : null;
+                  if (restore) document.getElementById(buttonId(item))?.focus();
+                }}
+              />
+            {/if}
           </span>
-        {/if}
-        {#if several}
-          <Menu
-            id={menuId(item)}
-            label="{nameOf(item.module)} windows"
-            {anchor}
-            items={item.windows.map((entry) => ({
-              id: entry.id,
-              label: entry.title,
-              onselect: () => {
-                windows.focus(entry.id);
-              },
-            }))}
-            ontoggle={(open: boolean, restore: boolean) => {
-              listed = open ? item.module.id : null;
-              if (restore) document.getElementById(buttonId(item))?.focus();
-            }}
-          />
-        {/if}
+        {/each}
       </span>
-    {/each}
-    {@render end?.()}
-  </Toolbar>
+      <span class="spacer" aria-hidden="true"></span>
+      {#if onsearch}
+        <button
+          type="button"
+          class="search"
+          aria-label="Search, {shortcut}"
+          aria-haspopup="dialog"
+          onclick={onsearch}
+        >
+          <Icon name="search" />
+          <span class="word">Search</span>
+          <kbd>{shortcut}</kbd>
+        </button>
+      {/if}
+      {@render end?.()}
+      <Clock />
+    </Toolbar>
+  </div>
 </nav>
 
 <style>
   .dock {
     grid-area: dock;
     display: flex;
-    align-items: center;
-    justify-content: center;
     box-sizing: border-box;
-    padding: var(--space-2);
-    border: 0 solid var(--edge);
-    background: var(--surface-sunken);
+    min-inline-size: 0;
     z-index: var(--layer-dock);
   }
 
   .dock.bottom {
     block-size: var(--dock);
-    border-block-start-width: 1px;
+    padding: 0 var(--space-2) var(--space-2);
   }
 
   .dock.left,
   .dock.right {
     inline-size: var(--dock);
+    padding: var(--space-1);
   }
 
-  .dock.left {
-    border-inline-end-width: 1px;
+  /* A card floating over the desktop, not a strip across it. */
+  .card {
+    container-type: size;
+    flex: 1;
+    box-sizing: border-box;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-window);
   }
 
-  .dock.right {
-    border-inline-start-width: 1px;
+  .left .card,
+  .right .card {
+    padding: var(--space-2) var(--space-1);
+  }
+
+  .card > :global([role="toolbar"]) {
+    block-size: 100%;
+  }
+
+  .divider {
+    align-self: stretch;
+    margin: var(--space-2);
+    border-inline-start: 1px solid var(--line);
+  }
+
+  .apps {
+    display: flex;
+    flex: 0 1 auto;
+    gap: var(--space-1);
+    min-inline-size: 0;
+    /* Room for the focus ring, the badge and the running mark inside the scrolled box. */
+    padding: var(--space-1) 2px;
+    margin-block: calc(-1 * var(--space-1));
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .left .apps,
+  .right .apps {
+    flex-direction: column;
+    min-block-size: 0;
+    padding: 2px var(--space-1);
+    margin-block: 0;
+    margin-inline: calc(-1 * var(--space-1));
+    overflow: hidden auto;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .search {
+    container-type: inline-size;
+    display: flex;
+    /* Gives way long before the apps do. */
+    flex: 0 100 20rem;
+    align-items: center;
+    gap: var(--space-2);
+    min-inline-size: var(--control-lg);
+    block-size: var(--control-md);
+    padding-inline: var(--space-3);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-full);
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+    font: var(--type-body);
+    cursor: pointer;
+  }
+
+  .search:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  .word {
+    flex: 1;
+    overflow: hidden;
+    text-align: start;
+  }
+
+  kbd {
+    font: var(--type-meta);
+    white-space: nowrap;
+  }
+
+  /* Less room: the date goes first; a narrow search field is only its icon. */
+  @container (width < 52rem) {
+    .card :global(.clock .date) {
+      display: none;
+    }
+  }
+
+  @container (width < 9rem) {
+    .word,
+    kbd {
+      display: none;
+    }
+  }
+
+  /* A side dock is too narrow for words. */
+  .left .search,
+  .right .search {
+    flex: none;
+    justify-content: center;
+    inline-size: var(--control-lg);
+    padding: 0;
+  }
+
+  .left :is(.word, kbd),
+  .right :is(.word, kbd),
+  .dock:is(.left, .right) :global(.clock) {
+    display: none;
+  }
+
+  .left .divider,
+  .right .divider {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--line);
   }
 
   .item {
@@ -164,7 +306,7 @@
   .running::after {
     content: "";
     position: absolute;
-    inset-block-end: -2px;
+    inset-block-end: -3px;
     inset-inline-start: 50%;
     inline-size: 4px;
     block-size: 4px;

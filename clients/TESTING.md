@@ -17,16 +17,17 @@ Everything below needs a person with a device.
 The Photos and General apps each keep their server list and the accounts' records in the
 application support directory's `stube/` folder. A record holds the issuer, the
 subject, the household and the identity session id: not secrets (refresh tokens
-are in the keystore), but private, so they must not leave the device. The
+are in secure storage), but private, so they must not leave the device. The
 accounts' sub-folder (`stube/accounts-root/`) is handed to the app only when the
-exclusion from backups is verified: an explicit yes from the iOS Runner, or the
-Android manifest rules. On any failure, a missing handler, an unexpected error
-or an unsupported platform the app refuses account storage and keeps only the
-server list.
+exclusion from backups is verified: an explicit yes from the iOS or macOS
+Runner, or the Android manifest rules. On any failure, a missing handler, an
+unexpected error or an unsupported platform the app refuses account storage and
+keeps only the server list.
 
-Automated tests check that logic, the Android rule files, the manifest and the
-iOS Runner source. They do not run a real backup, compile the Swift or exercise
-a device. Everything below is manual and untested until someone does it:
+Automated tests check that logic, the Android rule files, the manifest and both
+Apple Runner sources. The macOS target is built locally, but the checks do not
+run a real backup or exercise a device. Everything below is manual and untested
+until someone does it:
 
 - [ ] **iOS: the exclusion flag is set** — run the app once on a device or
       simulator, then check the folder's `NSURLIsExcludedFromBackupKey` (for
@@ -37,6 +38,13 @@ a device. Everything below is manual and untested until someone does it:
 - [ ] **iOS: a failed exclusion refuses accounts** — make the Runner answer
       `false` (a debug build) and confirm the app shows no sign-in and writes no
       account file, and that a retry after fixing it enables it.
+- [ ] **macOS: launch and backup exclusion** — run `flutter run -d macos` from
+      `clients/apps/general`, confirm the signed-out Hub connect page appears,
+      then inspect `NSURLIsExcludedFromBackupKey` on the app's support `stube/`
+      directory. The native Runner must set it before account records are opened.
+- [ ] **macOS: a failed exclusion refuses accounts** — in a debug build make
+      the Runner answer `false` and confirm no account file is read or written;
+      after fixing the answer, Retry should enable the shared sign-in screen.
 - [ ] **Android 12+: cloud backup and device transfer leave the folder out** —
       `android:allowBackup` is `false`. With a debug build that sets it to
       `true`, run `adb shell bmgr backupnow dev.stube.photos` and inspect the

@@ -95,4 +95,28 @@
   ]);
 </script>
 
-<MenuButton label="Account: {name}" icon="user" {items} />
+{#snippet initial()}
+  <span class="initial" aria-hidden="true">
+    {String.fromCodePoint(name.trim().codePointAt(0) ?? 63).toLocaleUpperCase()}
+  </span>
+{/snippet}
+<MenuButton
+  label="Account: {name}"
+  icon="user"
+  face={name.trim() ? initial : undefined}
+  size="lg"
+  {items}
+/>
+
+<style>
+  .initial {
+    display: inline-grid;
+    place-items: center;
+    inline-size: var(--space-8);
+    block-size: var(--space-8);
+    border-radius: var(--radius-full);
+    background: var(--accent);
+    color: var(--on-accent);
+    font: var(--type-label);
+  }
+</style>
