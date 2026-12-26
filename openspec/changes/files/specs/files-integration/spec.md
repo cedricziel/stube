@@ -92,6 +92,16 @@ Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to
 - **WHEN** member B, to whom folder `A/Trips/2026` was shared, resolves a file inside `2026`
 - **THEN** the subtitle names `2026` but not `Trips`
 
+#### Scenario: Path of an own nested file
+
+- **WHEN** a member resolves their own file at `Contracts/Flat/2026` in their home
+- **THEN** the subtitle is `Home › Contracts › Flat › 2026`, without the file's own name
+
+#### Scenario: Nothing above is visible
+
+- **WHEN** member B, to whom a single file or a mounted folder was shared, resolves it
+- **THEN** the summary has no subtitle, and for a mount not the name the host configured it under
+
 ### Requirement: Client surface and settings
 
 Files SHALL declare a `ClientSurface` with the nav entry "Files", the deep-link routes of the module, an `open_with` fallback for `*/*` and a share target for `*/*` at `/files/save`, and a `SettingsSchema` with the household setting `trash_retention_days` (integer 1–365, default 30) and the account settings `default_view` (`list` or `grid`), `show_hidden` (boolean) and `sort` (`name`, `modified`, `size`).
