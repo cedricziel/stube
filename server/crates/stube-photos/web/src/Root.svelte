@@ -139,12 +139,17 @@
    * section reports. Stepping through photos moves the path and changes no list. */
   let changes = $state(0);
   const openAlbum = $derived(albumRoute?.kind === "detail" ? albumRoute.id : null);
+  let countedAlbum: string | null = null;
   $effect(() => {
-    void openAlbum;
+    if (openAlbum === countedAlbum) return;
+    countedAlbum = openAlbum;
     untrack(() => (changes += 1));
   });
   /** What the phone backup line last said; it moves on the Albums tab when a phone needs a look. */
   let phoneStatus = $state.raw({ summary: "Phone backups", attention: false });
+  function tellPhones(status: typeof phoneStatus): void {
+    phoneStatus = status;
+  }
   /** The New album dialog of the sidebar, and how many albums it has made. */
   let creating = $state(false);
   let created = $state(0);
@@ -1347,7 +1352,7 @@
     signal={ctx.signal}
     variant="line"
     last={phoneStatus}
-    onstatus={(status) => (phoneStatus = status)}
+    onstatus={tellPhones}
   />
 {/snippet}
 

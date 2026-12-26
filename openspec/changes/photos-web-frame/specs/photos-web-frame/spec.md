@@ -2,22 +2,26 @@
 
 ### Requirement: Sidebar in a wide window
 
-A window wider than 720 px SHALL show a sidebar with Timeline, Favourites and Archive, "All albums", at most 12 of the person's albums with cover, name and item count, and at most 12 albums shared with them with what is new, those with something new first and each group in the server's order. A "New album" button SHALL sit on the "Albums" heading line. The current place SHALL be marked, and an open album without a row SHALL mark "All albums". A session without albums SHALL show no album entry, and a shared link SHALL show no sidebar.
+A window wider than 720 px SHALL show a sidebar with Timeline, Favourites and Archive, the albums, and a "New album" button on the "Albums" heading line. The current place SHALL be marked. A session without albums SHALL show no album entry, and a shared link SHALL show no sidebar.
 
 #### Scenario: Opening an album
 
 - **WHEN** a member on the timeline chooses an album in the sidebar
 - **THEN** the album opens at its URL and its row is marked current
 
-#### Scenario: Many albums
-
-- **WHEN** a member has 15 albums and 15 are shared with them, the last of which has something new
-- **THEN** the sidebar lists 12 of each and that album is the first shared one
-
 #### Scenario: No albums for a guest
 
 - **WHEN** a guest opens Photos
 - **THEN** the sidebar has the three views and no album, and no album is requested
+
+### Requirement: Albums in the sidebar
+
+The sidebar SHALL show "All albums", at most 12 of the person's albums with cover, name and item count, and at most 12 albums shared with them with what is new, those with something new first and each group in the server's order. An open album without a row SHALL mark "All albums".
+
+#### Scenario: Many albums
+
+- **WHEN** a member has 15 albums and 15 are shared with them, the last of which has something new
+- **THEN** the sidebar lists 12 of each and that album is the first shared one
 
 ### Requirement: Phone backup line
 
