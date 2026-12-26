@@ -349,17 +349,32 @@ impl Fixture {
         scopes: &str,
         audience: &str,
     ) -> String {
+        self.session_token(client, account, kind, scopes, audience)
+            .0
+    }
+
+    /// The signed token and its refresh family id, for tests that exercise session provenance.
+    pub fn session_token(
+        &self,
+        client: &str,
+        account: AccountId,
+        kind: &str,
+        scopes: &str,
+        audience: &str,
+    ) -> (String, Uuid) {
         use stube_identity::tokens::jwt;
+
+        let sid = Uuid::now_v7();
 
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let claims = serde_json::json!({
             "iss": format!("http://{}", self.addr), "sub": account.to_string(),
             "aud": format!("http://{}{audience}", self.addr), "exp": now + 600, "iat": now,
             "jti": Uuid::now_v7(), "client_id": client, "scope": scopes,
-            "kind": kind, "sid": Uuid::now_v7(), "auth_time": now,
+            "kind": kind, "sid": sid, "auth_time": now,
             "hh": self.home.to_string(),
         });
-        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+        (jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap(), sid)
     }
 
     /// Adds a member to the household. Approve it with [`Self::approve_account`] before
@@ -450,6 +465,10 @@ impl Fixture {
     }
 
     pub async fn approve_account(&self, account: AccountId) {
+        self.approve_client(account, CLIENT).await;
+    }
+
+    pub async fn approve_client(&self, account: AccountId, client: &str) {
         let source = ModuleTxSource::core(self.db.db().clone());
         let mut tx = source
             .begin(&TxScope::for_job(self.home, "parity"))
@@ -464,7 +483,7 @@ impl Fixture {
         .bind(Uuid::now_v7())
         .bind(self.home)
         .bind(account)
-        .bind(CLIENT)
+        .bind(client)
         .bind(vec![
             "core:read".to_owned(),
             "core:write".to_owned(),
@@ -472,6 +491,7 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
             "notes:read".to_owned(),
+            "calendar:read".to_owned(),
             "files:read".to_owned(),
             "files:write".to_owned(),
             "tasks:read".to_owned(),
@@ -485,6 +505,7 @@ impl Fixture {
                 .into_iter()
                 .chain([
                     "files_list".to_owned(),
+                    "calendar_list_events".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_list_chores".to_owned(),
                     "tasks_add_chore".to_owned(),

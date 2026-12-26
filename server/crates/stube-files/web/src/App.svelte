@@ -76,6 +76,7 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Bills from "./Bills.svelte";
   import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
@@ -95,6 +96,7 @@
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
+  import NoteEditor from "./NoteEditor.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -765,6 +767,9 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
+  let note = $state<{ parent: string; label: string } | null>(null);
+  let editing = $state(false);
+  let bills = $state(false);
   let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
@@ -1049,7 +1054,7 @@
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
     // The folder under a search is not a place to paste into.
-    if (!data || searching || leaveClipboardToBrowser(event)) return;
+    if (!data || editing || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1286,7 +1291,7 @@
   }}
   onpaste={pasted}
   ondragenter={(event: DragEvent) => {
-    if (!carriesFiles(event)) return;
+    if (editing || !carriesFiles(event)) return;
     depth += 1;
     dropping = uploadTarget.refusal === null;
   }}
@@ -1305,6 +1310,7 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
+    if (editing) return;
     if (searching) {
       ctx.toast("Close the search to add files to a folder.", { kind: "error" });
       return;
@@ -1312,7 +1318,7 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details inert={previewing !== null}>
+<div class="layout" class:details={details && focus !== null} inert={previewing !== null}>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1394,6 +1400,22 @@
               },
             },
             {
+              id: "note",
+              label: note ? "Resume note" : "Edit offline note",
+              icon: "file-text",
+              disabled: !note && !canCreate,
+              onselect: () => {
+                if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+                editing = true;
+              },
+            },
+            {
+              id: "bills",
+              label: "Private bills",
+              icon: "search",
+              onselect: () => { bills = true; },
+            },
+            {
               id: "requests",
               label: "File requests",
               icon: "upload",
@@ -1413,6 +1435,9 @@
         {/if}
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
+      {/if}
+      {#if note && view.kind !== "folder"}
+        <Button onclick={() => { editing = true; }}>Resume note</Button>
       {/if}
       {#if focus?.kind === "file" && openWith.length > 0}
         {@const file = focus}
@@ -1630,6 +1655,9 @@
     </Details>
   {/if}
 </div>
+{#if note}
+  <NoteEditor bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+{/if}
 {#if requests}
   <Requests
     {ctx}
@@ -1664,6 +1692,17 @@
   </section>
 {/if}
 </div>
+
+<!-- Keep private inputs outside the folder's upload, paste and shortcut handlers. -->
+{#if bills}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <Bills {ctx} onclose={() => { bills = false; }} />
+  </div>
+{/if}
 
 <style>
   /* The window's width, not the screen's, decides the layout. */

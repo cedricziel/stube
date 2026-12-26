@@ -217,3 +217,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 38. An instance admin is told when backups stop
 
 - [x] 38.1 Decide the alert on the server and show it in the web shell, closable for a day; let an instance admin without household management open the backups. Prove with `stube` `system::tests`, `web/shell/test/backup-notice.test.ts`, `web/shell/test/browser/backup-notice.test.ts` and `web/system/test/admin/admin.test.ts`.
+
+## 39. Read backup health in first-party sessions
+
+- [x] 39.1 Share the report between REST and MCP with live admin checks. Prove with `private_redirect_and_its_handoff_are_refused`, `backup_health_matches_across_first_party_sessions`, `household_owners_and_members_are_refused` and `an_instance_admins_other_credentials_are_refused`. Run focused checks, verify and required CI.

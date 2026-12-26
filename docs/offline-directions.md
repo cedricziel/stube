@@ -1,5 +1,37 @@
 # Take directions offline
 
+## Edit inside Files
+
+In a web browser or the General app, open the shared **Trip** folder while
+online. Open `directions.md` and choose **Download**, then do the same for
+`map.png`. Save both on the device where you can find them without network
+access. Keep the originals together so relative links still work.
+
+1. Leave **Trip** open and turn on airplane mode. Choose **Upload → Edit
+   offline note**. Choose the local Markdown file (UTF-8, up to 1 MiB).
+2. Choose **Map or photo** to see a local image up to 16 MiB. Edit the
+   Markdown directly. Links are plain text. The map stays on the device.
+3. **Close** hides the draft. **Upload → Resume note** brings it back.
+   Keep the Files window open. Reloading, leaving the module or the phone
+   stopping the app can lose the draft. The downloaded originals stay intact.
+4. Reconnect. Check the destination shown in the editor and choose
+   **Upload copy** once. Check **Uploads** for completion. If the name
+   exists, Files tells you the new name. Compare both notes before discarding
+   the draft. Use **Retry** on a failed upload.
+5. To test with another traveler, have them edit the original on another
+   device during step 2. Verify both texts and the map after step 4.
+   Repeat with access revoked before reconnecting. Check that the upload
+   fails and the owner sees no new file. If the folder becomes unavailable,
+   choose **Resume note** above the error to copy your draft. Delete device
+   copies when finished.
+
+The hosted Chromium test exercises the General host page with a simulated
+device picker and API. Run `make web` then
+`pnpm exec vitest run clients/packages/stube_module/web/e2e/files.test.ts`.
+Physical phone picker and app suspension checks remain outstanding.
+
+## Take a ZIP for use with another editor
+
 Use a phone browser without a directory picker that can download a ZIP, a file manager that extracts it
 and a text editor that can save UTF-8 Markdown. Try this before leaving coverage.
 
