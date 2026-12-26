@@ -275,6 +275,20 @@ describe("UploadQueue", () => {
     expect(server.routes(ADDS)).toEqual([]);
   });
 
+  it("clear_empties_the_list_of_what_is_over", async () => {
+    const { server, queue, states } = setup();
+    server.answer.on = (call) =>
+      call.route === FILES ? server.problem(503) : null;
+    queue.add([photo("a.jpg"), new File(["x"], "b.pdf")]);
+    queue.clear();
+    // What still runs stays.
+    expect(states()).toEqual(["uploading"]);
+    await queue.idle();
+    expect(states()).toEqual(["failed"]);
+    queue.clear();
+    expect(queue.items).toEqual([]);
+  });
+
   it("cancel_leaves_the_others", async () => {
     const { queue, states } = setup();
     queue.add([photo("a.jpg"), photo("b.jpg")]);

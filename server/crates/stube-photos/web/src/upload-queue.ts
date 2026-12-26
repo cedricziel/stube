@@ -236,6 +236,22 @@ export class UploadQueue {
     this.#pump();
   }
 
+  /** Takes what is over off the list; failed uploads go too, with their Retry. */
+  clear(): void {
+    const api = this.#host?.api;
+    for (const item of this.#items)
+      if (api && item.state === "failed" && item.location && !item.blob)
+        void deleteUpload(api, item.location).catch(() => undefined);
+    this.#items.splice(
+      0,
+      this.#items.length,
+      ...this.#items.filter(
+        (item) => !["done", "failed", "cancelled"].includes(item.state),
+      ),
+    );
+    this.#pump();
+  }
+
   /** Settles once nothing runs and nothing more starts by itself. */
   idle(): Promise<void> {
     if (this.#settled()) return Promise.resolve();

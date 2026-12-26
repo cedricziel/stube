@@ -117,7 +117,7 @@ If the home root has a share or link, the client SHALL hold the batch and say th
 
 ### Requirement: Progress, cancel and retry
 
-The client SHALL show progress per file and overall, let the person cancel one file, and let them retry a failed one. Uploads SHALL go on when the Photos window closes and SHALL report to the shell tray. Leaving or reloading the page while uploads are queued or running SHALL warn. A file that is uploaded and still waits to be added to its album counts as running.
+The client SHALL show progress per file and overall, let the person cancel one file, and let them retry a failed one. When nothing is uploading or waiting, "Clear list" SHALL take the list off the screen, failed files included. Uploads SHALL go on when the Photos window closes and SHALL report to the shell tray. Leaving or reloading the page while uploads are queued or running SHALL warn. A file that is uploaded and still waits to be added to its album counts as running.
 
 #### Scenario: Cancel one
 
