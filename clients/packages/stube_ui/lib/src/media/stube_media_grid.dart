@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderSliverGrid;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -488,52 +487,42 @@ class StubeMediaTile extends StatelessWidget {
             if (item.favourite)
               Align(
                 alignment: Alignment.topRight,
-                child: _CornerShade(
-                  corner: Alignment.topRight,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: const ExcludeSemantics(
-                      key: favouriteBadgeKey,
-                      child: _OnPictureIcon(name: 'favourite'),
-                    ),
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: const ExcludeSemantics(
+                    key: favouriteBadgeKey,
+                    child: _OnPictureIcon(name: 'favourite'),
                   ),
                 ),
               ),
             if (item.hasMotion && !item.video)
               Align(
                 alignment: Alignment.bottomLeft,
-                child: _CornerShade(
-                  corner: Alignment.bottomLeft,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: const ExcludeSemantics(child: _OnPictureMotion()),
-                  ),
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: const ExcludeSemantics(child: _OnPictureMotion()),
                 ),
               ),
             if (item.video && duration != null)
               Align(
                 alignment: Alignment.bottomRight,
-                child: _CornerShade(
-                  corner: Alignment.bottomRight,
-                  depth: _CornerShade.textDepth,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.bottomRight,
-                      child: ExcludeSemantics(
-                        key: durationBadgeKey,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            const _OnPictureIcon(name: 'play'),
-                            SizedBox(width: tokens?.space1 ?? 0),
-                            MediaQuery.withClampedTextScaling(
-                              maxScaleFactor: badgeTextScaleMax,
-                              child: _OnPictureText(duration),
-                            ),
-                          ],
-                        ),
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.bottomRight,
+                    child: ExcludeSemantics(
+                      key: durationBadgeKey,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const _OnPictureIcon(name: 'play'),
+                          SizedBox(width: tokens?.space1 ?? 0),
+                          MediaQuery.withClampedTextScaling(
+                            maxScaleFactor: badgeTextScaleMax,
+                            child: _OnPictureText(duration),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -542,12 +531,9 @@ class StubeMediaTile extends StatelessWidget {
             else if (item.video)
               Align(
                 alignment: Alignment.bottomRight,
-                child: _CornerShade(
-                  corner: Alignment.bottomRight,
-                  child: Padding(
-                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                    child: const _OnPictureIcon(name: 'play'),
-                  ),
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: const _OnPictureIcon(name: 'play'),
                 ),
               ),
             if (selected)
@@ -630,80 +616,15 @@ class _TileFocusState extends State<_TileFocus> {
   );
 }
 
-/// A soft dark corner behind a mark, so that white reads on any picture, a white one too.
-class _CornerShade extends StatelessWidget {
-  const _CornerShade({
-    required this.corner,
-    required this.child,
-    this.depth = glyphDepth,
-  });
-
-  /// Dark enough under a glyph for 3:1 over a white picture.
-  static const glyphDepth = 0.56;
-
-  /// Dark enough under text for 4.5:1 over a white picture.
-  static const textDepth = 0.66;
-
-  /// How dark the corner is up to the far edge of the mark.
-  final double depth;
-
-  /// The corner of the tile the mark sits in.
-  final Alignment corner;
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: _CornerShadePainter(corner, _markColours(context).under, depth),
-    child: child,
-  );
-}
-
-class _CornerShadePainter extends CustomPainter {
-  const _CornerShadePainter(this.corner, this.colour, this.depth);
-
-  final Alignment corner;
-  final Color colour;
-
-  final double depth;
-
-  /// Where the shade has faded out, as a multiple of where the fade begins.
-  static const _reach = 1.5;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // An ellipse around the tile's corner that passes through the mark's far corner.
-    final radii = size * math.sqrt2 * _reach;
-    canvas
-      ..save()
-      ..translate(corner.x < 0 ? 0 : size.width, corner.y < 0 ? 0 : size.height)
-      ..scale(radii.width, radii.height)
-      ..drawCircle(
-        Offset.zero,
-        1,
-        Paint()
-          ..shader = ui.Gradient.radial(
-            Offset.zero,
-            1,
-            <Color>[
-              for (final part in const <double>[1, 1, 0.65, 0.3, 0.08, 0])
-                colour.withValues(alpha: depth * part),
-            ],
-            // Full up to the mark's far corner, then eased out so no edge shows.
-            <double>[
-              0,
-              for (final t in const <double>[0, 0.25, 0.5, 0.75, 1])
-                1 / _reach + (1 - 1 / _reach) * t,
-            ],
-          ),
-      )
-      ..restore();
-  }
-
-  @override
-  bool shouldRepaint(_CornerShadePainter old) =>
-      old.corner != corner || old.colour != colour || old.depth != depth;
-}
+/// A dark ring round a glyph or digits, made of copies of them, and one small soft shadow.
+List<Shadow> _ring(Color colour) => <Shadow>[
+  Shadow(color: colour, offset: const Offset(0, 1), blurRadius: 3),
+  for (var i = 0; i < 16; i++)
+    Shadow(
+      color: colour,
+      offset: Offset.fromDirection(i * math.pi / 8, StubeIcon.outlineWidth),
+    ),
+];
 
 class _OnPictureIcon extends StatelessWidget {
   const _OnPictureIcon({required this.name});
@@ -715,6 +636,8 @@ class _OnPictureIcon extends StatelessWidget {
     name,
     size: Theme.of(context).extension<StubeTokens>()?.iconSm,
     color: _markColours(context).on,
+    outline: _markColours(context).under,
+    filled: true,
   );
 }
 
@@ -726,6 +649,7 @@ class _OnPictureMotion extends StatelessWidget {
     Icons.motion_photos_on,
     size: Theme.of(context).extension<StubeTokens>()?.iconSm,
     color: _markColours(context).on,
+    shadows: _ring(_markColours(context).under),
   );
 }
 
@@ -741,10 +665,8 @@ class _OnPictureText extends StatelessWidget {
       text,
       maxLines: 1,
       softWrap: false,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-        color: colours.on,
-        shadows: <Shadow>[Shadow(color: colours.under, blurRadius: 4)],
-      ),
+      style: Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: colours.on, shadows: _ring(colours.under)),
     );
   }
 }

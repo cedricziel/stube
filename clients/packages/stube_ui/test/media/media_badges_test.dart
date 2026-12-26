@@ -276,6 +276,8 @@ void main() {
       final onMedia = Color(colors.onMedia);
       final icon = tester.widget<StubeIcon>(_heart(find.byKey(_favouriteKey)));
       expect(icon.color, onMedia);
+      expect(icon.outline, Color(colors.media));
+      expect(icon.filled, isTrue, reason: 'a favourite, not an empty button');
       final text = tester.widget<Text>(find.text('1:05'));
       expect(text.style!.color, onMedia);
       expect(text.style!.shadows, isNotEmpty);
@@ -343,9 +345,9 @@ void main() {
       addTearDown(tester.view.reset);
       final theme = _theme(dark);
       final onMedia = Color(theme.extension<StubeTokens>()!.colors.onMedia);
+      bool white(Color c) => _contrast(c, onMedia) < 1.15;
       // The worst cases for a mark: the lightest and the darkest picture there is.
       for (final level in <int>[255, 0]) {
-        final picture = _grey(level);
         for (final motion in <bool>[true, false]) {
           final shot = await _render(
             tester,
@@ -354,54 +356,80 @@ void main() {
             marked: true,
             motion: motion,
           );
-          final tile = tester.getRect(find.byType(StubeMediaTile));
           for (final (mark, needed) in <(Finder, double)>[
             (find.byKey(_favouriteKey), 3),
             if (motion) (find.byIcon(Icons.motion_photos_on), 3),
             if (!motion) (_play(find.byType(StubeMediaTile)), 3),
             if (!motion) (find.text('1:05'), 4.5),
           ]) {
-            final around = tester.getRect(mark).inflate(1);
-            for (final at in <Offset>[
-              around.topLeft,
-              around.topCenter,
-              around.topRight,
-              around.centerLeft,
-              around.centerRight,
-              around.bottomLeft,
-              around.bottomCenter,
-              around.bottomRight,
-            ]) {
-              if (!tile.deflate(1).contains(at)) continue;
+            final area = tester.getRect(mark);
+            var edges = 0;
+            var glyph = 0;
+            for (var y = area.top; y < area.bottom; y += 1 / _scale) {
+              for (var x = area.left; x < area.right; x += 1 / _scale) {
+                final at = Offset(x, y);
+                if (shot(at) != onMedia) continue;
+                glyph++;
+                if (level == 0) continue;
+                for (final step in const <Offset>[
+                  Offset(1, 0),
+                  Offset(-1, 0),
+                  Offset(0, 1),
+                  Offset(0, -1),
+                ]) {
+                  var out = at + step / _scale;
+                  // The second look skips the hairline seams between the blocks of the test font.
+                  if (white(shot(out)) || white(shot(out + step / _scale))) {
+                    continue;
+                  }
+                  // Past the blended rim, within two logical pixels, the outline is solid. A ray that
+                  // grazes a curve stays in the rim for longer than one that meets it head on.
+                  var best = 0.0;
+                  for (var i = 0; i < 6; i++) {
+                    best = math.max(best, _contrast(onMedia, shot(out)));
+                    out += step / _scale;
+                  }
+                  edges++;
+                  expect(
+                    best,
+                    greaterThanOrEqualTo(needed),
+                    reason: '$mark at $at towards $step over white',
+                  );
+                }
+              }
+            }
+            expect(glyph, greaterThan(20), reason: '$mark stays white');
+            if (level == 255) expect(edges, greaterThan(20));
+          }
+          final tile = tester.getRect(find.byType(StubeMediaTile));
+          final picture = _grey(level);
+          for (var y = tile.top + 30; y < tile.bottom - 30; y += 8) {
+            for (var x = tile.left + 1; x < tile.right - 1; x += 8) {
               expect(
-                _contrast(onMedia, shot(at)),
-                greaterThanOrEqualTo(needed),
-                reason: '$mark at $at over a $level picture',
+                shot(Offset(x, y)),
+                picture,
+                reason: 'no shade over the picture at ${Offset(x, y)}',
               );
             }
           }
+          // Not even at the edges beside the marks.
           for (final at in <Offset>[
-            tile.center,
-            tile.center + const Offset(20, 0),
-            tile.center - const Offset(20, 0),
+            tile.topCenter + const Offset(0, 1),
+            tile.bottomCenter - const Offset(20, 2),
           ]) {
-            expect(shot(at), picture, reason: 'the middle stays the picture');
+            expect(shot(at), picture, reason: 'no shade at $at');
           }
         }
-        // The text is as white as ever.
-        final text = tester.getRect(find.text('1:05'));
-        final shot = await _render(tester, theme, level, marked: true);
-        expect(shot(text.center - Offset(text.width / 8, 0)), onMedia);
       }
     });
   }
 
-  testWidgets('a_corner_without_a_mark_stays_the_picture', (tester) async {
+  testWidgets('a_tile_without_marks_is_the_picture_alone', (tester) async {
     tester.view.physicalSize = const Size(400, 400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final shot = await _render(tester, _theme(false), 255, marked: false);
-    final tile = tester.getRect(find.byType(StubeMediaTile)).deflate(2);
+    final tile = tester.getRect(find.byType(StubeMediaTile)).deflate(1);
     for (final at in <Offset>[
       tile.topLeft,
       tile.topRight,
@@ -486,6 +514,9 @@ void main() {
 
 const _opaque = 255;
 
+/// How many pixels of a rendered tile make one logical pixel.
+const _scale = 3.0;
+
 Color _grey(int level) => Color.fromARGB(_opaque, level, level, level);
 
 /// Draws one tile over a picture of one grey [level] and returns the colour at a point.
@@ -525,15 +556,17 @@ Future<Color Function(Offset)> _render(
   final render = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(boundary),
   );
-  final image = (await tester.runAsync(render.toImage))!;
+  final image = (await tester.runAsync(
+    () => render.toImage(pixelRatio: _scale),
+  ))!;
   final data = (await tester.runAsync(
     () => image.toByteData(format: ui.ImageByteFormat.rawRgba),
   ))!;
   final origin = tester.getTopLeft(find.byKey(boundary));
   return (Offset at) {
     final i =
-        ((at.dy - origin.dy).floor() * image.width +
-            (at.dx - origin.dx).floor()) *
+        (((at.dy - origin.dy) * _scale).floor() * image.width +
+            ((at.dx - origin.dx) * _scale).floor()) *
         4;
     return Color.fromARGB(
       _opaque,
