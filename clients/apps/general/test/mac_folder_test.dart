@@ -297,6 +297,7 @@ void main() {
   for (final mode in [
     'review_verified_document',
     'denied_review_keeps_draft',
+    'denied_then_edited_again',
     'stop_keeps_pending_edit',
     'cancel',
   ]) {
@@ -314,7 +315,7 @@ void main() {
         expect(local, 'Draft');
         return;
       }
-      refuseWrite = mode == 'denied_review_keeps_draft';
+      refuseWrite = mode.startsWith('denied');
       final hold = Completer<http.StreamedResponse?>();
       if (mode == 'stop_keeps_pending_edit') {
         uploads.intercept = (req) => req.method == 'PATCH' ? hold.future : null;
@@ -355,6 +356,20 @@ void main() {
         expect(writes, 1);
       } else {
         local = 'Later edit';
+        if (mode == 'denied_then_edited_again') {
+          refuseWrite = false;
+          await tap(t, 'Review edit');
+          await t.tap(find.text('Send'));
+          await settleOrFail(
+            t,
+            done: () => find.text('Close').evaluate().isNotEmpty,
+            what: 'new send',
+          );
+          expect(checks, 2);
+          expect(writes, 1);
+          expect(uploads.requests('PATCH').single.body, utf8.encode(local));
+          await tap(t, 'Close');
+        }
         await tap(t, 'Stop and keep files');
         await settleOrFail(t, done: () => binding == null, what: 'disconnect');
         final recovered = phone.support

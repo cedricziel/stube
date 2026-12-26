@@ -151,7 +151,7 @@ class _MacFolderState extends State<MacFolderPage> {
       onProgress: progress,
     );
     try {
-      final result = await attempt.attempt();
+      final result = await attempt.attempt(recovery: widget.documents);
       if (_active(run) &&
           (result == EditOutcome.verified || result == EditOutcome.laterEdit)) {
         await attempt.commitTo(_journal());

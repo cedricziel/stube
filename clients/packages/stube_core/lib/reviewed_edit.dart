@@ -138,9 +138,9 @@ final class ReviewedEdit {
   }
 
   /// A retry uses fresh local consent, fresh Files metadata and a new check.
-  Future<EditOutcome> attempt() async {
+  Future<EditOutcome> attempt({Future<Directory> Function()? recovery}) async {
     try {
-      final pending = await OfflineDraft.restore(_base);
+      var pending = await OfflineDraft.restore(_base);
       if (pending != null &&
           (pending.folder != _folder || pending.document != _document)) {
         return EditOutcome.review;
@@ -169,8 +169,7 @@ final class ReviewedEdit {
         return EditOutcome.review;
       }
       final hash = digest(local.bytes);
-      if (hash == _document.hash ||
-          pending != null && !pending.matches(local.bytes)) {
+      if (hash == _document.hash) {
         return EditOutcome.review;
       }
       final review = (
@@ -183,6 +182,14 @@ final class ReviewedEdit {
         return EditOutcome.retained;
       }
       if (!await _unchanged(review) || !_active()) return EditOutcome.review;
+      if (pending != null && !pending.matches(local.bytes)) {
+        if (recovery == null) return EditOutcome.review;
+        final directory = await recovery();
+        if (!_active()) return EditOutcome.retained;
+        await pending.recover(directory);
+        pending = null;
+        if (!await _unchanged(review) || !_active()) return EditOutcome.review;
+      }
       final draft =
           pending ??
           await OfflineDraft.stage(_base, _folder, _document, local.bytes);
