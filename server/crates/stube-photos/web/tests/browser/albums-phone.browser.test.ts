@@ -49,6 +49,8 @@ async function openAt(width: number, route = "/", tiles = 60) {
   const requests: string[] = [];
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
+    // The switch's number reads the shared list beside every visit; these tests are about the own one.
+    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     requests.push(url.pathname);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [{ key: "2026-07", count: tiles, etag: '"b"' }] }));

@@ -1309,6 +1309,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // applied and nothing is left to send.
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _savedLibrary?.$2.dispose();
+    // Signing in again starts on the whole Library.
+    _libraryFilter = null;
     _searchScope?.dispose();
     _searchScope = null;
     _shareFlow?.dispose();
@@ -3635,6 +3637,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   (AccountSession, SavedPhotosLibrary)? _savedLibrary;
 
+  /// The chosen Library filter: it stays while the app runs, one account at a time.
+  (AccountSession, ValueNotifier<PhotosLibraryFilter>)? _libraryFilter;
+
   Widget _buildLibraryContent(AccountSession session) {
     final activeSession = session;
     final libraryClient = PhotosLibraryClient(
@@ -3661,16 +3666,30 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
     }
     final library = saved.$2;
+    var chosen = _libraryFilter;
+    if (chosen == null || !identical(chosen.$1, session)) {
+      chosen?.$2.dispose();
+      chosen = _libraryFilter = (
+        session,
+        ValueNotifier(PhotosLibraryFilter.all),
+      );
+    }
+    final filter = chosen.$2;
     return PhotosLibraryScreen(
       session: session,
+      filter: filter,
       offline: library.offline,
-      createLoader: (activeSession) => PhotosLibraryMonthLoader(
-        readBuckets: library.listTimelineBuckets,
-        readMonth: library.getTimelineBucket,
-        isSessionCurrent: () =>
-            identical(activeSession, session) && _isActiveSession(session),
-        refreshGeneration: () => _libraryRequestGenerationFor(session),
-      ),
+      createLoader: (activeSession) {
+        // A loader reads one filter for as long as it lives.
+        final shown = filter.value;
+        return PhotosLibraryMonthLoader(
+          readBuckets: () => library.listTimelineBuckets(filter: shown),
+          readMonth: (key) => library.getTimelineBucket(key, filter: shown),
+          isSessionCurrent: () =>
+              identical(activeSession, session) && _isActiveSession(session),
+          refreshGeneration: () => _libraryRequestGenerationFor(session),
+        );
+      },
       isSessionActive: _isActiveSession,
       createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
         accountKey: activeSession.record.accountId,

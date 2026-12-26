@@ -11,6 +11,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/vertical_scrollable.dart';
+
 PhotosTimelineBucketItem _item(int n, {String thumbV = 'v1'}) =>
     PhotosTimelineBucketItem(
       archived: false,
@@ -390,7 +392,7 @@ void main() {
 
     final scrollable = find.descendant(
       of: find.byType(PhotosLibraryTimelineThumbnails),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     final viewport = tester.getRect(scrollable.first);
     final visible = {

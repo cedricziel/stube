@@ -65,6 +65,7 @@ export function server(
 
   const app = open(options.path ?? ALBUMS_PATH, {
     albums: (url, n) => {
+      if (url.searchParams.get("filter") === "shared") return pageOf([]);
       lists.push(url.searchParams.get("cursor") ?? "");
       const scripted = options.list?.(n, url);
       if (scripted) return scripted;

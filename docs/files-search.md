@@ -40,3 +40,7 @@ The `stube_files_pdf_text_total{status}` counter on the metrics listener counts 
 To turn this off, remove `poppler-utils` or the sandbox launcher from the image; the job pauses and says so once in the log. Search by name keeps working.
 
 Check the behaviour with `cargo test -p stube-files --test pdf_text`. Against the real launcher and `pdftotext` the same file also has ignored tests: `cargo test -p stube-files --test pdf_text -- --ignored` inside the server image.
+
+## Going back to an older version
+
+An older version of Stube does not read the words of a PDF, and it refuses to start on a database that a newer version has already changed. The way back is the copy that an update makes before it changes the database, restored as the guide describes and followed by the older image: see [Going back to an older version](operations/backup.md#going-back-to-an-older-version). Files and photos in that copy are as they were, and every PDF is found by its name. Its words are found again once you update to a version with this feature and the server has read the PDFs again.

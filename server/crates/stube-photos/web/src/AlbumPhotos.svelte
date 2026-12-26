@@ -60,6 +60,7 @@
     canSetCover = false,
     albumRevision = 0,
     onrefresh,
+    onshown,
     oncovered,
   }: {
     api: ApiAccess;
@@ -101,6 +102,8 @@
     albumRevision?: number;
     /** Reads the album again, once a cover change was refused as stale; `null` when it could not be read. */
     onrefresh?: () => Promise<AlbumDetail | null>;
+    /** The photos are on screen: after the first page, and when others added more to them. */
+    onshown?: () => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
     oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
@@ -246,6 +249,7 @@
       cursors = [null];
       activeId = null;
       status = "ready";
+      onshown?.();
     } catch (error) {
       if (controller.signal.aborted || mine !== epoch) return;
       problem = asProblem(error, "The photos could not be loaded");
@@ -633,8 +637,12 @@
     nextCursor = last;
     if (quiet) {
       if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id)) return;
-      // The album's cover and revision moved with its photos.
-      void onrefresh?.();
+      const had = new Set(items.map((asset) => asset.id));
+      const arrived = next.some((asset) => !had.has(asset.id));
+      // The album's cover and revision moved with its photos; what arrived is seen once read.
+      void onrefresh?.().then(() => {
+        if (arrived) onshown?.();
+      });
     }
     items = next;
     revalidations += 1;

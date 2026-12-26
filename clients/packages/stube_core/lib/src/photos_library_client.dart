@@ -36,9 +36,14 @@ class PhotosLibraryClient {
   onReauthenticationRequired;
 
   /// Reads the current server-provided month index.
-  Future<PhotosTimelineBucketList> listTimelineBuckets() {
+  Future<PhotosTimelineBucketList> listTimelineBuckets({
+    String? view,
+    String? kind,
+  }) {
     final generation = refreshGeneration();
     return _client.listTimelineBuckets(
+      view: view,
+      kind: kind,
       isFresh: () => refreshGeneration() == generation,
     );
   }
@@ -46,10 +51,14 @@ class PhotosLibraryClient {
   /// Reads the server-provided contents for [key].
   Future<PhotosTimelineBucketContents> getTimelineBucket({
     required String key,
+    String? view,
+    String? kind,
   }) {
     final generation = refreshGeneration();
     return _client.getTimelineBucket(
       key: key,
+      view: view,
+      kind: kind,
       isFresh: () => refreshGeneration() == generation,
     );
   }

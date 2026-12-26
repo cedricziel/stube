@@ -33,11 +33,15 @@ Resizing into another width range restores the default column count for that wid
 
 On a 390 dp wide screen the grid has three square columns, edge to edge, with 2 dp gaps:
 
-![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with the Set up backup pill, the All, Photos, Videos and Favourites chips, Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. Scroll to bring the last row fully into view above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
-![The Library on a 320 dp wide, short screen, with Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
+![The Library on a 320 dp wide, short screen, with filter chips that scroll sideways, Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
+
+## Show only photos, videos or favourites
+
+The chips under the **Library** title choose what you see: **All**, **Photos**, **Videos** or **Favourites**. On a narrow screen or with large text, swipe the row sideways. Your choice stays while you move between tabs, and the app starts on **All** the next time. A filter with no matches says so, for example **No videos yet**. **Photos**, **Videos** and **Favourites** need the server; only **All** shows saved items offline. You can't change the filter while you select.
 
 ## Find a month
 
@@ -201,6 +205,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. A render draws text with the app's bundled Atkinson Hyperlegible, on any system. The committed images are older and used Arial, so text widths and weights differ from them. The two grid renders show the Select button beside the month heading.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. A render draws text with the app's bundled Atkinson Hyperlegible, on any system. Some committed images of the open photo are older and used Arial, so text widths and weights differ from them. The two grid renders show the Select button beside the month heading.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

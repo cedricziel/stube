@@ -159,6 +159,123 @@ and redo those changes before you let others in.
    contents and shared file, and confirm the private document remains hidden.
    Record the date and set you restored separately from the last backup time.
 
+## Going back to an older version
+
+An older server refuses to start on a database that a newer one has already
+changed. It stops before it writes anything, and its log says that the database
+was migrated by a newer version of Stube. This is deliberate: the older server
+cannot know what the newer one changed, so it does not guess. Do not edit the
+database to make it start.
+
+The way back is a copy made **before** the update, together with the older
+image. With a backup destination, the update makes that copy for you.
+
+### What an update does
+
+Update like this, with the Compose files of the new version in place:
+
+```sh
+docker compose pull &&
+docker compose run --rm --no-deps upgrade &&
+docker compose up -d
+```
+
+Keep the `&&`: a block pasted without it runs `up -d` even when the step failed.
+
+The second command is the `upgrade` step on its own. It looks at the database
+before anything else changes. If the new version changes the database, it writes
+a copy of the database only (no files) to `pre-upgrade/` in the backup
+destination and reads it back to check it. A new install, or an update that
+changes nothing in the database, makes no copy. Only after it succeeded does
+`up -d` replace the server. **Admin → Backups** says whether the last update had
+a copy.
+
+The copy takes time: about 40 seconds for a library of 200,000 photos, and
+proportionally more for a larger one. The old server answers all that time, so
+let it finish. `up -d` runs the step a second time, which makes a second copy of
+the same state and replaces the first; the server is replaced during that second
+run, so plan for that time as well.
+
+Plain `docker compose up -d` works too, but if the copy fails it can leave the
+server stopped: Compose replaces the old server's container before it knows that
+the step failed. Running the step first avoids that.
+
+`--no-deps` leaves the database service alone, so the step uses the database
+that already runs, whatever image it has. A new database image of the same
+PostgreSQL major version is then replaced by `up -d` as usual. A new
+PostgreSQL major version is not an update of this kind: the release notes say so
+and name the steps (a restore into a new volume, see `STUBE_DB_IMAGE` in
+`.env.example`).
+
+- **The destination must be applied to the update too.** Put the backup overlay
+  in `.env`, so that the commands above see it as well: set `STUBE_BACKUP_PATH`
+  and `COMPOSE_FILE=compose.yaml:compose.backup.yaml` (and
+  `COMPOSE_PROFILES=backup` if you also run the scheduled backups).
+- **No destination:** the update goes on without a copy and says so in the log of
+  the `upgrade` service. **Admin → Backups** says that the last update ran without
+  one.
+- **A destination that cannot take the copy** (the marker file is missing, the
+  disk is full or not mounted): the step stops with a message before the database
+  or the files are changed, and the old server keeps running. Fix the destination
+  and run the commands again. To update anyway, without a copy, set
+  `STUBE_UPGRADE__WITHOUT_COPY=true` in `.env`; **Admin → Backups** then shows a
+  warning.
+- **You need the new Compose files.** Take the `deploy/compose` folder of the
+  version you update to, not only its image. If you change `STUBE_IMAGE` and keep
+  your old `compose.yaml`, the update goes on as before and makes no copy.
+
+The copy holds the database, not the files. An update does not touch your
+files, and blob clean-up deletes nothing unless you set `blobs.gc_delete`. If
+you set it, a file deleted after the copy may be gone from the file store when
+you go back; the restore lists such files.
+
+The step run on its own makes its copy while the old server still runs, so what
+people add during it is not in that copy. The copy that counts is the one `up -d`
+makes: when the image changes, Compose stopped the old server before it started
+the step (in a real update it stopped 0.7 s after `up -d` began, and the step
+started at 1.0 s), so that copy holds what people added since the first one. A change made after the server
+stopped is not in either.
+
+### Go back
+
+You need the set name (see `pre-upgrade/` in the destination; the newest one of
+the state you want), the older image **and the Compose files of that older
+version**. Compose files of a newer version run `stube upgrade`, which an older
+image does not have: the `upgrade` step then fails with the message
+"unknown argument `upgrade`", and the server does not start (one that already runs
+keeps running).
+
+1. Stop the newer stack: `docker compose down` (without `--volumes`).
+2. Restore with the **newer** image, because only it can read a copy made before
+   an update. Leave the files and keys in place and restore into a new, empty
+   database volume: set `STUBE_DB_VOLUME_NAME` in `.env` to a new unused name,
+   keep `STUBE_IMAGE` on the newer image, and run:
+
+   ```sh
+   recover() { docker compose -f compose.yaml -f compose.recovery.yaml run --rm -T --no-deps --entrypoint stube upgrade "$@"; }
+   docker compose up -d --wait db &&
+   docker compose run --rm --no-deps upgrade &&
+   recover backup verify /recovery/pre-upgrade/SET --deep &&
+   recover restore --from /recovery/pre-upgrade/SET --keep-files
+   ```
+
+   `--keep-files` restores the database and leaves the file store alone. If the
+   content of a file in the restored database is missing from the store, the
+   restore lists the first ten by household and hash and exits with status 3.
+   The database is restored in that case; the message says so.
+3. Switch to the older version: put the Compose files of that version in place,
+   set `STUBE_IMAGE` to the older image, and run `docker compose up -d --wait`.
+   Compose warns that the previous database volume does not match the file;
+   that is expected. Keep that volume until you have checked the result.
+
+What you get is the server as it was at the moment of the copy, with the same
+sign-in methods, files, photos and albums. Everything added after the copy is
+gone with it, as in any restore (see the notes above). **Photos added after the
+copy may exist only on a phone**: read [After a restore: phones and
+computers](#after-a-restore-phones-and-computers) before anyone syncs again. A
+change that you want to keep has to be made again by hand once the older server
+runs.
+
 ## After a restore: phones and computers
 
 Phones and computers may have to sign in again.

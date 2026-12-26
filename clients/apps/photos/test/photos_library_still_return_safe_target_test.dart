@@ -15,6 +15,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 const _forbidden = 'urn:stube:problem:forbidden';
 const _notFound = 'urn:stube:problem:not-found';
@@ -949,12 +950,12 @@ void main() {
       final source = PhotosTimelineBucketItem.fromJson(_itemJson(9));
       await tester.dragUntilVisible(
         rig.tile(source),
-        find.byType(Scrollable).first,
+        verticalScrollable.first,
         const Offset(0, -150),
       );
       await tester.pumpAndSettle();
       final scrollable = tester.state<ScrollableState>(
-        find.byType(Scrollable).first,
+        verticalScrollable.first,
       );
       final offset = scrollable.position.pixels;
       expect(offset, greaterThan(0), reason: 'the grid is scrolled');
@@ -1186,15 +1187,15 @@ void main() {
     tester,
   ) async {
     platform(TargetPlatform.android);
-    // 10: fully visible; 30: partly clipped; 100 and 3000: far above.
-    for (final offset in [10.0, 30.0, 100.0, 3000.0]) {
+    // 5: fully visible; 30: partly clipped; 100 and 3000: far above.
+    for (final offset in [5.0, 30.0, 100.0, 3000.0]) {
       final rig = _Rig(tester)..itemCount = 60;
       await rig.mount(await rig.session('visible'));
       await rig.open(_a);
       final scrolled = find
           .descendant(
             of: find.byType(PhotosLibraryScreen),
-            matching: find.byType(Scrollable),
+            matching: verticalScrollable,
           )
           .first;
       tester.state<ScrollableState>(scrolled).position.jumpTo(offset);
@@ -1211,8 +1212,8 @@ void main() {
       final box = tester.getRect(heading);
       expect(box.top, greaterThanOrEqualTo(view.top), reason: '$offset: top');
       expect(box.bottom, lessThanOrEqualTo(view.bottom), reason: '$offset');
-      if (offset == 10) {
-        expect(live.position.pixels, 10, reason: 'visible: offset unchanged');
+      if (offset == 5) {
+        expect(live.position.pixels, 5, reason: 'visible: offset unchanged');
       } else {
         // At most the heading's own top padding above it.
         expect(
@@ -1239,7 +1240,7 @@ void main() {
       final scrolled = find
           .descendant(
             of: find.byType(PhotosLibraryScreen),
-            matching: find.byType(Scrollable),
+            matching: verticalScrollable,
           )
           .first;
       tester.state<ScrollableState>(scrolled).position.jumpTo(100);

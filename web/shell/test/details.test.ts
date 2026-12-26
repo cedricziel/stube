@@ -76,9 +76,9 @@ describe("what a search row can say more", () => {
     details.want(mine);
     details.want(theirs);
     await settled();
-    expect(details.of(mine).line).toBe("1 photo");
+    expect(details.of(mine).line).toBe("1 item");
     expect(details.picture(mine)).toContain(`/assets/${uuid(7)}/`);
-    expect(details.of(theirs).line).toBe("2 photos · Shared by Kim");
+    expect(details.of(theirs).line).toBe("2 items · Shared by Kim");
     expect(details.picture(theirs)).toBeNull();
     expect(asked.filter((url) => url.includes("/albums"))).toHaveLength(1);
   });
