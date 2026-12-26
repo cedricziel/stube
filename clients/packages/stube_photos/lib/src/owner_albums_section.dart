@@ -14,6 +14,7 @@ import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_album_card.dart';
 import 'photos_album_cover_slot.dart';
+import 'photos_choice_pills.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
 import 'photos_search_albums_controller.dart';
@@ -1624,20 +1625,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: AlbumPage.inset(context),
-          child: Center(
-            child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('My albums')),
-                ButtonSegment(value: true, label: Text('Shared with me')),
-              ],
-              selected: {_shared},
-              onSelectionChanged: _busy || remaining != null
-                  ? null
-                  : (choice) => _showList(shared: choice.single),
-            ),
-          ),
+        PhotosChoicePills<bool>(
+          key: const PageStorageKey('photos-album-lists'),
+          choices: const [false, true],
+          selected: _shared,
+          label: (shared) => shared ? 'Shared with me' : 'My albums',
+          onSelected: _busy || remaining != null
+              ? null
+              : (shared) => _showList(shared: shared),
         ),
         _list(remaining),
       ],

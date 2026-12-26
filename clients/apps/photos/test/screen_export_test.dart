@@ -442,10 +442,7 @@ void main() {
       case 'shared-album-photo':
         await tester.pump();
         await settle(tester);
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .onSelectionChanged!
-            .call({true});
+        await tester.tap(find.text('Shared with me'));
         await tester.pump();
         await settle(tester);
         expect(find.text('Shared by Sam · 3 items'), findsNWidgets(2));

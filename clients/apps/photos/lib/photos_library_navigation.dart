@@ -216,7 +216,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           StubeDestination(
             label: 'Albums',
             title: 'Albums',
-            icon: 'folder',
+            icon: 'album',
             page: retainedPages,
           ),
           if (_searchOffered)
