@@ -49,7 +49,7 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
       child: Text(
         monthLabel,
         key: const ValueKey('photos-library-month-heading'),
-        style: compact ? text.titleMedium : text.headlineSmall,
+        style: _monthStyle(text, compact: compact),
         softWrap: true,
       ),
     );
@@ -95,6 +95,11 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
     );
   }
 }
+
+/// The month heading: its own size, at the weight of a title.
+TextStyle? _monthStyle(TextTheme text, {required bool compact}) => compact
+    ? text.titleMedium
+    : text.headlineSmall?.copyWith(fontWeight: text.titleLarge?.fontWeight);
 
 String _countLabel(MaterialLocalizations localizations, int tiles) =>
     '${localizations.formatDecimal(tiles)} ${tiles == 1 ? 'item' : 'items'}';

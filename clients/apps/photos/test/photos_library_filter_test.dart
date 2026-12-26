@@ -150,6 +150,33 @@ void main() {
     expect(index()!.readAsStringSync(), whole);
   });
 
+  testWidgets('the_chips_are_slim_pills_with_a_full_size_target', (
+    tester,
+  ) async {
+    await open(tester);
+
+    for (final label in ['All', 'Favourites']) {
+      final look = find.descendant(of: chip(label), matching: find.byType(Ink));
+      expect(tester.getSize(look).height, closeTo(32, 2), reason: label);
+      expect(tester.getSize(chip(label)).height, 48, reason: label);
+      expect(
+        (tester.widget<Ink>(look).decoration! as ShapeDecoration).shape,
+        isA<StadiumBorder>(),
+      );
+    }
+  });
+
+  testWidgets('the_month_heading_is_bold', (tester) async {
+    await open(tester);
+
+    final heading = tester.widget<Text>(
+      find.byKey(const ValueKey('photos-library-month-heading')),
+    );
+    final theme = Theme.of(tester.element(find.byType(ChoiceChip).first));
+    expect(heading.style!.fontSize, theme.textTheme.headlineSmall!.fontSize);
+    expect(heading.style!.fontWeight, theme.textTheme.titleLarge!.fontWeight);
+  });
+
   testWidgets('the_chips_scroll_sideways_at_320_with_large_text', (
     tester,
   ) async {

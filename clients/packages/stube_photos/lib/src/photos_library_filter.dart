@@ -71,6 +71,9 @@ class PhotosLibraryFilterChips extends StatelessWidget {
                   : null,
               selected: filter == selected,
               showCheckmark: false,
+              // A slim pill; the tap target around it stays full size.
+              shape: const StadiumBorder(),
+              padding: EdgeInsets.symmetric(horizontal: tokens.space2),
               // The soft accent of the bar's chosen place.
               selectedColor: scheme.primaryContainer,
               labelStyle: theme.textTheme.labelLarge?.copyWith(

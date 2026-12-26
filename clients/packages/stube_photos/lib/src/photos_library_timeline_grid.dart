@@ -57,6 +57,10 @@ class PhotosLibraryTimelineMonth {
 /// load, change or gain photos, or the columns change, the photo at the top of
 /// the screen stays where it is. The caller owns loading and the images.
 class PhotosLibraryTimelineGrid extends StatefulWidget {
+  /// How many month names were laid out to size the headings.
+  @visibleForTesting
+  static int debugMonthsMeasured = 0;
+
   /// Creates the list of [months], newest first.
   const PhotosLibraryTimelineGrid({
     required this.months,
@@ -434,6 +438,37 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   String _monthName(String key) =>
       MaterialLocalizations.of(context).formatMonthYear(_monthFromKey(key));
 
+  /// What [_monthSize] measured, by width, for the inputs in [_monthSizeInputs].
+  final _monthSizes = <double, Size>{};
+  (TextStyle?, TextScaler, Locale, String)? _monthSizeInputs;
+
+  /// The longest month name listed, so that every heading has one height. Kept: a Library
+  /// of many years has hundreds of months, and the layout is built often.
+  Size _monthSize(TextStyle? style, double width) {
+    final inputs = (
+      style,
+      MediaQuery.textScalerOf(context),
+      Localizations.localeOf(context),
+      [for (final month in widget.months) month.key].join(),
+    );
+    if (inputs != _monthSizeInputs) {
+      _monthSizeInputs = inputs;
+      _monthSizes.clear();
+    }
+    return _monthSizes.putIfAbsent(width, () {
+      var widest = Size.zero;
+      for (final month in widget.months) {
+        PhotosLibraryTimelineGrid.debugMonthsMeasured++;
+        final size = _textSize(_monthName(month.key), style, width);
+        widest = Size(
+          math.max(widest.width, size.width),
+          math.max(widest.height, size.height),
+        );
+      }
+      return widest;
+    });
+  }
+
   Size _textSize(String text, TextStyle? style, double width) {
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
@@ -480,24 +515,10 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                             tokens.space5 * 2,
                       )
                     : 0);
-            // The longest month name listed, so that every heading has one height.
-            Size monthSize(double width) {
-              var widest = Size.zero;
-              for (final m in widget.months) {
-                final size = _textSize(
-                  _monthName(m.key),
-                  compact
-                      ? theme.textTheme.titleMedium
-                      : theme.textTheme.headlineSmall,
-                  width,
-                );
-                widest = Size(
-                  math.max(widest.width, size.width),
-                  math.max(widest.height, size.height),
-                );
-              }
-              return widest;
-            }
+            Size monthSize(double width) => _monthSize(
+              _monthStyle(theme.textTheme, compact: compact),
+              width,
+            );
 
             final beside = monthSize(double.infinity);
             // A name too long to share its line with the button takes the whole
