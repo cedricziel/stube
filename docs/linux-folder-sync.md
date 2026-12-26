@@ -59,8 +59,10 @@ After pairing, stop the command and run `dart run bin/stube.dart https://home.ex
 
 ## Send new documents from the laptop
 
-Review everything already in your paired folder. Move anything private outside it before enabling this option. On each laptop, stop the command, run `dart run bin/stube.dart https://home.example both` and type `include`. This includes the tree option and **uploads existing local-only documents** as well as future additions. Disconnect to stop this pairing.
+Review everything already in your paired folder. Move anything private outside it before enabling this option. In the window choose **Include new files and subfolders**, then **Send and receive new files**. Confirm that **Two-way creation is on** appears on each laptop.
 
-Try it with two synthetic documents. Offline on one laptop, create `Plans/Route.txt`. On the other, create `Plans/Stops.txt`. Reconnect and run the command on both laptops. Wait for both files to show **Verified** on each. If two people choose the same name for different documents, compare the drafts before publishing. A rejected upload may also leave an `Unsent-` copy outside the pairing.
+In the terminal, stop the command, run `dart run bin/stube.dart https://home.example both` and type `include`. This includes the tree option and **uploads existing local-only documents** as well as future additions. Disconnect to stop this pairing.
+
+Try it with two synthetic documents. Offline on one laptop, create `Plans/Route.txt`. On the other, create `Plans/Stops.txt`. Reconnect and open Stube Files on both laptops. Wait for both files to show **Verified** on each. If two people choose the same name for different documents, compare the drafts before publishing. A rejected upload may also leave an `Unsent-` copy outside the pairing.
 
 Renames and deletions still need manual attention. Restore missing names first. Links, hidden names, local names outside Unicode NFC, special files and documents above 16 MiB stay excluded. Keep those originals separately.

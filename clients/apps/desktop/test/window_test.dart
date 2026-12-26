@@ -185,6 +185,43 @@ void main() {
     expect(draft.readAsStringSync(), 'bus');
   });
 
+  Future<void> tap(WidgetTester tester, String label) async {
+    final button = find.text(label);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('nested_sync_requires_local_confirmation', (tester) async {
+    await pair(tester);
+    await tap(tester, 'Include new files and subfolders');
+    expect(find.textContaining('already in this folder'), findsOneWidget);
+    final before = calls;
+    await tester.pump(const Duration(seconds: 31));
+    expect(calls, before);
+    await tap(tester, 'Cancel');
+    await tap(tester, 'Include new files and subfolders');
+    await tap(tester, 'Send and receive new files');
+    expect(find.textContaining('Two-way creation is on'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await connect(tester);
+    expect(find.textContaining('Two-way creation is on'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('denied_expansion_does_not_send_local_files', (tester) async {
+    await pair(tester);
+    final file = File('${home.parent.path}/Itinerary/Local.txt')
+      ..writeAsStringSync('private');
+    await tap(tester, 'Include new files and subfolders');
+    denied = true;
+    final before = calls;
+    await tap(tester, 'Send and receive new files');
+    expect(find.textContaining('Stopped'), findsOneWidget);
+    expect(calls, before + 1);
+    expect(file.readAsStringSync(), 'private');
+  });
+
   testWidgets('pair_in_window_and_stop_on_denial', (tester) async {
     await pair(tester);
     denied = true;
