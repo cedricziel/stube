@@ -1033,15 +1033,20 @@ The app SHALL let the person send and, where the device can, save the original o
 - **WHEN** a video is larger than 2 GiB
 - **THEN** nothing is sent or saved, and the app says to open Stube in a browser to download it
 
-#### Scenario: Video container of any brand
+#### Scenario: Video of any container
 
-- **WHEN** the video viewer's original is an ISO or QuickTime container, whatever its brand
-- **THEN** it is sent or saved as a video
+- **WHEN** the video viewer's original is an ISO, QuickTime, WebM, Matroska or AVI file
+- **THEN** it is sent or saved with that type and extension, as a video and within the video limit
 
-#### Scenario: Video type the app cannot name
+#### Scenario: Video of an unknown type
 
-- **WHEN** the video viewer's original is in no such container
-- **THEN** nothing is sent or saved, and the app says to open Stube in a browser to download it
+- **WHEN** the video viewer's original has none of those signatures
+- **THEN** it is sent as a video file without an invented type
+
+#### Scenario: The phone cannot store the video
+
+- **WHEN** the device's photo library cannot take the video's type
+- **THEN** nothing is saved and the app says the phone cannot store this kind of video and to send a copy instead
 
 ### Requirement: Metadata removal for a sent copy
 

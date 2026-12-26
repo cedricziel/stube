@@ -1,4 +1,5 @@
 import Photos
+import UIKit
 
 #if canImport(Flutter)
   import Flutter
@@ -107,6 +108,9 @@ enum PhotoLibrarySaver {
         DispatchQueue.main.async {
           if success {
             done(nil)
+          } else if isVideo && !UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(url.path) {
+            // PhotoKit's error for a format it cannot hold (WebM, Matroska) says little.
+            done(.unsupported)
           } else if let error = error {
             done(PhotoSaveFailure(error))
           } else {

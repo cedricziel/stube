@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Join {{ household }}{% endblock %}
+{% block head %}{% if passkeys_available && !signed_in %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Join {{ household }}</h1>
 <p>You are invited to join {{ household }} as {{ role }}.</p>
@@ -12,13 +13,26 @@
 {% else %}
 <p>Already have an account? <a href="{{ login_link }}">Sign in</a> first, then come back to this link.</p>
 <h2>Create an account</h2>
-<p>Next you add {% if passkeys_available %}a passkey, or {% endif %}a password and an authenticator code.</p>
+<p>Your account is made only once you have {% if passkeys_available %}created a passkey, or {% endif %}set a password with an authenticator app.</p>
 <form method="post" action="{{ action }}">
 <label for="username">Username</label>
 <input id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
 <label for="display_name">Your name</label>
 <input id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="200" required>
-<button type="submit" class="primary">Create account and join</button>
+{% if passkeys_available %}
+<p id="passkey-error" class="error" role="alert" hidden></p>
+<button type="button" id="invite-passkey" class="primary" data-action="{{ action }}" hidden>Create a passkey and join</button>
+<h3>Or use a password</h3>
+{% endif %}
+<p>Add this key to your authenticator app, then enter the code it shows.</p>
+<p>Key: <code id="totp-secret">{{ totp_secret }}</code></p>
+<p><a href="{{ totp_uri }}">Open in authenticator app</a></p>
+<input type="hidden" name="enrolment" value="{{ enrolment }}">
+<label for="new-password">Password (12 to 128 characters)</label>
+<input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+<label for="totp-code">Authenticator code</label>
+<input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+<button type="submit"{% if !passkeys_available %} class="primary"{% endif %}>Create account with a password</button>
 </form>
 {% endif %}
 {% endblock %}

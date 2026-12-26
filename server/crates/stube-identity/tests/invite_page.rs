@@ -12,11 +12,14 @@ use axum::body::Body;
 use http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use stube_identity::authn::session::{NewSession, SESSION_COOKIE};
+use stube_identity::authn::totp::TotpSecret;
+use stube_identity::clock::Clock;
 use stube_identity::invitations::Invitations;
 use stube_sdk::{AccountId, HouseholdId, Role};
 use tower::ServiceExt;
 
 use common::Fixture;
+use common::authenticator::SoftKey;
 
 /// A request from 192.0.2.10, as the server's listener would pass it.
 fn request(method: Method, uri: &str) -> http::request::Builder {
@@ -66,6 +69,43 @@ fn invitations(f: &Fixture) -> Invitations {
     )
 }
 
+const PASSWORD: &str = "correct horse battery staple";
+
+/// The value between `before` and the next `after`.
+fn between<'a>(html: &'a str, before: &str, after: char) -> &'a str {
+    let start = html.find(before).expect(before) + before.len();
+    html[start..].split(after).next().unwrap()
+}
+
+/// The form a visitor of `path` fills in with a password and the code of the shown key,
+/// and that key.
+async fn password_form(
+    f: &Fixture,
+    pages: &axum::Router,
+    path: &str,
+    username: &str,
+    display_name: &str,
+) -> (String, TotpSecret) {
+    let (status, _, html) = send(pages, get(path, None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let secret = TotpSecret::from_base32(between(&html, "id=\"totp-secret\">", '<')).unwrap();
+    let code = secret.code_at(f.clock.now_unix());
+    let enrolment = between(&html, "name=\"enrolment\" value=\"", '"');
+    let form = format!(
+        "username={username}&display_name={display_name}&password={}&code={code}&enrolment={enrolment}",
+        PASSWORD.replace(' ', "+")
+    );
+    (form, secret)
+}
+
+fn post_json(uri: &str, body: &serde_json::Value) -> Request<Body> {
+    request(Method::POST, uri)
+        .header(header::ORIGIN, "https://home.example")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
 /// A household "Home" with an owner and a link for `role`, as its path.
 async fn invitation(f: &Fixture, role: Role, max_uses: i32) -> (HouseholdId, String) {
     let home = f.household("Home").await;
@@ -107,7 +147,7 @@ fn csrf(html: &str) -> String {
 }
 
 #[tokio::test]
-async fn visitor_creates_account_joins_and_continues_to_security() {
+async fn visitor_adds_a_password_and_joins_at_once() {
     let f = Fixture::new().await;
     let pages = f.pages();
     let (home, path) = invitation(&f, Role::Member, 1).await;
@@ -125,28 +165,99 @@ async fn visitor_creates_account_joins_and_continues_to_security() {
     // Signing in first comes back here.
     assert!(html.contains("/login?next=%2Finvite%2F"), "{html}");
 
-    let (status, headers, html) =
-        send(&pages, post(&path, "username=nina&display_name=Nina", None)).await;
+    let (form, _) = password_form(&f, &pages, &path, "nina", "Nina").await;
+    let (status, headers, html) = send(&pages, post(&path, &form, None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(headers[header::LOCATION], "/account/security");
+    assert_eq!(
+        headers[header::LOCATION],
+        "/account/security/recovery-codes/offer"
+    );
     let cookie = headers[header::SET_COOKIE].to_str().unwrap();
     assert!(cookie.starts_with(SESSION_COOKIE), "{cookie}");
     let nina = account_named(&f, "nina").await.unwrap();
     assert_eq!(role_of(&f, home, nina).await.as_deref(), Some("member"));
 
-    // A new account has nothing to recover: it is told to finish now.
     let session = cookie.split(';').next().unwrap().to_owned();
     let (status, _, html) = send(&pages, get("/account/security", Some(&session))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(
-        html.contains("Until you have one of them, you cannot sign in again."),
-        "{html}"
-    );
-    assert!(!html.contains("to recover this account"), "{html}");
-    assert!(!html.contains("Open Stube"), "{html}");
+    assert!(html.contains("href=\"/\">Open Stube</a>"), "{html}");
 
     // Used up: the link now shows the generic page.
     let (status, _, _) = send(&pages, get(&path, None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn leaving_the_page_or_a_wrong_code_keeps_the_invitation_and_the_name() {
+    let f = Fixture::new().await;
+    let pages = f.pages();
+    let (home, path) = invitation(&f, Role::Member, 1).await;
+
+    // Only a name, as when the page is closed before a sign-in method.
+    let (status, headers, html) =
+        send(&pages, post(&path, "username=nina&display_name=Nina", None)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    // A page opened before an update posts no key, and is told so.
+    assert!(
+        html.contains("has been reloaded. Nothing was saved."),
+        "{html}"
+    );
+    let (form, secret) = password_form(&f, &pages, &path, "nina", "Nina").await;
+    let now = f.clock.now_unix();
+    let right = secret.code_at(now);
+    // Counted up from the right code until no step in the accepted window matches.
+    let guess = (1..10)
+        .map(|n| format!("{:06}", (right.parse::<u32>().unwrap() + n) % 1_000_000))
+        .find(|code| secret.verify(code, now, 0).is_none())
+        .unwrap();
+    let wrong = form.replace(&format!("&code={right}&"), &format!("&code={guess}&"));
+    let (status, _, html) = send(&pages, post(&path, &wrong, None)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    // The same key stays, so the authenticator need not be set up again.
+    assert!(form.ends_with(between(&html, "name=\"enrolment\" value=\"", '"')));
+    assert_eq!(account_named(&f, "nina").await, None);
+
+    let (status, _, html) = send(&pages, post(&path, &form, None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let nina = account_named(&f, "nina").await.unwrap();
+    assert_eq!(role_of(&f, home, nina).await.as_deref(), Some("member"));
+}
+
+#[tokio::test]
+async fn visitor_adds_a_passkey_and_joins_at_once() {
+    let f = Fixture::new().await;
+    let pages = f.pages();
+    let (home, path) = invitation(&f, Role::Member, 1).await;
+    let (_, _, html) = send(&pages, get(&path, None)).await;
+    assert!(html.contains("id=\"invite-passkey\""), "{html}");
+    let start = format!("{path}/passkey/start");
+
+    let taken = serde_json::json!({ "username": "olga", "display_name": "Olga" });
+    let (status, _, body) = send(&pages, post_json(&start, &taken)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let who = serde_json::json!({ "username": "nina", "display_name": "Nina" });
+    let (status, _, body) = send(&pages, post_json(&start, &who)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let started: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(account_named(&f, "nina").await, None);
+
+    let options = serde_json::from_value(started["options"].clone()).unwrap();
+    let (_, credential) = SoftKey::register(5, &options);
+    let done = serde_json::json!({ "ceremony": started["ceremony"], "credential": credential });
+    let (status, headers, body) =
+        send(&pages, post_json(&format!("{path}/passkey/finish"), &done)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains("/account/security/recovery-codes/offer"),
+        "{body}"
+    );
+    assert!(headers.contains_key(header::SET_COOKIE));
+    let nina = account_named(&f, "nina").await.unwrap();
+    assert_eq!(role_of(&f, home, nina).await.as_deref(), Some("member"));
+
+    let (status, _, _) = send(&pages, post_json(&start, &who)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -238,16 +349,14 @@ async fn taken_username_is_409_and_creates_nothing() {
     let f = Fixture::new().await;
     let pages = f.pages();
     let (home, path) = invitation(&f, Role::Member, 1).await;
-    let (status, _, html) = send(
-        &pages,
-        post(&path, "username=olga&display_name=Another+Olga", None),
-    )
-    .await;
+    let (form, _) = password_form(&f, &pages, &path, "olga", "Another+Olga").await;
+    let (status, _, html) = send(&pages, post(&path, &form, None)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(html.contains("That username is taken"), "{html}");
     assert!(html.contains("value=\"Another Olga\""), "{html}");
     // The link still works.
-    let (status, _, _) = send(&pages, post(&path, "username=nina&display_name=Nina", None)).await;
+    let (form, _) = password_form(&f, &pages, &path, "nina", "Nina").await;
+    let (status, _, _) = send(&pages, post(&path, &form, None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let nina = account_named(&f, "nina").await.unwrap();
     assert_eq!(role_of(&f, home, nina).await.as_deref(), Some("member"));
@@ -264,4 +373,21 @@ async fn twenty_invalid_links_rate_limit_the_ip() {
     let (status, headers, _) = send(&pages, get("/invite/nonsense", None)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(headers.contains_key(header::RETRY_AFTER));
+}
+
+#[tokio::test]
+async fn guessing_links_by_post_is_rate_limited_too() {
+    let f = Fixture::new().await;
+    let pages = f.pages();
+    let who = serde_json::json!({ "username": "eve", "display_name": "Eve" });
+    for attempt in 0..20 {
+        let request = match attempt % 2 {
+            0 => post("/invite/nonsense", "username=eve", None),
+            _ => post_json("/invite/nonsense/passkey/start", &who),
+        };
+        let (status, _, _) = send(&pages, request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{attempt}");
+    }
+    let (status, _, _) = send(&pages, post("/invite/nonsense", "username=eve", None)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
