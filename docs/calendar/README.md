@@ -134,3 +134,11 @@ pickups at a time. Titles over 120 characters appear shortened. The shared
 calendar keeps the full title.
 Times use the device's time zone. **Refresh** starts over with current access.
 Personal calendars on your device stay separate.
+
+### Share a weekly event
+
+Choose **New event**, enter a title, date and start and end times in 24-hour
+format. Check the time zone before saving. Choose Berlin, New York or UTC
+and enter 2 to 52 weekly occurrences. **Share with household** makes the
+series visible and editable by household members except guests. If the
+connection drops, **Retry save** sends the same request again.
