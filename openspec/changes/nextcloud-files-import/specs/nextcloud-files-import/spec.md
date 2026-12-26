@@ -162,3 +162,22 @@ After consent Files web SHALL retain progress across restart without saving sour
 
 - **WHEN** the server refuses the saved private path with 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
 - **THEN** no further upload starts and the member can forget the record without changing either library
+
+### Requirement: Finish a trial from a local folder ZIP inside General
+
+General’s verified Files window SHALL accept a single Nextcloud folder ZIP via the system document picker with read access only and SHALL complete preview, consent, retry and verification without an external browser. It SHALL make snapshot coverage and size limits explicit. The same guarded writes and Files listing checks apply as on web.
+
+#### Scenario: An exported folder and an empty child
+
+- **WHEN** a signed-in member chooses a ZIP containing one directory with a file and an empty child
+- **THEN** the app shows the folder, known size, exclusions and children before consent, and can verify the same private copy from the Files listing available to REST and files_list
+
+#### Scenario: Invalid archive or denied picker
+
+- **WHEN** selection is cancelled, local access is denied or the ZIP contains an unsafe path, multiple roots, unsupported entries, corrupt bytes or exceeds a limit
+- **THEN** the app sends no source data and offers another selection without opening a browser
+
+#### Scenario: Access revoked during the trial
+
+- **WHEN** private access to the destination is refused with 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** the app stops and leaves unverified entries visible without attempting an ordinary upload

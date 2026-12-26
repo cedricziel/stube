@@ -34,14 +34,21 @@
     controller.abort();
   });
 
-  async function choose() {
-    if (busy || ctx.signal.aborted || !picker.showDirectoryPicker) return;
+  const useZip = $derived(!!ctx.objects.save || !picker.showDirectoryPicker);
+  let input: HTMLInputElement | undefined = $state();
+  async function choose(archive?: File) {
+    if (busy || ctx.signal.aborted) return;
     const run = AbortSignal.any([ctx.signal, controller.signal]);
     busy = true;
     failed = false;
     result = null;
     try {
-      const root = await picker.showDirectoryPicker({ mode: "read" });
+      const root = archive
+        ? await (
+            await import("./nextcloud-archive.ts")
+          ).archiveFolder(archive, run)
+        : await picker.showDirectoryPicker?.({ mode: "read" });
+      if (!root) return;
       const preview = await inspect(root, run);
       if (!run.aborted) {
         result = preview;
@@ -133,7 +140,7 @@
       {#if resume}
         {#if reason}<p role="alert">{reason}</p>{/if}
         <p role="status">
-          This browser has a saved copy in progress. Resume only if this is the
+          This device has a saved copy in progress. Resume only if this is the
           same source. Forgetting progress leaves both libraries unchanged.
         </p>
       {:else}
@@ -148,8 +155,9 @@
             Copy stopped. {reason}
           </p>
           <p>
-            Closing keeps earlier copies. Reselect this folder and destination
-            to resume.
+            Closing keeps earlier copies. Reselect the same {useZip
+              ? "ZIP"
+              : "folder"} and destination to resume.
           </p>
         {/if}
         <ul>
@@ -208,8 +216,10 @@
         </details>{/if}
       <p>
         Copy to private Home for {ctx.session.displayName}. Existing files stay
-        untouched. This browser saves progress until completion. Use a private
-        browser profile.
+        untouched. This device saves progress until completion. {ctx.objects
+          .save
+          ? "Use a private device."
+          : "Use a private browser profile."}
       </p>
       <details>
         <summary>Account and household</summary>
@@ -222,12 +232,33 @@
         error={supported(name) ? undefined : "Enter a valid folder name."}
       />
     {:else}
-      <p>
-        Choose one folder synced by Nextcloud on this device. Make it available
-        offline first.
-      </p>
+      {#if useZip}
+        <p>
+          Choose a Nextcloud ZIP with one folder. Only this snapshot is checked.
+          The ZIP and its contents must each fit in 64 MiB with at most 1,000
+          entries.
+        </p>
+        <input
+          bind:this={input}
+          hidden
+          type="file"
+          accept="application/zip"
+          onchange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void choose(file);
+          }}
+        />
+      {:else}
+        <p>
+          Choose one folder synced by Nextcloud on this device. Make it
+          available offline first.
+        </p>
+      {/if}
       {#if failed}<p role="alert">
-          Couldn’t read this folder. Check folder access and try again.
+          {useZip
+            ? "Couldn’t read this ZIP. Check access and choose a smaller, unencrypted archive with one folder and no links."
+            : "Couldn’t read this folder. Check folder access and try again."}
         </p>{/if}
     {/if}
     {#if !trial}<p>
@@ -257,8 +288,14 @@
       </Button>
     {:else if !busy && !trial}
       {#if !result}
-        <Button variant="primary" onclick={() => void choose()}>
-          Choose folder
+        <Button
+          variant="primary"
+          onclick={() => {
+            if (useZip) input?.click();
+            else void choose();
+          }}
+        >
+          {useZip ? "Choose ZIP" : "Choose folder"}
         </Button>
       {:else}
         <Button
