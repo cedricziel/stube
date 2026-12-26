@@ -296,7 +296,7 @@ void main() {
     await tester.enterText(find.byType(TextField), '  tRiP  ');
     await tester.pump();
     expect(find.text('Family'), findsNothing);
-    expect(find.text('No matching albums loaded'), findsOneWidget);
+    expect(find.text('No matching albums'), findsOneWidget);
     expect(requests, hasLength(1));
     await checkBlankName();
     await tapAndSettle(tester, find.text('Load more albums'));
@@ -305,7 +305,7 @@ void main() {
     expect(find.text('Summer trip'), findsOneWidget);
     expect(find.text('Family'), findsNothing);
     await checkBlankName();
-    await tapAndSettle(tester, find.byTooltip('Clear album filter'));
+    await tapAndSettle(tester, find.byTooltip('Clear search'));
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('Summer trip'), findsOneWidget);
     expect(requests, hasLength(2));

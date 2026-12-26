@@ -1373,8 +1373,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       controller: _filter,
       enabled: !_busy,
       slim: widget.addAssetIds == null,
-      label: 'Filter loaded albums',
-      clearTooltip: 'Clear album filter',
+      label: 'Find an album',
+      clearTooltip: 'Clear search',
       onChanged: () => setState(() {}),
       onSubmitted: target == null || !_canSubmitFilter
           ? null
@@ -1479,7 +1479,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             children: [
               if (_listed.length > 1 || _sortByName)
                 PopupMenuButton<bool>(
-                  tooltip: 'Sort loaded albums',
+                  tooltip: 'Sort albums',
                   enabled: !_busy,
                   initialValue: _sortByName,
                   onSelected: (byName) => setState(() => _sortByName = byName),
@@ -1876,8 +1876,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                   if (_listed.length > 1 || _sortByName)
                     IconButton(
                       tooltip: _sortByName
-                          ? 'Restore server order'
-                          : 'Sort loaded albums by name',
+                          ? 'Show recent first'
+                          : 'Sort albums by name',
                       icon: Icon(
                         _sortByName ? Icons.undo : Icons.sort_by_alpha,
                       ),
@@ -1887,6 +1887,19 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                     ),
                   _refreshButton(error),
                 ],
+              ),
+            ),
+          // What is not loaded yet cannot be found, so say how far it looked.
+          if (query.isNotEmpty && _nextCursor != null)
+            Padding(
+              padding: AlbumPage.inset(context),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _listed.length == 1
+                      ? 'Showing matches from the first album'
+                      : 'Showing matches from the first ${_listed.length} albums',
+                ),
               ),
             ),
           if (_listed.isEmpty)
@@ -1906,7 +1919,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               padding: AlbumPage.inset(context),
               child: Semantics(
                 liveRegion: true,
-                child: const Text('No matching albums loaded'),
+                child: const Text('No matching albums'),
               ),
             ),
           if (widget.addAssetIds != null)
