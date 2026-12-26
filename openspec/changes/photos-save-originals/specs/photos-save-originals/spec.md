@@ -17,3 +17,15 @@ Stube Photos on iOS SHALL let the signed-in person export a visible nonempty alb
 #### Scenario: Interrupted or cancelled
 - **WHEN** the person cancels, the session changes, storage fills or the transfer fails
 - **THEN** the app releases scratch data, never claims success and never hands a partial file to the picker
+
+### Requirement: Save an album inside Hub
+
+Hub on iPhone and iPad SHALL offer the same album export in its native Photos tab, with the same authorization and cleanup rules. Android SHALL retain its existing copy action.
+
+#### Scenario: Confirm in Hub
+- **WHEN** a signed-in viewer confirms a nonempty album in Hub
+- **THEN** the system picker receives the complete ZIP without opening a browser and cancellation reports no success
+
+#### Scenario: Access changes during preparation
+- **WHEN** the household or session changes or the archive returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** Hub offers no archive and removes staged data

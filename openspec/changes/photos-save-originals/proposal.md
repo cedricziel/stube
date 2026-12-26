@@ -4,7 +4,7 @@ Someone viewing a shared holiday album on an iPhone or iPad has to leave Stube t
 
 ## What Changes
 
-Add Save ZIP to Files to one visible nonempty album in the Photos app on iOS. Explain location metadata and possible omissions, stream to private scratch space and offer the finished ZIP in the system save picker. Keep cancellation distinct from success. Plan selection and Hub separately below.
+Add Save ZIP to Files to one visible nonempty album in the Photos app on iOS. Explain location metadata and possible omissions, stream to private scratch space and offer the finished ZIP in the system save picker. Keep cancellation distinct from success. Hub members can do the same from the embedded Photos tab on iPhone and iPad. Selection and Mac saving follow separately.
 
 ## Capabilities
 

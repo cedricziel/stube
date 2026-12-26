@@ -169,3 +169,5 @@ URI with exactly one of text or blob. The host marks both untrusted.
 ### Native album downloads
 
 Use OwnerAlbumContentsClient.albumArchive for an authenticated Photos album ZIP. Keep the download address inside the client. Cancel the transfer when the album or session changes. A null result means the server found nothing to download. Planned bytes are an estimate because access is checked again during streaming.
+
+In Hub on iOS, pass the host SaveDialog through PhotosSendCopyService.archiveDialog to both the album browser and search results. The embedded Photos view handles confirmation and staging. Keep the web bridge out of native album saving.
