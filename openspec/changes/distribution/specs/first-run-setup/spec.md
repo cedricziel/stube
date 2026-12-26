@@ -158,7 +158,7 @@ The instance SHALL keep a single record in `core.instance_state` (key `key_backu
 
 ### Requirement: Instance admins read the system status
 
-`GET /api/v1/admin/system` SHALL require the `instance:admin` scope and SHALL NOT require a household. It SHALL return the server and contract versions, the database major and pgvector versions, applied and pending migration counts, the key versions with fingerprints and the backup acknowledgement, the latest pre-upgrade and scheduled backup summaries, `rollback_window_ends_at` and whether setup is complete. It SHALL contain no key material, credential or household data.
+`GET /api/v1/admin/system` SHALL require the `instance:admin` scope and SHALL NOT require a household. It SHALL return the server and contract versions, the database major and pgvector versions, applied and pending migration counts, the key versions with fingerprints and the backup acknowledgement, how the backups went, `rollback_window_ends_at` and whether setup is complete. It SHALL contain no key material, credential or household data.
 
 #### Scenario: Instance admin reads status
 

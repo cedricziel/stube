@@ -74,6 +74,50 @@ describe("Admin: overview", () => {
     expect(await screen.findByText("Too long")).toBeTruthy();
   });
 
+  const backups = async (backup: unknown, instanceAdmin = true) => {
+    openAdmin({
+      api: {
+        "GET /api/v1/household": json(household, 200, { etag: '"3"' }),
+        "GET /api/v1/me": { instance_admin: instanceAdmin },
+        "GET /api/v1/admin/system": { backup },
+      },
+    });
+    await screen.findByRole("textbox", { name: "Household name" });
+  };
+  const hoursAgo = (hours: number) =>
+    new Date(Date.now() - hours * 3_600_000).toISOString();
+
+  it("says_how_old_the_last_good_backup_is", async () => {
+    await backups({ last_success_at: hoursAgo(3), last_outcome: "ok" });
+    expect(
+      await screen.findByText("Last good backup: 3 hours ago"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/failed|full/)).toBeNull();
+  });
+
+  it("a_full_destination_does_not_hide_the_last_good_backup", async () => {
+    await backups({ last_success_at: hoursAgo(72), last_outcome: "full" });
+    expect(await screen.findByText(/destination is full/)).toBeTruthy();
+    expect(screen.getByText("Last good backup: 3 days ago")).toBeTruthy();
+  });
+
+  it("a_failure_without_a_success_shows_no_age", async () => {
+    await backups({ last_success_at: null, last_outcome: "failed" });
+    expect(await screen.findByText("The last attempt failed.")).toBeTruthy();
+    expect(screen.queryByText(/Last good backup/)).toBeNull();
+  });
+
+  it("says_when_no_backup_has_run", async () => {
+    await backups(null);
+    expect(await screen.findByText("No backup has run yet")).toBeTruthy();
+  });
+
+  it("only_instance_admins_hear_about_backups", async () => {
+    await backups(null, false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText("Backups")).toBeNull();
+  });
+
   it("axe_clean", async () => {
     const { el } = openAdmin({ api: { "GET /api/v1/household": household } });
     await screen.findByRole("textbox", { name: "Household name" });

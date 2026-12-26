@@ -92,7 +92,8 @@ impl Module for Core {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         stube_authz::builtins::contribute(contributions)?;
         stube::household_modules::contribute(&self.0)(contributions)?;
-        stube::household_jobs::contribute(contributions, &self.1)
+        stube::household_jobs::contribute(contributions, &self.1)?;
+        stube::system::contribute(&self.1)(contributions)
     }
 }
 
@@ -799,6 +800,82 @@ async fn instance_admin_sees_all_households_without_payload() {
     assert!(households.contains(&first_household_uuid.as_str()));
     assert!(households.contains(&second_household_uuid.as_str()));
     assert!(items.iter().all(|item| item.get("payload").is_none()));
+}
+
+async fn record_backup(db: &stube_db::Db, outcome: &str) {
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query("SELECT core.record_backup_outcome($1)")
+        .bind(outcome)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_instance_admin_reads_how_the_backups_went() {
+    let fx = fixture().await;
+    let read = || {
+        send(
+            &fx,
+            Method::GET,
+            "/api/v1/admin/system",
+            "instance-admin",
+            &[],
+            None,
+        )
+    };
+
+    let never = read().await;
+    assert_eq!(never.status, StatusCode::OK, "{}", never.body);
+    assert_eq!(never.json(), serde_json::json!({"backup": null}));
+
+    // A failure before any success has no good backup to date.
+    record_backup(&fx.db, "full").await;
+    let failed = read().await.json();
+    assert_eq!(failed["backup"]["last_outcome"], "full");
+    assert_eq!(failed["backup"]["last_success_at"], serde_json::Value::Null);
+
+    record_backup(&fx.db, "ok").await;
+    let good = read().await.json()["backup"].clone();
+    assert_eq!(good["last_outcome"], "ok");
+    assert_eq!(good["last_success_at"], good["last_attempt_at"]);
+
+    // A later failure keeps the age of the last good one.
+    record_backup(&fx.db, "failed").await;
+    let after = read().await.json()["backup"].clone();
+    assert_eq!(after["last_outcome"], "failed");
+    assert_eq!(after["last_success_at"], good["last_success_at"]);
+    assert_ne!(after["last_attempt_at"], good["last_attempt_at"]);
+}
+
+#[tokio::test]
+async fn only_an_instance_admin_reads_the_server_state() {
+    let fx = fixture().await;
+
+    for token in ["alice", "bob"] {
+        let answer = send(&fx, Method::GET, "/api/v1/admin/system", token, &[], None).await;
+
+        assert_eq!(
+            answer.status,
+            StatusCode::FORBIDDEN,
+            "{token}: {}",
+            answer.body
+        );
+        assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+    }
+}
+
+#[tokio::test]
+async fn the_backup_outcome_is_one_of_a_closed_set() {
+    let fx = fixture().await;
+    let mut tx = fx.db.instance_tx().await.unwrap();
+
+    let refused = sqlx::query("SELECT core.record_backup_outcome('gone')")
+        .execute(tx.conn())
+        .await;
+
+    assert!(refused.is_err());
 }
 
 #[tokio::test]

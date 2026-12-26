@@ -908,6 +908,42 @@
         ],
         "type": "object"
       },
+      "BackupOutcome": {
+        "description": "How a backup attempt ended.",
+        "enum": [
+          "ok",
+          "full",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "BackupStatus": {
+        "description": "How the backups went.",
+        "properties": {
+          "last_attempt_at": {
+            "description": "When the last attempt ended (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_outcome": {
+            "$ref": "#/components/schemas/BackupOutcome",
+            "description": "How the last attempt ended."
+          },
+          "last_success_at": {
+            "description": "When the last attempt that made a complete set ended (RFC 3339); `null` when none\nhas yet. The set may have been removed since.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "last_attempt_at",
+          "last_outcome"
+        ],
+        "type": "object"
+      },
       "BlobCheckRequest": {
         "description": "`{ \"hashes\": [\"<blake3>\", …] }`.",
         "properties": {
@@ -4362,6 +4398,23 @@
           "start_ms",
           "text"
         ],
+        "type": "object"
+      },
+      "SystemStatus": {
+        "description": "The state of the server, as `GET /api/v1/admin/system` returns it.",
+        "properties": {
+          "backup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupStatus",
+                "description": "How the backups went; `null` when none has run on this instance yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "Toggle": {
@@ -11641,6 +11694,63 @@
               }
             },
             "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/system": {
+      "get": {
+        "operationId": "getSystemStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatus"
+                }
+              }
+            },
+            "description": "The state of the server"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
           },
           "429": {
             "content": {

@@ -95,7 +95,7 @@ async fn objects(conn: &mut PgConnection, set: &Path, previous: Option<&Path>) -
 
 pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBuf> {
     let lock = File::open(root())?;
-    lock.try_lock().map_err(|_| Error::Config)?;
+    lock.try_lock().map_err(|_| Error::Running)?;
     let result = attempt(kind, previous)
         .await
         .map_err(|error| cause(error, None));
@@ -214,6 +214,32 @@ fn cause(error: Error, free: Option<u64>) -> Error {
 fn free(dir: &Path) -> Option<u64> {
     let stat = rustix::fs::statvfs(dir).ok()?;
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+/// Records in the database how a run went, for the server to tell an admin. A run that
+/// found another one at work made no attempt. It never fails the run.
+pub(super) async fn report<T>(result: &Result<T>) {
+    let outcome = match result {
+        Ok(_) => "ok",
+        Err(Error::Running) => return,
+        Err(Error::Full) => "full",
+        Err(_) => "failed",
+    };
+    let recorded = async {
+        let (_, mut conn) = connect().await?;
+        sqlx::query("SELECT core.record_backup_outcome($1)")
+            .bind(outcome)
+            .execute(&mut conn)
+            .await?;
+        Result::Ok(())
+    };
+    if recorded.await.is_err() {
+        let _ = writeln!(
+            io::stderr(),
+            "stube: could not record the backup's outcome in the database, so the server \
+             does not show it"
+        );
+    }
 }
 
 /// Sets or clears the mark in `root`. It only informs, so failing to write it is logged.
