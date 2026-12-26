@@ -39,6 +39,8 @@ pub mod tags;
 /// Authorization-aware visible-track sets for Music library reads.
 pub mod visibility;
 
+mod mcp;
+
 use stube_sdk::{
     BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver,
 };
@@ -49,8 +51,8 @@ pub use config::MusicConfig;
 pub const MODULE_ID: &str = "music";
 
 /// The Music module.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Music;
+#[derive(Debug, Default, Clone)]
+pub struct Music(std::sync::OnceLock<ModuleCtx>);
 
 impl Module for Music {
     fn manifest(&self) -> Manifest {
@@ -74,6 +76,9 @@ impl Module for Music {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
+        for tool in mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
         for route in http::routes() {
             contributions.add(route);
         }
@@ -98,7 +103,25 @@ impl Module for Music {
             let scratch = ctx
                 .scratch()
                 .map_err(|error| ModuleError(error.to_string()))?;
-            config.check_scratch_quota(scratch.usage().quota)
+            config.check_scratch_quota(scratch.usage().quota)?;
+            self.0
+                .set(ctx)
+                .map_err(|_| ModuleError("Music already started".into()))
+        })
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let ctx = self
+                .0
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            mcp::call(ctx, call, action, args).await
         })
     }
 
@@ -114,6 +137,9 @@ mod tests {
 
     #[test]
     fn empty_section_is_valid() {
-        assert_eq!(Music.validate_config(&serde_json::json!({})), Ok(()));
+        assert_eq!(
+            Music::default().validate_config(&serde_json::json!({})),
+            Ok(())
+        );
     }
 }

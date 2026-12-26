@@ -1783,7 +1783,7 @@ async fn track_artists(
     Ok(by_track)
 }
 
-fn track_components() -> Components {
+pub(crate) fn track_components() -> Components {
     use stube_sdk::openapi::PartialSchema as _;
     let mut components = album_components();
     components
@@ -1813,7 +1813,7 @@ fn lyrics_components() -> Components {
     components
 }
 
-fn artist_components() -> Components {
+pub(crate) fn artist_components() -> Components {
     use stube_sdk::openapi::PartialSchema as _;
     let mut components = Components::new();
     components
@@ -2033,7 +2033,7 @@ fn id_parameter(kind: &str) -> Parameter {
         .build()
 }
 
-fn album_components() -> Components {
+pub(crate) fn album_components() -> Components {
     use stube_sdk::openapi::PartialSchema as _;
     let mut components = Components::new();
     components

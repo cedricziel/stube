@@ -40,6 +40,8 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Web UI on the desktop         | `WebBundle`, from `stube_web_embed::bundle!("web/dist")`                       | client-architecture          |
    | Server work shown in shell    | `BackgroundActivityProvider` (at most one per module)                          | shell-background-activity    |
 
+For read-only list and detail tools, see Music’s `src/mcp.rs` and `stube/tests/music_parity.rs`. Keep the module context on the started instance, begin with the tool call’s scope and use the same transaction-level reads as REST. Treat tag text as user-controlled. Compare both clients before and after the source file’s viewer grant is removed.
+
 A route that accepts a secret in its body (a link password, a pairing code) sets `RouteMeta::counted_per_address()` (module contract 1.11), so that a caller cannot leave the per-address limit by attaching a valid token.
 
 A module needs no `PurgeHook` when its household data lives only in its own `m_<id>` tables: the default purge deletes that household's rows from every table with a `household_id` column, referencing tables first. Contribute a `PurgeHook` (module contract 1.10, `db` capability) only for state outside those tables, such as scratch files; call `stube_sdk::default_purge(tx, ctx.module_id())` for the rest, write through the given transaction and make outside effects repeatable. The core deletes the module's settings either way, and blob references, tuples and search documents belong to the core's `dev.stube.core.module.purged` subscribers.

@@ -271,6 +271,13 @@ The module SHALL serve tracks, albums, artists, genres and lyrics under `/api/mu
 - **WHEN** member B requests a track in A's private folder over REST and over MCP
 - **THEN** REST answers 404 `urn:stube:problem:not-found` and the MCP tool returns an error result with the same problem type
 
+#### Scenario: Reopen a selection after source access changes
+
+- **WHEN** a member lists artists, albums and tracks and opens each global ID over REST and MCP
+- **THEN** the corresponding lists and details agree for that member
+- **WHEN** the member loses access to the only source file
+- **THEN** both lists for each kind are empty and both detail reads return `urn:stube:problem:not-found` (HTTP 404) without the old metadata
+
 #### Scenario: Missing scope
 
 - **WHEN** a token with only `files:read` calls `GET /api/music/v1/tracks`
