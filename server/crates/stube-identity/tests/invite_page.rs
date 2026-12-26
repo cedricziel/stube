@@ -77,23 +77,25 @@ fn between<'a>(html: &'a str, before: &str, after: char) -> &'a str {
     html[start..].split(after).next().unwrap()
 }
 
-/// The form a visitor of `path` fills in with a password and the code of the shown key.
+/// The form a visitor of `path` fills in with a password and the code of the shown key,
+/// and that key.
 async fn password_form(
     f: &Fixture,
     pages: &axum::Router,
     path: &str,
     username: &str,
     display_name: &str,
-) -> String {
+) -> (String, TotpSecret) {
     let (status, _, html) = send(pages, get(path, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let secret = TotpSecret::from_base32(between(&html, "id=\"totp-secret\">", '<')).unwrap();
     let code = secret.code_at(f.clock.now_unix());
     let enrolment = between(&html, "name=\"enrolment\" value=\"", '"');
-    format!(
+    let form = format!(
         "username={username}&display_name={display_name}&password={}&code={code}&enrolment={enrolment}",
         PASSWORD.replace(' ', "+")
-    )
+    );
+    (form, secret)
 }
 
 fn post_json(uri: &str, body: &serde_json::Value) -> Request<Body> {
@@ -163,7 +165,7 @@ async fn visitor_adds_a_password_and_joins_at_once() {
     // Signing in first comes back here.
     assert!(html.contains("/login?next=%2Finvite%2F"), "{html}");
 
-    let form = password_form(&f, &pages, &path, "nina", "Nina").await;
+    let (form, _) = password_form(&f, &pages, &path, "nina", "Nina").await;
     let (status, headers, html) = send(&pages, post(&path, &form, None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(
@@ -201,8 +203,15 @@ async fn leaving_the_page_or_a_wrong_code_keeps_the_invitation_and_the_name() {
         html.contains("has been reloaded. Nothing was saved."),
         "{html}"
     );
-    let form = password_form(&f, &pages, &path, "nina", "Nina").await;
-    let wrong = form.replace("&code=", "&code=000000&ignored=");
+    let (form, secret) = password_form(&f, &pages, &path, "nina", "Nina").await;
+    let now = f.clock.now_unix();
+    let right = secret.code_at(now);
+    // Counted up from the right code until no step in the accepted window matches.
+    let guess = (1..10)
+        .map(|n| format!("{:06}", (right.parse::<u32>().unwrap() + n) % 1_000_000))
+        .find(|code| secret.verify(code, now, 0).is_none())
+        .unwrap();
+    let wrong = form.replace(&format!("&code={right}&"), &format!("&code={guess}&"));
     let (status, _, html) = send(&pages, post(&path, &wrong, None)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     // The same key stays, so the authenticator need not be set up again.
@@ -340,13 +349,13 @@ async fn taken_username_is_409_and_creates_nothing() {
     let f = Fixture::new().await;
     let pages = f.pages();
     let (home, path) = invitation(&f, Role::Member, 1).await;
-    let form = password_form(&f, &pages, &path, "olga", "Another+Olga").await;
+    let (form, _) = password_form(&f, &pages, &path, "olga", "Another+Olga").await;
     let (status, _, html) = send(&pages, post(&path, &form, None)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(html.contains("That username is taken"), "{html}");
     assert!(html.contains("value=\"Another Olga\""), "{html}");
     // The link still works.
-    let form = password_form(&f, &pages, &path, "nina", "Nina").await;
+    let (form, _) = password_form(&f, &pages, &path, "nina", "Nina").await;
     let (status, _, _) = send(&pages, post(&path, &form, None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let nina = account_named(&f, "nina").await.unwrap();
