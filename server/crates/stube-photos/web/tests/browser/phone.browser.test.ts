@@ -93,12 +93,12 @@ describe("Photos phone grid in a real browser", () => {
     }
   });
 
-  it("desktop_columns_unchanged_at_1280", async () => {
+  it("desktop_rows_keep_each_photo_in_proportion_at_1280", async () => {
     await openAt(1280);
-    // The grid keeps floor(width / 192) columns of 192 px, counted on the scroller's own width.
-    const grid = document.querySelector<HTMLElement>('[role="listbox"]');
-    expect(columns()).toBe(Math.floor((grid?.clientWidth ?? 0) / 192));
-    for (const rect of rects()) expect(rect.height).toBeCloseTo(192, 0);
+    for (const rect of rects()) {
+      expect(rect.height).toBeLessThanOrEqual(176);
+      expect(rect.width / rect.height).toBeGreaterThan(0.49);
+    }
   });
 
   it("no_resize_loop_with_classic_scrollbars_near_viewport_height", async () => {

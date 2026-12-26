@@ -8,8 +8,16 @@
   import Albums from "./Albums.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
+  import {
+    between,
+    corners,
+    estimateMonth,
+    layoutMonth,
+    nearestInRow,
+    neighbour,
+    type MonthRows,
+  } from "./rows.ts";
   import PhotosNav from "./PhotosNav.svelte";
-  import PhoneBackups from "./PhoneBackups.svelte";
   import Uploads from "./Uploads.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
@@ -44,10 +52,8 @@
     type Selection,
   } from "./selection.ts";
   import {
-    estimateRows,
     fetchBucketContents,
     fetchBuckets,
-    gridGeometry,
     monthLabel,
     tileId,
     type TimelineAsset,
@@ -70,6 +76,10 @@
    */
   const showsTiles = (month: MonthState | undefined): boolean =>
     month?.status === "ready" || (month?.status === "loading" && month.refreshing === true);
+
+  // Fetched beside the timeline rather than with it; see the module's bundle budget.
+  const phoneBackups = import("./PhoneBackups.svelte");
+  phoneBackups.catch(() => undefined);
 
   let { ctx }: { ctx: ModuleContext } = $props();
   /**
@@ -522,9 +532,11 @@
   let viewportWidth = $state(0);
   /** The padding either side of the tiles, which the square tiles of a phone do not use. */
   let viewportInset = $state(0);
-  /** The desktop row height and the smallest tile, both tokens (see `gridGeometry`). */
-  let targetRowHeight = $state(192);
-  let touchTarget = $state(44);
+  /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
+  let pageWidth = $state(0);
+  const compact = $derived(pageWidth > 0 && pageWidth <= 720);
+  /** `--space-16`, which the row height is counted in. */
+  let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
 
   const view = $derived(route.query.get("view") ?? "timeline");
@@ -548,6 +560,12 @@
   /** What the requests carry: no `kind` for every kind, never a value the route holds unchecked. */
   const kind = $derived(mediaKind === "all" ? null : mediaKind);
   const emptyText = $derived(emptyState(view, mediaKind));
+
+  /** "Sun 12 July": the month's title above says the year. */
+  const dayLabel = (date: string): string =>
+    new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "long" }).format(
+      new Date(`${date}T12:00:00`),
+    );
 
   function showKind(next: string): void {
     const query = new SvelteURLSearchParams(route.query);
@@ -604,57 +622,90 @@
     });
   });
   const activeBucket = $derived(buckets[activeIndex]);
-  const geometry = $derived(gridGeometry(viewportWidth, targetRowHeight, touchTarget, viewportInset));
-  const columns = $derived(geometry.columns);
-  const rowHeight = $derived(geometry.rowHeight);
-  const headerHeight = $derived(targetRowHeight / 3);
+  const rowOptions = $derived({
+    // A scroller that measures nothing yet is laid out as a narrow one.
+    width: viewportWidth > viewportInset ? viewportWidth - viewportInset : 320,
+    target: spaceUnit * 2.75,
+    gap: spaceUnit / 16,
+    heading: spaceUnit / 2,
+    square: compact,
+  });
+  /** What stands above a month's rows: its space and its title line. */
+  const monthHead = $derived(compact ? spaceUnit / 2 : (spaceUnit * 3) / 4);
+  const monthSpace = $derived(compact ? 0 : spaceUnit / 4);
+  const chrome = $derived(monthSpace + monthHead);
+  // A month's rows are worked out once for its items at one width; the map lets them go with it.
+  const rowsFor = $derived.by(() => {
+    const options = rowOptions;
+    const made = new WeakMap<readonly TimelineAsset[], MonthRows>();
+    return (items: readonly TimelineAsset[]): MonthRows => {
+      let rows = made.get(items);
+      if (!rows) made.set(items, (rows = layoutMonth(items, options)));
+      return rows;
+    };
+  });
   const monthLayouts = $derived.by(() => {
     let top = 0;
     return buckets.map((bucket) => {
-      const rowCount = estimateRows(bucket.count, columns);
-      const layout = { bucket, rowCount, top, height: headerHeight + rowCount * rowHeight };
+      const items = contents[bucket.key]?.items;
+      const rows = items?.length ? rowsFor(items) : null;
+      const body = rows ? rows.height : estimateMonth(bucket.count, rowOptions);
+      const layout = { bucket, rows, top, height: chrome + body };
       top += layout.height;
       return layout;
     });
   });
+  type MonthLayout = (typeof monthLayouts)[number];
 
-  // A resize keeps the member where they were: the active tile stays in view when it was (judged by
-  // the viewport as it was before the resize), else the scroll stays on the same part of the same
-  // month. A change of the height alone moves no month, so it only reveals a tile that fell out.
-  let laidOut:
-    | { columns: number; rowHeight: number; height: number; layouts: typeof monthLayouts }
-    | undefined;
+  /** Where a photo stands within its month, from the month's top. */
+  const within = (layout: MonthLayout, offset: number): number =>
+    chrome + (layout.rows?.boxes[offset]?.top ?? 0);
+
+  // The scroll stays on what is shown when the rows move: a resize, or a month above or around the
+  // member getting its real height. A change of the viewport's height alone moves no month, so it
+  // only reveals a tile that fell out.
+  let laidOut: { width: number; height: number; layouts: typeof monthLayouts } | undefined;
+  /** Set while a re-read keeps the member's place by the photo itself. */
+  let keeping = false;
   $effect(() => {
-    const now = { columns, rowHeight, height: viewportHeight, layouts: monthLayouts };
+    const now = { width: rowOptions.width, height: viewportHeight, layouts: monthLayouts };
     const before = laidOut;
     laidOut = now;
-    if (
-      !before ||
-      (before.columns === columns && before.rowHeight === rowHeight && before.height === viewportHeight)
-    )
-      return;
+    if (!before) return;
     untrack(() => {
       const node = viewport;
-      if (!node || before.layouts.length !== now.layouts.length) return;
-      const from = before.layouts.findIndex(
+      if (!node || keeping) return;
+      const resized = before.width !== now.width || before.height !== now.height;
+      const held = gridActive && before.layouts[gridActive.monthIndex];
+      const box = gridActive && held?.rows?.boxes[gridActive.offset];
+      if (resized && gridActive && held && box) {
+        const top = held.top + within(held, gridActive.offset);
+        if (top < scrollTop + before.height && top + box.height > scrollTop) {
+          void tick().then(revealActive);
+          return;
+        }
+      }
+      const earlier = before.layouts.find(
         (layout) => scrollTop >= layout.top && scrollTop < layout.top + layout.height,
       );
-      const was = gridActive && before.layouts[gridActive.monthIndex];
-      const wasShown =
-        gridActive !== undefined &&
-        was !== undefined &&
-        was.top + headerHeight + Math.floor(gridActive.offset / before.columns) * before.rowHeight <
-          scrollTop + before.height &&
-        was.top + headerHeight + (Math.floor(gridActive.offset / before.columns) + 1) * before.rowHeight >
-          scrollTop;
-      const layout = now.layouts[from];
-      const earlier = before.layouts[from];
-      if (!wasShown && layout && earlier && before.layouts !== now.layouts) {
-        const next = layout.top + ((scrollTop - earlier.top) / earlier.height) * layout.height;
-        node.scrollTop = next;
-        scrollTop = next;
+      const layout = earlier && now.layouts.find((each) => each.bucket.key === earlier.bucket.key);
+      if (!earlier || !layout) return;
+      const offset = scrollTop - earlier.top;
+      let next = layout.top + offset;
+      if (earlier.rows && layout.rows && earlier.rows !== layout.rows && offset > chrome) {
+        // By the first photo still on screen, which keeps its place on it.
+        const { first } = between(earlier.rows.boxes, offset - chrome, Infinity);
+        const from = earlier.rows.boxes[first];
+        const to = layout.rows.boxes[first];
+        if (from && to) next += to.top - from.top;
+      } else if (earlier.height !== layout.height && offset > chrome) {
+        next = layout.top + (offset / earlier.height) * layout.height;
       }
-      if (wasShown) void tick().then(revealActive);
+      if (Math.abs(next - scrollTop) < 1) return;
+      const jumped = jumpedTo !== null && Math.abs(scrollTop - jumpedTo) < 1;
+      node.scrollTop = next;
+      scrollTop = next;
+      if (jumped) jumpedTo = node.scrollTop;
     });
   });
 
@@ -1002,9 +1053,6 @@
     }, 1000);
   }
 
-  /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
-  let pageWidth = $state(0);
-  const compact = $derived(pageWidth > 0 && pageWidth <= 720);
   let scrubberInput: HTMLInputElement | undefined = $state();
   // The one scrubber moves between the header and the rail, and a focused one keeps its focus.
   let placedCompact = false;
@@ -1050,7 +1098,8 @@
     const node = page;
     if (!node) return;
     const measure = () => {
-      pageWidth = node.clientWidth;
+      // A hidden page measures nothing and keeps its layout, as its scroller does.
+      if (node.clientWidth > 0) pageWidth = node.clientWidth;
     };
     measure();
     window.addEventListener("resize", measure);
@@ -1079,34 +1128,58 @@
     }
   }
 
-  function itemWindow(layout: { top: number; rowCount: number }) {
-    const firstRow = Math.max(
-      0,
-      Math.floor((scrollTop - layout.top - headerHeight) / rowHeight) - 2,
-    );
-    const lastRow = Math.min(
-      layout.rowCount,
-      Math.ceil((scrollTop + viewportHeight - layout.top) / rowHeight) + 2,
-    );
-    return { firstItem: firstRow * columns, lastItem: lastRow * columns };
+  /** The photos of a month near the screen: what is in view and two rows either side. */
+  function itemWindow(layout: MonthLayout): { firstItem: number; lastItem: number } {
+    if (!layout.rows) return { firstItem: 0, lastItem: 0 };
+    const margin = rowOptions.target * 2;
+    const from = scrollTop - layout.top - chrome;
+    const { first, end } = between(layout.rows.boxes, from - margin, from + viewportHeight + margin);
+    return { firstItem: first, lastItem: end };
   }
 
   /** Where a tile's row starts in the scroller. */
   function tileTop({ monthIndex, offset }: { monthIndex: number; offset: number }): number {
     const layout = monthLayouts[monthIndex];
-    return layout ? layout.top + headerHeight + Math.floor(offset / columns) * rowHeight : 0;
+    return layout ? layout.top + within(layout, offset) : 0;
   }
 
+  const tileHeight = ({ monthIndex, offset }: { monthIndex: number; offset: number }): number =>
+    monthLayouts[monthIndex]?.rows?.boxes[offset]?.height ?? 0;
+
   function revealActive(): void {
-    const layout = gridActive && monthLayouts[gridActive.monthIndex];
-    if (!gridActive || !layout || !viewport) return;
+    if (!gridActive || !viewport || !tileHeight(gridActive)) return;
     const top = tileTop(gridActive);
-    const bottom = top + rowHeight;
+    const bottom = top + tileHeight(gridActive);
+    // The month's title and the day's heading stay over the rows.
+    const covered = monthHead + rowOptions.heading;
     let next = scrollTop;
-    if (top - headerHeight < scrollTop) next = top - headerHeight;
+    if (top - covered < scrollTop) next = top - covered;
     else if (bottom > scrollTop + viewportHeight) next = bottom - viewportHeight;
     viewport.scrollTop = next;
     scrollTop = next;
+  }
+
+  /** How far along the grid the photo in the row above or below is; 0 when there is none. */
+  function verticalStep(direction: -1 | 1): number {
+    const entry = gridActive;
+    const rows = entry && monthLayouts[entry.monthIndex]?.rows;
+    const box = entry && rows?.boxes[entry.offset];
+    if (!entry || !rows || !box) return direction;
+    let target = neighbour(rows.boxes, entry.offset, direction);
+    let month = entry.monthIndex;
+    if (target === null) {
+      // Into the next month that shows photos, at its row nearest this one.
+      const next =
+        direction === 1
+          ? gridEntries.find((each) => each.monthIndex > month)
+          : [...gridEntries].reverse().find((each) => each.monthIndex < month);
+      if (!next) return 0;
+      month = next.monthIndex;
+      const other = monthLayouts[month]?.rows?.boxes ?? [];
+      target = nearestInRow(other, next.offset, direction, box.left + box.width / 2);
+    }
+    const found = gridEntries.findIndex((each) => each.monthIndex === month && each.offset === target);
+    return found < 0 ? 0 : found - gridActiveIndex;
   }
 
   function moveActive(delta: number): void {
@@ -1154,10 +1227,9 @@
     const steps: Record<string, number> = {
       ArrowLeft: -1,
       ArrowRight: 1,
-      ArrowUp: -columns,
-      ArrowDown: columns,
     };
-    const step = steps[event.key];
+    const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : null;
+    const step = vertical === null ? steps[event.key] : verticalStep(vertical);
     if (step !== undefined) {
       event.preventDefault();
       const before = gridActive?.asset.id;
@@ -1221,10 +1293,15 @@
     const top = scrollTop;
     // At the very top the member stays there and sees what is new.
     const anchor =
-      top > 0 ? gridEntries.find((entry) => tileTop(entry) + rowHeight > top) : undefined;
+      top > 0 ? gridEntries.find((entry) => tileTop(entry) + tileHeight(entry) > top) : undefined;
     const before = anchor ? tileTop(anchor) : 0;
-    await change();
-    await tick();
+    keeping = anchor !== undefined;
+    try {
+      await change();
+      await tick();
+    } finally {
+      keeping = false;
+    }
     if (!anchor || !viewport) return;
     const now = gridEntries.find((entry) => entry.asset.id === anchor.asset.id);
     if (!now) return;
@@ -1292,14 +1369,10 @@
       timelineStarted = true;
       void initialize();
     });
-    const rowToken = Number.parseFloat(
+    const unit = Number.parseFloat(
       getComputedStyle(document.documentElement).getPropertyValue("--space-16"),
     );
-    if (Number.isFinite(rowToken) && rowToken > 0) targetRowHeight = rowToken * 3;
-    const touchToken = Number.parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue("--touch-target"),
-    );
-    if (Number.isFinite(touchToken) && touchToken > 0) touchTarget = touchToken;
+    if (Number.isFinite(unit) && unit > 0) spaceUnit = unit;
     if (!onAlbums) {
       timelineStarted = true;
       void initialize();
@@ -1347,13 +1420,18 @@
 {/snippet}
 
 {#snippet phoneLine()}
-  <PhoneBackups
-    api={ctx.api}
-    signal={ctx.signal}
-    variant="line"
-    last={phoneStatus}
-    onstatus={tellPhones}
-  />
+  <!-- Nobody asked for it, so a part that cannot be fetched only leaves the line out. -->
+  {#await phoneBackups then { default: PhoneBackups }}
+    <PhoneBackups
+      api={ctx.api}
+      signal={ctx.signal}
+      variant="line"
+      last={phoneStatus}
+      onstatus={tellPhones}
+    />
+  {:catch}
+    <!-- Left out. -->
+  {/await}
 {/snippet}
 
 <!-- The button does by keyboard what a drop does. -->
@@ -1564,8 +1642,9 @@
           data-loaded={state?.status === "ready"}
           aria-busy={state?.status === "loading" && state.refreshing ? "true" : undefined}
           style:height="{layout.height}px"
+          style:padding-block-start="{monthSpace}px"
         >
-          <div class="month-head">
+          <div class="month-head" style:block-size="{monthHead}px">
             <h2>{monthLabel(layout.bucket.key)}</h2>
             {#if selecting}
               <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
@@ -1597,22 +1676,33 @@
           {:else if showsTiles(state) && state?.items.length === 0}
             <p class="month-state">No photos in this month.</p>
           {:else if state?.items.length}
-            <div class="tile-canvas" role="presentation" style:height="{layout.rowCount * rowHeight}px">
+            {@const rows = layout.rows}
+            <div class="tile-canvas" role="presentation" style:height="{rows?.height ?? 0}px">
+              {#each rows?.days ?? [] as day (day.date)}
+                <!-- For the eye: every photo's own name says its day. -->
+                <div class="day" aria-hidden="true" style:top="{day.top}px" style:height="{day.height}px">
+                  <h3 style:inset-block-start="{monthHead}px">{dayLabel(day.date)}</h3>
+                </div>
+              {/each}
               {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
                 {@const index = firstItem + offset}
+                {@const box = rows?.boxes[index]}
                 {@const picked = selecting && isSelected(selection, asset.id)}
-                <PhotoTile
-                  {asset}
-                  api={ctx.api}
-                  failed={failedThumbnails}
-                  top={Math.floor(index / columns) * rowHeight}
-                  left={((index % columns) * 100) / columns}
-                  width={100 / columns}
-                  height={rowHeight}
-                  active={asset.id === activeAssetId}
-                  {picked}
-                  {selecting}
-                />
+                {#if rows && box}
+                  <PhotoTile
+                    {asset}
+                    api={ctx.api}
+                    failed={failedThumbnails}
+                    top={box.top}
+                    left={(box.left * 100) / rowOptions.width}
+                    width={(box.width * 100) / rowOptions.width}
+                    height={box.height}
+                    corners={corners(rows, index, "var(--radius-sm)")}
+                    active={asset.id === activeAssetId}
+                    {picked}
+                    {selecting}
+                  />
+                {/if}
               {/each}
             </div>
           {:else}
@@ -1876,8 +1966,6 @@
   .month {
     position: relative;
     box-sizing: border-box;
-    padding-block-start: var(--space-8);
-    border-bottom: 1px solid var(--line);
   }
   .month-head {
     position: sticky;
@@ -1914,10 +2002,24 @@
   }
   .month h2 {
     margin: 0;
-    padding: var(--space-2) 0;
     color: var(--ink-muted);
-    font: var(--type-title);
-    letter-spacing: var(--type-title-tracking);
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+  .day {
+    position: absolute;
+    inset-inline: 0;
+    pointer-events: none;
+  }
+  .day h3 {
+    position: sticky;
+    z-index: 1;
+    margin: 0;
+    block-size: var(--space-8);
+    line-height: var(--space-8);
+    background: var(--surface);
+    font: var(--type-body);
+    font-weight: bold;
   }
   .tile-canvas {
     position: relative;
@@ -1935,9 +2037,6 @@
   }
   /* The photos come first on a phone: little above them. */
   .body.narrow .timeline {
-    padding-block-start: var(--space-1);
-  }
-  .body.narrow .month {
     padding-block-start: var(--space-1);
   }
   @media (max-width: 48rem) {
