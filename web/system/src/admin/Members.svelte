@@ -7,10 +7,12 @@
   import type { Household, Member } from "./api.ts";
   import { grantable, ROLE_LABELS, type Role, roleOptions } from "./roles.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, readOnly = false }: { ctx: ModuleContext; readOnly?: boolean } =
+    $props();
 
   const options = $derived(roleOptions(ctx.session.role));
   const manageable = (m: Member) =>
+    !readOnly &&
     m.id !== ctx.session.accountId &&
     grantable(ctx.session.role).includes(m.role);
 
@@ -32,8 +34,13 @@
   const path = (m: Member) => `/household/members/${encodeURIComponent(m.id)}`;
 
   async function load(): Promise<void> {
+    const roster = listAll<Member>(ctx.api, "/household/members", ctx.signal);
+    if (readOnly) {
+      members = await roster;
+      return;
+    }
     const [list, name] = await Promise.all([
-      listAll<Member>(ctx.api, "/household/members", ctx.signal),
+      roster,
       call<Household>(ctx.api, "GET", "/household", {
         signal: ctx.signal,
       }).then(
@@ -103,7 +110,7 @@
   }
 </script>
 
-<h2 class="type-title">Members</h2>
+{#if !readOnly}<h2 class="type-title">Members</h2>{/if}
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
@@ -114,7 +121,9 @@
         <div class="text">
           <span class="type-body-strong">{member.display_name}</span>
           <span class="type-meta muted">
-            {[member.username, member.email].filter(Boolean).join(" · ")}
+            {[member.username, !readOnly && member.email]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </div>
         {#if manageable(member)}
