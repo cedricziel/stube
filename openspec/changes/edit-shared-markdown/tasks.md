@@ -16,5 +16,5 @@
 
 ## 3. Preserve concurrent edits through MCP
 
-- [ ] 3.1 Fail `write_renames_on_request` for MCP and REST collision, retry and denial. Keep fail as default and private writes protected.
-- [ ] 3.2 Run focused checks, verify and applicable required CI. Record cross-client and device evidence and gaps.
+- [x] 3.1 Fail `write_renames_on_request` for MCP and REST collision, retry and denial. Keep fail as default and private writes protected.
+- [x] 3.2 Run focused checks, verify and applicable required CI. Record cross-client and device evidence and gaps.

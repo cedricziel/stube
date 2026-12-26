@@ -8,6 +8,7 @@
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
+  import PhoneBackups from "./PhoneBackups.svelte";
   import Uploads from "./Uploads.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
@@ -98,7 +99,9 @@
       const home = await homeRoot(ctx.api, ctx.signal);
       // Read after the home space, so a switch between the two is seen.
       const here = await inSessionHousehold(ctx.api, ctx.session.householdId, ctx.signal);
-      uploads.usePageHome(here ? home : null);
+      // No home space yet is not kept: one given later is taken then.
+      if (!here) uploads.usePageHome(null);
+      else if (home !== undefined) uploads.usePageHome(home);
       canUpload = home !== undefined;
     } catch (error) {
       // Asked again when the window gets the focus.
@@ -1329,6 +1332,7 @@
         />
       {/if}
     </div>
+    {#if albumsAllowed}<PhoneBackups api={ctx.api} signal={ctx.signal} />{/if}
     {#if members}
       <div class="views" bind:this={views}>
         <RadioGroup

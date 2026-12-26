@@ -92,3 +92,36 @@ Files SHALL accept a JPEG or PNG and text from the device's offline text recogni
 - **WHEN** a guarded write fails or access is revoked
 - **THEN** Files stops and identifies the potentially incomplete folder
 - **AND** a replay with the same Idempotency-Key uses Files replay and a fresh attempt creates a new folder without overwriting the first
+
+### Requirement: Recognize the selected image on this device
+
+Files SHALL start English OCR only on explicit request and present editable results before saving.
+
+#### Scenario: Consent and review
+
+- **WHEN** a member selects a clear English image and requests local recognition
+- **THEN** the recognized words are editable before supplier review, with no scan upload
+
+#### Scenario: Recognition is unavailable or cancelled
+
+- **WHEN** local recognition fails or the dialog closes
+- **THEN** no image or text is uploaded and recognition stops
+
+### Requirement: Start without a terminal and save safely in Hub
+
+Files SHALL offer explicit local key generation in a browser and label native ciphertext exports accurately.
+
+#### Scenario: Make a dedicated key
+
+- **WHEN** a browser member accepts the download warning
+- **THEN** a fresh age identity downloads locally and no key is selected until the member chooses it
+
+#### Scenario: Save an encrypted original in Hub
+
+- **WHEN** a Hub member requests the encrypted original after local search
+- **THEN** the host receives only the original's global ID and opens its native save dialog after authorizing the read
+
+#### Scenario: Native save refused
+
+- **WHEN** the host rejects access after a match
+- **THEN** Files clears results and offers no decrypted fallback

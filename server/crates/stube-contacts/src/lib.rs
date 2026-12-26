@@ -12,6 +12,7 @@ pub struct Card<'a> {
     uid: String,
     name: String,
     phone: Option<String>,
+    telephone: Option<(std::ops::Range<usize>, String)>,
 }
 
 impl std::fmt::Debug for Card<'_> {
@@ -39,23 +40,26 @@ impl<'a> Card<'a> {
         let mut uid = None;
         let mut formatted = None;
         let mut phone = None;
+        let mut telephone = None;
         let mut name = None;
         while let Some(line) = lines.next() {
             let mut field = line.to_owned();
+            let mut last = line;
             while let Some(next) = lines.next_if(|s| s.starts_with([' ', '\t'])) {
                 field.push_str(&next[1..]);
+                last = next;
             }
             if field.chars().any(|c| c.is_control() && c != '\t') {
                 return None;
             }
             let mut quoted = false;
-            let (key, value) = field.split_once(|c| {
+            let (header, value) = field.split_once(|c| {
                 if c == '"' {
                     quoted = !quoted;
                 }
                 c == ':' && !quoted
             })?;
-            let key = key.split(';').next()?.rsplit('.').next()?;
+            let key = header.split(';').next()?.rsplit('.').next()?;
             if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
                 return None;
             }
@@ -66,6 +70,11 @@ impl<'a> Card<'a> {
                 "UID" => &mut uid,
                 "TEL" if phone.is_none() => {
                     phone = Some(value.to_owned());
+                    // Both slices come from source.lines(). Keep the physical span so
+                    // a correction drops every continuation and no adjacent field.
+                    let start = line.as_ptr().addr() - source.as_ptr().addr();
+                    let end = last.as_ptr().addr() - source.as_ptr().addr() + last.len();
+                    telephone = Some((start..end, header.to_owned()));
                     continue;
                 }
                 "FN" => &mut formatted,
@@ -84,6 +93,7 @@ impl<'a> Card<'a> {
             uid: uid?,
             name: formatted?,
             phone,
+            telephone,
         })
     }
 

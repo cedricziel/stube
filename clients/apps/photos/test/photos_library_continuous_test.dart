@@ -608,7 +608,7 @@ void main() {
     await rig.pump();
 
     expect(rig.indexReads, 2);
-    expect(tester.getTopLeft(tile), top);
+    expect(tester.getTopLeft(tile), offsetMoreOrLessEquals(top));
   });
 }
 

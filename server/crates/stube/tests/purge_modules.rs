@@ -49,6 +49,9 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO link_budgets (household_id, link_id)
 VALUES (current_setting('stube.household_id')::uuid,
         'stube:core:link:00000000-0000-7000-8000-000000000007');
+INSERT INTO content_text (household_id, blob_hash, status, extractor_version, text)
+VALUES (current_setting('stube.household_id')::uuid, decode(repeat('ab', 32), 'hex'), 'text', 1,
+        'Zaunpfosten');
 ";
 
 /// One row in every table of Photos: a still with its motion clip, in an album. The
@@ -93,6 +96,10 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO album_visits (household_id, account_id, album_id, looked_at)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
         '00000000-0000-7000-8000-000000000014', now());
+INSERT INTO phone_backups (household_id, account_id, device_id, observed_ms, completed,
+                           done, failed, queued, skipped, unread_shared)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
+        '00000000-0000-7000-8000-000000000015', 1000, false, 1, 0, 1, 0, 0);
 INSERT INTO left_albums (household_id, album_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000014');
 INSERT INTO left_album_photos (household_id, album_id, asset_id)

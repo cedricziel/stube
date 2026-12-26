@@ -40,6 +40,7 @@
         error: item.note,
         note: WAITING[item.state] ?? item.note,
         retryable: item.retryable,
+        preparing: item.state === "uploading" ? item.preparing : null,
       }),
     ),
   );

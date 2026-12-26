@@ -41,6 +41,8 @@ export interface UploadItem {
   /** Why it failed, or what is worth saying about a finished one. */
   readonly note: string | null;
   readonly retryable: boolean;
+  /** How much of the file has been read, from 0 to 1, until its first byte is sent. */
+  readonly preparing: number | null;
 }
 
 export interface UploadHost {
@@ -49,7 +51,11 @@ export interface UploadHost {
 }
 
 export interface UploadOptions {
-  readonly hash: (file: File, signal: AbortSignal) => Promise<string | null>;
+  readonly hash: (
+    file: File,
+    signal: AbortSignal,
+    onRead?: (fraction: number) => void,
+  ) => Promise<string | null>;
   readonly now?: () => number;
   readonly pause?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly retryDelay?: (attempt: number) => number;
@@ -73,6 +79,7 @@ interface Item {
   retryable: boolean;
   controller: AbortController;
   hash: string | null;
+  preparing: number | null;
   location: string | null;
   blob: string | null;
   /** The bytes are in the library; only an album step is left. */
@@ -132,7 +139,7 @@ function why(error: unknown): string {
 export class UploadQueue {
   readonly #options: UploadOptions;
   #host: UploadHost | null = null;
-  #page: { readonly home: string | null | undefined } | null = null;
+  #page: { readonly home: string | null } | null = null;
   readonly #items: Item[] = [];
   #running = 0;
   #next = 0;
@@ -161,6 +168,7 @@ export class UploadQueue {
       state: item.state,
       note: item.note,
       retryable: item.retryable,
+      preparing: item.preparing,
     }));
     return this.#view;
   }
@@ -214,6 +222,7 @@ export class UploadQueue {
         retryable: ok,
         controller: new AbortController(),
         hash: null,
+        preparing: null,
         location: null,
         blob: null,
         saved: false,
@@ -228,10 +237,9 @@ export class UploadQueue {
 
   /**
    * The home space this page belongs to; only the first answer counts, for as long as the page
-   * lives. `undefined` for a person without one, `null` when the session had already moved to
-   * another household than the page's.
+   * lives. `null` when the session had already moved to another household than the page's.
    */
-  usePageHome(root: string | null | undefined): void {
+  usePageHome(root: string | null): void {
     this.#page ??= { home: root };
   }
 
@@ -290,6 +298,7 @@ export class UploadQueue {
     const item = this.#items.find((i) => i.id === id);
     if (!item || item.state === "done" || item.state === "cancelled") return;
     item.state = "cancelled";
+    item.preparing = null;
     item.note = item.saved ? "In your library, not in the album" : null;
     item.controller.abort();
     const api = this.#host?.api;
@@ -422,6 +431,8 @@ export class UploadQueue {
             other.state = "failed";
             other.note = why(error);
           }
+    } finally {
+      item.preparing = null;
     }
   }
 
@@ -438,7 +449,7 @@ export class UploadQueue {
       item.state = "held";
       return;
     }
-    item.hash ??= await this.#options.hash(item.file, signal);
+    item.hash ??= await this.#hash(item, signal);
     const { hash } = item;
     // Hashing takes long enough for a switch, and the lookup answers for the household of now.
     await this.#sameHome(api, signal);
@@ -468,6 +479,18 @@ export class UploadQueue {
       this.#sending.delete(hash);
       settle(sent);
     }
+  }
+
+  /** Reading a large file takes long, so how far it is is reported, a percent at a time. */
+  #hash(item: Item, signal: AbortSignal): Promise<string | null> {
+    item.preparing = 0;
+    this.#changed();
+    return this.#options.hash(item.file, signal, (fraction) => {
+      const next = Math.floor(fraction * 100) / 100;
+      if (signal.aborted || next === item.preparing) return;
+      item.preparing = next;
+      this.#changed();
+    });
   }
 
   #known(item: Item): void {
@@ -561,6 +584,7 @@ export class UploadQueue {
         signal,
         onOffset: (at) => {
           item.sent = at;
+          if (at > 0) item.preparing = null;
           this.#changed();
         },
         onGone: () => {

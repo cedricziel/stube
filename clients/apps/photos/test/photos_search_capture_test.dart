@@ -169,14 +169,14 @@ void main() {
     final second = tester.getRect(tiles.at(1));
     final third = tester.getRect(tiles.at(2));
     final fourth = tester.getRect(tiles.at(3));
-    expect(first.left, 4);
-    expect(first.width, closeTo((390 - 4 * 4) / 3, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((390 - 2 * 2) / 3, 0.1));
     expect(first.width, closeTo(first.height, 0.01));
-    expect(second.left - first.right, closeTo(4, 0.01));
-    expect(third.left - second.right, closeTo(4, 0.01));
-    expect(third.right, closeTo(390 - 4, 0.01), reason: 'three columns');
+    expect(second.left - first.right, closeTo(2, 0.01));
+    expect(third.left - second.right, closeTo(2, 0.01));
+    expect(third.right, closeTo(390, 0.01), reason: 'three columns');
     expect(fourth.left, first.left);
-    expect(fourth.top - first.bottom, closeTo(4, 0.01));
+    expect(fourth.top - first.bottom, closeTo(2, 0.01));
     expect(
       find.descendant(of: find.byType(AppBar), matching: find.text('Search')),
       findsOneWidget,
@@ -213,13 +213,13 @@ void main() {
     final first = tester.getRect(tiles.at(0));
     final second = tester.getRect(tiles.at(1));
     final third = tester.getRect(tiles.at(2));
-    expect(first.left, 4);
-    expect(first.width, closeTo((320 - 4 * 4) / 3, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((320 - 2 * 2) / 3, 0.1));
     expect(second.top, first.top);
     expect(third.top, first.top, reason: 'three columns at 320dp too');
-    expect(third.right, closeTo(320 - 4, 0.01));
+    expect(third.right, closeTo(320, 0.01));
     expect(tiles.evaluate().length, 6);
-    expect(tester.getRect(tiles.at(3)).top - first.bottom, closeTo(4, 0.01));
+    expect(tester.getRect(tiles.at(3)).top - first.bottom, closeTo(2, 0.01));
 
     // The grid scrolls to its last row and that row ends inside the screen.
     final scrollable = find.descendant(
