@@ -16,6 +16,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/search_rig.dart';
 import 'support/search_session.dart';
+import 'support/search_tab.dart';
 
 const _cannotConfirm = "Can't check whether search is available";
 const _disabledReason = "Search isn't available on this server right now";
@@ -902,10 +903,7 @@ void main() {
 
         await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
         await settle(tester, done: () => app.shows('Alex'));
-        await settle(
-          tester,
-          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
-        );
+        await settle(tester, done: () => searchTab().evaluate().isNotEmpty);
         await elapse(tester);
         final next = app.snapshot(tester);
         expect(

@@ -42,4 +42,15 @@ void main() {
     expect(day.lerp(evening, 0.25).colors, StubeColors.light);
     expect(day.lerp(null, 0.5), same(day));
   });
+
+  test('the_current_tab_is_marked_in_the_accent_fill', () {
+    for (final (theme, colors) in [
+      (StubeTheme.light(), StubeColors.light),
+      (StubeTheme.dark(), StubeColors.dark),
+    ]) {
+      final soft = Color(colors.accentSoft);
+      expect(theme.navigationBarTheme.indicatorColor, soft);
+      expect(theme.navigationRailTheme.indicatorColor, soft);
+    }
+  });
 }

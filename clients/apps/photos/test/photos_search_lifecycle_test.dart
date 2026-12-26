@@ -17,6 +17,7 @@ import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
 import 'support/search_rig.dart';
 import 'support/search_session.dart';
+import 'support/search_tab.dart';
 
 /// Builds, in its own frame, a widget that publishes the way the Library screen does while the
 /// framework is building: the write is deferred to the end of the frame.
@@ -421,19 +422,19 @@ void main() {
       'photos_search_action_is_hidden_during_a_library_refresh_and_offered_again_on_success',
       (tester) async {
         await open(tester);
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
 
         net.bucketHolds[home] = Completer<void>();
         await showAlbumsAndLibrary(tester);
         expect(
-          find.byTooltip('Search'),
+          searchTab(),
           findsNothing,
           reason: 'the Library is reading again',
         );
 
         net.bucketHolds[home]!.complete();
         await frames(tester);
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
       },
     );
 
@@ -445,12 +446,12 @@ void main() {
         await showAlbumsAndLibrary(tester);
         await frames(tester);
 
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
         net.bucketStatus[home] = 200;
         await showAlbumsAndLibrary(tester);
         await frames(tester);
         expect(
-          find.byTooltip('Search'),
+          searchTab(),
           findsOneWidget,
           reason: 'a later successful read offers it again',
         );
@@ -593,10 +594,7 @@ void main() {
         await signOut(tester);
         await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
         await settle(tester, done: () => shows('Alex'));
-        await settle(
-          tester,
-          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
-        );
+        await settle(tester, done: () => searchTab().evaluate().isNotEmpty);
         await elapse(tester);
         await openSearch(tester);
         await search(tester, 'sunset');
@@ -620,15 +618,12 @@ void main() {
         await signOut(tester);
         expect(find.byType(PhotosSearchScreen), findsNothing);
         expect(find.text('sunset'), findsNothing);
-        expect(find.byTooltip('Search'), findsNothing);
+        expect(searchTab(), findsNothing);
         final asked = net.searches.length;
 
         await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
         await settle(tester, done: () => shows('Alex'));
-        await settle(
-          tester,
-          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
-        );
+        await settle(tester, done: () => searchTab().evaluate().isNotEmpty);
         await elapse(tester);
         await openSearch(tester);
 
@@ -724,7 +719,7 @@ void main() {
         expect(find.byType(PhotosSearchScreen), findsNothing);
         expect(find.text('sunset'), findsNothing);
         expect(
-          find.byTooltip('Search'),
+          searchTab(),
           findsNothing,
           reason: 'Alex had read the Library; Bea has not read hers',
         );
@@ -732,7 +727,7 @@ void main() {
 
         net.bucketHolds[secondOrigin]!.complete();
         await frames(tester);
-        expect(find.byTooltip('Search'), findsOneWidget);
+        expect(searchTab(), findsOneWidget);
         await openSearch(tester);
         expect(
           tester

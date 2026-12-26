@@ -15,6 +15,7 @@ class StubeDestination {
     required this.page,
     this.title,
     this.subtitle,
+    this.largeTitle = false,
     this.keepAlive = false,
   });
 
@@ -29,6 +30,9 @@ class StubeDestination {
   /// What of the page is on screen now, such as a month, shown under [title] while it has a
   /// value. It changes as the person scrolls, so it is not announced; the page does that.
   final ValueListenable<String?>? subtitle;
+
+  /// Whether [title] is drawn large, for a destination whose page is the app's front page.
+  final bool largeTitle;
 
   /// The icon name from the shared set.
   final String icon;
@@ -306,7 +310,10 @@ class _StubeScaffoldState extends State<StubeScaffold> {
       child: _pages(destinations, selected, selectedIndex),
     );
     final title = selected?.title;
+    final large = selected?.largeTitle ?? false;
     final bar = AppBar(
+      titleTextStyle: large ? Theme.of(context).textTheme.displaySmall : null,
+      toolbarHeight: large ? kToolbarHeight + (tokens?.space3 ?? 0) : null,
       title: title == null
           ? null
           : switch (selected?.subtitle) {

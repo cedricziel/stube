@@ -14,6 +14,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'app_fixture.dart';
 import 'identity_fixture.dart';
 import 'search_rig.dart';
+import 'search_tab.dart';
 
 const secondOrigin = 'https://second.example.org';
 const bucketsPath = '/api/photos/v1/timeline/buckets';
@@ -349,16 +350,13 @@ class SignedInSearch {
     );
     await tester.pumpWidget(wrap == null ? app : wrap(app));
     await settle(tester, done: () => shows('Alex'));
-    await settle(
-      tester,
-      done: () => find.byTooltip('Search').evaluate().isNotEmpty,
-    );
+    await settle(tester, done: () => searchTab().evaluate().isNotEmpty);
     await elapse(tester);
     return state(tester);
   }
 
   Future<void> openSearch(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('Search'));
+    await tester.tap(searchTab());
     await frames(tester);
     expect(find.byType(PhotosSearchScreen), findsOneWidget);
   }
@@ -431,7 +429,7 @@ class SignedInSearch {
   }
 
   /// Whether the Library offers Search now.
-  bool get offered => find.byTooltip('Search').evaluate().isNotEmpty;
+  bool get offered => searchTab().evaluate().isNotEmpty;
 
   int get discoveryAsks =>
       net.asked.where((r) => r.url.path == '/.well-known/stube').length;

@@ -8,10 +8,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/search_tab.dart';
+
 Widget _app({
   VoidCallback? onAccount,
   String accountName = 'Alex',
   ValueListenable<bool>? searchOffered,
+  void Function({required bool focusQuery})? onSearch,
 }) => MaterialApp(
   theme: StubeTheme.light(),
   home: PhotosLibraryNavigation(
@@ -23,7 +26,7 @@ Widget _app({
     accountName: accountName,
     onAccount: onAccount ?? () {},
     searchOffered: searchOffered,
-    onSearch: ({required focusQuery}) {},
+    onSearch: onSearch ?? ({required focusQuery}) {},
   ),
 );
 
@@ -75,16 +78,62 @@ void main() {
     expect(tester.widget<AppBar>(find.byType(AppBar)).actions, hasLength(1));
     expect(find.bySubtype<ButtonStyleButton>(), findsOneWidget);
     expect(find.byType(IconButton), findsOneWidget);
-    expect(find.byTooltip('Search'), findsNothing);
+    expect(searchTab(), findsNothing);
 
-    // Offered: exactly one more, Search, and nothing else.
+    // Offered: Search joins the bottom bar, and the app bar keeps the account alone.
     offered.value = true;
     await tester.pump();
-    expect(tester.widget<AppBar>(find.byType(AppBar)).actions, hasLength(2));
-    expect(find.byType(IconButton), findsNWidgets(2));
-    expect(find.byTooltip('Search'), findsOneWidget);
+    final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(
+      [for (final d in bar.destinations) (d as NavigationDestination).label],
+      ['Library', 'Albums', 'Search'],
+    );
+    expect(tester.widget<AppBar>(find.byType(AppBar)).actions, hasLength(1));
+    expect(find.byType(IconButton), findsOneWidget);
     expect(find.byTooltip('Account'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets('photos_search_in_the_bar_opens_and_keeps_the_page', (
+    tester,
+  ) async {
+    _sizeView(tester, const Size(390, 844));
+    final opened = <bool>[];
+    await tester.pumpWidget(
+      _app(
+        searchOffered: ValueNotifier(true),
+        onSearch: ({required focusQuery}) => opened.add(focusQuery),
+      ),
+    );
+
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    expect(opened, [false]);
+    var bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(bar.selectedIndex, 0);
+    expect(find.text('Photo 0'), findsOneWidget);
+
+    // From Albums too, without leaving Albums.
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    expect(opened, [false, false]);
+    bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(bar.selectedIndex, 1);
+  });
+
+  testWidgets('photos_library_title_is_large', (tester) async {
+    _sizeView(tester, const Size(390, 844));
+    await tester.pumpWidget(_app());
+
+    final title = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.text('Library'),
+    );
+    final style = DefaultTextStyle.of(tester.element(title)).style;
+    final text = Theme.of(tester.element(title)).textTheme;
+    expect(style.fontSize, text.displaySmall!.fontSize);
   });
 
   testWidgets('photos_library_account_avatar_has_accessible_name', (
@@ -154,7 +203,7 @@ void main() {
       );
       expect(tester.getSize(account).width, greaterThanOrEqualTo(48));
       expect(tester.getSize(account).height, greaterThanOrEqualTo(48));
-      expect(tester.getSize(bar).height, kToolbarHeight);
+      expect(tester.getSize(bar).height, greaterThan(kToolbarHeight));
       expect(
         find.descendant(
           of: find.byType(NavigationBar),
