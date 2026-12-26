@@ -1,6 +1,6 @@
 ## 1. Private reports in Photos
 
-- [x] 1.1 Store and erase reports. Extend photos_tables_enforce_tenant_rls and deleted_contributor_leaves_no_row.
+- [x] 1.1 Store and erase reports. Extend photos_tables_enforce_tenant_rls, deleted_contributor_leaves_no_row and default_purge_empties_every_shipped_module_for_one_household.
 - [x] 1.2 Publish observations and read them over REST and MCP. Prove with phone_backup_reports_are_private_and_monotone and photos_route_shapes_match_the_client_contract. Regenerate OpenAPI and Dart and update stube-module. Run focused checks and verify. Track required CI under 3.2.
 
 ## 2. Phone publication and app recovery

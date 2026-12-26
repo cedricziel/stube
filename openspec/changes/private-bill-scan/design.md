@@ -23,3 +23,7 @@ Two writes are not atomic. Report the folder on failure so the member can inspec
 ## Migration Plan
 
 No migration. Remove the client to roll back. Standard age files remain readable with the key outside Stube.
+
+## Files window
+
+A member explicitly selects a dedicated age identity and starts a local search in a trusted Files window. Anyone controlling that installation's scripts could access the chosen key. Warn before selection. Use the existing Files API with the signed-in session and Home root. Read only bounded encrypted transcripts during search. Recheck access by fetching the encrypted original on export. Discard results on failure, close or session end. No persistent key cache or SDK change.

@@ -5340,6 +5340,7 @@ dependencies = [
  "axum",
  "http",
  "quick-xml 0.43.0",
+ "serde_json",
  "sqlx",
  "stube-authz",
  "stube-dav",

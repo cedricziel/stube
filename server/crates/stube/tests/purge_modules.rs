@@ -91,6 +91,10 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO album_visits (household_id, account_id, album_id, looked_at)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
         '00000000-0000-7000-8000-000000000014', now());
+INSERT INTO phone_backups (household_id, account_id, device_id, observed_ms, completed,
+                           done, failed, queued, skipped, unread_shared)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
+        '00000000-0000-7000-8000-000000000015', 1000, false, 1, 0, 1, 0, 0);
 INSERT INTO left_albums (household_id, album_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000014');
 INSERT INTO left_album_photos (household_id, album_id, asset_id)
@@ -184,7 +188,7 @@ async fn default_purge_empties_every_shipped_module_for_one_household() {
     // The modules the server binary ships.
     let modules: [(Box<dyn Module>, &str); 3] = [
         (Box::new(stube_files::Files::default()), FILES),
-        (Box::new(stube_music::Music), MUSIC),
+        (Box::new(stube_music::Music::default()), MUSIC),
         (Box::new(stube_photos::Photos::default()), PHOTOS),
     ];
     let test_db = TestDb::new().await.unwrap();
