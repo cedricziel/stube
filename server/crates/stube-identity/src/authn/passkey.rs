@@ -17,7 +17,8 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use stube_db::{Db, DbError};
+use sha2::{Digest, Sha256};
+use stube_db::{Db, DbError, InstanceTx};
 use stube_sdk::AccountId;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -27,7 +28,9 @@ use webauthn_rs::prelude::{
     WebauthnBuilder, WebauthnError,
 };
 
+use crate::accounts::NewAccount;
 use crate::clock::Clock;
+use crate::invitations::FirstMethod;
 
 /// How long a ceremony may take.
 const CEREMONY_TTL: Duration = Duration::minutes(5);
@@ -149,6 +152,65 @@ impl From<serde_json::Error> for PasskeyError {
     fn from(error: serde_json::Error) -> Self {
         Self::Internal(error.to_string())
     }
+}
+
+/// A verified passkey, ready to be saved.
+pub struct PreparedPasskey {
+    id: PasskeyId,
+    account: AccountId,
+    credential_id: Vec<u8>,
+    stored: Value,
+    sign_count: i64,
+    name: String,
+}
+
+impl std::fmt::Debug for PreparedPasskey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedPasskey").finish_non_exhaustive()
+    }
+}
+
+impl PreparedPasskey {
+    pub(crate) const fn account(&self) -> AccountId {
+        self.account
+    }
+
+    /// Stores it; `false` when the credential is registered already.
+    pub(crate) async fn insert_in(
+        &self,
+        tx: &mut InstanceTx,
+        now: OffsetDateTime,
+    ) -> Result<bool, sqlx::Error> {
+        let inserted = sqlx::query(
+            "INSERT INTO core.passkeys \
+               (id, account_id, credential_id, passkey, name, sign_count, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (credential_id) DO NOTHING",
+        )
+        .bind(self.id.0)
+        .bind(self.account)
+        .bind(&self.credential_id)
+        .bind(&self.stored)
+        .bind(&self.name)
+        .bind(self.sign_count)
+        .bind(now)
+        .execute(tx.conn())
+        .await?;
+        Ok(inserted.rows_affected() > 0)
+    }
+}
+
+/// The state of a sign-up ceremony: the account does not exist yet.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SignUp {
+    username: String,
+    display_name: String,
+    binding: Vec<u8>,
+    registration: PasskeyRegistration,
+}
+
+fn binding_digest(binding: &str) -> Vec<u8> {
+    Sha256::digest(binding.as_bytes()).to_vec()
 }
 
 /// Passkeys of accounts.
@@ -276,6 +338,101 @@ impl Passkeys {
                 .await?
                 .ok_or(PasskeyError::CeremonyInvalid)?,
         )?;
+        let prepared = self.verify_registration(account, name, &state, response)?;
+        let mut tx = self.db.instance_tx().await?;
+        let active: Option<AccountId> = sqlx::query_scalar(
+            "SELECT id FROM core.accounts \
+             WHERE id = $1 AND kind = 'person' AND status = 'active' FOR SHARE",
+        )
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?;
+        if active.is_none() {
+            return Err(PasskeyError::NotFound);
+        }
+        let id = prepared.id;
+        let inserted = prepared.insert_in(&mut tx, self.clock.now()).await?;
+        tx.commit().await?;
+        if !inserted {
+            return Err(PasskeyError::AlreadyRegistered);
+        }
+        Ok(id)
+    }
+
+    /// Starts the passkey of somebody who has no account yet. `binding` is what the finish
+    /// must present again (the invitation's token); nothing but the ceremony is stored.
+    ///
+    /// # Errors
+    ///
+    /// [`PasskeyError::Config`], [`PasskeyError::Db`] or [`PasskeyError::Internal`].
+    pub async fn start_sign_up(
+        &self,
+        username: &str,
+        display_name: &str,
+        binding: &str,
+    ) -> Result<(CeremonyId, CreationChallengeResponse), PasskeyError> {
+        let account = AccountId::new();
+        let (options, state) = self
+            .webauthn()?
+            .start_passkey_registration(account.uuid(), username, display_name, None)
+            .map_err(|e| PasskeyError::Internal(e.to_string()))?;
+        let options = require_discoverable(options)?;
+        let state = serde_json::to_value(SignUp {
+            username: username.to_owned(),
+            display_name: display_name.to_owned(),
+            binding: binding_digest(binding),
+            registration: state,
+        })?;
+        let ceremony = self
+            .store_ceremony(CeremonyKind::Registration, state, Some(account))
+            .await?;
+        Ok((ceremony, options))
+    }
+
+    /// Verifies the answer to [`Self::start_sign_up`]: who asked for the account, and the
+    /// passkey to save with it. The ceremony is used up whatever the outcome.
+    ///
+    /// # Errors
+    ///
+    /// [`PasskeyError::CeremonyInvalid`] or [`PasskeyError::RegistrationFailed`].
+    pub async fn finish_sign_up(
+        &self,
+        ceremony: CeremonyId,
+        binding: &str,
+        response: &RegisterPublicKeyCredential,
+    ) -> Result<(NewAccount, FirstMethod), PasskeyError> {
+        let mut tx = self.db.instance_tx().await?;
+        let row: Option<(AccountId, Value)> = sqlx::query_as(
+            "DELETE FROM core.webauthn_ceremonies \
+             WHERE id = $1 AND kind = $2 AND expires_at > $3 AND state ? 'binding' \
+             RETURNING account_id, state",
+        )
+        .bind(ceremony.0)
+        .bind(CeremonyKind::Registration.as_str())
+        .bind(self.clock.now())
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        let (account, state) = row.ok_or(PasskeyError::CeremonyInvalid)?;
+        let sign_up: SignUp = serde_json::from_value(state)?;
+        if sign_up.binding != binding_digest(binding) {
+            return Err(PasskeyError::CeremonyInvalid);
+        }
+        let prepared =
+            self.verify_registration(account, "Passkey".into(), &sign_up.registration, response)?;
+        Ok((
+            NewAccount::person(&sign_up.username, &sign_up.display_name),
+            FirstMethod::Passkey(prepared),
+        ))
+    }
+
+    fn verify_registration(
+        &self,
+        account: AccountId,
+        name: String,
+        state: &PasskeyRegistration,
+        response: &RegisterPublicKeyCredential,
+    ) -> Result<PreparedPasskey, PasskeyError> {
         // An unsigned client hint, but an explicit "not discoverable" means
         // the passkey could never sign in without a username.
         if response
@@ -291,42 +448,17 @@ impl Passkeys {
         }
         let passkey = self
             .webauthn()?
-            .finish_passkey_registration(response, &state)
+            .finish_passkey_registration(response, state)
             .map_err(|e| PasskeyError::RegistrationFailed(e.to_string()))?;
         let stored = serde_json::to_value(&passkey)?;
-        let counter = stored["cred"]["counter"].as_i64().unwrap_or(0);
-        let id = PasskeyId(Uuid::now_v7());
-        let mut tx = self.db.instance_tx().await?;
-        let active: Option<AccountId> = sqlx::query_scalar(
-            "SELECT id FROM core.accounts \
-             WHERE id = $1 AND kind = 'person' AND status = 'active' FOR SHARE",
-        )
-        .bind(account)
-        .fetch_optional(tx.conn())
-        .await?;
-        if active.is_none() {
-            return Err(PasskeyError::NotFound);
-        }
-        let inserted = sqlx::query(
-            "INSERT INTO core.passkeys \
-               (id, account_id, credential_id, passkey, name, sign_count, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7) \
-             ON CONFLICT (credential_id) DO NOTHING",
-        )
-        .bind(id.0)
-        .bind(account)
-        .bind(AsRef::<[u8]>::as_ref(passkey.cred_id()))
-        .bind(stored)
-        .bind(&name)
-        .bind(counter)
-        .bind(self.clock.now())
-        .execute(tx.conn())
-        .await?;
-        tx.commit().await?;
-        if inserted.rows_affected() == 0 {
-            return Err(PasskeyError::AlreadyRegistered);
-        }
-        Ok(id)
+        Ok(PreparedPasskey {
+            id: PasskeyId(Uuid::now_v7()),
+            account,
+            credential_id: AsRef::<[u8]>::as_ref(passkey.cred_id()).to_vec(),
+            sign_count: stored["cred"]["counter"].as_i64().unwrap_or(0),
+            stored,
+            name,
+        })
     }
 
     /// Starts a discoverable sign-in: no username, any registered passkey.
