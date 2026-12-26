@@ -759,6 +759,20 @@ pub(crate) mod tests {
         );
     }
 
+    // The two tests below run the real decoders through the real sandbox launcher, so they need
+    // a Linux kernel with Landlock, the server image's libvips and ffmpeg, and a PostgreSQL with
+    // pgvector. Nothing runs them by default. To repeat them in a container of the server image:
+    //
+    //   1. Build the test binary and the launcher in a `rust:<stable version>-trixie` container
+    //      with the repository mounted read-only:
+    //      `cargo test --locked -p stube-photos --lib --no-run` and
+    //      `cargo build --locked -p stube-photos-sandbox`; copy both out of the target folder.
+    //   2. Start `pgvector/pgvector:pg16` on a Docker network and note its admin URL.
+    //   3. Run the test binary in `ghcr.io/cedricziel/stube:edge` (entrypoint overridden, user
+    //      10001) on that network with `STUBE_TEST_DATABASE_URL=<admin URL>`,
+    //      `STUBE_PHOTOS_SANDBOX=<path of the launcher>` and `-- --include-ignored derive_worker`.
+    //
+    // Remove the containers, volumes and network afterwards.
     #[tokio::test]
     #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
     async fn derive_worker_persists_decodable_thumbnail_for_pending_photo() {
@@ -1586,6 +1600,7 @@ pub(crate) mod tests {
             Capability::Jobs,
             Capability::Events,
             Capability::Scratch,
+            Capability::Search,
         ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let jobs_service: Arc<dyn Jobs> = jobs;
@@ -1597,6 +1612,7 @@ pub(crate) mod tests {
             .service(Capability::Jobs, jobs_service)
             .service(Capability::Events, events_service)
             .service::<dyn Scratch>(Capability::Scratch, scratch_service)
+            .search(Arc::new(crate::search::tests::Queue::default()))
             .content(content)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(modules)
