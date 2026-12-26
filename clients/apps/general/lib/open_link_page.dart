@@ -28,6 +28,7 @@ class OpenLinkPage extends StatefulWidget {
     required this.open,
     required this.appNameForAddress,
     this.hostsPhotos = false,
+    this.hostsMusic = false,
     this.sharedText,
     super.key,
   });
@@ -37,6 +38,9 @@ class OpenLinkPage extends StatefulWidget {
 
   /// Whether this household can open Photos links in Hub.
   final bool hostsPhotos;
+
+  /// Whether this household can open track links in Music.
+  final bool hostsMusic;
 
   /// The enabled tab matching this exact address on the signed-in server.
   final String? Function(String text) appNameForAddress;
@@ -143,6 +147,10 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     final address = addressInMessage(_link.text);
     if (address == null) return null;
     if (widget.appNameForAddress(address) != null) return address;
+    if (widget.hostsMusic &&
+        musicTrackPath(address, widget.serverOrigin) != null) {
+      return address;
+    }
     if (widget.hostsPhotos &&
         photosLinkPath(address, widget.serverOrigin) != null) {
       return address;
@@ -208,12 +216,15 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final error = _error;
-    final accepted = switch ((widget.hostsFiles, widget.hostsPhotos)) {
+    final supported = switch ((widget.hostsFiles, widget.hostsPhotos)) {
       (true, true) => 'an address from Modules, a Files link or a Photos link',
       (true, false) => 'an address from Modules or a Files link',
       (false, true) => 'an address from Modules or a Photos link',
       (false, false) => 'an address from Modules',
     };
+    final accepted = widget.hostsMusic
+        ? '$supported or a Music track link'
+        : supported;
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

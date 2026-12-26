@@ -157,6 +157,23 @@ final class FilesLink {
   }
 }
 
+final _musicTrackId = RegExp(
+  r'^stube:music:track:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+
+/// A track in the current server's Music bundle. The bundle fetches it anew.
+String? musicTrackPath(String text, Uri serverOrigin) {
+  final (parts, _) = FilesLink._appSegments(text, serverOrigin);
+  if (parts == null ||
+      parts.length != 5 ||
+      parts[2] != 'music' ||
+      parts[3] != 'track') {
+    return null;
+  }
+  final id = Uri.decodeComponent(parts.last);
+  return _musicTrackId.hasMatch(id) ? '/track/$id' : null;
+}
+
 final RegExp _photosId = RegExp(
   r'^stube:photos:(album|asset):'
   r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
