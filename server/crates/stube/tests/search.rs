@@ -787,9 +787,9 @@ mod http {
                 ("txt mietver", vec![id(contract)]),
                 ("mi", vec![]),
                 // A finished word is no prefix: with no word hit at all, the title that
-                // contains it comes, then the one that only starts alike. Query syntax,
+                // contains it comes, and the one that only starts alike does not. Query syntax,
                 // a quoted word and an excluded word are neither prefixes nor near titles.
-                ("mietver ", vec![id(contract), id(outside)]),
+                ("mietver ", vec![id(contract)]),
                 ("\"mietver\"", vec![]),
                 ("txt -miet", vec![id(contract), id(bill), id(outside)]),
                 // Whatever is typed is a query, never an error.

@@ -768,6 +768,72 @@ impl SearchService {
             .saturating_add(usize::try_from(self.config.ranked_render_budget).unwrap_or(usize::MAX))
     }
 
+    /// The titles to add after the word hits `lexical`: one that contains the query while
+    /// fewer than five word hits are viewable, a similar one only when neither a word hit nor
+    /// a containing title is. Only what the caller may view counts: hits they may not see must
+    /// not decide what they are shown. A prefiltered list holds nothing else.
+    async fn near_titles(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        lexical: &[Candidate],
+        candidate_limit: usize,
+    ) -> Result<Vec<Candidate>, Problem> {
+        let (query, filters) = (context.query, context.filters);
+        let visible_ids = context.visible.map(|objects| {
+            objects
+                .iter()
+                .map(|(_, object_id)| *object_id)
+                .collect::<Vec<_>>()
+        });
+        let word_hits = if visible_ids.is_some() {
+            lexical.len()
+        } else {
+            self.viewable_count(tx, context.principal, lexical).await?
+        };
+        if word_hits >= crate::query::NEAR_BELOW {
+            return Ok(Vec::new());
+        }
+        let mut found: Vec<Uuid> = lexical
+            .iter()
+            .map(|candidate| candidate.object_id)
+            .collect();
+        let limit = candidate_limit.min(crate::query::NEAR_LIMIT);
+        let mut titles = crate::query::fuzzy_titles(
+            tx,
+            crate::query::Near::Contained,
+            &query.text,
+            filters,
+            visible_ids.as_deref(),
+            &found,
+            limit,
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        let contained = if word_hits > 0 || visible_ids.is_some() {
+            titles.len()
+        } else {
+            self.viewable_count(tx, context.principal, &titles).await?
+        };
+        if word_hits == 0 && contained == 0 {
+            found.extend(titles.iter().map(|candidate| candidate.object_id));
+            titles.extend(
+                crate::query::fuzzy_titles(
+                    tx,
+                    crate::query::Near::Misspelled,
+                    &query.text,
+                    filters,
+                    visible_ids.as_deref(),
+                    &found,
+                    limit,
+                )
+                .await
+                .map_err(|error| Problem::internal(&error))?,
+            );
+        }
+        Ok(titles)
+    }
+
     async fn ranked_candidates(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -801,49 +867,11 @@ impl SearchService {
             )
             .await
             .map_err(|error| Problem::internal(&error))?;
-            // Only word hits the caller may view count: hits they may not see must not
-            // decide what they are shown. A prefiltered list holds nothing else.
-            let word_hits = if visible_ids.is_some() {
-                lexical.len()
-            } else {
-                self.viewable_count(tx, context.principal, &lexical).await?
-            };
-            if word_hits < crate::query::NEAR_BELOW {
-                let mut found: Vec<Uuid> = lexical
-                    .iter()
-                    .map(|candidate| candidate.object_id)
-                    .collect();
-                let limit = candidate_limit.min(crate::query::NEAR_LIMIT);
-                let mut titles = crate::query::fuzzy_titles(
-                    tx,
-                    crate::query::Near::Contained,
-                    &query.text,
-                    filters,
-                    visible_ids.as_deref(),
-                    &found,
-                    limit,
-                )
-                .await
-                .map_err(|error| Problem::internal(&error))?;
-                if word_hits == 0 {
-                    found.extend(titles.iter().map(|candidate| candidate.object_id));
-                    titles.extend(
-                        crate::query::fuzzy_titles(
-                            tx,
-                            crate::query::Near::Misspelled,
-                            &query.text,
-                            filters,
-                            visible_ids.as_deref(),
-                            &found,
-                            limit,
-                        )
-                        .await
-                        .map_err(|error| Problem::internal(&error))?,
-                    );
-                }
-                near = !titles.is_empty();
-                lexical.extend(titles);
-            }
+            let titles = self
+                .near_titles(tx, context, &lexical, candidate_limit)
+                .await?;
+            near = !titles.is_empty();
+            lexical.extend(titles);
             lexical
         } else {
             Vec::new()
@@ -4517,6 +4545,8 @@ mod tests {
             ("vertrag", "Vertrag", "Mietvertrag"),
             // ... and one hidden word hit the misspelling.
             ("Mietvertag", "Mietvertag", "Mietvertrag"),
+            // ... and five hidden titles that contain it do not hold back the misspelling.
+            ("mietvertag", "Altmietvertag", "Mietvertrag"),
         ] {
             for prefilter in [false, true] {
                 let with = titles_found(query, Some(hidden), visible, prefilter).await;

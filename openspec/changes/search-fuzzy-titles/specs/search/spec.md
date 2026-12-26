@@ -8,7 +8,7 @@ A family finds a file by a slightly wrong name or by a word inside a compound, w
 
 ### Requirement: Near titles are added when little is found
 
-For a query of at least four letters the core SHALL add titles after every word hit, counting only word hits the caller may view: a title that contains the query inside a longer word (`vertrag` in `Mietvertrag`) when there are fewer than five, and a title that is merely similar (a wrong, missing or swapped letter) only when there are none. Letters are folded as for words; titles only. A quoted phrase, an excluded word or query syntax gets none.
+For a query of at least four letters the core SHALL add titles after the word hits, counting only hits the caller may view: a title containing the query inside a longer word (`vertrag` in `Mietvertrag`) when there are fewer than five word hits, and a merely similar title (one wrong, missing or swapped letter) only when there is neither a word hit nor a containing title. Letters are folded; titles only. A quoted phrase, an excluded word or query syntax gets none.
 
 #### Scenario: A word inside a compound, and a slipped key
 
@@ -22,7 +22,7 @@ For a query of at least four letters the core SHALL add titles after every word 
 
 #### Scenario: A similar title only without a word hit
 
-- **WHEN** a member searches `mietver` and files are named `Mietvertrag.pdf` (a word hit by prefix) and `Mietspiegel.pdf`
+- **WHEN** a member searches `mietver` or `mietver ` and files are named `Mietvertrag.pdf` and `Mietspiegel.pdf`
 - **THEN** only `Mietvertrag.pdf` is found
 
 #### Scenario: Enough hits, no contained titles
