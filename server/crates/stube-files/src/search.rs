@@ -49,6 +49,24 @@ const INDEX_TEXT_BYTES: u64 = 256 * 1024;
 const DOCUMENT_VERSION: u32 = 2;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
+/// How many document revisions one node version spans: the words of a PDF arrive after the
+/// file, at the same node version, and the core only replaces a document by a higher revision.
+const REVISIONS_PER_VERSION: i64 = 16;
+
+/// The search revision of a node at `version` whose document holds the words made by
+/// extractor version `words` (0: none). A new node version always outranks any words of the
+/// old one, and new words outrank a document without them.
+fn search_revision(version: i64, words: i64) -> i64 {
+    version
+        .saturating_mul(REVISIONS_PER_VERSION)
+        .saturating_add(words.clamp(0, REVISIONS_PER_VERSION - 1))
+}
+
+/// The revision a removal of a node last seen at `version` carries: above every document
+/// revision of that version, so a queued document of it never outlives the removal.
+fn removal_revision(version: i64) -> i64 {
+    search_revision(version, REVISIONS_PER_VERSION - 1)
+}
 /// The most core search hits one folder query scans before reporting truncation: the core
 /// serves at most this many ranked hits per query, so a scan that reaches it may have
 /// missed descendants.
@@ -612,6 +630,20 @@ async fn document(
     let id = GlobalId::from_parts("files", kind.segment(), row.id)
         .map_err(|error| Problem::internal(&error))?;
     let mut body = String::new();
+    let mut words = 0;
+    if kind == Kind::File
+        && row.origin == "managed"
+        && row.media_type.as_deref() == Some("application/pdf")
+        && let Some(hash) = row.blob_hash.as_deref()
+    {
+        let mut tx = ctx.begin(scope).await?;
+        let stored = crate::content_text::text(&mut tx, hash).await?;
+        tx.commit().await?;
+        if let Some(stored) = stored {
+            body = stored.text;
+            words = i64::from(stored.extractor_version);
+        }
+    }
     // A zero-byte blob has no range to read; its document keeps the title alone.
     if kind == Kind::File
         && row.origin == "managed"
@@ -649,7 +681,7 @@ async fn document(
     }
     let mut document = IndexDocument::new(
         id,
-        row.version,
+        search_revision(row.version, words),
         row.name,
         body,
         row.created_at,
@@ -738,7 +770,7 @@ async fn index_node(
     let Some(row) = row else {
         ctx.search()
             .map_err(|error| Problem::internal(&error))?
-            .remove(&mut tx, &request.id, request.revision)
+            .remove(&mut tx, &request.id, removal_revision(request.revision))
             .await
             .map_err(|error| Problem::internal(&error))?;
         tx.commit().await?;
@@ -760,7 +792,11 @@ async fn index_node(
     } else {
         ctx.search()
             .map_err(|error| Problem::internal(&error))?
-            .remove(&mut tx, &id, row.version.max(request.revision))
+            .remove(
+                &mut tx,
+                &id,
+                removal_revision(row.version.max(request.revision)),
+            )
             .await
             .map_err(|error| Problem::internal(&error))?;
     }
@@ -779,6 +815,19 @@ fn error_code(name: &'static str) -> ErrorCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_outrank_the_document_without_them_and_a_new_version_outranks_any_words() {
+        assert!(search_revision(7, 1) > search_revision(7, 0));
+        assert!(search_revision(7, 2) > search_revision(7, 1));
+        assert!(search_revision(8, 0) > search_revision(7, 15));
+        assert!(
+            search_revision(7, 99) == removal_revision(7),
+            "a version past the range stays within its node version"
+        );
+        assert!(removal_revision(7) < search_revision(8, 0));
+        assert!(removal_revision(7) >= search_revision(7, 15));
+    }
 
     #[test]
     fn text_index_filter_matches_design() {

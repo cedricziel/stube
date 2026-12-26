@@ -27,6 +27,9 @@ pub enum Failure {
     Retry(&'static str),
     /// The same request would fail again.
     Permanent(&'static str),
+    /// The decoder exited with this nonzero code and was not killed by a signal; the caller
+    /// knows its decoder's codes.
+    Exited(i32),
     /// A path the caller handed over could not be resolved: a scratch problem of `stage`.
     Scratch {
         /// The step that failed.
@@ -66,6 +69,9 @@ pub struct Request<'a> {
     pub thumbhash_image: Option<&'a str>,
     /// See `thumbhash_image`.
     pub thumbhash_output: Option<&'a str>,
+    /// The file is private: no message of the decoder reaches the log, only the stage and the
+    /// exit code.
+    pub quiet: bool,
 }
 
 #[cfg(unix)]
@@ -134,6 +140,7 @@ pub async fn run(
         arguments,
         thumbhash_image,
         thumbhash_output,
+        quiet,
     } = request;
     let executable = executable
         .canonicalize()
@@ -174,7 +181,7 @@ pub async fn run(
         stage,
     ))
     .await?;
-    finish_output(stage, limits.output_bytes, output)
+    finish_output(stage, limits.output_bytes, quiet, output)
 }
 
 async fn execute(
@@ -247,6 +254,7 @@ async fn execute(
 fn finish_output(
     stage: &'static str,
     output_limit: u64,
+    quiet: bool,
     output: CapturedOutput,
 ) -> Result<Vec<u8>, Failure> {
     if output.stdout_truncated || output.status.code() == Some(124) {
@@ -278,9 +286,13 @@ fn finish_output(
         #[cfg(not(unix))]
         let signal: Option<i32> = None;
         let diagnostic = sanitize_helper_stderr(&output.stderr, output.stderr_truncated);
-        tracing::warn!(stage, ?exit_code, ?signal, diagnostic = %diagnostic, "sandbox decoder failed");
+        if quiet {
+            tracing::warn!(stage, ?exit_code, ?signal, "sandbox decoder failed");
+        } else {
+            tracing::warn!(stage, ?exit_code, ?signal, diagnostic = %diagnostic, "sandbox decoder failed");
+        }
         #[cfg(test)]
-        {
+        if !quiet {
             let mut stderr = std::io::stderr().lock();
             let _ = writeln!(
                 stderr,
@@ -297,7 +309,7 @@ fn finish_output(
         } else if signal.is_some() {
             Err(Failure::Permanent("sandbox-helper-signaled"))
         } else {
-            Err(Failure::Permanent("decode-failed"))
+            Err(exit_code.map_or(Failure::Permanent("decode-failed"), Failure::Exited))
         }
     }
 }
@@ -548,6 +560,7 @@ mod run_tests {
                 arguments: Vec::new(),
                 thumbhash_image: None,
                 thumbhash_output: None,
+                quiet: false,
             },
         )
         .await
@@ -597,6 +610,7 @@ mod run_tests {
                 arguments: Vec::new(),
                 thumbhash_image: None,
                 thumbhash_output: None,
+                quiet: false,
             },
         )
         .await;
@@ -607,5 +621,82 @@ mod run_tests {
                 kind: std::io::ErrorKind::NotFound
             })
         );
+    }
+
+    /// What the tracing events of `future` wrote, in one string.
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+        type Writer = Self;
+
+        fn make_writer(&'a self) -> Self {
+            self.clone()
+        }
+    }
+
+    const FAILING_DECODER: &str =
+        "echo 'photos sandbox decoder failure: detail=Mietvertrag Kaution 4711' >&2; exit 1";
+
+    async fn logged(script: &str, quiet: bool) -> (Result<Vec<u8>, Failure>, String) {
+        let log = Log::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let dir = tempfile::tempdir().unwrap();
+        let runner = runner(dir.path(), script);
+        let input = dir.path().join("input");
+        std::fs::write(&input, b"x").unwrap();
+        let out = run(
+            &runner,
+            LIMITS,
+            std::future::pending(),
+            Request {
+                executable: std::path::Path::new("/bin/sh"),
+                stage: "test",
+                input: &input,
+                output_dir: dir.path(),
+                arguments: Vec::new(),
+                thumbhash_image: None,
+                thumbhash_output: None,
+                quiet,
+            },
+        )
+        .await;
+        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        (out, text)
+    }
+
+    #[tokio::test]
+    async fn a_loud_run_logs_the_decoders_messages() {
+        let (_, log) = logged(FAILING_DECODER, false).await;
+        assert!(log.contains("Kaution"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn a_quiet_run_logs_nothing_of_the_decoders_messages() {
+        let (out, log) = logged(FAILING_DECODER, true).await;
+        assert_eq!(out, Err(Failure::Exited(1)));
+        assert!(!log.contains("Kaution") && !log.contains("4711"), "{log}");
+        assert!(!log.contains("Mietvertrag"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn a_failing_decoders_exit_code_is_reported() {
+        let (out, _) = logged("exit 3", true).await;
+        assert_eq!(out, Err(Failure::Exited(3)));
     }
 }
