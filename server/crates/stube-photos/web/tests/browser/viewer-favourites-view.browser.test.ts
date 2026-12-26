@@ -32,6 +32,13 @@ function start(items: ReturnType<typeof tile>[], route: string) {
   const element = document.createElement("div");
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  // The test server has no media. A failed thumbnail is replaced by the unavailable tile.
+  const mediaUrl = ctx.api.mediaUrl.bind(ctx.api);
+  ctx.api.mediaUrl = (path) =>
+    new URL(path, location.origin).pathname.endsWith("/thumbnail/thumb")
+      ? "data:image/svg+xml," +
+        encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2"/></svg>')
+      : mediaUrl(path);
   let version = 0;
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
@@ -137,14 +144,20 @@ describe("Photos Favourites view in a real browser", () => {
 
     await waitFor(() => {
       expect(options()).toHaveLength(1);
+      const first = options()[0];
+      expect(first?.id).toBe("asset-00000000-0000-7000-8000-000000000001");
+      const image = first?.querySelector<HTMLImageElement>("img.thumbnail");
+      if (!first || !image) throw new Error("Missing favourite thumbnail");
+      expect(image.complete).toBe(true);
+      expect(image.naturalWidth).toBeGreaterThan(0);
+      expect(image).toBeVisible();
+      expect(image.clientWidth).toBeGreaterThan(0);
+      expect(image.clientHeight).toBeGreaterThan(0);
+      const rect = first.getBoundingClientRect();
+      const frame = screen.getByRole("listbox", { name: "Photo timeline" }).getBoundingClientRect();
+      expect(rect.top).toBeGreaterThanOrEqual(frame.top);
+      expect(rect.bottom).toBeLessThanOrEqual(frame.bottom);
     });
-    const first = options()[0];
-    const fresh = screen.getByRole("listbox", { name: "Photo timeline" });
-    expect(first?.id).toBe("asset-00000000-0000-7000-8000-000000000001");
-    expect(first?.querySelector("img")).not.toBeNull();
-    const rect = first?.getBoundingClientRect();
-    const frame = fresh.getBoundingClientRect();
-    expect(rect && rect.top >= frame.top && rect.bottom <= frame.bottom).toBe(true);
   });
 
   it("unfavourite_last_item_by_keyboard_focuses_view_radio", async () => {
