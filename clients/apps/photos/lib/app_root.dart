@@ -27,6 +27,7 @@ import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
 import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'backup_pill.dart';
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
 import 'import/foreground_import.dart' show ForegroundImport;
@@ -319,6 +320,7 @@ class AppRoot extends StatefulWidget {
     this.sendCopy,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.openPillLedger,
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
@@ -410,6 +412,10 @@ class AppRoot extends StatefulWidget {
   /// Opens an account's existing backup ledger file for the Backup screen; none means
   /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
+
+  /// How the backup pill reads the ledger, apart from the Backup screen's; [openBackupLedger]
+  /// when null.
+  final OpenBackupLedger? openPillLedger;
 
   /// Builds the account's backup for the Backup screen; none means the real one (the phone's own
   /// library, permissions, network and free space). Tests inject one over fakes. [isCurrent] says
@@ -3583,6 +3589,26 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  bool _backupRunning(AccountSession session) =>
+      identical(_backupSession, session) &&
+      (_backup?.launcher.running ?? false);
+
+  Future<BackupSummary?> _readBackupSummary(AccountSession session) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readBackupSummary(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      openLedger:
+          widget.openPillLedger ??
+          widget.openBackupLedger ??
+          openExistingBackupLedger,
+      now: (widget.now ?? DateTime.now)(),
+      running: _backupRunning(session),
+    );
+  }
+
   Future<RestoreAttention?> _readRestoreAttention(
     AccountSession session,
   ) async {
@@ -4246,6 +4272,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           searchOffered: (session) => _searchScopeOf(session)?.offer,
           onSearch: _openSearch,
           onBackup: _openBackup,
+          backupPill: !_backupAllowed
+              ? null
+              : (session) => BackupPill(
+                  key: ObjectKey(session),
+                  read: () => _readBackupSummary(session),
+                  running: () => _backupRunning(session),
+                  onOpen: () => _openBackup(session),
+                  now: widget.now ?? DateTime.now,
+                ),
           importsOffered: (session) {
             _importsOf(session);
             return _importsOffer;

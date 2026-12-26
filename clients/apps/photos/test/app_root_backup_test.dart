@@ -226,6 +226,8 @@ void main() {
               ),
         // Production passes none: the app then opens ledgers itself, for real.
         openBackupLedger: production ? null : opens.open,
+        // Counted apart: `opens` is about the Backup screen and the notices.
+        openPillLedger: production ? null : _Opens().open,
         backupBuilder: backupBuilder,
         nativeUploads: nativeUploads,
         backgroundTasks: backgroundTasks,
@@ -581,6 +583,30 @@ void main() {
       );
     },
   );
+
+  testWidgets('the Library header says how the backup stands and opens it', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(() => enrol(alex, failed: 2));
+    await start(tester, silentNetwork());
+    // The test font is too wide for the words here, so the pill names itself in its tooltip.
+    final pill = find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == '2 failed',
+    );
+    await settleOrFail(
+      tester,
+      done: () => pill.evaluate().isNotEmpty,
+      what: 'the pill to read the ledger',
+    );
+
+    await tester.tap(pill);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(PhotosBackupPage).evaluate().isNotEmpty,
+      what: 'the Backup screen',
+    );
+  });
 
   testWidgets('another account never sees the first one’s enrollment', (
     tester,
