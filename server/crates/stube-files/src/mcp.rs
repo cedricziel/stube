@@ -9,7 +9,7 @@ use stube_sdk::{CoreProblem, FieldError, ModuleCtx, Problem};
 
 use crate::{folders, nodes, uploads};
 
-pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
+pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     let node = json!({"type":"object","required":["id","kind","name","size","blake3"],
         "properties":{"id":{"type":"string"},"kind":{"enum":["folder","file"]},
         "name":{"type":"string"},"size":{"type":["integer","null"]},"blake3":{"type":["string","null"]}}});
@@ -43,7 +43,16 @@ pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
         .extra_scopes(["core:write"])
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST","/files").build()?;
-    Ok([list, folder, write])
+    let read = ToolSpec::builder("read","Read file","Read stored bytes by global file ID. Returns UTF-8 content or content_base64 up to 1 MiB. Encrypted originals stay encrypted.")
+        .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
+          "properties":{"id":string}}))
+        .output_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
+          "oneOf":[{"required":["content"]},{"required":["content_base64"]}],
+          "properties":{"id":string,"content":string,"content_base64":string}}))
+        .annotations(ToolAnnotations::new(true,false,true,false))
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("GET","/files/{id}/content").build()?;
+    Ok([list, folder, write, read])
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
@@ -84,6 +93,24 @@ pub(crate) async fn call(
         return Ok(visible);
     }
     let result = match action {
+        "read" => {
+            let id: stube_sdk::GlobalId =
+                args["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .parse()
+                    .map_err(|_| {
+                        Problem::validation([FieldError::new("/id", "expected a global file ID")])
+                    })?;
+            let (_, bytes) =
+                crate::download::bounded_content(ctx, principal, &id, 1024 * 1024).await?;
+            return Ok(match String::from_utf8(bytes) {
+                Ok(content) => json!({"id":id,"content":content}),
+                Err(binary) => {
+                    json!({"id":id,"content_base64":base64::engine::general_purpose::STANDARD.encode(binary.as_bytes())})
+                }
+            });
+        }
         "list" => {
             let folder = nodes::node_id(args["folder"].as_str().unwrap_or_default())?;
             if let Some(fields) = args.as_object_mut() {

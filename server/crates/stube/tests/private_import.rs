@@ -310,3 +310,101 @@ async fn resume_against_running_files() {
     assert_eq!(entries[2]["name"], "Two");
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+fn stored_file(f: &Fixture, agent: &str, parent: &str, name: &str, bytes: &[u8]) -> Value {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let made = f.mcp_call(
+        agent,
+        "files_write",
+        &json!({
+            "parent":parent,"name":name,"content_base64":encoded,"idempotency_key":name
+        }),
+    );
+    assert!(made.structured()["id"].is_string(), "{}", made.text);
+    made.structured().clone()
+}
+
+fn download_path(id: &Value) -> String {
+    let file: stube_sdk::GlobalId = id.as_str().unwrap().parse().unwrap();
+    format!("/api/files/v1/files/{}/content", file.uuid())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_read_text_matches_rest_download() {
+    use base64::Engine as _;
+    let (f, owner, agent, root) = setup().await;
+    let text = stored_file(&f, &agent, &root, "note.txt", "Résumé\n".as_bytes());
+    let read = |token: &str, id: &Value| f.mcp_call(token, "files_read", &json!({"id":id}));
+    let reply = read(&agent, &text["id"]);
+    let rest = f.rest(&owner, "GET", &download_path(&text["id"]), None);
+    assert_eq!(rest.status, 200);
+    assert_eq!(reply.structured()["content"], rest.text, "{}", reply.text);
+    assert_eq!(
+        reply.body["result"]["_meta"]["dev.stube/provenance"],
+        json!({"trust":"untrusted","sources":[text["id"]]})
+    );
+    let limited = f.token("agent", "core:read", "/mcp", f.home);
+    assert_eq!(read(&limited, &text["id"]).status, 403);
+
+    let opaque = vec![0xfe; 1024 * 1024];
+    let file = stored_file(&f, &agent, &root, "scan.enc", &opaque);
+    let id = &file["id"];
+    let path = download_path(id);
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let user = f.token_for(member, "user", "files:read", "/api");
+    let reader = f.token_for(member, "agent", "files:read", "/mcp");
+    let share = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object":id,"subject":format!("stube:core:account:{}",member.uuid()),"role":"viewer"
+        })),
+        "invite",
+    );
+    assert_eq!(share.status, 201, "{}", share.text);
+    let rest = f.rest(&user, "GET", &path, None);
+    assert_eq!(rest.status, 200);
+    let result = read(&reader, id);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(result.structured()["content_base64"].as_str().unwrap())
+        .unwrap();
+    assert!(bytes == rest.bytes && bytes == opaque);
+    assert_eq!(
+        blake3::hash(&bytes).to_hex().as_str(),
+        file["blake3"].as_str().unwrap()
+    );
+    let revoke = format!("/api/v1/shares/{}", share.body["id"].as_str().unwrap());
+    assert_eq!(
+        f.rest_with_idempotency(&owner, "DELETE", &revoke, None, "remove")
+            .status,
+        204
+    );
+    assert_eq!(f.rest(&user, "GET", &path, None).status, 404);
+    assert_eq!(
+        read(&reader, id).tool_problem()["type"],
+        "urn:stube:problem:not-found"
+    );
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_read_over_limit_is_payload_too_large() {
+    let (f, _, agent, root) = setup().await;
+    let file = stored_file(&f, &agent, &root, "large", &vec![0; 1024 * 1024 + 1]);
+    let read = f.mcp_call(&agent, "files_read", &json!({"id":file["id"]}));
+    assert_eq!(read.tool_problem()["status"], 413, "{}", read.text);
+    assert_eq!(
+        read.tool_problem()["type"],
+        "urn:stube:problem:payload-too-large"
+    );
+    assert!(
+        read.tool_problem()["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&download_path(&file["id"]))
+    );
+    Arc::into_inner(f).unwrap().stop().await;
+}

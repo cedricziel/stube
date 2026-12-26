@@ -152,19 +152,7 @@ pub async fn download(
     if_none_match: &IfNoneMatch,
 ) -> Result<Response, Problem> {
     let scope = TxScope::from_principal(principal)?;
-    let mut tx = ctx.begin(&scope).await?;
-    let node = live_node(&mut tx, id).await?;
-    let object = node_object(id);
-    let allowed = ctx
-        .authz()?
-        .check(&mut tx, principal, "view", &object)
-        .await?;
-    if !allowed {
-        tx.rollback().await?;
-        return Err(not_found());
-    }
-    let hash = managed_hash(&mut tx, id, &node).await?;
-    tx.rollback().await?;
+    let (node, hash) = authorized_file(ctx, principal, &scope, id).await?;
 
     // The query is validated after the permission check, like the conditions below: a
     // caller who cannot see the file gets `404`, never `400`.
@@ -227,6 +215,72 @@ pub async fn download(
     );
     safety(target);
     Ok(answer)
+}
+
+async fn authorized_file(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    scope: &TxScope,
+    id: Uuid,
+) -> Result<(Node, BlobHash), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let node = live_node(&mut tx, id).await?;
+    let object = node_object(id);
+    let allowed = ctx
+        .authz()?
+        .check(&mut tx, principal, "view", &object)
+        .await?;
+    if !allowed {
+        tx.rollback().await?;
+        return Err(not_found());
+    }
+    let hash = managed_hash(&mut tx, id, &node).await?;
+    tx.rollback().await?;
+
+    Ok((node, hash))
+}
+
+pub(crate) async fn bounded_content(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &GlobalId,
+    limit: usize,
+) -> Result<(String, Vec<u8>), Problem> {
+    use futures_util::TryStreamExt as _;
+
+    if id.module() != crate::MODULE_ID || id.type_name() != "file" {
+        return Err(not_found());
+    }
+    let scope = TxScope::from_principal(principal)?;
+    let (node, hash) = authorized_file(ctx, principal, &scope, id.uuid()).await?;
+    let mut read = ctx
+        .blobs()
+        .map_err(|error| Problem::internal(&error))?
+        .read(&scope, id, &hash, ByteRange::Full)
+        .await
+        .map_err(Problem::from)?;
+    let too_large = || {
+        Problem::core(CoreProblem::PayloadTooLarge).with_detail(format!(
+            "Download via /api/files/v1/files/{}/content",
+            id.uuid()
+        ))
+    };
+    if read.meta.size > limit as u64 {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = read
+        .body
+        .try_next()
+        .await
+        .map_err(|error| Problem::internal(&error))?
+    {
+        if chunk.len() > limit - bytes.len() {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok((node.media_type().to_owned(), bytes))
 }
 
 pub(crate) struct FileContent;
