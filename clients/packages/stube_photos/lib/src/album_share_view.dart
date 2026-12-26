@@ -234,10 +234,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
               ? 'Stop sharing with everyone in the household?'
               : 'Stop sharing with $name?',
         ),
-        content: const Text(
-          'They lose the album, and the others no longer see what they '
-          'added. Copies they saved stay with them.',
-        ),
+        content: Text(_afterStopping(share)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
@@ -259,6 +256,26 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   }
 
   /// What to say once the share with [subject] is gone.
+  /// Who keeps the album once [share] is gone, so the question claims no more than happens.
+  String _afterStopping(AlbumShare share) {
+    final shares = _sharing?.shares ?? const <AlbumShare>[];
+    if (_stillCovered(share.subject)) {
+      final everyone = shares.firstWhere((s) => _isHousehold(s.subject));
+      final losesAdding =
+          share.role == AlbumRole.add && everyone.role == AlbumRole.view;
+      return 'They can still see the album through “$_everyone”.'
+          '${losesAdding ? ' They can no longer add to it.' : ''}';
+    }
+    if (_isHousehold(share.subject) &&
+        shares.any((s) => !_isHousehold(s.subject))) {
+      return 'People you chose by name keep the album. The others lose it, '
+          'and what they added is no longer shown. Copies they saved stay '
+          'with them.';
+    }
+    return 'They lose the album, and the others no longer see what they '
+        'added. Copies they saved stay with them.';
+  }
+
   String _removed(String subject, String name) => _stillCovered(subject)
       ? '$name can still see this album through “$_everyone”.'
       : 'The album is no longer shared with $name.';

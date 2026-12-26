@@ -248,7 +248,7 @@ When the person who left joins the household again, their left-behind and unshar
 
 ### Requirement: Shared albums are easy to find, current and hard to unshare by accident
 
-The web SHALL open the Albums screen on "Shared with me" for a member who has no album of their own and at least one shared with them, as the app does. An open album on the web SHALL show photos others add without a manual reload, while the page is visible. The web and the app SHALL ask before ending a share, naming who loses the album.
+The web SHALL open the Albums screen on "Shared with me" for a member who has no album of their own and at least one shared with them, as the app does. An open album on the web SHALL show photos others add without a manual reload, while the page is visible. The web and the app SHALL ask before ending a share, naming who loses the album and never saying so of somebody who keeps it through another share.
 
 #### Scenario: A member with only shared albums
 
@@ -264,4 +264,14 @@ The web SHALL open the Albums screen on "Shared with me" for a member who has no
 
 - **WHEN** the owner chooses to remove somebody's access
 - **THEN** nothing is removed until the owner confirms, and cancelling leaves the share as it was
+
+#### Scenario: Someone the household share still covers
+
+- **WHEN** the owner removes the own share of a member the household share also reaches
+- **THEN** the question says they can still see the album through "Everyone in the household", and that they can no longer add to it where that was only their own share's doing
+
+#### Scenario: A read in the background fails
+
+- **WHEN** the open album cannot be read again (offline, rate limited, server error)
+- **THEN** the photos shown stay and no error is raised
 

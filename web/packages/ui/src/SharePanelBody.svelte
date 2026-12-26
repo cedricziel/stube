@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+  import type { AccessKept } from "./sharing.ts";
   import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { tick, untrack } from "svelte";
   import Button from "./Button.svelte";
@@ -69,7 +70,7 @@
      * The question asked before a share is removed, naming who loses it. Without one it is removed
      * at once.
      */
-    confirmRemove?: ((who: string) => string) | undefined;
+    confirmRemove?: ((who: string, kept: AccessKept) => string) | undefined;
   } = $props();
 
   /** The share whose removal is being asked about. */
@@ -383,6 +384,34 @@
     onchange?.();
   }
 
+  /** What others keep once [share] is gone, for the question before it goes. */
+  function keptAfter(share: Share): AccessKept {
+    const none = {
+      household: false,
+      throughEveryone: false,
+      losesAdding: false,
+      named: false,
+    };
+    if (!everyone || typeof access !== "object" || !access) return none;
+    if (share.subject === householdId) {
+      return {
+        ...none,
+        household: true,
+        named: access.shares.some((s) => s.subject !== householdId),
+      };
+    }
+    const all = access.shares.find((s) => s.subject === householdId);
+    // Where the members could not be read, saying access goes would claim more than is known.
+    const member =
+      household !== "failed" && household.find((m) => m.id === share.subject);
+    if (!all || (member && member.role === "guest")) return none;
+    return {
+      ...none,
+      throughEveryone: true,
+      losesAdding: roleIds.indexOf(share.role) > roleIds.indexOf(all.role),
+    };
+  }
+
   /** The words for a role the household share gives this person beyond their own, if it does. */
   function householdGives(share: Share): string | undefined {
     if (!everyone || typeof access !== "object" || !access) return undefined;
@@ -478,7 +507,7 @@
               {@const more = householdGives(share)}
               {#if asking === share.id && confirmRemove}
                 <li class="asking">
-                  <p>{confirmRemove(who)}</p>
+                  <p>{confirmRemove(who, keptAfter(share))}</p>
                   <div class="answers" {@attach focus}>
                     <Button
                       onkeydown={escapeBacksOut(share.id)}

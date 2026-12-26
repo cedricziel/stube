@@ -39,7 +39,13 @@ export {
   sharesWithMe,
   unshare,
 } from "./sharing-api.ts";
-export type { Member, ReceivedShare, Share, ShareLink } from "./sharing.ts";
+export type {
+  AccessKept,
+  Member,
+  ReceivedShare,
+  Share,
+  ShareLink,
+} from "./sharing.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export type {
   BreadcrumbItem,

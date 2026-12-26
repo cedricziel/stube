@@ -262,3 +262,15 @@ export const myLinks = (
   signal: AbortSignal,
 ): Promise<ShareLink[]> =>
   listAll<ShareLink>(api, "/api/v1/share-links?mine=true", signal);
+
+/** What stays when one share goes. */
+export interface AccessKept {
+  /** The share that goes is the household's. */
+  readonly household: boolean;
+  /** The person still reaches it through the household's share. */
+  readonly throughEveryone: boolean;
+  /** The household's share gives them less than their own did. */
+  readonly losesAdding: boolean;
+  /** With the household's share gone, others still have their own. */
+  readonly named: boolean;
+}
