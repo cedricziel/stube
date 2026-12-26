@@ -26,6 +26,7 @@ pub mod settings;
 pub mod snapshot;
 pub mod spaces;
 pub mod subtree;
+mod sync_report;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
@@ -105,6 +106,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "version_floor",
         sql: include_str!("../migrations/0011_version_floor.sql"),
     },
+    Migration {
+        version: 12,
+        name: "sync_reports",
+        sql: include_str!("../migrations/0012_sync_reports.sql"),
+    },
 ];
 
 /// The Files module.
@@ -173,6 +179,7 @@ impl Module for Files {
             contributions.add(path_ids::describe(route));
         }
         add_history(contributions)?;
+        add_sync_report(contributions)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -247,6 +254,7 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
+                "sync_report" => sync_report::call(module, ctx.principal(), args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
@@ -281,6 +289,14 @@ impl Module for Files {
         self.install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    for route in sync_report::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
 }
 
 fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {

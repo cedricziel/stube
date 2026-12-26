@@ -1,0 +1,90 @@
+import { caseFold } from "unicode-case-folding";
+
+type Entry = Directory | FileSystemFileHandle;
+interface Directory {
+  kind: "directory";
+  name: string;
+  values(): AsyncIterable<Entry>;
+}
+
+export const picker = window as Window & {
+  showDirectoryPicker?: (options: { mode: "read" }) => Promise<Directory>;
+};
+
+export interface Preview {
+  name: string;
+  files: number;
+  folders: number;
+  bytes: number;
+  gaps: string[];
+}
+
+// Match Files' NFC sibling keys before opening either conflicting entry.
+function key(name: string) {
+  return caseFold(name.normalize()).normalize();
+}
+
+function supported(name: string) {
+  return (
+    name !== "." &&
+    name !== ".." &&
+    name.trim() === name &&
+    !/[\\/\p{Cc}]/u.test(name) &&
+    new TextEncoder().encode(name.normalize()).length <= 255
+  );
+}
+
+export async function inspect(
+  root: Directory,
+  signal: AbortSignal,
+): Promise<Preview> {
+  const result = {
+    name: root.name,
+    files: 0,
+    folders: 0,
+    bytes: 0,
+    gaps: [] as string[],
+  };
+  const pending = [{ dir: root, path: "", depth: 0 }];
+  for (const { dir, path, depth } of pending) {
+    signal.throwIfAborted();
+    const entries: Entry[] = [];
+    const counts = new Map<string, number>();
+    try {
+      for await (const entry of dir.values()) {
+        signal.throwIfAborted();
+        const id = key(entry.name);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        entries.push(entry);
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!path) throw error;
+      result.gaps.push(`${path} — unreadable folder`);
+      continue;
+    }
+    result.folders++;
+    for (const entry of entries) {
+      signal.throwIfAborted();
+      const child = path ? `${path}/${entry.name}` : entry.name;
+      if (!supported(entry.name) || depth >= 31) {
+        result.gaps.push(`${child} — unsupported name or depth`);
+      } else if (counts.get(key(entry.name)) !== 1) {
+        result.gaps.push(`${child} — name conflict`);
+      } else if (entry.kind === "directory") {
+        pending.push({ dir: entry, path: child, depth: depth + 1 });
+      } else {
+        try {
+          const file = await entry.getFile();
+          result.files++;
+          result.bytes += file.size;
+        } catch {
+          signal.throwIfAborted();
+          result.gaps.push(`${child} — unreadable file`);
+        }
+      }
+    }
+  }
+  signal.throwIfAborted();
+  return result;
+}

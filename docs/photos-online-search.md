@@ -18,9 +18,10 @@ Search matches words in what the server already knows about a photo or video:
 - the file name, and the words in it: `IMG_0001.jpg` is found by `IMG` and `0001`
 - the camera make, camera model and lens
 - the month and year it was taken, in English words: a photo from July 2026 is found by `July` and `2026`
+- the city, region and country of the place the photo shows, in German and in English: a photo taken in Munich is found by `München`, `Munich`, `Bayern`, `Bavaria`, `Deutschland` and `Germany`. The server finds the place from the photo's coordinates with place names built into it; no coordinate leaves your server. The names come from [GeoNames](https://www.geonames.org/) (see [third-party notices](third-party-notices.md)). A photo gets its place when it is added or when its location changes, and photos already in the library are filled in by themselves in the hours after an update.
 - the word `video`, for videos
 
-Search does not look at people or faces, place names, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no counts and no "similar photos": it is a plain word search.
+Search does not look at people or faces, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no counts and no "similar photos": it is a plain word search.
 
 ## Whose photos it finds
 

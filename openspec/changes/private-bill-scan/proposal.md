@@ -26,3 +26,7 @@ Use existing RFC 4918 WebDAV and RFC 9110 conditional writes. No core, REST endp
 ## Graphical retrieval (#1831)
 
 Members with scans in Home can find a printed phrase and export the original from Files without a terminal. Reuse Files REST listing and content reads with local age processing. No new endpoints or tools. Keep keys, phrases and plaintext out of server search and MCP.
+
+## Import a scan (#1831)
+
+A member who already has a photo and on-device OCR text can correct the supplier and file the pair without WebDAV credentials. Reuse guarded Files REST creation and uploads. The corresponding files_create_folder, files_write and files_list tools operate on ciphertext and opaque names within their existing limits. No new endpoints, tools, remote OCR or camera permissions.
