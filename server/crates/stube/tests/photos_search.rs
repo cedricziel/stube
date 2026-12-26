@@ -72,7 +72,14 @@ fn actor(account: AccountId, household: HouseholdId) -> Principal {
         .with_membership_role(Role::Member)
 }
 
-const FIELDS: [&str; 5] = ["Marienplatz", "Pixel", "Tensorcam", "Tele50", "July"];
+const FIELDS: [&str; 6] = [
+    "Marienplatz",
+    "Pixel",
+    "Tensorcam",
+    "Tele50",
+    "July",
+    "Juli",
+];
 
 /// One ready, searchable asset row in the household of `tx`.
 async fn insert_asset(tx: &mut HouseholdTx, id: Uuid, file: Uuid) {
@@ -226,6 +233,36 @@ async fn member_finds_own_photo_by_each_indexed_field() {
         .filter(|word| !search(&f, &token, word).contains(&global(id)))
         .collect();
     assert!(missing.is_empty(), "not found by: {missing:?}");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_march_photo_is_found_in_either_language() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let (id, _) = seed_photo(&f, owner).await;
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE m_photos.assets SET taken_local = '2026-03-05 10:00:00' WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    reindex(&f);
+
+    wait_for_hit(&f, &token, "March", id).await;
+    for word in ["march", "März", "2026"] {
+        assert!(search(&f, &token, word).contains(&global(id)), "{word}");
+    }
+    for word in ["July", "Juli", "April"] {
+        assert!(!search(&f, &token, word).contains(&global(id)), "{word}");
+    }
     f.stop().await;
 }
 
@@ -698,12 +735,13 @@ async fn plant_foreign(f: &Fixture, owner: AccountId) -> Uuid {
         .unwrap();
     sqlx::query(
         "INSERT INTO core.search_documents (household_id, object_id, kind, revision, title, \
-         body, lang, facets, created_at, updated_at, generation, tsv) \
+         body, lang, facets, created_at, updated_at, generation, tsv, fold) \
          VALUES ($1, $2, 'photos/asset', 1, 'Marienplatz', 'Marienplatz', 'simple', '{}'::jsonb, \
-         now(), now(), 1, to_tsvector('simple', 'Marienplatz'))",
+         now(), now(), 1, core.search_tsv3('simple', 'Marienplatz', 'Marienplatz'), $3)",
     )
     .bind(f.home)
     .bind(id)
+    .bind(stube_search::INDEX_FOLD)
     .execute(core.conn())
     .await
     .unwrap();

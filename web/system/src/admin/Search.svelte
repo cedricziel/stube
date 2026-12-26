@@ -32,7 +32,7 @@
   /** `german` → "German"; the names are PostgreSQL text search configurations. */
   const labelOf = (name: string) =>
     name === SIMPLE
-      ? "No stemming"
+      ? "Automatic (German, English)"
       : name.charAt(0).toUpperCase() + name.slice(1);
   const options = $derived(
     [SIMPLE, ...languages.filter((l) => l !== SIMPLE)].map((value) => ({
@@ -138,7 +138,8 @@
         onchange={(value: string) => void changeLanguage(value)}
       />
       <p class="type-meta muted">
-        Words match in all their forms in this language. Changing it rebuilds
+        Automatic matches German and English word forms and umlauts in any
+        spelling. A language matches only its own forms. Changing it rebuilds
         the search index.
       </p>
     </div>

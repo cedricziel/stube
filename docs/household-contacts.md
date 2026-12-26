@@ -38,10 +38,11 @@ No device combination has been verified yet.
 ## Compatibility limits
 
 This experimental profile uses vCard 3.0 with UID, FN and N. Each resource
-holds one card up to 64 KiB. A book holds up to 2,000 cards. Clients must
-use conditional writes, simple resource names and full ETag listings.
-Addressbook-multiget accepts up to 100 absolute paths per request and whole
-cards. Clients requiring addressbook-query, incremental sync or vCard 4.0
+holds one card up to 1 MiB, including an embedded photo. A book holds up to
+2,000 cards. Clients must use conditional writes, simple resource names and
+full ETag listings. Addressbook-multiget accepts up to 100 absolute paths and
+returns up to 16 MiB of whole cards per request, answering 507 for each card
+beyond that so it can be asked for again. Clients requiring addressbook-query, incremental sync or vCard 4.0
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with

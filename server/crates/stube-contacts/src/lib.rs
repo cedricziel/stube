@@ -4,7 +4,7 @@
 mod tests;
 
 /// Maximum accepted wire size for one resource, including any inline photo.
-pub const MAX_CARD_BYTES: usize = 64 * 1024;
+pub const MAX_CARD_BYTES: usize = 1024 * 1024;
 
 /// A single vCard with its original physical lines intact.
 pub struct Card<'a> {
@@ -118,10 +118,17 @@ impl Module for Contacts {
     }
 
     fn migrations(&self) -> &'static [Migration] {
-        &[Migration {
-            version: 1,
-            name: "shared address book",
-            sql: include_str!("../migrations/0001_cards.sql"),
-        }]
+        &[
+            Migration {
+                version: 1,
+                name: "shared address book",
+                sql: include_str!("../migrations/0001_cards.sql"),
+            },
+            Migration {
+                version: 2,
+                name: "cards with an inline photo",
+                sql: include_str!("../migrations/0002_card_photos.sql"),
+            },
+        ]
     }
 }
