@@ -141,6 +141,7 @@ impl View {
 #[derive(Debug, Default, Clone)]
 pub struct Catalog {
     entries: BTreeMap<String, Entry>,
+    resources: BTreeSet<String>,
 }
 
 impl Catalog {
@@ -164,7 +165,34 @@ impl Catalog {
                 (name, entry)
             })
             .collect();
-        Self { entries }
+        Self {
+            entries,
+            resources: BTreeSet::new(),
+        }
+    }
+
+    /// Register the module types whose content is covered by the module's read tool.
+    #[must_use]
+    pub fn with_resources<'a>(
+        mut self,
+        resources: impl IntoIterator<Item = (&'static str, &'a stube_sdk::mcp::ResourceSpec)>,
+    ) -> Self {
+        self.resources = resources
+            .into_iter()
+            .map(|(owner, spec)| format!("{owner}/{}", spec.type_name))
+            .collect();
+        self
+    }
+
+    pub(crate) fn resource(&self, id: &stube_sdk::GlobalId) -> Option<&Entry> {
+        if !self
+            .resources
+            .contains(&format!("{}/{}", id.module(), id.type_name()))
+        {
+            return None;
+        }
+        let entry = self.entry(&format!("{}_read", id.module()))?;
+        entry.tool()?.annotations.read_only.then_some(entry)
     }
 
     /// A catalog that only records scopes, for the header gate's tests.
@@ -183,7 +211,10 @@ impl Catalog {
                 (name, entry)
             })
             .collect();
-        Self { entries }
+        Self {
+            entries,
+            resources: BTreeSet::new(),
+        }
     }
 
     /// Every entry, sorted by name.

@@ -484,12 +484,19 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         .map_err(LoadError::Contributions)?;
     let openapi = stube_gateway::compose(&table, |_| true, env!("CARGO_PKG_VERSION"))
         .map_err(LoadError::Contributions)?;
-    let mcp_catalog = Arc::new(stube_mcp::catalog::Catalog::new(
-        collected
-            .contributions
-            .get::<stube_sdk::mcp::ToolSpec>()
-            .map(|(module, tool)| (format!("{module}_{}", tool.action), tool.clone())),
-    ));
+    let mcp_catalog = Arc::new(
+        stube_mcp::catalog::Catalog::new(
+            collected
+                .contributions
+                .get::<stube_sdk::mcp::ToolSpec>()
+                .map(|(module, tool)| (format!("{module}_{}", tool.action), tool.clone())),
+        )
+        .with_resources(
+            collected
+                .contributions
+                .get::<stube_sdk::mcp::ResourceSpec>(),
+        ),
+    );
     let search_spaces = stube_search::Spaces::from_contributions(&collected.contributions)
         .map_err(LoadError::Search)?;
     let query_spaces = collected
@@ -1542,7 +1549,10 @@ async fn start_identity_and_modules<'a>(
                     Arc::new(stube_mcp::catalog::Enablement::new(Arc::clone(
                         &services.household_modules,
                     ))),
-                    Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
+                    Arc::new(crate::mcp_dispatch::McpDispatch::new(
+                        order.handles(),
+                        services,
+                    )),
                     Arc::clone(&audit),
                 )
                 .layer(axum::Extension(idempotency))
