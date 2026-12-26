@@ -119,7 +119,7 @@ A successful tool result SHALL carry `structuredContent` that conforms to the to
 
 ### Requirement: Untrusted content is marked
 
-A tool result, resource content or prompt message that can carry text written by users SHALL be marked untrusted. It SHALL carry `_meta["dev.stube/provenance"]` with `trust` `untrusted` and the global IDs of the source objects. Its content blocks SHALL carry `annotations.audience` `["assistant"]`. Tools declare whether their output is user-controlled; the default is yes.
+A tool result, resource content or prompt message that can carry text written by users SHALL be marked untrusted. It SHALL carry `_meta["dev.stube/provenance"]` with `trust` `untrusted` and the global IDs of the source objects. Its content blocks that support annotations SHALL carry `annotations.audience` `["assistant"]`. Tools declare whether their output is user-controlled; the default is yes.
 
 #### Scenario: Resolved titles are marked untrusted
 
@@ -370,6 +370,11 @@ When a tool's REST counterpart route uses `ReplaySealed` idempotency, the host S
 ### Requirement: Resources addressed by global ID
 
 `resources/read` SHALL accept any global ID URI `stube:<module>:<type>:<uuidv7>` whose module is enabled for the household and whose read scope the token holds, and SHALL check the type's `view` permission with `Authz`. Types with a resource spec return the module's contents; other types return the object's resolver summary as `application/vnd.stube.object-summary+json`. Unknown, malformed or denied URIs SHALL all yield JSON-RPC error `-32602` with `data.type` `urn:stube:problem:not-found`.
+
+#### Scenario: Earlier consent cannot expose newly readable bytes
+
+- **WHEN** a module registers content under its read-only `<module>_read` tool and an approval lacks that tool or its scopes
+- **THEN** reading that resource fails as not found, including when the account could view the object. An approved read with the required token scopes and view returns the original marked untrusted.
 
 #### Scenario: Readable resource
 

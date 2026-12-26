@@ -138,6 +138,43 @@ impl ServerHandler for StubeMcp {
             .with_cache_scope(CacheScope::Private))
     }
 
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+        use futures_util::FutureExt as _;
+        let missing = || resource_error(Problem::core(CoreProblem::NotFound));
+        let id = request
+            .uri
+            .parse::<stube_sdk::GlobalId>()
+            .map_err(|_| missing())?;
+        let entry = self.catalog.resource(&id).ok_or_else(missing)?;
+        let (principal, approval) = request_parts(&context)?;
+        let granted = approval.0.scopes.iter().cloned().collect();
+        if !entry.visible(&self.view(&context).await?)
+            || !entry
+                .scopes()
+                .iter()
+                .all(|scope| crate::catalog::satisfies(&granted, scope))
+        {
+            return Err(missing());
+        }
+        let scope = stube_sdk::TxScope::from_principal(principal).map_err(|_| missing())?;
+        let caller = principal
+            .clone()
+            .with_scopes(entry.call_scopes(principal.scopes()));
+        let ctx = CallCtx::new(caller, scope, context.ct.clone());
+        let contents = std::panic::AssertUnwindSafe(async {
+            self.pipeline.dispatch.read_resource(&ctx, id).await
+        })
+        .catch_unwind()
+        .await
+        .map_err(|_| ErrorData::internal_error("resource read failed", None))?
+        .map_err(resource_error)?;
+        resource_result(&request.uri, contents)
+    }
+
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -238,6 +275,51 @@ fn asking(context: &RequestContext<RoleServer>) -> Asking<'_> {
     } else {
         Asking::Waiting(context)
     }
+}
+
+fn resource_error(problem: Problem) -> ErrorData {
+    if problem.status().is_server_error() {
+        return ErrorData::internal_error("resource read failed", None);
+    }
+    let safe = if problem.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        problem
+    } else {
+        Problem::core(CoreProblem::NotFound)
+    };
+    ErrorData::resource_not_found(safe.title().to_owned(), Some(serde_json::json!(safe)))
+}
+
+fn resource_result(
+    uri: &str,
+    data: stube_sdk::mcp::ResourceContents,
+) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+    use base64::Engine as _;
+    use rmcp::model::{MetaObject, ReadResourceResult, ResourceContents};
+    let invalid = || ErrorData::internal_error("invalid resource contents", None);
+    if data.uri != uri {
+        return Err(invalid());
+    }
+    let content = match (data.text, data.blob) {
+        (Some(text), None) => ResourceContents::text(text, uri),
+        (None, Some(bytes)) => {
+            ResourceContents::blob(base64::engine::general_purpose::STANDARD.encode(bytes), uri)
+        }
+        _ => return Err(invalid()),
+    };
+    let mut meta = MetaObject::new();
+    meta.insert(
+        crate::pipeline::PROVENANCE_META.to_owned(),
+        serde_json::json!({"trust":"untrusted","sources":[uri]}),
+    );
+    let mut result = ReadResourceResult::new(vec![
+        content
+            .with_mime_type(data.mime_type)
+            .with_meta(meta.clone()),
+    ])
+    .with_ttl_ms(0)
+    .with_cache_scope(CacheScope::Private);
+    result.meta = Some(meta);
+    Ok(result.into())
 }
 
 /// The revision the request speaks: its `MCP-Protocol-Version` header, else the version
@@ -356,6 +438,7 @@ pub fn router(
             .with_allowed_origins(allowed.clone()),
     );
     let headers = Arc::new(crate::peek::HeaderLayer {
+        metadata: format!("{server_origin}/.well-known/oauth-protected-resource/mcp"),
         max_request_bytes: config.max_request_bytes,
         tools: Arc::new(crate::limits::KeyedLimit::new(
             config.rate_limit.tool_calls_per_minute,
