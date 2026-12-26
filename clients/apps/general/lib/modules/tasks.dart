@@ -8,7 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'module_status_page.dart';
 
-/// Household shopping in one Hub destination.
+/// Household shopping and weekly chores in one Hub destination.
 class TasksModule implements host.NativeModule {
   /// Uses the client supplied by the active native mount.
   const TasksModule();
@@ -30,9 +30,12 @@ class _Tasks extends StatefulWidget {
 
 class _TasksState extends State<_Tasks> {
   final label = TextEditingController();
-  bool visible = false, busy = false, denied = false;
-  String? notice;
+  final due = TextEditingController();
+  bool weekly = false, visible = false, busy = false, denied = false;
+  String? assignee, notice;
   List<ShoppingItem>? shopping;
+  List<WeeklyChore> chores = [];
+  Map<String, String> names = {};
   Future<void> Function()? retry;
   bool refreshAgain = false;
   late final AppLifecycleListener lifecycle;
@@ -59,11 +62,14 @@ class _TasksState extends State<_Tasks> {
   void dispose() {
     lifecycle.dispose();
     label.dispose();
+    due.dispose();
     super.dispose();
   }
 
   void clearDraft() {
     label.clear();
+    due.clear();
+    assignee = null;
   }
 
   Future<void> refresh({String? message}) async {
@@ -82,7 +88,42 @@ class _TasksState extends State<_Tasks> {
       final api = TasksApi(widget.api);
       final items = await api.listShoppingAll().toList();
       if (!mounted) return;
+      final weeklyRows = await api.listChoresAll().toList();
+      if (!mounted) return;
+      final roster = await widget.api.get<HouseholdMembers>(
+        '/api/v1/household/members',
+        decode: (json) =>
+            HouseholdMembers.fromJson(json as Map<String, dynamic>),
+      );
+      if (!mounted) return;
+      final editors = roster.items.where(
+        (m) => const {'owner', 'admin', 'member'}.contains(m.role),
+      );
+      names = {
+        for (final m in editors)
+          m.id:
+              editors.any(
+                (other) =>
+                    other.id != m.id && other.displayName == m.displayName,
+              )
+              ? '${m.displayName} (${m.username})'
+              : m.displayName,
+      };
+      if (!names.containsKey(assignee)) assignee = null;
       shopping = items;
+      // A member can leave between the chore and roster reads.
+      chores = [
+        for (final row in weeklyRows)
+          if (names.containsKey(row.assignee))
+            row
+          else
+            WeeklyChore(
+              id: row.id,
+              title: row.title,
+              dueOn: row.dueOn,
+              assignee: null,
+            ),
+      ];
     } catch (e) {
       if (!mounted) return;
       if (!deny(e)) notice = 'Could not refresh tasks.';
@@ -101,6 +142,8 @@ class _TasksState extends State<_Tasks> {
     }
     denied = true;
     shopping = null;
+    chores = [];
+    names = {};
     retry = null;
     clearDraft();
     return true;
@@ -111,6 +154,7 @@ class _TasksState extends State<_Tasks> {
     Map<String, Object> body, {
     bool add = false,
     ShoppingItem? item,
+    WeeklyChore? chore,
   }) {
     if (busy || retry != null || shopping == null) return;
     final random = Random.secure();
@@ -160,9 +204,16 @@ class _TasksState extends State<_Tasks> {
       // A 409 can also mean the first write still holds the key.
       if (!mounted || retry == null || shopping == null) return;
       if (item != null &&
-          shopping!.any(
-            (row) => row.id == item.id && row.revision != item.revision,
-          )) {
+              shopping!.any(
+                (row) => row.id == item.id && row.revision != item.revision,
+              ) ||
+          chore != null &&
+              chores.any(
+                (row) =>
+                    row.id == chore.id &&
+                    (row.dueOn != chore.dueOn ||
+                        row.assignee != chore.assignee),
+              )) {
         setState(() {
           retry = null;
           notice = 'The list changed. Check it again.';
@@ -175,11 +226,24 @@ class _TasksState extends State<_Tasks> {
 
   void add() {
     final text = label.text.trim();
-    if (text.isEmpty) {
-      setState(() => notice = 'Enter an item.');
+    final date = due.text.trim();
+    if (text.isEmpty || weekly && (assignee == null || date.isEmpty)) {
+      setState(
+        () => notice = weekly
+            ? 'Enter a chore, date and assignee.'
+            : 'Enter an item.',
+      );
       return;
     }
-    write('shopping', {'label': text}, add: true);
+    if (weekly) {
+      write('chores', {
+        'title': text,
+        'due_on': date,
+        'assignee': assignee!,
+      }, add: true);
+    } else {
+      write('shopping', {'label': text}, add: true);
+    }
   }
 
   @override
@@ -199,12 +263,27 @@ class _TasksState extends State<_Tasks> {
     return ListView(
       padding: EdgeInsets.all(tokens.space4),
       children: [
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: TextButton(
-            onPressed: busy ? null : refresh,
-            child: const Text('Refresh'),
-          ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: tokens.space2,
+          children: [
+            if (items != null)
+              ChoiceChip(
+                label: const Text('Weekly chore'),
+                selected: weekly,
+                onSelected: enabled
+                    ? (value) => setState(() {
+                        weekly = value;
+                        clearDraft();
+                        notice = null;
+                      })
+                    : null,
+              ),
+            TextButton(
+              onPressed: busy ? null : refresh,
+              child: const Text('Refresh'),
+            ),
+          ],
         ),
         if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
         if (retry != null)
@@ -213,12 +292,36 @@ class _TasksState extends State<_Tasks> {
           TextField(
             controller: label,
             enabled: enabled,
-            decoration: const InputDecoration(labelText: 'Item'),
+            decoration: InputDecoration(labelText: weekly ? 'Chore' : 'Item'),
           ),
+          if (weekly) ...[
+            TextField(
+              controller: due,
+              enabled: enabled,
+              decoration: const InputDecoration(
+                labelText: 'First due date (YYYY-MM-DD)',
+              ),
+            ),
+            DropdownButton<String>(
+              value: assignee,
+              hint: const Text('Assigned to'),
+              isExpanded: true,
+              items: [
+                for (final m in names.entries)
+                  DropdownMenuItem(
+                    value: m.key,
+                    child: Text(m.value, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: enabled
+                  ? (value) => setState(() => assignee = value)
+                  : null,
+            ),
+          ],
           SizedBox(height: tokens.space2),
           FilledButton(
             onPressed: enabled ? add : null,
-            child: const Text('Add'),
+            child: Text(weekly ? 'Assign weekly' : 'Add'),
           ),
           for (final item in items)
             ListTile(
@@ -233,6 +336,31 @@ class _TasksState extends State<_Tasks> {
                     : null,
                 child: Text(item.checked ? 'Undo' : 'Buy'),
               ),
+            ),
+          for (final chore in chores)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ListTile(
+                  title: Text(chore.title),
+                  subtitle: Text(
+                    '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
+                  ),
+                ),
+                TextButton(
+                  onPressed: enabled
+                      ? () => write('chores/${chore.id}/complete', {
+                          'due_on': chore.dueOn,
+                          'take_over': chore.assignee == null,
+                        }, chore: chore)
+                      : null,
+                  child: Text(
+                    chore.assignee != null
+                        ? 'Complete'
+                        : 'Complete and take over',
+                  ),
+                ),
+              ],
             ),
         ],
       ],
