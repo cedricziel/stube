@@ -2,44 +2,63 @@
 
 ## Purpose
 
-A member finds the photos of a place by its name.
+A member finds the photos of a place by its name, in German or English, without anyone setting anything up.
 
 ## ADDED Requirements
 
 ### Requirement: The place of a photo is searchable by its names
 
-A photo document SHALL hold the photo's city, region and country when the asset detail would show that place to a member who may view the photo, with the country in German and in English, and SHALL hold no place words otherwise. Link principals SHALL NOT be affected: they never search.
+A photo document SHALL hold the city, region and country of the place the asset detail shows to a member who may view the photo, each in German and in English, and SHALL hold no place words for a photo without a place or whose location was cleared. Changing or clearing the coordinates SHALL change the words in the same transaction.
 
-#### Scenario: Country, region or city
+#### Scenario: Both languages
 
-- **WHEN** a member searches `Italien`, `Italy` or `Rom` and a photo of theirs has the place Rome, Lazio, Italy
-- **THEN** the photo is found, and a photo of Munich is not
+- **WHEN** a member searches `München`, `Munich`, `Bayern`, `Bavaria`, `Deutschland` or `Germany` and a photo of theirs was taken in Munich
+- **THEN** the photo is found, and a photo taken in Rome is not
 
-#### Scenario: Ein Land auf Deutsch und Englisch
+#### Scenario: Italien, Rom, Köln, Wien
 
-- **WHEN** ein Mitglied `Deutschland` oder `Germany` eingibt und ein Foto den Ort München, Bayern, Deutschland hat
-- **THEN** wird das Foto gefunden
+- **WHEN** ein Mitglied `Italien`, `Rom`, `Köln` oder `Wien` sucht
+- **THEN** werden die Fotos aus Italien, Rom, Köln und Wien gefunden, und die Suche nach `Cologne` oder `Vienna` findet dieselben
 
-#### Scenario: Cleared location
+#### Scenario: Cleared or moved location
 
-- **WHEN** a member cleared the location of a photo
-- **THEN** a search for its former city, region or country does not find it
+- **WHEN** a member clears the location of a photo or changes it to another city
+- **THEN** a search for the former place no longer finds it and one for the new place does
 
 #### Scenario: Denied variant
 
-- **WHEN** another member without `library` on the photo searches for its city
+- **WHEN** another member without `library` on the photo, or a link visitor, searches for its city
 - **THEN** the photo is not found
 
-### Requirement: Places are looked up offline
+#### Scenario: A shared album
 
-Photos SHALL look up the nearest city within 50 km, its region and its country from stored coordinates with a local dataset, SHALL fill places for existing photos in the background once the dataset is present, and SHALL send no coordinate anywhere. Without the dataset it SHALL store no place and report geocoding as off.
+- **WHEN** a member views an album another member shared and searches for a city of a photo in it that they hold `library` on
+- **THEN** they find it exactly when the asset detail shows them that place
 
-#### Scenario: Photos with coordinates
+### Requirement: Places are looked up from data shipped with the server
 
-- **WHEN** the dataset is present and a photo with coordinates in Rome becomes ready or the backfill reaches it
-- **THEN** its place is Rome, Lazio, IT, and the next search finds it by those words
+Photos SHALL resolve stored coordinates to the nearest place within 15 km, and to region and country alone between 15 and 50 km only when all places within 50 km lie in one country, with data compiled into the server, SHALL send no coordinate anywhere, and SHALL store no place where no place qualifies. No setting, download or operator step SHALL be needed.
 
-#### Scenario: Ohne Datensatz
+#### Scenario: A city, a village near it, the open sea
 
-- **WHEN** der Datensatz fehlt
-- **THEN** speichert Photos keinen Ort, `GET /status` meldet die Ortssuche als aus, und die Suche verhält sich wie bisher
+- **WHEN** coordinates lie in Munich, 30 km from it in the country, and 200 km out at sea
+- **THEN** the places are Munich, Bavaria, Germany; Bavaria, Germany; and none
+
+#### Scenario: Ein Grenzgebiet
+
+- **WHEN** Koordinaten 30 km von der nächsten Stadt liegen und Orte zweier Länder im Umkreis von 50 km liegen
+- **THEN** speichert Photos keinen Ort
+
+### Requirement: Existing photos get their places by themselves
+
+Photos SHALL fill the place of photos that have stored coordinates and none yet from those coordinates alone, without reading their files, in bounded batches that a restart resumes, and SHALL refresh each filled photo's search document. A photo that qualified for no place SHALL NOT be looked up again.
+
+#### Scenario: After an update
+
+- **WHEN** a household with 1 000 photos with coordinates updates, and nobody does anything
+- **THEN** within some runs of the job every photo with a qualifying place has it, is found by it, and the job then does nothing
+
+#### Scenario: Nach einem Neustart
+
+- **WHEN** der Server während der Auffüllung neu startet
+- **THEN** setzt der Job bei den noch nicht bearbeiteten Fotos fort, und bearbeitete werden nicht erneut geprüft

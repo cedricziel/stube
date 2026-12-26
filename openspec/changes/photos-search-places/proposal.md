@@ -2,31 +2,44 @@
 
 ## Why
 
-A family searches `Italien`, `Rom` or `Bayern` for the photos of a trip and finds nothing, although the phone wrote the coordinates into every file. Photos keeps the columns `place_city`, `place_region` and `place_country` and the design (photos D10) names an offline reverse geocoder, but no code fills them and no search document holds a place: on a test instance every photo has coordinates and no place name.
+A family searches `Italien`, `Rom`, `Munich` or `Bayern` for the photos of a trip and finds nothing, although the phone wrote the coordinates into every file. Photos keeps the columns `place_city`, `place_region` and `place_country` and its design (D10) names an offline reverse geocoder, but no code fills them and no search document holds a place: on a test instance every photo has coordinates and no place name. The design's fetch step for the dataset (distribution 12.4) does not exist, and a feature that needs an operator step or a download at run time would not reach a household after a normal update.
 
 ## What Changes
 
-- Photos looks up the place of a photo from its coordinates with an offline GeoNames extract (`cities1000`, `admin1CodesASCII`, `countryInfo`) in the directory `[modules.photos.geocoding] dataset`. `photos.extract` stores nearest city within 50 km, region and ISO country code; the recurring `photos.geocode-backfill` fills photos that have coordinates and no place once the dataset is present. Without the dataset nothing changes and `GET /status` says geocoding is off. Nothing leaves the server.
-- A photo with a place has the place in its search document: city, region and country, the country in German and in English (a small checked-in ISO table), the city and region as the dataset names them (English, plus the ASCII form). A photo without a place, or whose location the member cleared, has no place words.
-- Photos declares document version 3 (`search-source-versions`): existing photos get the place words without anyone acting once their places are filled.
-- The visibility rule is the one that shows the place in the asset detail: the place is part of the document exactly when the asset detail would show it to a member who may view the photo. Link principals never reach search and never see places; a member who may not view the photo finds nothing by place.
+Two PRs, commit scope `photos`.
+
+**PR 1: the data, the lookup and filling places.**
+
+- A helper crate `stube-geo` ships the data inside the server: one compressed file of every GeoNames place with at least 1 000 inhabitants (`cities1000`), its region and its country, with the English and the German name of each where they differ. A checked-in generator `scripts/geodata/generate.py` builds it from GeoNames `cities1000`, `admin1CodesASCII`, `countryInfo` and `alternateNamesV2`; it is run by us, never at build or run time. The sources' URLs, retrieval dates and SHA-256 sit beside the file in `geodata.lock.json`. GeoNames is CC BY 4.0: the attribution is added to the third-party notices and the Photos docs. No download, no configuration, no operator step; `[modules.photos.geocoding] dataset` is dropped.
+- Lookup: the nearest place within 15 km gives city, region and country. Between 15 and 50 km it gives region and country only when every place within 50 km lies in one country; otherwise, and beyond 50 km (at sea, polar, far from any town), nothing, never a wrong city. Lookup is offline; no coordinate leaves the server.
+- New photos get their place in `photos.extract`, with the coordinates, and lose it when the member clears the location. Existing photos get it from the coordinates already stored in `assets.latitude/longitude`, without reading a file: the recurring job `photos.geocode-backfill` (per household, 200 photos a run, ordered by id, a stored `place_version` makes it resumable and idempotent, nothing but an idle server is asked for). Migration 16 adds `place_geoname integer` and `place_version smallint` (schema only).
+
+**PR 2: the place in search.**
+
+- A photo document names the place the asset detail shows: city, region and country, each in German and English (`München Munich Bayern Bavaria Deutschland Germany`). A photo without a place, or whose location was cleared, has no place words.
+- The backfill and every change of coordinates settle the photo's document in the same transaction (`search::sync`), so a photo filled later is found without anyone acting. Photos also declares document version 3 (`search-source-versions`) so photos filled by PR 1 before PR 2 reaches a household get their words.
+- Visibility is the asset detail's rule: the place is shown to every principal except a link visitor, and link visitors never search. Searching needs `library` on the photo, a subset of those who see the place, so a member who finds a photo by its place may also read that place there. Members of a shared album see the place as the detail shows it; a member who cannot view the photo finds nothing by place.
+
+## Why the earlier decision no longer holds
+
+`no_place_location_or_source_in_document` pinned the first Photos search source (`photos-online-search`, commit ba82ba4ea), which was "built only from metadata that has already shipped". Place names were not shipped then (photos group 9) and the change names them as a later extension (design: "16.1 later extends the source… place names"). The reason was scope, not privacy; coordinates, paths, people and `source` stay out of the document. The test is replaced by one that pins the new contract.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `photos-online-search`: ADDED two requirements (the place in the document, and geocoding); the in-flight change's "Documents hold only shipped, readable metadata" no longer excludes place names and its place scenario is narrowed, amended in this PR.
+- `photos-online-search`: ADDED three requirements (the place of a photo is searchable, places are looked up from shipped data, existing photos are filled by themselves); the in-flight change's "Documents hold only shipped, readable metadata" no longer excludes place names and its place scenario is narrowed, amended in PR 2.
+- `photos` design D10 (in flight): "English names, dataset from an operator step" becomes "English and German, data shipped with the server, no step".
 
 ## Impact
 
 - **Who benefits:** a household searching its photos by where they were taken, in the launcher and the app.
-- **Smallest outcome:** `Italien`, `Italy` and `Rom` each find a photo taken in Rome.
-- **Owner:** `photos` module only; no core change.
-- **Needs:** the GeoNames files in `<data_dir>/photos/geonames/`. Until distribution task 12.4 (`stube data fetch`) lands an operator puts them there; without them no household sees a change.
-- **Cost:** about 40 bytes of body per photo with a place; an in-memory index of about 25 MB when geocoding is on.
+- **Smallest outcome:** `Italien`, `Italy`, `Rom`, `Munich` and `München` each find a photo taken in Rome or Munich.
+- **Owner:** `photos` module and one new helper crate; no core change.
+- **Cost:** a data file in the repo and the binary (size and memory in the PR; `cities5000` if the file is over about 5 MB), loaded once on first use.
 
 ## Non-goals
 
-- Place names in other languages than German and English, and German names of cities and regions (the dataset names them in English; `München` does not find a photo whose place is `Munich`). A later change may add GeoNames' alternate names.
-- Place suggestions, a map search, searching by coordinates, albums as search results, people.
-- The download step (distribution task 12.4).
+- Place suggestions, a map, search by coordinates, a "near here" filter, albums as search results, people.
+- Languages other than German and English, boundaries (a place near a border shows the nearest place's country).
+- Places for photos without coordinates.
