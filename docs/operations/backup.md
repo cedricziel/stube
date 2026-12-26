@@ -66,6 +66,21 @@ For an immediate
 additional set run `copies exec -T backup stube backup create --with-blobs`.
 It prints a path under `manual`. Manual sets are never pruned automatically.
 
+## When was the last good backup?
+
+An instance admin who also manages the household sees it under **Admin**, **Overview**, with the cause when the last attempt failed.
+It says when the backup was made, not that the set still exists.
+The web app also tells instance admins unasked when the destination is full or no good backup is recent.
+
+## When the destination is full
+
+The log and a manual run say that the backup destination is full. No backup was
+made and no earlier one was removed. Free space there, or set
+`STUBE_BACKUP_PATH` to another destination that holds a `.stube-backup` marker.
+Lowering `STUBE_BACKUP_KEEP` alone does not help: old sets are pruned only after
+a successful run. The destination keeps an empty `.stube-backup-full` file, dated
+when it happened, until a backup attempt ends otherwise.
+
 ## When the destination disappears
 
 Check `copies ps` and `copies logs --tail 20 backup`. A missing marker or
@@ -196,3 +211,5 @@ supported PostgreSQL major change.
 Developers can repeat the synthetic local drill from the repository root
 with `bash deploy/tests/recovery.sh` after building the server and Photos
 sandbox, with PostgreSQL tools, pgvector and the server's media tools installed.
+CI runs it in the release's PostgreSQL image through
+`deploy/tests/recovery_ci.sh`, which says how to do the same.
