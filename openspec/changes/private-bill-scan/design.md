@@ -39,3 +39,7 @@ Package English Tesseract and its language data in a same-origin Files worker. S
 ## Explicit local downloads
 
 A browser member opts into generating a key after a warning about the download destination. Require them to reselect that file before use. Hub uses its own ID-only save dialog for the encrypted original. Never upload decrypted bytes to enable native save or send a key to the bridge. Record denial or cancellation without reporting a successful download.
+
+## Decrypted copy in Hub
+
+Use the system Web Share file sheet for capable Hub mounts, including Apple’s Save to Files destination. Check file support before offering the action and again with the actual image. Read and decrypt in response to the tap and discard on failure, including expired user activation. Never cache decrypted images for retry. A resolved sheet cannot prove a file was saved. Keep encrypted save independent and unchanged.
