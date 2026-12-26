@@ -18,3 +18,7 @@
 
 - [x] 3.1 Fail `write_renames_on_request` for MCP and REST collision, retry and denial. Keep fail as default and private writes protected.
 - [x] 3.2 Run focused checks, verify and applicable required CI. Record cross-client and device evidence and gaps.
+
+## 4. End stale web access to open notes
+
+- [x] 4.1 Fail `ends_other_tab` for account-menu sign-out and household switch in Chromium. Keep the second page on failed requests. Test restored pages. Run shell checks, spec checks and verify.

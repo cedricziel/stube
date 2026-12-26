@@ -9,6 +9,7 @@ the note inside Files, then bring back a copy without losing a concurrent edit.
 - Open local UTF-8 Markdown and a raster image in the Files web module,
   including its General app host. Queue only the edited note on request.
 - Offer direct editing from a managed folder.
+- Dismiss stale web desktops after account-menu sign-out or household switch in another tab to protect open notes.
 - Extend the Files MCP write tool with opt-in rename matching existing
   POST /files. No new REST endpoints or core services.
 

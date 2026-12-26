@@ -8,6 +8,7 @@ import {
   type WindowLayoutStorage,
 } from "../desktop/persist.ts";
 import { expectOk } from "./http.ts";
+import { sessionChanged } from "./session-change.ts";
 
 export interface Household {
   readonly id: string;
@@ -77,6 +78,7 @@ export function createAccount({
         }),
         "switching households",
       );
+      sessionChanged();
       reload();
     },
     async signOut() {
@@ -85,6 +87,7 @@ export function createAccount({
         await api.fetch("/bff/logout", { method: "POST" }),
         "signing out",
       );
+      sessionChanged();
       clearWindowLayouts(windowStorage);
       // Boot finds no session at `/` and sends the browser to sign in.
       assign("/");

@@ -1,0 +1,65 @@
+import { expect, it, vi } from "vitest";
+import { createAccount } from "../../src/context/account.ts";
+import {
+  sessionChanged,
+  watchSession,
+} from "../../src/context/session-change.ts";
+
+it.each(["signOut", "switchTo"] as const)(
+  "ends_other_tab after %s only on success",
+  async (action) => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const peer = frame.contentWindow;
+    if (!peer) throw new Error("Missing browser frame");
+    const restart = vi.fn();
+    const off = watchSession(peer, restart);
+    let denied = true;
+    const account = createAccount({
+      api: {
+        mediaUrl: (path) => path,
+        fetch: () =>
+          Promise.resolve(
+            denied
+              ? Response.json({ title: "Denied" }, { status: 403 })
+              : new Response(),
+          ),
+      },
+      mayLeave: () => Promise.resolve(true),
+      windowStorage: sessionStorage,
+      reload: vi.fn(),
+      assign: vi.fn(),
+    });
+    try {
+      await expect(account[action]("other")).rejects.toThrow();
+      expect(restart).not.toHaveBeenCalled();
+      denied = false;
+      await account[action]("other");
+      await vi.waitFor(() => {
+        expect(restart).toHaveBeenCalledOnce();
+      });
+    } finally {
+      off();
+      frame.remove();
+    }
+  },
+);
+
+it("rechecks a restored desktop after a missed storage event", () => {
+  sessionChanged();
+  const restart = vi.fn();
+  const off = watchSession(window, restart);
+  try {
+    const restore = () =>
+      window.dispatchEvent(
+        new PageTransitionEvent("pageshow", { persisted: true }),
+      );
+    restore();
+    expect(restart).not.toHaveBeenCalled();
+    sessionChanged();
+    restore();
+    expect(restart).toHaveBeenCalledOnce();
+  } finally {
+    off();
+  }
+});
