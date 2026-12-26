@@ -5459,6 +5459,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-geo"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "stube-ical"
 version = "0.1.0"
 dependencies = [
