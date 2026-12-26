@@ -57,3 +57,7 @@ Hub on macOS SHALL offer the same confirmed album and 2–500 item Library expor
 #### Scenario: Cancel, denial or stale access
 - **WHEN** the person cancels, the session becomes stale before publication, the destination already exists or is unsafe or the download returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
 - **THEN** Hub reports no success, removes staging and leaves the destination unchanged
+
+#### Scenario: The signed installer lacks permission to save
+- **WHEN** the release lane inspects the signed Hub app inside the exported Mac installer containing this panel
+- **THEN** it rejects a missing or false `com.apple.security.files.user-selected.read-write` entitlement before upload and retains the sandbox, network client, identity and debugger checks
