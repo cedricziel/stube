@@ -31,6 +31,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Emit or react to changes      | `EventType`, `EventSubscriber` (with `backfill: true` to see existing objects) | jobs-and-events              |
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
+   | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household | search-source-versions       |
    | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
