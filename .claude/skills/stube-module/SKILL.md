@@ -16,7 +16,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
 ## Steps
 
 1. **Propose before coding.** New behaviour starts as an OpenSpec change (the `openspec-propose` skill). `openspec/config.yaml` lists what each artifact must contain.
-2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature.
+2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature. A module that must run a program over an untrusted file (an image or video decoder, a document text extractor) never does it in its own process: it starts it through the helper crate `stube-sandbox`, whose launcher confines the program (Landlock, seccomp, resource limits), and lists the program's Debian package in `deploy/image/runtime-packages.txt`.
 3. **Write the manifest.** Choose an id (lowercase, no reserved core ids), the contract range, and declare every capability the module uses (`db`, `blobs`, `search`, `activity`, `jobs`, `events`, `mcp`, `authz`, …). An undeclared capability's `ModuleCtx` accessor returns an error.
 4. **Own your data.** Tables live in the module's own schema (`m_<module>`), every tenant row carries `household_id` under row-level security, and migrations are forward-only and schema-only. Open transactions with `ctx.begin(&TxScope::from_principal(&principal))`; never build a scope from a raw household id.
 5. **Contribute, don't call.** Register everything through `contribute()`:
@@ -70,6 +70,7 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 
 Build the server with `--features contacts` to register CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
 Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
+Expose /contacts/cards through ClientSurface and the same embedded module on web. Clear names, numbers and search input when access ends.
 
 For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
@@ -137,3 +138,7 @@ guests. Keep the token scope check separate and reauthorize before replay.
 Calendar discovery uses the same member check for GET /events and
 `calendar_list_events`. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP.
+
+### Phone backup reports
+
+Photos reads the caller's latest per-enrollment summaries through GET `/api/photos/v1/phone-backups` and `photos_list_phone_backups`. POST is a device observation restricted to a user session and the ledger's household. Keep it free of names, media identifiers and permission state. An agent can read counts but cannot attest to a scan or start one.

@@ -41,7 +41,7 @@ describe("web contract", () => {
   });
 
   it("contract_version_is_string", () => {
-    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.3.0">();
+    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.4.0">();
     expectTypeOf<typeof CONTRACT_VERSION>().toExtend<string>();
     expectTypeOf<ModuleContext["contractVersion"]>().toEqualTypeOf<string>();
   });

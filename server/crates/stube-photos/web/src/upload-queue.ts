@@ -13,7 +13,11 @@ import {
   uploadOffset,
 } from "@stube/upload";
 import { addToAlbum, retriesWithSameKey } from "./albums.ts";
-import { accepted, findDestination } from "./upload-destination.ts";
+import {
+  accepted,
+  findDestination,
+  homeRoot,
+} from "./upload-destination.ts";
 
 export type UploadState =
   | "queued"
@@ -29,12 +33,16 @@ export interface UploadItem {
   readonly id: string;
   readonly name: string;
   readonly size: number;
+  /** The album it is also added to. */
+  readonly album: string | null;
   /** Bytes the server holds. */
   readonly sent: number;
   readonly state: UploadState;
   /** Why it failed, or what is worth saying about a finished one. */
   readonly note: string | null;
   readonly retryable: boolean;
+  /** How much of the file has been read, from 0 to 1, until its first byte is sent. */
+  readonly preparing: number | null;
 }
 
 export interface UploadHost {
@@ -43,7 +51,11 @@ export interface UploadHost {
 }
 
 export interface UploadOptions {
-  readonly hash: (file: File, signal: AbortSignal) => Promise<string | null>;
+  readonly hash: (
+    file: File,
+    signal: AbortSignal,
+    onRead?: (fraction: number) => void,
+  ) => Promise<string | null>;
   readonly now?: () => number;
   readonly pause?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly retryDelay?: (attempt: number) => number;
@@ -67,6 +79,7 @@ interface Item {
   retryable: boolean;
   controller: AbortController;
   hash: string | null;
+  preparing: number | null;
   location: string | null;
   blob: string | null;
   /** The bytes are in the library; only an album step is left. */
@@ -75,6 +88,8 @@ interface Item {
   /** The folder `createKey` was sent with. */
   parent: string | null;
   addKey: string;
+  /** Its asset is already waited for. */
+  watched: boolean;
 }
 
 const TASK = "photos-upload";
@@ -82,7 +97,12 @@ const PARALLEL = 3;
 const CHUNK = 8 * 1024 * 1024;
 /** How long an upload may take to show up in the library before the album step gives up. */
 const ASSET_WAIT = 2 * 60_000;
+/** The most hashes one lookup takes. */
+const LOOKUP_MAX = 1000;
 const KNOWN = "Already in your library";
+const SWITCHED =
+  "You switched to another account or household. Reload this page, then choose the files again.";
+const UNKNOWN = "Could not check where to upload. Try again.";
 
 /** A failure the queue words itself. */
 class Stop extends Error {
@@ -119,6 +139,7 @@ function why(error: unknown): string {
 export class UploadQueue {
   readonly #options: UploadOptions;
   #host: UploadHost | null = null;
+  #page: { readonly home: string | null } | null = null;
   readonly #items: Item[] = [];
   #running = 0;
   #next = 0;
@@ -127,6 +148,7 @@ export class UploadQueue {
   #view: readonly UploadItem[] | null = null;
   readonly #listeners = new Set<() => void>();
   #idle: (() => void)[] = [];
+  readonly #landed = new Set<() => void>();
 
   constructor(options: UploadOptions) {
     this.#options = options;
@@ -141,10 +163,12 @@ export class UploadQueue {
       id: item.id,
       name: item.file.name,
       size: item.file.size,
+      album: item.batch.album,
       sent: item.sent,
       state: item.state,
       note: item.note,
       retryable: item.retryable,
+      preparing: item.preparing,
     }));
     return this.#view;
   }
@@ -159,6 +183,12 @@ export class UploadQueue {
   subscribe(cb: () => void): () => void {
     this.#listeners.add(cb);
     return () => this.#listeners.delete(cb);
+  }
+
+  /** Tells when photos of a settled batch have appeared in the library. */
+  onLanded(cb: () => void): () => void {
+    this.#landed.add(cb);
+    return () => this.#landed.delete(cb);
   }
 
   add(files: readonly File[], { album }: { album?: string } = {}): void {
@@ -177,25 +207,65 @@ export class UploadQueue {
     for (const file of files) {
       const ok = accepted(file);
       this.#next += 1;
+      const refused = !ok
+        ? "Not a photo or video that Photos can show"
+        : this.#page
+          ? null
+          : UNKNOWN;
       this.#items.push({
         id: `photo-${String(this.#next)}`,
         file,
         batch,
         sent: 0,
-        state: ok ? "queued" : "failed",
-        note: ok ? null : "Not a photo or video that Photos can show",
+        state: refused ? "failed" : "queued",
+        note: refused,
         retryable: ok,
         controller: new AbortController(),
         hash: null,
+        preparing: null,
         location: null,
         blob: null,
         saved: false,
         createKey: `"${crypto.randomUUID()}"`,
         parent: null,
         addKey: crypto.randomUUID(),
+        watched: false,
       });
     }
     this.#pump();
+  }
+
+  /**
+   * The home space this page belongs to; only the first answer counts, for as long as the page
+   * lives. `null` when the session had already moved to another household than the page's.
+   */
+  usePageHome(root: string | null): void {
+    this.#page ??= { home: root };
+  }
+
+  /**
+   * Refuses to go on in another household than the page's: a switch in another tab keeps the
+   * session, so the queue would otherwise upload into the household switched to.
+   */
+  async #sameHome(api: ApiAccess, signal: AbortSignal): Promise<void> {
+    if (!this.#page) throw new Stop(UNKNOWN);
+    if ((await homeRoot(api, signal)) !== this.#page.home)
+      throw new Stop(SWITCHED, false);
+  }
+
+  /** What the server refused after a switch says nothing useful; the switch does. */
+  async #reason(
+    api: ApiAccess,
+    error: unknown,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    if (!(error instanceof ProblemError)) return error;
+    try {
+      await this.#sameHome(api, signal);
+    } catch (switched) {
+      if (switched instanceof Stop) return switched;
+    }
+    return error;
   }
 
   uploadAnyway(): void {
@@ -228,6 +298,7 @@ export class UploadQueue {
     const item = this.#items.find((i) => i.id === id);
     if (!item || item.state === "done" || item.state === "cancelled") return;
     item.state = "cancelled";
+    item.preparing = null;
     item.note = item.saved ? "In your library, not in the album" : null;
     item.controller.abort();
     const api = this.#host?.api;
@@ -274,8 +345,44 @@ export class UploadQueue {
       });
     }
     this.#changed();
-    if (this.#settled())
+    if (this.#settled()) {
+      void this.#watchSaved();
       for (const resolve of this.#idle.splice(0)) resolve();
+    }
+  }
+
+  /**
+   * A photo is in the library a little after its file is created, and the shell may send no events:
+   * the batch's new hashes are looked up with growing pauses until their assets exist. It runs
+   * behind the rows, which are done; leaving the page loses nothing.
+   */
+  async #watchSaved(): Promise<void> {
+    const api = this.#host?.api;
+    // A file that no create was sent for was in the library before.
+    const fresh = this.#items.filter(
+      (item) => item.saved && item.parent !== null && !item.watched,
+    );
+    const pending = new Set<string>();
+    for (const item of fresh) {
+      item.watched = true;
+      if (item.hash) pending.add(item.hash);
+    }
+    if (!api || pending.size === 0) return;
+    const now = this.#options.now ?? (() => Date.now());
+    const pause = this.#options.pause ?? sleep;
+    const { signal } = new AbortController();
+    const deadline = now() + ASSET_WAIT;
+    for (let wait = 1000; ; wait *= 2) {
+      // A look that fails is one of many; the next one asks again.
+      const found = await this.#lookUp(api, [...pending], signal).catch(
+        (): Record<string, string> => ({}),
+      );
+      const appeared = [...pending].filter((hash) => found[hash]);
+      for (const hash of appeared) pending.delete(hash);
+      if (appeared.length > 0) for (const cb of this.#landed) cb();
+      if (pending.size === 0 || now() >= deadline) return;
+      await pause(Math.min(wait, 16_000), signal);
+    }
   }
 
   #changed(): void {
@@ -308,7 +415,11 @@ export class UploadQueue {
       signal.throwIfAborted();
       item.state = "done";
       item.sent = item.file.size;
-    } catch (error) {
+    } catch (caught) {
+      const api = this.#host?.api;
+      const error = api
+        ? await this.#reason(api, caught, signal)
+        : caught;
       if (signal.aborted) return;
       item.state = "failed";
       item.note = why(error);
@@ -320,10 +431,14 @@ export class UploadQueue {
             other.state = "failed";
             other.note = why(error);
           }
+    } finally {
+      item.preparing = null;
     }
   }
 
   async #save(api: ApiAccess, item: Item, signal: AbortSignal): Promise<void> {
+    // A new check may make a folder, which may not happen in another household.
+    if (!item.batch.folder) await this.#sameHome(api, signal);
     const parent = await this.#folder(api, item.batch);
     signal.throwIfAborted();
     if (parent === null) {
@@ -334,8 +449,11 @@ export class UploadQueue {
       item.state = "held";
       return;
     }
-    item.hash ??= await this.#options.hash(item.file, signal);
+    item.hash ??= await this.#hash(item, signal);
     const { hash } = item;
+    // Hashing takes long enough for a switch, and the lookup answers for the household of now.
+    await this.#sameHome(api, signal);
+    signal.throwIfAborted();
     if (hash === null) {
       await this.#send(api, item, parent, signal);
       return;
@@ -354,13 +472,25 @@ export class UploadQueue {
     );
     let sent = false;
     try {
-      if (await this.#lookUp(api, hash, signal)) this.#known(item);
+      if (await this.#assetOf(api, hash, signal)) this.#known(item);
       else await this.#send(api, item, parent, signal);
       sent = true;
     } finally {
       this.#sending.delete(hash);
       settle(sent);
     }
+  }
+
+  /** Reading a large file takes long, so how far it is is reported, a percent at a time. */
+  #hash(item: Item, signal: AbortSignal): Promise<string | null> {
+    item.preparing = 0;
+    this.#changed();
+    return this.#options.hash(item.file, signal, (fraction) => {
+      const next = Math.floor(fraction * 100) / 100;
+      if (signal.aborted || next === item.preparing) return;
+      item.preparing = next;
+      this.#changed();
+    });
   }
 
   #known(item: Item): void {
@@ -397,21 +527,34 @@ export class UploadQueue {
     return batch.folder;
   }
 
-  async #lookUp(
+  async #assetOf(
     api: ApiAccess,
     hash: string,
     signal: AbortSignal,
   ): Promise<string | null> {
-    const response = await send(api, "/api/photos/v1/assets/lookup", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ blake3: [hash] }),
-      signal,
-    });
-    const { found } = (await response.json()) as {
-      found: Record<string, string>;
-    };
-    return found[hash] ?? null;
+    return (await this.#lookUp(api, [hash], signal))[hash] ?? null;
+  }
+
+  /** The assets that exist, by hash. */
+  async #lookUp(
+    api: ApiAccess,
+    hashes: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Record<string, string>> {
+    const all: Record<string, string> = {};
+    for (let at = 0; at < hashes.length; at += LOOKUP_MAX) {
+      const response = await send(api, "/api/photos/v1/assets/lookup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ blake3: hashes.slice(at, at + LOOKUP_MAX) }),
+        signal,
+      });
+      const { found } = (await response.json()) as {
+        found: Record<string, string>;
+      };
+      Object.assign(all, found);
+    }
+    return all;
   }
 
   async #send(
@@ -441,6 +584,7 @@ export class UploadQueue {
         signal,
         onOffset: (at) => {
           item.sent = at;
+          if (at > 0) item.preparing = null;
           this.#changed();
         },
         onGone: () => {
@@ -450,6 +594,8 @@ export class UploadQueue {
       });
     }
     item.hash ??= item.blob;
+    // The transfer may have taken long enough for a switch.
+    await this.#sameHome(api, signal);
     // Another folder is another body, which may not go under the same key.
     if (item.parent && item.parent !== parent)
       item.createKey = `"${crypto.randomUUID()}"`;
@@ -498,13 +644,14 @@ export class UploadQueue {
     const now = this.#options.now ?? (() => Date.now());
     const pause = this.#options.pause ?? sleep;
     const deadline = now() + ASSET_WAIT;
-    let asset = await this.#lookUp(api, item.hash, signal);
+    let asset = await this.#assetOf(api, item.hash, signal);
     for (let wait = 1000; !asset && now() < deadline; wait *= 2) {
       await pause(Math.min(wait, 16_000), signal);
       signal.throwIfAborted();
-      asset = await this.#lookUp(api, item.hash, signal);
+      asset = await this.#assetOf(api, item.hash, signal);
     }
     if (!asset) throw new Stop("Uploaded, not yet in the album");
+    await this.#sameHome(api, signal);
     let skipped;
     try {
       ({ skipped } = await addToAlbum(api, album, [asset], item.addKey, signal));

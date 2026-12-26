@@ -18,6 +18,7 @@ mod copies;
 mod curation;
 mod derive;
 mod extract;
+mod geocode;
 mod handover;
 pub mod http;
 mod identify;
@@ -36,6 +37,8 @@ mod pairing_apply;
 mod pairing_job;
 mod pairing_plan;
 mod pairing_sweep;
+mod phone_backups;
+mod place;
 mod resolver;
 mod search;
 mod sidecar;
@@ -81,10 +84,12 @@ impl Module for Photos {
             contributions.add(tool);
         }
         contributions.add(assets::tool().map_err(|error| ModuleError(error.to_string()))?);
+        contributions.add(phone_backups::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
         pairing_sweep::contribute(contributions, self.0.clone());
+        geocode::contribute(contributions, self.0.clone());
         curation::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
         search::contribute(contributions, self.0.clone());
@@ -114,6 +119,7 @@ impl Module for Photos {
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             match action {
+                "list_phone_backups" => phone_backups::call_tool(module, ctx).await,
                 "lookup" => lookup::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,
                 "create_album" | "list_albums" | "get_album" | "list_album_assets"

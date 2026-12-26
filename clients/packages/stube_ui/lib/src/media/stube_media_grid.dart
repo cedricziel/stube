@@ -503,7 +503,7 @@ class StubeMediaTile extends StatelessWidget {
                   child: const ExcludeSemantics(child: _OnPictureMotion()),
                 ),
               ),
-            if (item.video && duration != null)
+            if (item.video)
               Align(
                 alignment: Alignment.bottomRight,
                 child: Padding(
@@ -512,28 +512,12 @@ class StubeMediaTile extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.bottomRight,
                     child: ExcludeSemantics(
-                      key: durationBadgeKey,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const _OnPictureIcon(name: 'play'),
-                          SizedBox(width: tokens?.space1 ?? 0),
-                          MediaQuery.withClampedTextScaling(
-                            maxScaleFactor: badgeTextScaleMax,
-                            child: _OnPictureText(duration),
-                          ),
-                        ],
+                      child: _VideoPill(
+                        key: duration == null ? null : durationBadgeKey,
+                        duration: duration,
                       ),
                     ),
                   ),
-                ),
-              )
-            else if (item.video)
-              Align(
-                alignment: Alignment.bottomRight,
-                child: Padding(
-                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
-                  child: const _OnPictureIcon(name: 'play'),
                 ),
               ),
             if (selected)
@@ -606,14 +590,78 @@ class _TileFocusState extends State<_TileFocus> {
   }
 }
 
-/// The white of a badge and the dark under it, the same in Day and Evening: a badge sits on
+/// The white of a mark and the dark under it, the same in Day and Evening: a mark sits on
 /// the picture, not on the page.
-({Color on, Color under}) _badgeColours(BuildContext context) {
+({Color on, Color under}) _markColours(BuildContext context) {
   final colors = Theme.of(context).extension<StubeTokens>()?.colors;
   return (
     on: Color((colors ?? StubeColors.light).onMedia),
     under: Color((colors ?? StubeColors.light).media),
   );
+}
+
+/// A dark ring round a glyph or digits, made of copies of them, and one small soft shadow.
+List<Shadow> _ring(Color colour) => <Shadow>[
+  Shadow(color: colour, offset: const Offset(0, 1), blurRadius: 3),
+  for (var i = 0; i < 16; i++)
+    Shadow(
+      color: colour,
+      offset: Offset.fromDirection(i * math.pi / 8, StubeIcon.outlineWidth),
+    ),
+];
+
+/// The play glyph and a video's length on one small dark pill, which carries their contrast.
+class _VideoPill extends StatelessWidget {
+  const _VideoPill({required this.duration, super.key});
+
+  /// The length in words, or null when it is not known.
+  final String? duration;
+
+  /// Dark enough for white text at 4.5:1 over a white picture.
+  static const _depth = 0.65;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    final colours = _markColours(context);
+    final space = tokens?.space1 ?? 0;
+    // Six and two logical pixels on the 4 px grid.
+    final down = space / 2;
+    final across = space + down;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: colours.under.withValues(alpha: _depth),
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: across, vertical: down),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            StubeIcon(
+              'play',
+              size: tokens?.iconSm,
+              color: colours.on,
+              filled: true,
+            ),
+            if (duration case final length?) ...<Widget>[
+              SizedBox(width: space),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
+                child: Text(
+                  length,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colours.on),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _OnPictureIcon extends StatelessWidget {
@@ -622,54 +670,25 @@ class _OnPictureIcon extends StatelessWidget {
   final String name;
 
   @override
-  Widget build(BuildContext context) {
-    final colours = _badgeColours(context);
-    return StubeIcon(
-      name,
-      size: Theme.of(context).extension<StubeTokens>()?.iconSm,
-      color: colours.on,
-      shadow: colours.under,
-    );
-  }
+  Widget build(BuildContext context) => StubeIcon(
+    name,
+    size: Theme.of(context).extension<StubeTokens>()?.iconSm,
+    color: _markColours(context).on,
+    outline: _markColours(context).under,
+    filled: true,
+  );
 }
 
 class _OnPictureMotion extends StatelessWidget {
   const _OnPictureMotion();
 
   @override
-  Widget build(BuildContext context) {
-    final colours = _badgeColours(context);
-    return Icon(
-      Icons.motion_photos_on,
-      size: Theme.of(context).extension<StubeTokens>()?.iconSm,
-      color: colours.on,
-      shadows: <Shadow>[
-        Shadow(color: colours.under, blurRadius: StubeIcon.shadowBlur * 2),
-      ],
-    );
-  }
-}
-
-class _OnPictureText extends StatelessWidget {
-  const _OnPictureText(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final colours = _badgeColours(context);
-    return Text(
-      text,
-      maxLines: 1,
-      softWrap: false,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-        color: colours.on,
-        shadows: <Shadow>[
-          Shadow(color: colours.under, blurRadius: StubeIcon.shadowBlur * 2),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Icon(
+    Icons.motion_photos_on,
+    size: Theme.of(context).extension<StubeTokens>()?.iconSm,
+    color: _markColours(context).on,
+    shadows: _ring(_markColours(context).under),
+  );
 }
 
 class _SectionHeader extends SliverPersistentHeaderDelegate {

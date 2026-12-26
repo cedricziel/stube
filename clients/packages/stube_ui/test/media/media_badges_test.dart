@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -258,25 +261,32 @@ void main() {
           theme: theme,
         ),
       );
-      for (final key in <Key>[_favouriteKey, _durationKey]) {
-        expect(
-          find.descendant(
-            of: find.byKey(key),
-            matching: find.byWidgetPredicate(
-              (w) => w is DecoratedBox || w is ColoredBox,
-            ),
-          ),
-          findsNothing,
-          reason: 'no box hides the picture',
-        );
-      }
+      expect(
+        find.descendant(
+          of: find.byKey(_favouriteKey),
+          matching: find.byType(DecoratedBox),
+        ),
+        findsNothing,
+        reason: 'no box behind a glyph',
+      );
       final onMedia = Color(colors.onMedia);
       final icon = tester.widget<StubeIcon>(_heart(find.byKey(_favouriteKey)));
       expect(icon.color, onMedia);
-      expect(icon.shadow, Color(colors.media));
+      expect(icon.outline, Color(colors.media));
+      expect(icon.filled, isTrue, reason: 'a favourite, not an empty button');
       final text = tester.widget<Text>(find.text('1:05'));
       expect(text.style!.color, onMedia);
-      expect(text.style!.shadows, isNotEmpty);
+      expect(text.style!.shadows, isNull);
+      final play = tester.widget<StubeIcon>(_play(find.byKey(_durationKey)));
+      expect(play.color, onMedia);
+      expect(play.outline, isNull);
+      final box = find.descendant(
+        of: find.byKey(_durationKey),
+        matching: find.byType(DecoratedBox),
+      );
+      final pill =
+          tester.widget<DecoratedBox>(box).decoration as ShapeDecoration;
+      expect(pill.shape, isA<StadiumBorder>());
       // Evening and Day alike: the badge never follows the page's ink.
       expect(_contrast(onMedia, Color(colors.media)), greaterThan(7));
 
@@ -329,6 +339,142 @@ void main() {
       ),
     )) {
       expect((box.decoration! as BoxDecoration).borderRadius, isNull);
+    }
+  });
+
+  for (final (name, dark) in _themes) {
+    testWidgets('rendered_marks_read_over_white_and_black_in_$name', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(400, 400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final theme = _theme(dark);
+      final onMedia = Color(theme.extension<StubeTokens>()!.colors.onMedia);
+      bool white(Color c) => _contrast(c, onMedia) < 1.15;
+      // The worst cases for a mark: the lightest and the darkest picture there is.
+      for (final level in <int>[255, 0]) {
+        for (final motion in <bool>[true, false]) {
+          final shot = await _render(
+            tester,
+            theme,
+            level,
+            marked: true,
+            motion: motion,
+          );
+          if (!motion) {
+            // The length and its glyph sit on a pill; measure the pill around them.
+            final pill = tester.getRect(find.byKey(_durationKey));
+            for (final at in <Offset>[
+              pill.centerLeft + const Offset(3, 0),
+              pill.centerRight - const Offset(3, 0),
+              pill.topCenter + const Offset(0, 1),
+              pill.bottomCenter - const Offset(0, 1),
+            ]) {
+              expect(
+                _contrast(onMedia, shot(at)),
+                greaterThanOrEqualTo(4.5),
+                reason: 'the pill at $at over a $level picture',
+              );
+            }
+            final text = tester.getRect(find.text('1:05'));
+            expect(shot(text.center - Offset(text.width / 8, 0)), onMedia);
+          }
+          for (final (mark, needed) in <(Finder, double)>[
+            (find.byKey(_favouriteKey), 3),
+            if (motion) (find.byIcon(Icons.motion_photos_on), 3),
+          ]) {
+            final area = tester.getRect(mark);
+            var edges = 0;
+            var glyph = 0;
+            for (var y = area.top; y < area.bottom; y += 1 / _scale) {
+              for (var x = area.left; x < area.right; x += 1 / _scale) {
+                final at = Offset(x, y);
+                if (shot(at) != onMedia) continue;
+                glyph++;
+                if (level == 0) continue;
+                for (final step in const <Offset>[
+                  Offset(1, 0),
+                  Offset(-1, 0),
+                  Offset(0, 1),
+                  Offset(0, -1),
+                ]) {
+                  var out = at + step / _scale;
+                  // The second look skips the hairline seams between the blocks of the test font.
+                  if (white(shot(out)) || white(shot(out + step / _scale))) {
+                    continue;
+                  }
+                  // Past the blended rim, within two logical pixels, the outline is solid. A ray that
+                  // grazes a curve stays in the rim for longer than one that meets it head on.
+                  var best = 0.0;
+                  for (var i = 0; i < 6; i++) {
+                    best = math.max(best, _contrast(onMedia, shot(out)));
+                    out += step / _scale;
+                  }
+                  edges++;
+                  expect(
+                    best,
+                    greaterThanOrEqualTo(needed),
+                    reason: '$mark at $at towards $step over white',
+                  );
+                }
+              }
+            }
+            expect(glyph, greaterThan(20), reason: '$mark stays white');
+            if (level == 255) expect(edges, greaterThan(20));
+          }
+          final tile = tester.getRect(find.byType(StubeMediaTile));
+          final picture = _grey(level);
+          for (var y = tile.top + 30; y < tile.bottom - 30; y += 8) {
+            for (var x = tile.left + 1; x < tile.right - 1; x += 8) {
+              expect(
+                shot(Offset(x, y)),
+                picture,
+                reason: 'no shade over the picture at ${Offset(x, y)}',
+              );
+            }
+          }
+          // Not even at the edges beside the marks.
+          for (final at in <Offset>[
+            tile.topCenter + const Offset(0, 1),
+            tile.bottomCenter - const Offset(20, 2),
+          ]) {
+            expect(shot(at), picture, reason: 'no shade at $at');
+          }
+        }
+      }
+    });
+  }
+
+  testWidgets('a_video_without_a_length_keeps_the_pill_round_its_glyph', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(_tile(const StubeMediaItem(id: 'v', caption: 'Day', video: true))),
+    );
+    final pill = find.ancestor(
+      of: _play(find.byType(StubeMediaTile)),
+      matching: find.byWidgetPredicate(
+        (w) => w is DecoratedBox && w.decoration is ShapeDecoration,
+      ),
+    );
+    expect(pill, findsOneWidget);
+    expect(find.byKey(_durationKey), findsNothing);
+  });
+
+  testWidgets('a_tile_without_marks_is_the_picture_alone', (tester) async {
+    tester.view.physicalSize = const Size(400, 400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final shot = await _render(tester, _theme(false), 255, marked: false);
+    final tile = tester.getRect(find.byType(StubeMediaTile)).deflate(1);
+    for (final at in <Offset>[
+      tile.topLeft,
+      tile.topRight,
+      tile.bottomLeft,
+      tile.bottomRight,
+    ]) {
+      expect(shot(at), _grey(255));
     }
   });
 
@@ -402,4 +548,87 @@ void main() {
       );
     }
   }
+}
+
+const _opaque = 255;
+
+/// How many pixels of a rendered tile make one logical pixel.
+const _scale = 3.0;
+
+Color _grey(int level) => Color.fromARGB(_opaque, level, level, level);
+
+/// Draws one tile over a picture of one grey [level] and returns the colour at a point.
+Future<Color Function(Offset)> _render(
+  WidgetTester tester,
+  ThemeData theme,
+  int level, {
+  required bool marked,
+  bool motion = false,
+}) async {
+  final bytes = (await tester.runAsync(() => _solidPng(level)))!;
+  final provider = MemoryImage(bytes);
+  final boundary = GlobalKey();
+  await tester.pumpWidget(
+    _app(
+      RepaintBoundary(
+        key: boundary,
+        child: _tile(
+          StubeMediaItem(
+            id: 'v',
+            caption: 'Day',
+            thumb: provider,
+            video: marked && !motion,
+            hasMotion: motion,
+            favourite: marked,
+            duration: marked && !motion ? const Duration(seconds: 65) : null,
+          ),
+        ),
+      ),
+      theme: theme,
+    ),
+  );
+  await tester.runAsync(
+    () => precacheImage(provider, tester.element(find.byType(StubeMediaTile))),
+  );
+  await tester.pump();
+  final render = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(boundary),
+  );
+  final image = (await tester.runAsync(
+    () => render.toImage(pixelRatio: _scale),
+  ))!;
+  final data = (await tester.runAsync(
+    () => image.toByteData(format: ui.ImageByteFormat.rawRgba),
+  ))!;
+  final origin = tester.getTopLeft(find.byKey(boundary));
+  return (Offset at) {
+    final i =
+        (((at.dy - origin.dy) * _scale).floor() * image.width +
+            ((at.dx - origin.dx) * _scale).floor()) *
+        4;
+    return Color.fromARGB(
+      _opaque,
+      data.getUint8(i),
+      data.getUint8(i + 1),
+      data.getUint8(i + 2),
+    );
+  };
+}
+
+Future<Uint8List> _solidPng(int level) async {
+  final pixels = Uint8List.fromList(<int>[
+    for (var i = 0; i < 16 * 16; i++) ...<int>[level, level, level, 255],
+  ]);
+  final done = Completer<ui.Image>();
+  ui.decodeImageFromPixels(
+    pixels,
+    16,
+    16,
+    ui.PixelFormat.rgba8888,
+    done.complete,
+  );
+  final data = await (await done.future).toByteData(
+    format: ui.ImageByteFormat.png,
+  );
+  return data!.buffer.asUint8List();
 }
