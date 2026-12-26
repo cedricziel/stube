@@ -5679,11 +5679,13 @@ dependencies = [
 name = "stube-photos"
 version = "0.1.0"
 dependencies = [
+ "astral_async_zip",
  "axum",
  "base64 0.23.1",
  "blake3",
  "bytes",
  "chrono",
+ "futures-lite",
  "futures-util",
  "getrandom 0.4.4",
  "http",
@@ -5704,6 +5706,7 @@ dependencies = [
  "stube-testkit",
  "stube-web-embed",
  "stube-xmp",
+ "stube-zip-stream",
  "tempfile",
  "thiserror 2.0.24",
  "time",

@@ -85,7 +85,7 @@ The answer to the request SHALL give the number of items as the album counts the
 
 ### Requirement: Names follow what the person may know
 
-An entry SHALL be named as `GET /assets/{id}/original` names the same photo for the same person: the file's own name for a person who holds it in their library, `YYYY-MM-DD_HHMMSS.ext` for a person who only sees it. A name that is taken SHALL get ` (2)`, ` (3)` before the extension, compared without regard to case.
+An entry SHALL be named as `GET /assets/{id}/original` names the same photo for the same person: the file's own name for a person who holds it in their library, `YYYY-MM-DD_HHMMSS.ext` for a person who only sees it. A name that is taken SHALL get ` (2)`, ` (3)` before the extension, compared without regard to case. Every entry name SHALL be one path component, made so before names are compared.
 
 #### Scenario: Library names
 
@@ -97,6 +97,16 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 - **WHEN** B downloads photos that B only sees through an album
 - **THEN** the entries are named by their capture time and nothing in the ZIP shows the owner's file or folder names
 
+#### Scenario: A name that could leave the folder
+
+- **WHEN** a photo is named `..\..\x.jpg`, `a/b.jpg` or `..`, or holds a control character
+- **THEN** `/`, `\` and control characters are escaped as `%XX` and `.`, `..` and an empty name never stand for themselves, so its entry is `..%5C..%5Cx.jpg`, `a%2Fb.jpg`, `%2E%2E` or the character as `%XX`, never a path, and two names that become equal this way are numbered
+
+#### Scenario: A clip's extension
+
+- **WHEN** anyone downloads a Live Photo, the owner and a person who holds only the still included, and the clip's file name ends in something that is not plainly an extension
+- **THEN** the clip is named like its still, without an extension, and nothing of the clip's file name is in the ZIP; a plain extension is kept in lower case
+
 #### Scenario: A burst
 
 - **WHEN** three photos taken in the same second go to someone who only sees them
@@ -104,7 +114,7 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 
 ### Requirement: A Live Photo brings both parts
 
-A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's own extension and numbered together with it. A clip the person may not read SHALL be left out without a word, in the ZIP, in the answer's `items` and `bytes` and in the report alike, and its still SHALL look like an ordinary photo.
+A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's plain extension, in lower case or none, and numbered together with it. A clip the person may not read SHALL be left out without a word, in the ZIP, in the answer's `items` and `bytes` and in the report alike, and its still SHALL look like an ordinary photo.
 
 #### Scenario: Both parts
 

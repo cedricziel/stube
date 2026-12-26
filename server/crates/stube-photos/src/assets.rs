@@ -421,6 +421,8 @@ pub(crate) struct OriginalSource {
     pub(crate) etag: Option<String>,
     /// The name to download it as: the file's own only for someone who holds it.
     pub(crate) name: String,
+    /// When it was taken, for the time of its entry in an archive.
+    pub(crate) taken_at: OffsetDateTime,
 }
 
 /// The file of asset `id` for a caller who may see it, under the rules of [`visible_asset`].
@@ -451,6 +453,7 @@ pub(crate) async fn original_source(
         file: row.file_id,
         etag: row.file_etag,
         name,
+        taken_at: row.taken_at,
     })
 }
 
@@ -466,16 +469,19 @@ fn download_name(taken: time::PrimitiveDateTime, file_name: &str) -> String {
         taken.minute(),
         taken.second()
     );
-    let extension = file_name.rsplit_once('.').map(|(_, extension)| extension);
-    match extension {
-        Some(extension)
-            if (1..=8).contains(&extension.len())
-                && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
-        {
-            format!("{stem}.{}", extension.to_ascii_lowercase())
-        }
-        _ => stem,
+    match plain_extension(file_name) {
+        Some(extension) => format!("{stem}.{}", extension.to_ascii_lowercase()),
+        None => stem,
     }
+}
+
+/// The extension of `file_name` when it is plainly one: 1 to 8 ASCII letters or digits after the
+/// last dot. Anything else may be a piece of the owner's file name.
+pub(crate) fn plain_extension(file_name: &str) -> Option<&str> {
+    let (_, extension) = file_name.rsplit_once('.')?;
+    ((1..=8).contains(&extension.len())
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+    .then_some(extension)
 }
 
 fn view(

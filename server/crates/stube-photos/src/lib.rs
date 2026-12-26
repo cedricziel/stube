@@ -19,6 +19,7 @@ mod copies;
 mod curation;
 mod derive;
 mod download_address;
+mod download_stream;
 mod downloads;
 mod extract;
 mod geocode;
