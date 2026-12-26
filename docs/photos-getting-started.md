@@ -158,6 +158,22 @@ If Backup says your phone could not schedule automatic backup, your choice is st
 
 If automatic backup is on and no backup has finished for 24 hours, the Library and the Backup screen say since when, and why the last try stopped. Press **Open Backup** on the Library to see what to do. If the backup only waits for the phone, such as for Wi-Fi, the charger or a network connection, just the Backup screen says so. The notice goes after the next backup that finishes. This phone shows no system notification for it.
 
+## Upload from your computer
+
+Current `main`, unreleased: you can also add photos and videos from Photos on the web, in your browser.
+
+1. Open the Photos timeline.
+2. Choose **Upload** and pick your files, or drop them on the page.
+3. Follow each file under **Uploads**. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
+
+You need a home space of your own in Files. Without one, for example as a guest, you do not see **Upload**. It is also missing when you open Photos through a shared link.
+
+A file that says **Already in your library** is not sent again. A file type Photos does not support is skipped and named in the list, and the other files continue.
+
+Uploads go to the folder **Uploaded to Photos** in your home space. If you have shared that folder, Photos uses **Uploaded to Photos (2)** instead, and so on, so that new uploads stay private. If your whole home space is shared, Photos asks first: choose **Upload anyway** if others may see the files, or **Cancel uploads**.
+
+You can close the Photos window in the web desktop while files upload, but keep the browser page open. The browser warns you before you close or reload it. If your storage is full, the files that are left fail. Make room, then choose **Retry** beside each one.
+
 ## Regenerate the sample renders
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
