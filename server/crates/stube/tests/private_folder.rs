@@ -198,6 +198,21 @@ async fn revoke_link_parity() {
         "denied",
     );
     hidden(&hidden_link);
+    let limited = f.token_for(member, "agent", "core:write files:read", "/mcp");
+    let unknown = format!("stube:core:link:{}", uuid::Uuid::now_v7());
+    for candidate in [&id, &unknown] {
+        let reply = f.mcp_call(
+            &limited,
+            tool,
+            &json!({"id":candidate,"idempotency_key":candidate}),
+        );
+        assert_eq!(
+            reply.tool_problem()["type"],
+            hidden_link.problem(),
+            "{}",
+            reply.text
+        );
+    }
     assert_eq!(
         f.mcp_call(
             &f.token("agent", "core:read files:write", "/mcp", f.home),
@@ -282,6 +297,18 @@ async fn revoke_link_confirmation() {
     let owner = f.token("agent", "core:write files:write", "/mcp", f.home);
     let args = json!({"id":id,"idempotency_key":"stop"});
     let tool = "core_revoke_share_link";
+    let invalid = f.mcp_call(
+        &owner,
+        tool,
+        &json!({
+            "id":"https://example.invalid/#synthetic-bearer", "idempotency_key":"invalid"
+        }),
+    );
+    assert_eq!(
+        invalid.tool_problem()["type"],
+        "urn:stube:problem:validation"
+    );
+    assert!(!invalid.text.contains("synthetic-bearer"));
     let refused = f.mcp_call(&owner, tool, &args);
     assert_eq!(
         refused.tool_problem()["type"],

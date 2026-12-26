@@ -496,9 +496,6 @@ pub(crate) async fn revoke_with_replay(
         return Err(Problem::core(CoreProblem::NotFound));
     };
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
-    if replay.is_some() {
-        require_revoke_grant(tx.conn(), household, principal, &object).await?;
-    }
     if !crate::shares::module_enabled(ctx, household, &object).await? {
         return Err(Problem::core(CoreProblem::NotFound));
     }
@@ -511,6 +508,9 @@ pub(crate) async fn revoke_with_replay(
             .access(&mut tx, principal, "share", &object)
             .await?
             .require()?;
+    }
+    if replay.is_some() {
+        require_revoke_grant(tx.conn(), household, principal, &object).await?;
     }
     if let Some(ToolReplay::Stored(value)) = replay {
         tx.commit().await?;

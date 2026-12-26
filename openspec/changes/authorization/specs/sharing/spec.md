@@ -429,6 +429,12 @@ The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shar
 - **WHEN** either the agent token or the current app approval lacks write scope for the linked module, even on a retry
 - **THEN** the call fails without changing guest access
 
+#### Scenario: A private link and its bearer stay private
+
+- **WHEN** a non-creator without object visibility or module write scope attempts revocation
+- **THEN** a private link and an unknown link both return not found
+- **AND** submitting a guest URL instead of a link ID fails validation without echoing the submitted URL
+
 #### Scenario: Share awaits confirmation
 
 - **WHEN** an agent calls `core_share` on album A
