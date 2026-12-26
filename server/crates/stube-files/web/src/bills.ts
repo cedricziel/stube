@@ -8,13 +8,18 @@ export interface Match {
   original: FileNode;
 }
 
-async function readKey(file: File) {
+export async function identity(file: File) {
   if (file.size > 16384) throw new Error("Invalid key file");
   const keys = (await file.text())
     .split(/\r?\n/)
     .filter((line) => line.startsWith("AGE-SECRET-KEY-"));
   const [key] = keys;
   if (!key || keys.length !== 1) throw new Error("Choose one bill identity");
+  return key;
+}
+
+async function readKey(file: File) {
+  const key = await identity(file);
   const { Decrypter } = await import("age-encryption");
   const reader = new Decrypter();
   reader.addIdentity(key);
