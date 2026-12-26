@@ -140,6 +140,16 @@
   let touchTarget = $state(44);
   const failed = new SvelteSet<string>();
 
+  /** How often an open album is read again, for what others added. */
+  const REFRESH_MS = 30_000;
+
+  /** Reads the album again where somebody may be looking and nothing else is at work on it. */
+  function refresh(): void {
+    if (document.visibilityState !== "visible" || status !== "ready") return;
+    if (bulkBusy || recovering || pending.size > 0 || more === "loading") return;
+    void revalidate(true);
+  }
+
   const controller = new AbortController();
   const stop = () => {
     controller.abort();
@@ -153,7 +163,13 @@
     baseRow = (token("--space-16") ?? 64) * 3;
     touchTarget = token("--touch-target") ?? 44;
     void load();
+    const timer = setInterval(refresh, REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
       signal.removeEventListener("abort", stop);
       stop();
     };
@@ -577,8 +593,11 @@
   /** Counts the re-reads started; only the latest one may replace what is shown. */
   let revalidation = 0;
 
-  /** Reads every page that is shown again, after a write that may have taken a photo out. */
-  async function revalidate(): Promise<void> {
+  /**
+   * Reads every page that is shown again, after a write that may have taken a photo out, or
+   * `quiet`ly for what others did: then nothing moves unless the photos did.
+   */
+  async function revalidate(quiet = false): Promise<void> {
     const used = cursors;
     const generation = ++revalidation;
     const mine = epoch;
@@ -610,8 +629,14 @@
     }
     if (controller.signal.aborted || cursors !== used || generation !== revalidation || mine !== epoch)
       return;
-    items = untaken(fresh);
+    const next = untaken(fresh);
     nextCursor = last;
+    if (quiet) {
+      if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id)) return;
+      // The album's cover and revision moved with its photos.
+      void onrefresh?.();
+    }
+    items = next;
     revalidations += 1;
   }
 
@@ -768,7 +793,7 @@
     onsetcover={(asset: string) => void setCover(asset)}
     {coverPending}
     {notice}
-    onstate={revalidate}
+    onstate={() => revalidate()}
     {onannounce}
     {signal}
     onclose={viewerClosed}
