@@ -730,7 +730,9 @@ async fn recovery_code_status_says_whether_one_is_left() {
     let after = api.get(&me, "/me/recovery-codes").await;
     assert_eq!(after.body, json!({ "unused": true }));
 
-    let files_only = f.principal(bob, Some((home, Role::Member)), &["files:read"]);
-    let refused = api.get(&files_only, "/me/recovery-codes").await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let carol = f.account("carol").await;
+    f.member(home, carol, "member").await;
+    let other = f.principal(carol, Some((home, Role::Member)), &["openid", "core:read"]);
+    let theirs = api.get(&other, "/me/recovery-codes").await;
+    assert_eq!(theirs.body, json!({ "unused": false }), "another account's codes");
 }

@@ -240,7 +240,7 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$p
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The web desktop's API, and the token lists, need a signed-in person: a problem,
 # never a page.
-for path in ui/manifest ui/desktop me/tokens me/app-passwords household/former-members; do
+for path in ui/manifest ui/desktop me/tokens me/app-passwords me/recovery-codes household/former-members; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
