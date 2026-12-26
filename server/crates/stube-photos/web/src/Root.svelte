@@ -18,7 +18,6 @@
     type MonthRows,
   } from "./rows.ts";
   import PhotosNav from "./PhotosNav.svelte";
-  import PhoneBackups from "./PhoneBackups.svelte";
   import Uploads from "./Uploads.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
@@ -77,6 +76,10 @@
    */
   const showsTiles = (month: MonthState | undefined): boolean =>
     month?.status === "ready" || (month?.status === "loading" && month.refreshing === true);
+
+  // Fetched beside the timeline rather than with it; see the module's bundle budget.
+  const phoneBackups = import("./PhoneBackups.svelte");
+  phoneBackups.catch(() => undefined);
 
   let { ctx }: { ctx: ModuleContext } = $props();
   /**
@@ -1417,13 +1420,18 @@
 {/snippet}
 
 {#snippet phoneLine()}
-  <PhoneBackups
-    api={ctx.api}
-    signal={ctx.signal}
-    variant="line"
-    last={phoneStatus}
-    onstatus={tellPhones}
-  />
+  <!-- Nobody asked for it, so a part that cannot be fetched only leaves the line out. -->
+  {#await phoneBackups then { default: PhoneBackups }}
+    <PhoneBackups
+      api={ctx.api}
+      signal={ctx.signal}
+      variant="line"
+      last={phoneStatus}
+      onstatus={tellPhones}
+    />
+  {:catch}
+    <!-- Left out. -->
+  {/await}
 {/snippet}
 
 <!-- The button does by keyboard what a drop does. -->

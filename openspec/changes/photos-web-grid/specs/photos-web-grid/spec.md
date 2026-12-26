@@ -31,3 +31,17 @@ A video SHALL show a play mark and, when known, its length; a favourite SHALL sh
 
 - **WHEN** a favourite video of 65 seconds is shown
 - **THEN** it carries a heart and the length 1:05
+
+### Requirement: A part that cannot be loaded is said
+
+The web module SHALL say in words when a part it fetches on demand cannot be loaded, and SHALL offer to reload the page unless files wait to be uploaded. It SHALL fetch the part again the next time it is asked for, and SHALL show that it is loading meanwhile.
+
+#### Scenario: A part fails and is asked for again
+
+- **WHEN** a part cannot be loaded and the member asks for it again
+- **THEN** the first try is said with a way on, and the second try shows the part
+
+#### Scenario: Files wait
+
+- **WHEN** a part cannot be loaded while dropped files wait to be uploaded
+- **THEN** no reload button is offered and the member is told the files are not uploaded yet

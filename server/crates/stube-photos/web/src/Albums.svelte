@@ -22,6 +22,7 @@
   } from "./albums.ts";
   import AlbumDetailScreen from "./AlbumDetail.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
+  import Lazy from "./Lazy.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
   import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
@@ -598,7 +599,8 @@
   aria-busy={status === "loading" || undefined}
 >
   {#if listing === "left"}
-    {#await import("./LeftBehindAlbums.svelte") then { default: LeftBehindAlbums }}
+    <Lazy load={() => import("./LeftBehindAlbums.svelte")} onback={backFromLeftBehind}>
+      {#snippet children({ default: LeftBehindAlbums })}
       <LeftBehindAlbums
         {api}
         signal={controller.signal}
@@ -610,7 +612,8 @@
         }}
         {onannounce}
       />
-    {/await}
+      {/snippet}
+    </Lazy>
   {:else}
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
