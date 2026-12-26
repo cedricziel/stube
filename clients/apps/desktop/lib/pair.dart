@@ -16,7 +16,9 @@ typedef _Json = Map<String, dynamic>;
 /// One account-bound pairing, loaded only after acquiring the process lock.
 final class Pair {
   /// Opens a journal in the private application directory.
-  Pair(this.home, this.client, this.owner) {
+  Pair(this.home, this.client, this.owner, {void Function(String)? progress})
+    : _showPath = progress == null,
+      _report = progress ?? stdout.writeln {
     if (_journal.existsSync()) {
       _data = jsonDecode(_journal.readAsStringSync()) as _Json;
       if (jsonEncode(_data['owner']) != jsonEncode(owner)) {
@@ -24,6 +26,12 @@ final class Pair {
       }
     }
   }
+
+  final bool _showPath;
+  final void Function(String) _report;
+
+  /// Last pass where every paired file was verified.
+  String? get lastCheck => _data['checked'] as String?;
 
   /// Private state directory.
   final Directory home;
@@ -79,13 +87,13 @@ final class Pair {
                   .where((n) => n.name.toLowerCase() == node.name.toLowerCase())
                   .length !=
               1) {
-        stdout.writeln('Excluded ${jsonEncode(node.name)}');
+        _report('Excluded ${jsonEncode(node.name)}');
         continue;
       }
       _entries[node.name] = <String, dynamic>{'id': node.id};
     }
     _save();
-    stdout.writeln('Offline folder ${docs.path}');
+    if (_showPath) stdout.writeln('Offline folder ${docs.path}');
     await _receive(items);
   }
 
@@ -108,7 +116,7 @@ final class Pair {
 
   /// Reauthorize before examining any local edit.
   Future<void> check({void Function(String)? report}) async {
-    if (_data['folders'] != null) return _treeCheck(report ?? stdout.writeln);
+    if (_data['folders'] != null) return _treeCheck(report ?? _report);
     final items = await children(FilesBackupClient(client), folder!);
     await _receive(items);
   }
@@ -125,15 +133,15 @@ final class Pair {
           ? 'Missing or moved in Files'
           : await _sync(entry, node, local);
       if (result != null) complete = false;
-      stdout.writeln('${result ?? "Verified"} ${jsonEncode(name)}');
+      _report('${result ?? "Verified"} ${jsonEncode(name)}');
     }
     for (final node in items.where((n) => !_entries.containsKey(n.name))) {
-      stdout.writeln('Outside pairing in Files ${jsonEncode(node.name)}');
+      _report('Outside pairing in Files ${jsonEncode(node.name)}');
     }
     for (final file in local.listSync(followLinks: false)) {
       final name = file.path.split('/').last;
       if (!_entries.containsKey(name)) {
-        stdout.writeln('Outside pairing locally ${jsonEncode(name)}');
+        _report('Outside pairing locally ${jsonEncode(name)}');
       }
     }
     if (complete) {
@@ -182,7 +190,7 @@ final class Pair {
         return 'Review displaced draft in ${displaced.path}';
       }
       entry.remove('recovery');
-      stdout.writeln('Previous copy kept in ${displaced.path}');
+      _report('Previous copy kept in ${displaced.path}');
     }
     if (baseline != node.blake3) {
       entry['hash'] = node.blake3;
@@ -197,13 +205,4 @@ final class Pair {
       'Offline folder ${local.path}\nLast check ${_data['checked'] ?? "incomplete"}',
     );
   }
-}
-
-void _disconnect(Directory home) {
-  final journal = File('${home.path}/pair.json');
-  if (!journal.existsSync()) return;
-  stdout.writeln(
-    'Both copies stay. Pending edits will no longer be sent. Type disconnect to confirm.',
-  );
-  if (stdin.readLineSync() == 'disconnect') Pair.disconnect(home);
 }

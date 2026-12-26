@@ -23,3 +23,5 @@ None. The active Files change excludes desktop clients from its own scope and al
 ## Impact
 
 A desktop client of the Files module uses existing listing, download and conditional replacement operations under RFC 9110. No new or changed REST endpoints, MCP tools, resources or core services. The pilot covers existing regular files in one folder. New file publication, recursive sync, renames, deletion propagation, external mounts, virtual files and Nextcloud client compatibility are out of scope.
+
+Linux members can choose a Home folder, verify copies and stop sync in a window without a terminal. Only sign-in uses the system browser. This uses existing Files operations. Cross-client status and control remain outstanding under #1824.

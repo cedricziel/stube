@@ -61,7 +61,7 @@ extension Tree on Pair {
           throw StateError('Ambiguous names in Files');
         }
         if (!safeName(node.name) || !node.managed) {
-          stdout.writeln('Excluded ${jsonEncode(path)}');
+          _report('Excluded ${jsonEncode(path)}');
           continue;
         }
         nodes[path] = node;
@@ -127,7 +127,7 @@ extension Tree on Pair {
           entry['pending'] != null ||
           entry['conflict'] == true;
       if (node?.id != known[path] || observed && _kind(path) != kind) {
-        stdout.writeln(
+        _report(
           'Rename or deletion unsupported. Restore ${jsonEncode(path)}',
         );
         return;
@@ -160,7 +160,7 @@ extension Tree on Pair {
                 Directory('/proc/self/fd/$fd/${node.name}').createSync(),
           );
         } else if (kind != FileSystemEntityType.directory) {
-          stdout.writeln('Folder blocked by local item ${jsonEncode(path)}');
+          _report('Folder blocked by local item ${jsonEncode(path)}');
           return;
         }
         if (!known.containsKey(path)) {
@@ -176,7 +176,7 @@ extension Tree on Pair {
       }
       final result = await _sync(_entries[path] as _Json, node, dir);
       if (result != null) complete = false;
-      stdout.writeln('${result ?? "Verified"} ${jsonEncode(path)}');
+      _report('${result ?? "Verified"} ${jsonEncode(path)}');
     }
     for (final path in _localOnly(remote)) {
       if (_data['create'] == true) {
