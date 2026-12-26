@@ -74,3 +74,9 @@ The locked content-write check excludes unpublished guarded rows for REST and We
 ## Browser source
 
 The shell allows same-origin connections only. Keep that restriction and use the File System Access API with read permission for one user-picked, fully synced directory. List entries including empty directories and inspect file metadata locally. Do not follow up with a server fetch, ask for credentials, persist handles or enqueue ordinary uploads. Only the local snapshot is observable. A missing remote item or sync exclusion cannot be detected. Say so before selection. Discard results on close and stop scanning on session teardown. A denied root or partial root listing cannot yield a preview. Discard partial child listings and name those gaps.
+
+## Consent and recovery in Files web
+
+Keep the selected directory and file snapshots in the dialog. Let the member review the source inventory, their signed-in Stube account and household, and a fresh destination name in Home. Only an explicit copy action starts writes. The Files web client uses the same keyed, private writes and BLAKE3 checks as the WebDAV client. The picker supplies local snapshots instead of WebDAV validators. Verify the source again against its handle and compare the created node and the parent listing to the expected identity, name, size, date and digest. Stop if a source changes, access is lost, or the private path can no longer be proved. Do not retry uploads through the ordinary Files queue, which allows renaming and shared folders.
+
+First allow retry within the open dialog. Keep the key and hash for each pending write and each returned node ID for reconciliation. Follow with recovery after a browser restart. A closed dialog must never imply that partially created files have been removed.
