@@ -26,7 +26,7 @@ const photosSendCopySweepAge = Duration(hours: 1);
 const photosSendCopyTeardownWait = Duration(seconds: 2);
 
 const _folder = 'stube-send-copy';
-const _sniffBytes = 32;
+const _sniffBytes = 64;
 const _longestName = 60;
 const _flushAfterBytes = 1024 * 1024;
 
@@ -333,8 +333,8 @@ class PhotosCopyKind {
   /// another folder, such as the share plugin's cache.
   static Set<String> get fileNames => {
     for (final kind in [unknown, ..._kinds.values]) 'Photo${kind.extension}',
-    'Video.mp4',
-    'Video.mov',
+    for (final extension in ['', '.mp4', '.mov', '.webm', '.mkv', '.avi'])
+      'Video$extension',
   };
 
   static const _kinds = {
@@ -359,21 +359,35 @@ class PhotosCopyKind {
         : const PhotosCopyKind._('video/mp4', '.mp4');
   }
 
-  /// The kind of a file the library calls a video, whatever its brand: any ISO or `QuickTime`
-  /// container, or null when [head] starts like neither. Old `QuickTime` movies carry no brand.
-  static PhotosCopyKind? video(List<int> head) {
-    final atom = head.length >= 8
-        ? String.fromCharCodes(head.sublist(4, 8))
-        : '';
-    return switch (atom) {
-      'ftyp' => clip(head),
-      'moov' ||
-      'mdat' ||
-      'wide' ||
-      'free' ||
-      'skip' => const PhotosCopyKind._('video/quicktime', '.mov'),
-      _ => null,
-    };
+  /// The kind of a file the library calls a video, from a signature in [head]: any ISO
+  /// container whatever its brand, `QuickTime` without one, `WebM`, Matroska or AVI. Anything
+  /// else stays [unknown]: no type is made up.
+  static PhotosCopyKind video(List<int> head) {
+    String text(int from, int to) =>
+        head.length < to ? '' : String.fromCharCodes(head.sublist(from, to));
+    final atom = text(4, 8);
+    if (atom == 'ftyp') return clip(head);
+    // Old `QuickTime` movies carry no brand.
+    if (const {'moov', 'mdat', 'wide', 'free', 'skip'}.contains(atom)) {
+      return const PhotosCopyKind._('video/quicktime', '.mov');
+    }
+    if (text(0, 4) == 'RIFF' && text(8, 12) == 'AVI ') {
+      return const PhotosCopyKind._('video/x-msvideo', '.avi');
+    }
+    if (text(0, 4) != '\x1A\x45\xDF\xA3') return unknown;
+    // The EBML header names its format in the DocType element, id 0x4282, whose length here
+    // takes one byte.
+    for (var i = 4; i + 3 <= head.length; i++) {
+      if (head[i] != 0x42 || head[i + 1] != 0x82 || head[i + 2] < 0x80) {
+        continue;
+      }
+      return switch (text(i + 3, i + 3 + head[i + 2] - 0x80)) {
+        'webm' => const PhotosCopyKind._('video/webm', '.webm'),
+        'matroska' => const PhotosCopyKind._('video/x-matroska', '.mkv'),
+        _ => unknown,
+      };
+    }
+    return unknown;
   }
 
   /// The kind [head] (the first bytes of a file) starts like.
@@ -643,7 +657,8 @@ class PhotosSendCopyService {
     withMotion: withMotion,
     deliver: (file, motion, given, interrupted) async {
       final target = saver;
-      if (target == null || file.name == 'Photo') {
+      // Without an extension the type is unknown, and a library cannot take that.
+      if (target == null || file.name == 'Photo' || file.name == 'Video') {
         return PhotosSendCopyStatus.unsupported;
       }
       if (!await target.requestAccess()) {
@@ -877,9 +892,9 @@ class PhotosSendCopyService {
       final kind = motion
           ? PhotosCopyKind.clip(bytes)
           : ofVideo
-          ? PhotosCopyKind.video(bytes)!
+          ? PhotosCopyKind.video(bytes)
           : PhotosCopyKind.of(bytes);
-      final video = !motion && kind.mimeType.startsWith('video/');
+      final video = !motion && (ofVideo || kind.mimeType.startsWith('video/'));
       if (video) limit = maxVideoBytes;
       final name =
           '${motion
@@ -903,9 +918,6 @@ class PhotosSendCopyService {
       sink!.add(head.takeBytes());
     }
 
-    // A video in no container known here would be stored as a file nothing can play.
-    bool nameless() => ofVideo && PhotosCopyKind.video(head.toBytes()) == null;
-
     try {
       while (true) {
         final step = await Future.any<Object>([
@@ -926,10 +938,7 @@ class PhotosSendCopyService {
         final writing = sink;
         if (writing == null) {
           head.add(chunk);
-          if (head.length >= _sniffBytes) {
-            if (nameless()) return PhotosSendCopyStatus.unsupported;
-            open();
-          }
+          if (head.length >= _sniffBytes) open();
           // The first chunks are counted before the kind, and so the limit, is known.
           if (sink != null && total > limit) {
             return PhotosSendCopyStatus.tooLarge;
@@ -945,10 +954,7 @@ class PhotosSendCopyService {
         }
       }
       if (total == 0) return PhotosSendCopyStatus.failed;
-      if (sink == null) {
-        if (nameless()) return PhotosSendCopyStatus.unsupported;
-        open();
-      }
+      if (sink == null) open();
       if (total > limit) return PhotosSendCopyStatus.tooLarge;
       final writing = sink!;
       closing = true;

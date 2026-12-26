@@ -210,6 +210,7 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 ## 35. Offer recovery codes
 
 - [x] 35.1 After the first sign-in method, offer recovery codes (copy, download, "Later"), remind on `/account/security` while there are none, and resume the authorization request a recovery-code sign-in came with (marked, forgotten on any other session change); prove with `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes`, `a_recovery_code_sign_in_returns_to_the_app_that_asked`, `later_returns_to_the_app_after_the_last_recovery_code`, `only_a_marked_app_request_is_remembered`, `a_page_visit_while_held_back_changes_nothing_remembered`, `signing_out_and_signing_in_again_forget_the_remembered_place` and `the_recovery_code_page_says_what_to_do_without_a_code`
+- [x] 35.2 Say in web settings when there is no recovery code (`GET /api/v1/me/recovery-codes`), and mention old codes only when a set replaces unused ones; prove with `tests/api_me.rs::recovery_code_status_says_whether_one_is_left`, `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes` and `recovery_codes_missing_is_said_until_a_set_exists` in `web/system`
 
 ## 32. Former members
 
@@ -230,6 +231,7 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 ## 37. An invitation makes an account only with its first sign-in method
 
 - [x] 37.1 An account, its membership, the use of the invitation and a first password or passkey are saved in one transaction, or none; prove with `tests/invite_join.rs`.
+- [x] 37.2 The invite page takes the first passkey, or password and code, before the account exists, and counts guesses sent by POST against the address; prove with `tests/invite_page.rs` (`visitor_adds_a_password_and_joins_at_once`, `visitor_adds_a_passkey_and_joins_at_once`, `leaving_the_page_or_a_wrong_code_keeps_the_invitation_and_the_name`, `taken_username_is_409_and_creates_nothing`, `guessing_links_by_post_is_rate_limited_too`) and `tests/invite_join.rs` (a link that dies during set-up, one new-member event, a sign-up ceremony that works once, expires and adds nothing to an account).
 
 ## 31. Final verification
 

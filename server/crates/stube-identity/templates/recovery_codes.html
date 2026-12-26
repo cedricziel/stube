@@ -3,7 +3,7 @@
 {% block head %}<script src="/static/codes.js" defer></script>{% endblock %}
 {% block content %}
 <h1>Save these recovery codes</h1>
-<p>Keep these somewhere safe. Each code works once. They are shown only now; your old codes no longer work.</p>
+<p>Keep these somewhere safe. Each code works once. They are shown only now{% if replaced %}; your old codes no longer work{% endif %}.</p>
 <ol class="codes">
 {% for code in codes %}<li><code>{{ code }}</code></li>
 {% endfor %}</ol>

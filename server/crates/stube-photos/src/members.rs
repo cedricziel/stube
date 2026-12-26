@@ -287,6 +287,11 @@ async fn forget(
             .await
             .map_err(|error| Problem::internal(&crate::curation::JobFailed(error)))?;
     }
+    sqlx::query("DELETE FROM m_photos.album_visits WHERE account_id = $1")
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     sqlx::query("DELETE FROM m_photos.home_spaces WHERE account_id = $1")
         .bind(account)
         .execute(tx.conn())
@@ -913,6 +918,13 @@ mod tests {
         let mine = world.own_photo().await;
         let carols = world.carol_adds().await;
         world.check().await;
+        world
+            .statement(
+                "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, looked_at) \
+                 SELECT household_id, $1, id, now() FROM m_photos.albums",
+                uuid(&world.carol),
+            )
+            .await;
 
         world
             .statement(
@@ -924,6 +936,12 @@ mod tests {
             .deliver("dev.stube.core.account.deleted", &world.carol)
             .await;
 
+        assert_eq!(
+            world
+                .count("SELECT count(*) FROM m_photos.album_visits")
+                .await,
+            0
+        );
         assert_eq!(world.bob_sees([mine, carols]).await, [true, false]);
         assert_eq!(
             world

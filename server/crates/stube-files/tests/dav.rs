@@ -129,6 +129,22 @@ impl World {
         id
     }
 
+    /// A dead property `DAV:name` stored for `node`, as an earlier `PROPPATCH` left it.
+    async fn stored_property(&self, node: Uuid, name: &str, value: &str) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "INSERT INTO m_files.dav_props (household_id, node_id, namespace, name, value) \
+             VALUES (core.current_household(), $1, 'DAV:', $2, $3)",
+        )
+        .bind(node)
+        .bind(name)
+        .bind(value)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Attaches the configured `media` mount to the home root; returns the mount folder.
     async fn attach_media(&self) -> (Uuid, Uuid) {
         let request = AttachRequest {
@@ -728,4 +744,114 @@ async fn dav_on_disabled_module_is_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body.is_empty());
     assert!(headers.get(header::CONTENT_TYPE).is_none());
+}
+
+/// The `DAV:propfind` body a Mac network drive sends for the size of a volume.
+const QUOTA: &str = "<?xml version=\"1.0\"?><D:propfind xmlns:D=\"DAV:\"><D:prop>\
+     <D:quota-available-bytes/><D:quota-used-bytes/></D:prop></D:propfind>";
+
+#[tokio::test]
+async fn collections_answer_the_quota_properties_when_asked() {
+    let world = World::new().await;
+    world.file(world.root, "note.txt", b"hello").await;
+    world.blobs.set_space(stube_sdk::StorageSpace::new(5, 1000));
+
+    let (status, body) = world
+        .propfind_body("/dav/files/home/", Some("0"), QUOTA)
+        .await;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    assert!(
+        body.contains("<D:quota-available-bytes>1000</D:quota-available-bytes>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<D:quota-used-bytes>5</D:quota-used-bytes>"),
+        "{body}"
+    );
+
+    // RFC 4331 §3 keeps them out of `allprop`, and a file has none.
+    let (_, all) = world.propfind("/dav/files/home/", "0").await;
+    assert!(!all.contains("quota-"), "{all}");
+    let (_, file) = world
+        .propfind_body("/dav/files/home/note.txt", Some("0"), QUOTA)
+        .await;
+    assert!(file.contains("404"), "{file}");
+    assert!(!file.contains(">1000<"), "{file}");
+
+    // Somebody who may not see the folder learns nothing about it.
+    let (status, hidden) = world
+        .propfind_body("/dav/files/spaces/Family/", Some("0"), QUOTA)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!hidden.contains("quota-"), "{hidden}");
+}
+
+#[tokio::test]
+async fn an_external_mount_answers_no_quota_properties() {
+    let world = World::new().await;
+    world.attach_media().await;
+    world.blobs.set_space(stube_sdk::StorageSpace::new(5, 1000));
+
+    let (status, body) = world
+        .propfind_body("/dav/files/home/Media/", Some("0"), QUOTA)
+        .await;
+
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    assert!(!body.contains(">1000<"), "{body}");
+    assert!(body.contains("404"), "{body}");
+    // In a listing of its parent too.
+    let (_, listing) = world
+        .propfind_body("/dav/files/home/", Some("1"), QUOTA)
+        .await;
+    assert_eq!(listing.matches(">1000<").count(), 1, "{listing}");
+}
+
+#[tokio::test]
+async fn a_failing_space_lookup_leaves_the_listing() {
+    let world = World::new().await;
+    world.file(world.root, "note.txt", b"hello").await;
+    world.blobs.break_space();
+
+    let (status, body) = world
+        .propfind_body("/dav/files/home/", Some("1"), QUOTA)
+        .await;
+
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    assert!(body.contains("note.txt"), "{body}");
+    assert!(body.contains("404"), "{body}");
+}
+
+#[tokio::test]
+async fn space_is_looked_up_only_for_a_listed_managed_collection() {
+    let world = World::new().await;
+    world.file(world.root, "note.txt", b"hello").await;
+    world.attach_media().await;
+
+    for path in ["/dav/files/home/note.txt", "/dav/files/home/Media/"] {
+        world.propfind_body(path, Some("0"), QUOTA).await;
+    }
+    assert_eq!(world.blobs.space_reads(), 0);
+    world
+        .propfind_body("/dav/files/home/", Some("0"), QUOTA)
+        .await;
+    assert_eq!(world.blobs.space_reads(), 1);
+}
+
+#[tokio::test]
+async fn a_stored_property_cannot_stand_in_for_a_quota_figure() {
+    let world = World::new().await;
+    world
+        .stored_property(world.root, "quota-used-bytes", "999")
+        .await;
+    world.blobs.set_space(stube_sdk::StorageSpace::new(5, 1000));
+
+    let (_, body) = world
+        .propfind_body("/dav/files/home/", Some("0"), QUOTA)
+        .await;
+
+    assert!(
+        body.contains("<D:quota-used-bytes>5</D:quota-used-bytes>"),
+        "{body}"
+    );
+    assert!(!body.contains(">999<"), "{body}");
 }
