@@ -149,6 +149,47 @@ describe("bottom bar", () => {
 });
 
 describe("clock", () => {
+  const clockAt = (at: string) => {
+    vi.useFakeTimers({ now: new Date(at) });
+    const view = mount(Clock, {
+      target: document.body,
+      props: { locale: "en-GB" },
+    });
+    flushSync();
+    return view;
+  };
+
+  it("keeps_one_timer_and_drops_it_when_it_goes_away", async () => {
+    const view = clockAt("2026-07-12T10:00:58Z");
+    try {
+      for (let minute = 0; minute < 5; minute++) {
+        vi.advanceTimersByTime(60_000);
+        flushSync();
+        expect(vi.getTimerCount()).toBe(1);
+      }
+      await unmount(view);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is_right_at_once_when_a_sleeping_tab_comes_back", () => {
+    views.push(clockAt("2026-07-12T10:00:10Z"));
+    try {
+      const shown = () =>
+        document.querySelector("time")?.getAttribute("datetime");
+      // Asleep for an hour: the wall clock moved on, the timer did not fire.
+      vi.setSystemTime(new Date("2026-07-12T11:00:10Z"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      flushSync();
+      expect(shown()).toBe("2026-07-12T11:00:10.000Z");
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("moves_on_at_the_next_minute_and_the_ones_after", () => {
     vi.useFakeTimers({ now: new Date("2026-07-12T10:00:58Z") });
     try {
