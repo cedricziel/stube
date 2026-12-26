@@ -296,6 +296,8 @@ The `—` in the Audit column of the unknown-tool row describes calls that reach
 
 ### D10. Core tools, resources and parity
 
+For the first module resource reads (11.1), bind a registered content type to its module’s read-only `<module>_read` tool. Require its visibility in the current approval and its scopes, including approval scope coverage. Otherwise an old consent could bypass a newly introduced tool through the resource URI. No new SDK contract, schema, events or storage. The host checks view before module dispatch. The module still applies the service checks for the live original. Cache privately with zero freshness and attach provenance to both the response and its resource contents. The protocol’s resource contents have no annotations field, unlike tool content blocks.
+
 - **`core_whoami`** returns the same object as `GET /api/v1/me/session` from identity's service function.
 - **`core_list_households`** returns the same as `GET /api/v1/me/households` (items include `current`).
 - **`core_resolve`** calls the same resolution service as `POST /api/v1/objects/resolve`, restricted to modules whose read scope the token holds and which are enabled for the household. Its output is `UserControlled`.

@@ -73,7 +73,10 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 
 ## 11. Resources and prompts
 
-- [ ] 11.1 Implement `resources/read` for global IDs (scope, enablement, `Authz` `view`, then module contents or resolver summary), mapping errors to `-32602` (`-32002` for legacy). Failing tests `resources::readable_household`, `resources::summary_for_types_without_spec`, `resources::other_member_account_is_not_found`, `resources::foreign_scheme_is_not_found`, `resources::cross_household_is_not_found`.
+Read-only dispatch can precede mutation replay (10). It uses the SDK's `ResourceSpec` and `Module::read_resource` (1), validation and header checks (2), approved requests (3–4), and the catalog (5). Listing, subscriptions, prompts and resolver summaries are independent.
+
+- [x] 11.1 Implement `resources/read` for registered module content with an approved read tool, household enablement and `Authz` `view`. Failing test `registered_resource_requires_current_read_access`.
+- [ ] 11.4 Extend `resources/read` to core resources and resolver summaries, mapping errors to `-32602` (`-32002` for legacy). Failing tests `resources::readable_household`, `resources::summary_for_types_without_spec`, `resources::other_member_account_is_not_found`, `resources::foreign_scheme_is_not_found`, `resources::cross_household_is_not_found`.
 - [ ] 11.2 Implement `resources/templates/list` and `resources/list` (listable types, `Authz::list_objects`, sealed cursor, resolver titles marked untrusted); failing test `resources::list_shows_only_shared_items`.
 - [ ] 11.3 Implement `prompts/list` and `prompts/get`, with argument validation and untrusted marking; failing test `prompts::missing_required_argument_is_32602`.
 

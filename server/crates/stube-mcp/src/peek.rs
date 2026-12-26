@@ -42,6 +42,8 @@ pub struct HeaderLayer {
     pub account_tools: Arc<crate::limits::KeyedLimit>,
     /// The tools and the scopes they require.
     pub catalog: Arc<crate::catalog::Catalog>,
+    /// OAuth metadata for insufficient-scope challenges.
+    pub metadata: String,
     /// Where throttled and scope-denied calls are counted.
     pub audit: Arc<crate::audit::Audit>,
 }
@@ -73,6 +75,11 @@ pub async fn check_headers(
     };
     if let Some(problem) = peek.problem(&parts.headers, version.as_deref()) {
         return problem;
+    }
+    if peek.method == "resources/read"
+        && let Some(refused) = insufficient_scope(&layer, &parts.extensions, &peek)
+    {
+        return refused;
     }
     if peek.method == "tools/call" {
         // A tool added after the approval is not in its snapshot: unknown to the client.
@@ -185,7 +192,12 @@ fn insufficient_scope(
     peek: &RpcPeek,
 ) -> Option<Response> {
     let principal = extensions.get::<stube_sdk::Principal>()?;
-    let entry = layer.catalog.entry(peek.name.as_deref()?)?;
+    let name = peek.name.as_deref()?;
+    let entry = if peek.method == "resources/read" {
+        layer.catalog.resource(&name.parse().ok()?)?
+    } else {
+        layer.catalog.entry(name)?
+    };
     let missing: Vec<&str> = entry
         .scopes()
         .iter()
@@ -195,10 +207,18 @@ fn insufficient_scope(
     if missing.is_empty() {
         return None;
     }
-    let challenge = format!(
-        "Bearer error=\"insufficient_scope\", scope=\"{}\"",
-        missing.join(" ")
-    );
+    let challenge = if peek.method == "resources/read" {
+        format!(
+            "Bearer error=\"insufficient_scope\", scope=\"{}\", resource_metadata=\"{}\"",
+            entry.scopes().join(" "),
+            layer.metadata
+        )
+    } else {
+        format!(
+            "Bearer error=\"insufficient_scope\", scope=\"{}\"",
+            missing.join(" ")
+        )
+    };
     let mut problem = Problem::core(CoreProblem::Forbidden);
     if let Ok(value) = HeaderValue::from_str(&challenge) {
         problem = problem.with_header(http::header::WWW_AUTHENTICATE, value);
@@ -228,8 +248,11 @@ impl RpcPeek {
         let name = params
             .and_then(|params| {
                 params
-                    .get("name")
-                    .or_else(|| params.get("uri"))
+                    .get(if method == "resources/read" {
+                        "uri"
+                    } else {
+                        "name"
+                    })
                     .and_then(|name| name.as_str())
             })
             .map(str::to_owned);
