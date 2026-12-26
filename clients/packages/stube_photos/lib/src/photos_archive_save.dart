@@ -9,11 +9,12 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
 
-/// Confirms a whole-album export before requesting any originals.
-class AlbumSave extends StatefulWidget {
-  /// Creates the confirmation for the current album.
-  const AlbumSave({
-    required this.albumId,
+/// Confirms an album or selection export before requesting any originals.
+class PhotosArchiveSave extends StatefulWidget {
+  /// Creates the confirmation for the current album or selection.
+  const PhotosArchiveSave({
+    this.albumId,
+    this.assets,
     required this.title,
     required this.client,
     required this.dialog,
@@ -21,12 +22,15 @@ class AlbumSave extends StatefulWidget {
     required this.close,
     required this.fills,
     super.key,
-  });
+  }) : assert((albumId == null) != (assets == null));
 
   /// Global album identifier.
-  final String albumId;
+  final String? albumId;
 
-  /// Album name shown above the confirmation.
+  /// Snapshot of the selected global asset IDs for a Library export.
+  final List<String>? assets;
+
+  /// Heading shown above the confirmation.
   final String title;
 
   /// Client bound to this view and session.
@@ -35,20 +39,20 @@ class AlbumSave extends StatefulWidget {
   /// Host-provided Files picker.
   final SaveDialog dialog;
 
-  /// Whether the account and album are still active.
+  /// Whether the account and view are still active.
   final bool Function() isCurrent;
 
-  /// Returns to the album and cancels pending work.
+  /// Returns to the previous view and cancels pending work.
   final VoidCallback close;
 
   /// Whether this view owns the page scroll.
   final bool fills;
 
   @override
-  State<AlbumSave> createState() => _AlbumSaveState();
+  State<PhotosArchiveSave> createState() => _PhotosArchiveSaveState();
 }
 
-class _AlbumSaveState extends State<AlbumSave> {
+class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
   final _transfer = ThumbnailTransfer();
   String? _progress;
   String? _result;
@@ -68,7 +72,7 @@ class _AlbumSaveState extends State<AlbumSave> {
     try {
       message = await _stage(widget.dialog);
     } on Object {
-      message = 'Could not save the ZIP. Check album access, your connection and free space, then try again.';
+      message = 'Could not save the ZIP. Refresh Photos, check your connection and free space, then try again.';
     }
     if (_active) setState(() => _result = message);
   }
@@ -77,18 +81,27 @@ class _AlbumSaveState extends State<AlbumSave> {
     final scratch = await dialog.createScratchDirectory();
     try {
       if (!_active) return 'Save cancelled';
-      final stream = await widget.client.albumArchive(
-        widget.albumId,
-        transfer: _transfer,
-        onPlan: (items, bytes) {
-          if (_active) {
-            setState(
-              () => _progress =
-                  'Downloading ${AlbumPage.count(items)} (about ${(bytes / 1000000).ceil()} MB)…',
+      void progress(int items, int bytes) {
+        if (_active) {
+          setState(
+            () => _progress =
+                'Downloading ${AlbumPage.count(items)} (about ${(bytes / 1000000).ceil()} MB)…',
+          );
+        }
+      }
+
+      final assets = widget.assets;
+      final stream = assets == null
+          ? await widget.client.albumArchive(
+              widget.albumId!,
+              transfer: _transfer,
+              onPlan: progress,
+            )
+          : await widget.client.selectionArchive(
+              assets,
+              transfer: _transfer,
+              onPlan: progress,
             );
-          }
-        },
-      );
       if (stream == null) return 'Nothing to save in this album.';
       final file = File('${scratch.path}/Photos.zip');
       final sink = file.openWrite();
@@ -125,6 +138,9 @@ class _AlbumSaveState extends State<AlbumSave> {
 
   @override
   Widget build(BuildContext context) {
+    final subject = widget.assets == null
+        ? 'the entire album'
+        : 'the ${widget.assets!.length} selected items';
     final ready = _progress == null;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return AlbumPage(
@@ -132,7 +148,9 @@ class _AlbumSaveState extends State<AlbumSave> {
       bar: StubePageBar(
         primary: widget.fills,
         title: widget.title,
-        backLabel: 'Back to album',
+        backLabel: widget.assets == null
+            ? 'Back to album'
+            : 'Back to selection',
         onBack: widget.close,
         actions: const [],
       ),
@@ -150,7 +168,9 @@ class _AlbumSaveState extends State<AlbumSave> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  _result ?? _progress ?? 'Save the entire album as Photos.zip. Originals may include location data. The ZIP includes a note if any items are skipped.',
+                  _result ??
+                      _progress ??
+                      'Save $subject as Photos.zip. Originals may include location data. The ZIP includes a note if any items are skipped.',
                 ),
               ),
               Wrap(

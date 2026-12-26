@@ -266,10 +266,45 @@ class OwnerAlbumContentsClient {
     String albumId, {
     required ThumbnailTransfer transfer,
     void Function(int items, int bytes)? onPlan,
-  }) async {
+  }) => _archive(
+    () => PhotosDownloadRequest(
+      album: "stube:photos:album:${_localId(albumId, 'album')}",
+    ),
+    transfer,
+    onPlan,
+  );
+
+  /// Plans exactly the selected originals. A smaller plan means access changed.
+  Future<Stream<List<int>>?> selectionArchive(
+    List<String> assetIds, {
+    required ThumbnailTransfer transfer,
+    void Function(int items, int bytes)? onPlan,
+  }) => _archive(
+    () {
+      if (assetIds.length < 2 || assetIds.length > 500) {
+        throw ArgumentError('Select 2 to 500 items');
+      }
+      final assets = [
+        for (final id in assetIds)
+          "stube:photos:asset:${_localId(id, 'asset').toLowerCase()}",
+      ];
+      if (assets.toSet().length != assets.length) {
+        throw ArgumentError('Duplicate selection');
+      }
+      return PhotosDownloadRequest(assets: assets);
+    },
+    transfer,
+    onPlan,
+  );
+
+  Future<Stream<List<int>>?> _archive(
+    PhotosDownloadRequest Function() request,
+    ThumbnailTransfer transfer,
+    void Function(int items, int bytes)? onPlan,
+  ) async {
     bool fresh() => !transfer.isCancelled;
     try {
-      final id = _localId(albumId, 'album');
+      final body = request();
       await _prepareReadForPolicy(isFresh: fresh);
       final transport = _OwnerAlbumThumbnailSendGuard(
         httpClient,
@@ -280,10 +315,11 @@ class OwnerAlbumContentsClient {
         archive: true,
       );
       final api = PhotosApi(_client(transport: transport, isFresh: fresh));
-      final plan = await api.createDownload(
-        body: PhotosDownloadRequest(album: 'stube:photos:album:$id'),
-      );
+      final plan = await api.createDownload(body: body);
       _checkCurrent(isFresh: fresh);
+      if (body.assets != null && plan.items != body.assets!.length) {
+        throw StateError('Selection no longer available');
+      }
       if (plan.items == 0) return null;
       final match = RegExp(r'^/api/photos/v1/downloads/([A-Za-z0-9_-]{43})$')
           .firstMatch(plan.download);

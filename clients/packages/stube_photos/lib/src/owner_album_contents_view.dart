@@ -10,9 +10,9 @@ import 'package:stube_ui/stube_ui.dart';
 import 'album_add.dart';
 import 'album_contributions.dart';
 import 'album_page.dart';
-import 'album_save.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
+import 'photos_archive_save.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
@@ -1230,7 +1230,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     bool current() =>
         _current(generation) && !_accessLost && _savingGeneration == generation;
     if (dialog != null && current()) {
-      return AlbumSave(
+      return PhotosArchiveSave(
         albumId: widget.album.id,
         title: widget.album.title,
         dialog: dialog,
