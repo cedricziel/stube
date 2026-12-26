@@ -112,7 +112,7 @@ private enum OfflineCopy {
       return nil
     case "install":
       guard let file = args["name"] as? String, !file.isEmpty, !file.hasPrefix("."),
-        !file.contains("/"), !file.contains("\0"), !file.contains(":"),
+        !file.contains("/"), !file.contains("\0"),
         let bytes = args["bytes"] as? FlutterStandardTypedData, bytes.data.count <= 16 * 1024 * 1024
       else { throw Failure.unavailable }
       return try install(bytes.data, parent: parent, directory: directory, file: file)

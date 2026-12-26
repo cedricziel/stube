@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -18,6 +19,7 @@ void main() {
   late Phone phone;
   late AccountSession session;
   late bool denied;
+  Completer<void>? download;
   late Map<String, String>? binding;
   late List<String> reports;
   late String local;
@@ -25,6 +27,7 @@ void main() {
     phone = await Phone.create();
     session = (await phone.seed())!;
     denied = false;
+    download = null;
     binding = null;
     reports = [];
     local = '';
@@ -48,7 +51,7 @@ void main() {
               'name': 'Stube-Test',
             };
           case 'install':
-            expect(args['name'], 'Trip.txt');
+            expect(args['name'], 'Trip: notes.txt');
             if (local.isNotEmpty) return false;
             local = utf8.decode(args['bytes'] as Uint8List);
             return true;
@@ -67,7 +70,10 @@ void main() {
         reports.add((jsonDecode(request.body) as Map)['state'] as String);
         return http.Response('', 204);
       }
-      if (path.endsWith('/content')) return http.Response('Train', 200);
+      if (path.endsWith('/content')) {
+        await download?.future;
+        return http.Response('Train', 200);
+      }
       final items = path.endsWith('/spaces')
           ? [
               {'kind': 'home', 'root': root},
@@ -87,7 +93,7 @@ void main() {
                 'kind': 'file',
                 'id': folder.replaceFirst('folder', 'file'),
                 'parent': folder,
-                'name': 'Trip.txt',
+                'name': 'Trip: notes.txt',
                 'origin': 'managed',
                 'size': 5,
                 'blake3': digest(utf8.encode('Train')),
@@ -133,6 +139,26 @@ void main() {
     expect(binding, isNull);
     expect(local, 'Edit');
     expect(reports.last, 'disconnected');
+  });
+  testWidgets('mac_covered_receive_restores_controls', (t) async {
+    download = Completer<void>();
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    expect(binding, isNotNull);
+    final nav = Navigator.of(t.element(find.byType(MacFolderPage)));
+    unawaited(
+      nav.push<void>(MaterialPageRoute(builder: (_) => const Scaffold())),
+    );
+    await t.pumpAndSettle();
+    download!.complete();
+    await t.pumpAndSettle();
+    nav.pop();
+    await t.pumpAndSettle();
+    expect(local, isEmpty);
+    expect(reports, isEmpty);
+    await tap(t, 'Check now');
+    expect(local, 'Train');
   });
   testWidgets('mac_denial_keeps_edits', (t) async {
     binding = {'folder': folder, 'name': 'Stube-Test'};

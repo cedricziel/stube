@@ -62,9 +62,19 @@ class _MacFolderState extends State<MacFolderPage> {
     'destination': _binding?['name'],
   };
 
+  bool _visible = false;
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = ModalRoute.isCurrentOf(context) == true;
+    if (_visible == visible) return;
+    _visible = visible;
+    _generation++;
+    if (!visible) return;
+    _binding = null;
+    _choice = null;
+    _choices = [];
+    _stopping = false;
     unawaited(
       _run('Looking for your offline folder…', (source, run) async {
         final saved = await _channel.invokeMapMethod<String, String>(
