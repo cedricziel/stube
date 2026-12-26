@@ -428,3 +428,97 @@ async fn sync_report_rejects_former_member() {
     );
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_renames_on_request() {
+    let (f, user, agent, root) = setup().await;
+    let original = json!({"parent":root,"name":"Route.md","content":"online"});
+    let write = |token: &str, args: &Value| f.mcp_call(token, "files_write", args);
+    let first = write(&agent, &original);
+    assert_eq!(first.structured()["name"], "Route.md", "{}", first.text);
+    let problem = |value: &Value, status: u16, kind: &str| {
+        assert_eq!(value["status"], status);
+        assert_eq!(value["type"], format!("urn:stube:problem:{kind}"));
+    };
+    let mut fail = original.clone();
+    fail["on_conflict"] = json!("fail");
+    for input in [&original, &fail] {
+        problem(
+            write(&agent, input).tool_problem(),
+            409,
+            "files:name-conflict",
+        );
+    }
+
+    let mut overwrite = original.clone();
+    overwrite["on_conflict"] = json!("replace");
+    overwrite["content"] = json!("must not overwrite");
+    problem(write(&agent, &overwrite).tool_problem(), 400, "validation");
+
+    let mut args = json!({"parent":root,"name":"Route.md","content":"offline","on_conflict":"rename","idempotency_key":"copy-mcp"});
+    let sibling = write(&agent, &args);
+    assert_eq!(
+        sibling.structured()["name"],
+        "Route (1).md",
+        "{}",
+        sibling.text
+    );
+    assert_eq!(write(&agent, &args).structured(), sibling.structured());
+
+    let upload = f.rest_with_headers(
+        &user,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", "4".to_owned()),
+            ("Content-Type", "text/plain".to_owned()),
+        ],
+        Some("rest"),
+    );
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let request = json!({"parent":root,"name":"Route.md","blob":upload.body["blake3"],"on_conflict":"rename"});
+    let create = |token: &str, key: &str| {
+        f.rest_with_idempotency(
+            token,
+            "POST",
+            "/api/files/v1/files",
+            Some(request.clone()),
+            key,
+        )
+    };
+    let third = create(&user, "copy-rest");
+    assert_eq!(third.status, 201, "{}", third.text);
+    assert_eq!(third.body["name"], "Route (2).md");
+    assert_eq!(create(&user, "copy-rest").body, third.body);
+
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let outsider = f.token_for(other, "agent", SCOPES, "/mcp");
+    args["idempotency_key"] = json!("denied");
+    problem(write(&outsider, &args).tool_problem(), 404, "not-found");
+    let denied = create(&f.token_for(other, "user", SCOPES, "/api"), "denied-rest");
+    assert_eq!(denied.status, 404);
+    problem(&denied.body, 404, "not-found");
+    args["private_home_only"] = json!(true);
+    args["idempotency_key"] = json!("private");
+    problem(write(&agent, &args).tool_problem(), 403, "forbidden");
+
+    for (item, expected) in [
+        (first.structured(), "online"),
+        (sibling.structured(), "offline"),
+        (&third.body, "rest"),
+    ] {
+        let uuid = item["id"].as_str().unwrap().rsplit(':').next().unwrap();
+        let reply = f.rest(
+            &user,
+            "GET",
+            &format!("/api/files/v1/files/{uuid}/content"),
+            None,
+        );
+        assert_eq!(reply.text, expected);
+    }
+    let listing = f.mcp_call(&agent, "files_list", &json!({"folder":root}));
+    assert_eq!(listing.structured()["items"].as_array().unwrap().len(), 3);
+    Arc::into_inner(f).unwrap().stop().await;
+}

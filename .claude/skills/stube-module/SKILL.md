@@ -113,6 +113,11 @@ The server must repeat the check in the create transaction. An empty
 Home root and expanding `view` subjects. Keep the lock through commit.
 A successful preflight alone cannot protect a write racing a share.
 
+For a separate copy, `files_write` accepts `on_conflict: "rename"` and
+returns the assigned name. Keep the same `idempotency_key` for retries.
+Omitting the policy means `fail`. Keep `private_home_only` on `fail` and
+exclude `replace` from both the tool schema and its input type.
+
 ### Retrying MCP writes
 
 Opt in with `ToolSpecBuilder::transactional_replay()` only when the mutation

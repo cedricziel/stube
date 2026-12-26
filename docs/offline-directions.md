@@ -46,6 +46,16 @@ touch input at phone and tablet widths, and a synthetic API. Run `make web` then
 `pnpm exec vitest run clients/packages/stube_module/web/e2e/{files,files-link}.test.ts`.
 Physical phone picker and app suspension checks remain outstanding.
 
+## Keep both copies through the API or MCP
+
+In an authorized integration, request `on_conflict: "rename"` on
+`POST /api/files/v1/files` or `files_write`. Use the original folder’s global
+ID and note name. Check the returned `name` for the copy to open in Files.
+Retry the same request with the same REST `Idempotency-Key` or MCP
+`idempotency_key`. A new key can create another copy. The MCP tool refuses
+collisions by default, rejects replacement and requires the default policy
+for private Home imports.
+
 ## Take a ZIP for use with another editor
 
 Use Hub on Android or iOS, or a phone browser without a directory picker
