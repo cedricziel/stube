@@ -16,7 +16,7 @@ import 'support/native_server.dart';
 
 class _Server extends NativeServer {
   _Server(super.households);
-  bool bought = false, added = false;
+  bool bought = false, added = false, includeEggs = false;
   String? due;
   String? garden;
   String name = 'Shopping';
@@ -81,8 +81,11 @@ class _Server extends NativeServer {
         added = true;
       } else if (path.endsWith('/milk/checked')) {
         expect(request.method, 'PUT');
-        expect(jsonDecode(body), {'revision': 3, 'checked': true});
-        bought = true;
+        expect(jsonDecode(body), {
+          'revision': bought ? 4 : 3,
+          'checked': !bought,
+        });
+        bought = !bought;
       } else if (path.endsWith('/chores')) {
         assignedTo = input.remove('list_id') as String? ?? 'home';
         expect(input, {
@@ -133,6 +136,8 @@ class _Server extends NativeServer {
               'checked': bought,
               'revision': bought ? 4 : 3,
             },
+          if (includeEggs && id == 'home')
+            {'id': 'eggs', 'label': 'Eggs', 'checked': true, 'revision': 2},
           if (added && addedTo == id)
             {'id': 'rice', 'label': 'Rice', 'checked': false, 'revision': 1},
         ],
@@ -275,6 +280,7 @@ void main() {
     await open(t);
     await tap(t, 'Repeat weekly');
     await newList(t);
+    expect(find.text('Completed'), findsNothing);
     expect(find.text('Milk'), findsNothing);
     expect(find.byType(TextField), findsOneWidget);
     await assign(t);
@@ -315,6 +321,39 @@ void main() {
     expect(find.text('Garden'), findsNothing);
     expect(find.text('Tasks unavailable'), findsOneWidget);
   });
+  testWidgets('completed section keeps server order', (t) async {
+    server.added = true;
+    server.includeEggs = true;
+    server.due = '2026-12-29';
+    await open(t);
+    double top(String label) => t.getTopLeft(find.text(label)).dy;
+    expect(top('Milk'), lessThan(top('Rice')));
+    await t.tap(find.text('Done').first);
+    await t.pumpAndSettle();
+    expect(top('Rice'), lessThan(top('Bins')));
+    expect(top('Bins'), lessThan(top('Completed')));
+    expect(top('Completed'), lessThan(top('Milk')));
+    expect(top('Milk'), lessThan(top('Eggs')));
+    expect(find.text('Undo'), findsNWidgets(2));
+    await t.tap(find.text('Undo').first);
+    await t.pumpAndSettle();
+    expect(top('Milk'), lessThan(top('Rice')));
+    expect(top('Rice'), lessThan(top('Bins')));
+    expect(top('Bins'), lessThan(top('Completed')));
+    expect(top('Completed'), lessThan(top('Eggs')));
+    expect(find.text('Undo'), findsOneWidget);
+  });
+
+  testWidgets('completed only and undo', (t) async {
+    await open(t);
+    await tap(t, 'Done');
+    expect(find.text('Completed'), findsOneWidget);
+    expect(find.text('Done'), findsNothing);
+    await tap(t, 'Undo');
+    expect(find.text('Completed'), findsNothing);
+    expect(find.text('Done'), findsOneWidget);
+  });
+
   testWidgets('native household tasks', (t) async {
     await open(t);
     await tap(t, 'Done');

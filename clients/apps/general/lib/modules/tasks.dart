@@ -371,6 +371,19 @@ class _TasksState extends State<_Tasks> {
     }
     final enabled = !busy && retry == null;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    Widget itemTile(ShoppingItem item) => ListTile(
+      title: Text(item.label),
+      trailing: TextButton(
+        onPressed: enabled
+            ? () => write('shopping/${item.id}/checked', {
+                'checked': !item.checked,
+                'revision': item.revision,
+              }, item: item)
+            : null,
+        child: Text(item.checked ? 'Undo' : 'Done'),
+      ),
+    );
+
     return ListView(
       padding: EdgeInsets.all(tokens.space4),
       children: [
@@ -487,19 +500,7 @@ class _TasksState extends State<_Tasks> {
             child: const Text('Add'),
           ),
           for (final item in items)
-            ListTile(
-              title: Text(item.label),
-              subtitle: item.checked ? const Text('Completed') : null,
-              trailing: TextButton(
-                onPressed: enabled
-                    ? () => write('shopping/${item.id}/checked', {
-                        'checked': !item.checked,
-                        'revision': item.revision,
-                      }, item: item)
-                    : null,
-                child: Text(item.checked ? 'Undo' : 'Done'),
-              ),
-            ),
+            if (!item.checked) itemTile(item),
           for (final chore in chores)
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -525,6 +526,25 @@ class _TasksState extends State<_Tasks> {
                 ),
               ],
             ),
+          if (items.any((item) => item.checked)) ...[
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                tokens.space4,
+                tokens.space4,
+                tokens.space4,
+                tokens.space2,
+              ),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  'Completed',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ),
+            for (final item in items)
+              if (item.checked) itemTile(item),
+          ],
         ],
       ],
     );

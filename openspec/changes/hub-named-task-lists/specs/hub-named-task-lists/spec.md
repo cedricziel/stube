@@ -33,3 +33,9 @@ Hub SHALL offer the household’s named lists, including existing defaults, and 
 - **WHEN** initial discovery returns 404 urn:stube:problem:not-found before any list is selected
 - **THEN** Hub reads and adds simple and weekly tasks without list_id and hides list management
 - **AND** 403 urn:stube:problem:forbidden or a 404 after selection clears the view without switching to default lists
+
+#### Scenario: Finish and undo a one-off task
+
+- **WHEN** a member completes a one-off task
+- **THEN** Hub shows all open one-offs, then weekly tasks, then a Completed section with Undo, preserving server order within each group
+- **AND** Undo returns the task to its open position and Hub hides the section whenever no completed tasks remain

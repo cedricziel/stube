@@ -29,7 +29,7 @@ Named lists require a server build with [the Tasks list API (#1921)](https://git
 On a server with named lists, choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
 
 - Tap **New list**, enter up to 80 characters and tap **Create**. Use **Rename** and **Save** to change the selected list’s name.
-- Enter a task and tap **Add**. Use **Done** or **Undo** beside it.
+- Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
 - For a weekly task, enter the task, select **Repeat weekly**, enter the first due date (YYYY-MM-DD) and choose **Assigned to**. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
 
