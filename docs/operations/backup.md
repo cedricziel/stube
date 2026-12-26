@@ -172,29 +172,50 @@ image. With a backup destination, the update makes that copy for you.
 
 ### What an update does
 
-When you update with the Compose files of the new version, the `upgrade` step
-looks at the database before the new server starts. If the new version changes
-the database, it writes a copy of the database only (no files) to
-`pre-upgrade/` in the backup destination, reads it back to check it, and then
-lets the server start. A new install, or an update that changes nothing in the
-database, makes no copy. It keeps the newest copy of each state of the database
-and only the two newest states, so a retry after a failed update never costs the
-copy made before it. **Admin → Backups** says whether the last update had a copy.
+Update like this, with the Compose files of the new version in place:
 
-- **The destination must be applied to the update too.** Put the backup
-  overlay in `.env`, so that `docker compose pull && docker compose up -d` sees
-  it as well: set `STUBE_BACKUP_PATH` and
-  `COMPOSE_FILE=compose.yaml:compose.backup.yaml` (and `COMPOSE_PROFILES=backup` if
-  you also run the scheduled backups).
+```sh
+docker compose pull
+docker compose run --rm --no-deps upgrade
+docker compose up -d
+```
+
+The second command is the `upgrade` step on its own. It looks at the database
+before anything else changes. If the new version changes the database, it writes
+a copy of the database only (no files) to `pre-upgrade/` in the backup
+destination and reads it back to check it. A new install, or an update that
+changes nothing in the database, makes no copy. Only after it succeeded does
+`up -d` replace the server. **Admin → Backups** says whether the last update had
+a copy.
+
+The copy takes time: about 40 seconds for a library of 200,000 photos, and
+proportionally more for a larger one. The old server answers all that time, so
+let it finish. `up -d` runs the step a second time, which makes a second copy of
+the same state and replaces the first; the server is replaced during that second
+run, so plan for that time as well.
+
+Plain `docker compose up -d` works too, but if the copy fails it can leave the
+server stopped: Compose replaces the old server's container before it knows that
+the step failed. Running the step first avoids that.
+
+`--no-deps` leaves the database service alone, so the step uses the database
+that already runs, whatever image it has. A new database image of the same
+PostgreSQL major version is then replaced by `up -d` as usual. A new
+PostgreSQL major version is not an update of this kind: the release notes say so
+and name the steps (a restore into a new volume, see `STUBE_DB_IMAGE` in
+`.env.example`).
+
+- **The destination must be applied to the update too.** Put the backup overlay
+  in `.env`, so that the commands above see it as well: set `STUBE_BACKUP_PATH`
+  and `COMPOSE_FILE=compose.yaml:compose.backup.yaml` (and
+  `COMPOSE_PROFILES=backup` if you also run the scheduled backups).
 - **No destination:** the update goes on without a copy and says so in the log of
   the `upgrade` service. **Admin → Backups** says that the last update ran without
   one.
 - **A destination that cannot take the copy** (the marker file is missing, the
-  disk is full or not mounted): the update stops before the database or the files
-  are changed. The new server does not start, and the old one may be stopped too:
-  Compose replaces its container when the image changes, before it knows that the
-  step failed. Fix the destination and run `docker compose up -d` again, or put
-  the old image back to start the old version. To update anyway, without a copy, set
+  disk is full or not mounted): the step stops with a message before the database
+  or the files are changed, and the old server keeps running. Fix the destination
+  and run the commands again. To update anyway, without a copy, set
   `STUBE_UPGRADE__WITHOUT_COPY=true` in `.env`; **Admin → Backups** then shows a
   warning.
 - **You need the new Compose files.** Take the `deploy/compose` folder of the
@@ -214,8 +235,9 @@ the copy and the switch to the new version is not in the copy.
 You need the set name (see `pre-upgrade/` in the destination; the newest one of
 the state you want), the older image **and the Compose files of that older
 version**. Compose files of a newer version run `stube upgrade`, which an older
-image does not have: the `upgrade` step then fails with `unknown argument
-`upgrade``, and the server does not start (one that already runs keeps running).
+image does not have: the `upgrade` step then fails with the message
+"unknown argument `upgrade`", and the server does not start (one that already runs
+keeps running).
 
 1. Stop the newer stack: `docker compose down` (without `--volumes`).
 2. Restore with the **newer** image, because only it can read a copy made before
@@ -242,8 +264,11 @@ image does not have: the `upgrade` step then fails with `unknown argument
 
 What you get is the server as it was at the moment of the copy, with the same
 sign-in methods, files, photos and albums. Everything added after the copy is
-gone with it, as in any restore (see the notes above). A change that you want
-to keep has to be made again by hand once the older server runs.
+gone with it, as in any restore (see the notes above). **Photos added after the
+copy may exist only on a phone**: read [After a restore: phones and
+computers](#after-a-restore-phones-and-computers) before anyone syncs again. A
+change that you want to keep has to be made again by hand once the older server
+runs.
 
 ## After a restore: phones and computers
 

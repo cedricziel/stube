@@ -46,6 +46,12 @@ fn the_backup_guide_says_the_way_back_is_the_copy_from_before_the_update() -> st
         "If you change `STUBE_IMAGE` and keep your old `compose.yaml`, the update goes on as before and makes no copy.",
         "The old server keeps running while the copy is made.",
         "Compose files of a newer version run `stube upgrade`, which an older image does not have",
+        "docker compose pull docker compose run --rm --no-deps upgrade docker compose up -d",
+        "about 40 seconds for a library of 200,000 photos",
+        "Plain `docker compose up -d` works too, but if the copy fails it can leave the server stopped",
+        "the message \"unknown argument `upgrade`\"",
+        "**Photos added after the copy may exist only on a phone**",
+        "(#after-a-restore-phones-and-computers)",
         "Restore with the **newer** image",
         "Everything added after the copy is gone with it",
     ] {

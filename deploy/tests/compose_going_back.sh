@@ -9,10 +9,15 @@
 #
 # What it checks, in this order:
 #   1. the new Compose files with an OLD image: `upgrade` fails and the running server is left alone
-#   2. the new Compose files with a destination that is full: exit 2, nothing in the database
-#      changed, and no set is left behind (Compose has already replaced the server's container)
+#   2. the new Compose files with a destination that is full, the way the guide updates
+#      (`run --rm --no-deps upgrade` first): exit 2, the old server answers all the time and its
+#      container is untouched, nothing in the database changed, no set is left behind; then plain
+#      `up -d` with the same destination, which Compose answers by replacing the server's container
+#      before the step fails (nothing in the data changes, the older server is started again)
 #   3. the OLD Compose files with a NEW image (image-only change): the update goes on, no copy
-#   4. the update with the new Compose files and a destination: a database-only copy, then the server
+#   4. the update as the guide says (`pull`, `run --rm --no-deps upgrade`, `up -d`) with the new
+#      Compose files, a destination and a changed database image (same PostgreSQL major): the old
+#      server answers until `up`, one database-only copy is left, the data survives
 #   5. going back as docs/operations/backup.md says: restore with the new image and --keep-files into
 #      a new database volume, then the old Compose files and image
 set -euo pipefail
@@ -34,6 +39,7 @@ fail() {
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 
 cleanup() {
+    [ -n "${poll_pid:-}" ] && { kill "$poll_pid" 2>/dev/null || true; }
     for project in ${projects[@]+"${projects[@]}"}; do
         for dir in "$work/new" "$work/old"; do
             (cd "$dir" 2>/dev/null && COMPOSE_PROJECT_NAME=$project docker compose down --volumes --remove-orphans >/dev/null 2>&1) || true
@@ -78,6 +84,12 @@ ready() { # ready <port>
     return 1
 }
 container_of() { dc "$1" "$2" "$3" ps -q stube; }
+poll_start() { # poll_start <port> <file>: one line per failed readyz probe, every 0.2 s
+    : >"$2"
+    (while :; do curl -sf -m 2 "http://127.0.0.1:$1/readyz" >/dev/null || date +%s >>"$2"; sleep 0.2; done) &
+    poll_pid=$!
+}
+poll_stop() { kill "$poll_pid" 2>/dev/null || true; wait "$poll_pid" 2>/dev/null || true; }
 started_at() { docker inspect --format '{{.State.StartedAt}} {{.State.Status}}' "$1"; }
 
 # The destination: a folder with its marker, for the real update.
@@ -117,6 +129,16 @@ services:
 volumes:
   $run-small: { external: true }
 YAML
+echo "-- 2a. as the guide updates: the step on its own first"
+poll_start "$port_b" "$work/poll-b"
+if out=$(COMPOSE_FILE=compose.yaml:compose.small.yaml dc "$work/new" "$project_b" "$new_image" run --rm --no-deps upgrade 2>&1); then poll_stop; fail "a full destination must stop the step"; fi
+poll_stop
+echo "$out" | tail -3
+grep -q 'stopped before anything was changed' <<<"$out" || fail "the stop is not clear: $out"
+test "$(started_at "$server_b")" = "$before" || fail "the step touched the running server"
+test ! -s "$work/poll-b" || fail "the running server stopped answering during the step"
+test "$(docker exec "$run-holder" ls -A /d/pre-upgrade 2>/dev/null | wc -l | tr -d ' ')" = 0 || fail "a partial set was left behind"
+echo "-- 2b. plain up -d with the same destination"
 if out=$(COMPOSE_FILE=compose.yaml:compose.small.yaml dc "$work/new" "$project_b" "$new_image" up -d 2>&1); then fail "a full destination must stop the update"; fi
 upgrade_log=$(COMPOSE_FILE=compose.yaml:compose.small.yaml dc "$work/new" "$project_b" "$new_image" logs upgrade 2>&1 | tail -6)
 echo "$upgrade_log" | tail -3
@@ -154,17 +176,29 @@ ready "$port_a" || fail "the old server is not ready"
 token=$(dc "$work/old" "$project_a" "$old_image" exec -T stube cat /data/setup-token)
 client setup "$port_a" "$state" "$token"
 
-echo "== 4. the update: new Compose files, new image and a destination"
+echo "== 4. the update as the guide says: the step on its own, then up -d (the database image changes too)"
 setenv "$work/new" STUBE_BACKUP_PATH "$work/dest"
 setenv "$work/new" COMPOSE_FILE compose.yaml:compose.backup.yaml
-dc "$work/new" "$project_a" "$new_image" up -d --wait >/dev/null || fail "the update did not start: $(dc "$work/new" "$project_a" "$new_image" logs upgrade 2>&1 | tail -5)"
-ready "$port_a" || fail "the new server is not ready"
+# Same PostgreSQL major, a different image reference: Compose sees a changed database service.
+setenv "$work/new" STUBE_DB_IMAGE pgvector/pgvector:0.8.7-pg19-trixie
+db_before=$(dc "$work/old" "$project_a" "$old_image" ps -q db)
+poll_start "$port_a" "$work/poll-a"
+dc "$work/new" "$project_a" "$new_image" run --rm --no-deps upgrade >/dev/null 2>"$work/run.err" || { poll_stop; fail "the step on its own failed: $(tail -5 "$work/run.err")"; }
+test ! -s "$work/poll-a" || { poll_stop; fail "the old server stopped answering during the step"; }
+first_set=$(sets)
+test "$(echo "$first_set" | wc -l | tr -d ' ')" = 1 || { poll_stop; fail "expected one set after the step, found: $first_set"; }
+dc "$work/new" "$project_a" "$new_image" up -d --wait >/dev/null || { poll_stop; fail "the update did not start: $(dc "$work/new" "$project_a" "$new_image" logs upgrade 2>&1 | tail -5)"; }
+ready "$port_a" || { poll_stop; fail "the new server is not ready"; }
+poll_stop
+echo "server was unreachable for about $(awk 'END {printf "%.0f", NR * 0.3}' "$work/poll-a") s during up"
+test "$(dc "$work/new" "$project_a" "$new_image" ps -q db)" != "$db_before" || fail "the database container was not replaced: the changed image did not take effect"
 set_name=$(sets)
-test "$(echo "$set_name" | wc -l | tr -d ' ')" = 1 || fail "expected one pre-upgrade set, found: $set_name"
+test "$(echo "$set_name" | wc -l | tr -d ' ')" = 1 || fail "expected one pre-upgrade set after up, found: $set_name"
+echo "set after the step: $first_set; after up: $set_name"
 test -s "$work/dest/pre-upgrade/$set_name/database.dump" || fail "no complete set"
 grep -q '"kind":"pre-upgrade"' "$work/dest/pre-upgrade/$set_name/manifest.json" || fail "wrong kind"
 test ! -d "$work/dest/pre-upgrade/$set_name/blobs" || fail "the copy holds files"
-dc "$work/new" "$project_a" "$new_image" exec -T stube cat /keys/update.json | grep -q '"outcome":"copied"' || fail "the update left no record of its copy"
+grep -q '"outcome":"copied"' <<<"$(dc "$work/new" "$project_a" "$new_image" exec -T stube cat /keys/update.json)" || fail "the update left no record of its copy"
 echo "set $set_name: $(du -sh "$work/dest/pre-upgrade/$set_name" | cut -f1)"
 STUBE_IMAGE=$new_image client change "$port_a" "$state"
 
@@ -177,7 +211,7 @@ dc "$work/new" "$project_a" "$new_image" run --rm --no-deps upgrade >/dev/null |
 recover() { dc "$work/new" "$project_a" "$new_image" -f compose.yaml -f compose.recovery.yaml run --rm -T --no-deps --entrypoint stube upgrade "$@"; }
 recover backup verify "/recovery/pre-upgrade/$set_name" --deep >/dev/null || fail "deep verification failed"
 if out=$(recover restore --from "/recovery/pre-upgrade/$set_name" 2>&1); then fail "a database-only set restored without --keep-files"; fi
-echo "$out" | grep -q -- '--keep-files' || fail "the refusal does not name the flag: $out"
+grep -q -- '--keep-files' <<<"$out" || fail "the refusal does not name the flag: $out"
 recover restore --from "/recovery/pre-upgrade/$set_name" --keep-files || fail "restore --keep-files failed"
 dc "$work/new" "$project_a" "$new_image" down >/dev/null
 dc "$work/old" "$project_a" "$old_image" up -d --wait >/dev/null || fail "the older version did not start on the restored database"
