@@ -27,6 +27,11 @@ export interface Pickup {
   moved: boolean;
 }
 
+function displayTitle(summary: string) {
+  const prefix = Array.from(summary.slice(0, 241));
+  return prefix.length > 120 ? prefix.slice(0, 119).join("") + "…" : summary;
+}
+
 export function expand(series: Series) {
   const calendar = ICAL.Component.fromString(series.ical);
   const master = calendar
@@ -36,6 +41,7 @@ export function expand(series: Series) {
   const event = new ICAL.Event(master);
   // RFC 5545 DTEND fixes elapsed duration even when a clock changes mid-event.
   const duration = instant(event.endDate) - instant(event.startDate);
+  const title = displayTitle(event.summary);
   const iterator = event.iterator();
   const rows: Pickup[] = [];
   const rule = master.getFirstPropertyValue("rrule");
@@ -48,7 +54,7 @@ export function expand(series: Series) {
       ? new Date(instant(item.endDate) * 1000)
       : new Date((instant(startDate) + duration) * 1000);
     rows.push({
-      title: item.summary,
+      title: item === event ? title : displayTitle(item.summary),
       start: new Date(instant(startDate) * 1000),
       end,
       moved: item.isRecurrenceException(),

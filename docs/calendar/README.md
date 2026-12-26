@@ -129,5 +129,8 @@ Compatibility with specific phone apps still needs the two-phone check above.
 Build the web workspace with `make web` before compiling the Calendar feature.
 When Calendar is enabled, choose **Calendar**. The agenda lists ten shared
 series at a time, newest IDs first. Use **Older series** for the next group.
+Use **Later occurrences** and **Earlier occurrences** to page through 40
+pickups at a time. Titles over 120 characters appear shortened. The shared
+calendar keeps the full title.
 Times use the device's time zone. **Refresh** starts over with current access.
 Personal calendars on your device stay separate.

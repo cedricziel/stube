@@ -23,6 +23,7 @@ WEB_ALLOWED = {
     "@stube/system": {"@stube/sdk", "@stube/ui", "@stube/tokens", "@stube/vite-plugin"},
     "@stube/files-web": {"@stube/sdk", "@stube/ui", "@stube/upload", "@stube/vite-plugin"},
     "@stube/tasks-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
+    "@stube/calendar-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
     "@stube/photos-web": {"@stube/sdk", "@stube/ui", "@stube/upload", "@stube/vite-plugin"},
     "@stube/ui": {"@stube/sdk", "@stube/tokens"},
     "@stube/upload": {"@stube/sdk"},

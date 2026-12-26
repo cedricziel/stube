@@ -5,6 +5,7 @@
 ## 2. Open Calendar on web
 
 - [x] 2.1 Start with “shows the moved pickup once” and “clears on denial”. Register the bundled agenda, test the web view and update stube-ui.
+- [x] 2.2 Start with “bounds imported titles and visible occurrences” and “keeps embedded offsets independent”. Bound rendered agenda text without rewriting imports and verify resource-local time zones.
 
 ## 3. Share a weekly pickup
 
