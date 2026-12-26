@@ -23,7 +23,7 @@
 
 ## 4. Preview a synced folder in Files web
 
-- [ ] 4.1 Start with `previews a synced folder locally`, `refuses partial root listings` and `stops before the next read`. Open the preview from Upload and account for gaps without writing.
+- [x] 4.1 Start with `previews a synced folder locally`, `refuses partial root listings` and `stops before the next read`. Open the preview from Upload and account for gaps without writing.
 - [ ] 4.2 Run focused Files tests, make web-check, strict spec validation, the verify skill and applicable required CI checks.
 
 ## 5. Finish the graphical trial

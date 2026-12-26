@@ -11,7 +11,8 @@
     "@noble/hashes": "2.0.1",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
-    "svelte": "catalog:"
+    "svelte": "catalog:",
+    "unicode-case-folding": "2.1.0"
   },
   "devDependencies": {
     "@stube/vite-plugin": "workspace:*",

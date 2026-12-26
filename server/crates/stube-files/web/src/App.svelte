@@ -91,6 +91,8 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
+  import NextcloudPreview from "./NextcloudPreview.svelte";
+  import { picker } from "./nextcloud.ts";
   import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
@@ -1156,7 +1158,7 @@
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
-    if (naming || renameOpen || previewing) return;
+    if (inspecting || naming || renameOpen || previewing) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
       event.preventDefault();
@@ -1201,6 +1203,7 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  let inspecting = $state(false);
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -1286,7 +1289,7 @@
   }}
   onpaste={pasted}
   ondragenter={(event: DragEvent) => {
-    if (!carriesFiles(event)) return;
+    if (inspecting || !carriesFiles(event)) return;
     depth += 1;
     dropping = uploadTarget.refusal === null;
   }}
@@ -1305,6 +1308,7 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
+    if (inspecting) return;
     if (searching) {
       ctx.toast("Close the search to add files to a folder.", { kind: "error" });
       return;
@@ -1393,6 +1397,12 @@
                 pick(folderPicker);
               },
             },
+            ...(typeof picker.showDirectoryPicker === "function" && !ctx.objects.save ? [{
+              id: "nextcloud",
+              label: "Preview Nextcloud folder",
+              icon: "folder" as const,
+              onselect: () => { inspecting = true; },
+            }] : []),
             {
               id: "requests",
               label: "File requests",
@@ -1638,6 +1648,9 @@
     {formats}
     onclose={() => { requests = false; }}
   />
+{/if}
+{#if inspecting}
+  <NextcloudPreview signal={ctx.signal} {formats} onclose={() => { inspecting = false; }} />
 {/if}
 {#if exporting}
   <FolderExport
