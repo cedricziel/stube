@@ -44,7 +44,9 @@ A share you added shows in the Imports list and in the tray above the navigation
 
 On Android the upload goes on when you switch to another app or turn the screen off, and a notification, **Adding shared photos**, shows how far it is. If a backup runs at the same time, one notification shows both. A share that waits for Wi-Fi or for you does not keep the notification up.
 
-If you swipe Photos away from the recent apps, or Android stops it, a share you confirmed is taken up again the next time you open Photos, and files already added are not sent twice.
+If you swipe Photos away from the recent apps, Android stops it, or you restart the phone, a share you confirmed goes on by itself, usually within a few minutes, over Wi-Fi unless you allowed mobile data for it, and never while roaming. This works with backup off and starts no backup. A share for an account you are signed out of waits. Files already added are not sent twice.
+
+If you force stop Photos in the system settings, Android runs nothing for it until you open it again.
 
 ## On an iPhone
 

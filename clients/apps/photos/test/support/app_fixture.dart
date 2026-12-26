@@ -51,9 +51,10 @@ Server serverAt(
   String? issuer,
   String? tokenEndpoint,
   String? revocation,
+  Map<String, ModuleInfo> modules = const {},
 }) => Server(
   origin: Uri.parse(origin),
-  info: ServerInfo(name: name, version: '0.1.0', modules: const {}),
+  info: ServerInfo(name: name, version: '0.1.0', modules: modules),
   metadata: OpenIdMetadata(
     issuer: Uri.parse(issuer ?? origin),
     authorizationEndpoint: Uri.parse('$origin/oauth/authorize'),

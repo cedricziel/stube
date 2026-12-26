@@ -507,6 +507,49 @@ void main() {
       },
     );
 
+    testWidgets('a running share asks Android to go on with it', (
+      tester,
+    ) async {
+      const tasks = MethodChannel('dev.stube.photos/background_tasks');
+      final asked = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(tasks, (
+        call,
+      ) async {
+        if (call.method == 'scheduleShares') asked.add(call.arguments);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          tasks,
+          null,
+        ),
+      );
+      await arrange(tester);
+      await start(tester, armed: setup());
+      await openSheet(tester, items: 1);
+      expect(asked, isEmpty);
+
+      await addAndWait(tester);
+      await until(tester, () => asked.isNotEmpty, 'the work to be asked for');
+
+      expect(asked.first, {'anyNetwork': false});
+
+      // Android's work asks the live app whether it is still needed.
+      Future<Object?> unfinished() async {
+        const codec = StandardMethodCodec();
+        final reply = Completer<ByteData?>();
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.stube.photos/share_work',
+          codec.encodeMethodCall(const MethodCall('unfinished')),
+          reply.complete,
+        );
+        return codec.decodeEnvelope((await reply.future)!);
+      }
+
+      // Two accounts are signed in here, so the other's share is not known.
+      expect(await unfinished(), isTrue);
+    });
+
     testWidgets(
       'a type that is only a family never reaches the server as a media type',
       (tester) async {

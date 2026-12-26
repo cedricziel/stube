@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kDebugMode, visibleForTesting;
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -50,6 +51,7 @@ import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'import/share_snapshot_feed.dart'
     show SnapshotAccountInput, shareSignInId;
 import 'import/share_snapshot_setup.dart';
+import 'import/share_work_schedule.dart';
 import 'overdue_backup_notice.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
@@ -781,13 +783,39 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   // Holds the phone's foreground service while a share of the published import runs.
   ShareRunHold? _shareHold;
+  ShareWorkSchedule? _shareWork;
   ForegroundImport? _heldImport;
+
+  static const _shareWorkChannel = MethodChannel('dev.stube.photos/share_work');
+
+  // Android's share work, while the app is alive, asks whether it is still needed. Unknown is yes:
+  // no import is open yet, or another account may have a share the app does not show.
+  Future<Object?> _shareWorkAsks(MethodCall call) async {
+    if (call.method != 'unfinished') return null;
+    final work = _shareWork;
+    return work == null || work.unfinished || _restoredSessions.length > 1;
+  }
 
   void _followShareRun() {
     final engine = _shareComposition.value?.engine;
     if (identical(engine, _heldImport)) return;
     _shareHold?.dispose();
+    _shareWork?.dispose();
     _heldImport = engine;
+    final queue = _shareImport?.queue;
+    _shareWork =
+        engine == null ||
+            queue == null ||
+            defaultTargetPlatform != TargetPlatform.android
+        ? null
+        : ShareWorkSchedule(
+            progress: engine.progress,
+            readings: engine.readings,
+            usesMobileData: (batches) async => (await queue.batches()).any(
+              (b) => batches.contains(b.id) && b.cellularOk,
+            ),
+            ask: BackgroundTasks().scheduleShares,
+          );
     _shareHold = engine == null
         ? null
         : ShareRunHold(
@@ -1204,6 +1232,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _newPhotosPacer.added();
     });
     _shareComposition.addListener(_followShareRun);
+    if (widget.shareImport != null) {
+      _shareWorkChannel.setMethodCallHandler(_shareWorkAsks);
+    }
     final setup = widget.shareImport;
     if (setup != null) {
       _shareFlow = ShareFlow(
@@ -1246,6 +1277,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _endShareImport();
     _stopWatchingLibrary();
     _shareHold?.dispose();
+    _shareWork?.dispose();
+    if (widget.shareImport != null) {
+      _shareWorkChannel.setMethodCallHandler(null);
+    }
     _shareComposition.dispose();
     final live = _importsLive;
     _retireImportsRoute();

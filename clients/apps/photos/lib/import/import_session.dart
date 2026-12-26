@@ -161,6 +161,10 @@ final class ImportSession {
   /// Whether [end] was called.
   bool get isEnded => _ended.isCompleted;
 
+  /// Whether the last open failed on a read or write of the queue, which may pass.
+  bool get failedToOpen => _failedToOpen;
+  bool _failedToOpen = false;
+
   /// The composition, once [open] made it; null before and after.
   ImportComposition? get composition => _composition;
 
@@ -336,6 +340,7 @@ final class ImportSession {
       refreshEvery: conditionsEvery,
     );
     ImportQueue? queue;
+    _failedToOpen = false;
     try {
       await folder.create(recursive: true);
       await cache.refresh();
@@ -412,11 +417,13 @@ final class ImportSession {
       _composition = composition;
       _published.value = composition;
       return composition;
-    } on ImportQueueException {
+    } on ImportQueueException catch (e) {
+      _failedToOpen = e is ImportReadFailed;
       cache.stop();
       await queue?.close();
       return null;
     } on FileSystemException {
+      _failedToOpen = true;
       cache.stop();
       await queue?.close();
       return null;

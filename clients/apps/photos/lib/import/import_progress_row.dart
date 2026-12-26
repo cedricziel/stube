@@ -543,9 +543,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
             Padding(
               padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
               child: Text(
-                // Android keeps a share that runs going (7.1); a wait is not held on to.
-                defaultTargetPlatform == TargetPlatform.android &&
-                        p.phase != ImportPhase.paused
+                // Android goes on by itself, a wait too (7.1, 7.4).
+                defaultTargetPlatform == TargetPlatform.android
                     ? 'This goes on when you leave Photos.'
                     : 'If you leave Photos, this continues when you open it again.',
                 style: Theme.of(context).textTheme.bodySmall,
