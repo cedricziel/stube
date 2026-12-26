@@ -35,6 +35,21 @@ const rows = (el: HTMLElement): string[] =>
   );
 
 describe("Link mode", () => {
+  it("file_only_link_host_hides_zip", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link" },
+      intent: { kind: "open", objects: [{id:TRIP.id,type:"files/folder"}] },
+      api: folder(TRIP,[BEACH]),
+      save: () => Promise.resolve({saved:true}),
+    });
+    const handle = mount(el,ctx);
+    cleanup.push(() => handle.unmount());
+    await waitFor(() => {expect(rows(el)).toEqual([BEACH.id]);});
+    expect(el.textContent).not.toContain("Download folder");
+  });
+
   it("link_mode_is_read_only_rooted_at_link", async () => {
     const el = document.createElement("div");
     document.body.append(el);

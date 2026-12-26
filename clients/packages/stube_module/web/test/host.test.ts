@@ -160,6 +160,11 @@ describe("host page", () => {
       return () => Reflect.deleteProperty(navigator, "userActivation");
     };
 
+    it("host_needs_native_archive_support", async () => {
+      const run = await mountFiles({ config: { contractVersion: "1.4.0" } });
+      expect(run.ctx.objects.folderArchives).not.toBe(true);
+    });
+
     it("a_save_sends_only_the_id", async () => {
       const run = await mountFiles({ answers: { "objects.save": { result: { saved: true } } } });
       const forget = tapped(true);
@@ -284,6 +289,44 @@ describe("host page", () => {
     off();
     run.host.theme({ scheme: "light" });
     expect(schemes).toEqual(["dark"]);
+  });
+
+  it("writes_survive_a_second_hosted_module_handoff", async () => {
+    let current: typeof SESSION | null = SESSION;
+    const writes: string[] = [];
+    async function open(id: string) {
+      document.body.replaceChildren(Object.assign(document.createElement("div"), { id: "module" }));
+      const bridge = channel();
+      const host = await startHost({
+        config: { ...CONFIG, module: { id, version: "0.1.0" }, bundle: { ...CONFIG.bundle, css: [], entry: `/ui/modules/${id}/index.js` } },
+        transport: bridge.transport,
+        fetch: async (path: string, init: RequestInit) => {
+          if (path === "/") return new Response("");
+          if (path !== "/bff/session") writes.push(path);
+          if (!current) return json({ type: "urn:stube:problem:unauthenticated" }, 401);
+          if (path === "/bff/session") return json(current);
+          return json({}, new Headers(init.headers).get("X-Stube-CSRF") === current.csrf_token ? 200 : 403);
+        },
+        importModule: async () => ({ mount: () => ({ unmount() {} }) }),
+      });
+      return { write: () => host!.ctx.api.fetch(`/api/v1/${id}`, { method: "POST" }), ...bridge };
+    }
+
+    const files = await open("files");
+    expect((await files.write()).status).toBe(200);
+    current = { ...SESSION, csrf_token: "second-handoff" };
+    const contacts = await open("contacts");
+    expect((await contacts.write()).status).toBe(200);
+    expect((await files.write()).status).toBe(200);
+
+    for (const field of ["account_id", "household_id"]) {
+      current = { ...SESSION, [field]: "another", csrf_token: "other-session" };
+      await expect(files.write()).rejects.toThrow("session");
+    }
+    current = null;
+    expect((await files.write()).status).toBe(401);
+    expect(files.sent("unauthenticated")).toHaveLength(1);
+    expect(writes).toEqual(["/api/v1/files", "/api/v1/contacts", "/api/v1/files"]);
   });
 
   it("api_sends_csrf_and_idempotency_key_on_unsafe_requests", async () => {

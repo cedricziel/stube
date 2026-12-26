@@ -34,6 +34,65 @@ When a backup fails for lack of room, the command SHALL say that the destination
 - **WHEN** `pg_dump` fails while the destination has room
 - **THEN** no full mark is made
 
+### Requirement: An instance admin sees how old the last good backup is
+
+`stube backup` SHALL record each attempt in the database. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return the last attempt, its outcome and the last success only to a current instance admin without an admin sign-in. REST SHALL require a live web or Hub session. MCP SHALL require a separately approved Hub grant. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
+
+#### Scenario: A full destination after a good backup
+
+- **WHEN** an attempt finds no room
+- **THEN** the admin sees the cause and the age of the last good backup
+
+#### Scenario: A public client ID alone is insufficient
+
+- **WHEN** an instance admin uses a desktop private-use callback or a web handoff from that session
+- **THEN** REST and MCP refuse with 403 `urn:stube:problem:forbidden` because an app grant must originate at Hub’s claimed HTTPS callback
+
+#### Scenario: Another credential
+
+- **WHEN** a household owner or member, a share link, a connected app or a token of the admin that is not their first-party web or app session asks
+- **THEN** the answer is 403 `urn:stube:problem:forbidden`, or 401 for a wrong audience
+
+#### Scenario: An administrator repeats a status read
+
+- **WHEN** an instance admin reads through Hub and web REST sessions and an approved Hub MCP grant and repeats the request without a change in status
+- **THEN** each returns the same recorded times, outcome and alert
+- **AND** after removal as instance admin both refuse with `urn:stube:problem:forbidden` (403) even with the original session
+
+#### Scenario: Recording fails
+
+- **WHEN** the outcome cannot be recorded
+- **THEN** the backup still succeeds and the log says so
+
+### Requirement: An instance admin is told when backups stop
+
+The answer SHALL name an `alert`: `full` at once; `failing` when the last attempt failed and no backup was made for more than 48 hours, or ever; `stopped` when the last success is older than 8 days. With no recorded attempt it SHALL name none. The web shell SHALL show it to instance admins on every page, each closable for a day, and link to the backups, which they reach without managing the household.
+
+#### Scenario: One failed attempt
+
+- **WHEN** an attempt fails a day after a good backup
+- **THEN** there is no alert
+
+#### Scenario: The service stops
+
+- **WHEN** the last success is nine days old
+- **THEN** the alert is `stopped`, whatever the last outcome
+
+#### Scenario: An install without backups
+
+- **WHEN** no attempt was ever recorded
+- **THEN** nothing is shown
+
+#### Scenario: A closed notice
+
+- **WHEN** the admin closed it and the problem lasts a day longer
+- **THEN** it shows again, and it goes after a good backup
+
+#### Scenario: Another alert
+
+- **WHEN** the admin closed `failing` and the destination then becomes full
+- **THEN** the `full` notice shows at once
+
 ### Requirement: A damaged set is named
 
 When a set or a restore does not match what the manifest records, the command SHALL exit 3 and name the file or table that differs.
@@ -145,7 +204,7 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 #### Scenario: Failure is visible
 
 - **WHEN** the dump fails because the database is down
-- **THEN** the scheduler logs the error, retries later, and `GET /api/v1/admin/system` shows the last scheduled backup with its age
+- **THEN** the scheduler logs the error, retries later, and `GET /api/v1/system/backup` shows that the attempt failed and when the last good backup ended
 
 ### Requirement: Backups can be verified, shallowly and deeply
 

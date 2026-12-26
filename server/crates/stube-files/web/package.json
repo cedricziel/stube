@@ -8,10 +8,12 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@noble/hashes": "2.0.1",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
-    "svelte": "catalog:"
+    "@stube/upload": "workspace:*",
+    "age-encryption": "0.4.0",
+    "svelte": "catalog:",
+    "unicode-case-folding": "2.1.0"
   },
   "devDependencies": {
     "@stube/vite-plugin": "workspace:*",

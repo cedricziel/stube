@@ -76,6 +76,7 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Bills from "./Bills.svelte";
   import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
@@ -91,10 +92,13 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
+  import NextcloudPreview from "./NextcloudPreview.svelte";
+  import { picker } from "./nextcloud.ts";
   import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
+  import NoteEditor from "./NoteEditor.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -765,6 +769,9 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
+  let note = $state<{ parent: string; label: string } | null>(null);
+  let editing = $state(false);
+  let bills = $state(false);
   let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
@@ -1049,7 +1056,7 @@
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
     // The folder under a search is not a place to paste into.
-    if (!data || searching || leaveClipboardToBrowser(event)) return;
+    if (!data || inspecting || editing || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1156,7 +1163,7 @@
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
-    if (naming || renameOpen || previewing) return;
+    if (inspecting || naming || renameOpen || previewing) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
       event.preventDefault();
@@ -1201,6 +1208,7 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  let inspecting = $state(false);
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -1286,7 +1294,7 @@
   }}
   onpaste={pasted}
   ondragenter={(event: DragEvent) => {
-    if (!carriesFiles(event)) return;
+    if (inspecting || editing || !carriesFiles(event)) return;
     depth += 1;
     dropping = uploadTarget.refusal === null;
   }}
@@ -1305,6 +1313,7 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
+    if (inspecting || editing) return;
     if (searching) {
       ctx.toast("Close the search to add files to a folder.", { kind: "error" });
       return;
@@ -1312,7 +1321,7 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details inert={previewing !== null}>
+<div class="layout" class:details={details && focus !== null} inert={previewing !== null}>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1393,6 +1402,28 @@
                 pick(folderPicker);
               },
             },
+            ...(typeof picker.showDirectoryPicker === "function" && !ctx.objects.save ? [{
+              id: "nextcloud",
+              label: "Preview Nextcloud folder",
+              icon: "folder" as const,
+              onselect: () => { inspecting = true; },
+            }] : []),
+            {
+              id: "note",
+              label: note ? "Resume note" : "Edit offline note",
+              icon: "file-text",
+              disabled: !note && !canCreate,
+              onselect: () => {
+                if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+                editing = true;
+              },
+            },
+            {
+              id: "bills",
+              label: "Private bills",
+              icon: "search",
+              onselect: () => { bills = true; },
+            },
             {
               id: "requests",
               label: "File requests",
@@ -1413,6 +1444,9 @@
         {/if}
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
+      {/if}
+      {#if note && view.kind !== "folder"}
+        <Button onclick={() => { editing = true; }}>Resume note</Button>
       {/if}
       {#if focus?.kind === "file" && openWith.length > 0}
         {@const file = focus}
@@ -1616,7 +1650,7 @@
         {/key}
       {/snippet}
       {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") !== "function"}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && (typeof ctx.objects.save === "function" || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
           {#key item.id}
             <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
           {/key}
@@ -1630,6 +1664,9 @@
     </Details>
   {/if}
 </div>
+{#if note}
+  <NoteEditor bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+{/if}
 {#if requests}
   <Requests
     {ctx}
@@ -1638,6 +1675,9 @@
     {formats}
     onclose={() => { requests = false; }}
   />
+{/if}
+{#if inspecting}
+  <NextcloudPreview signal={ctx.signal} {formats} onclose={() => { inspecting = false; }} />
 {/if}
 {#if exporting}
   <FolderExport
@@ -1664,6 +1704,17 @@
   </section>
 {/if}
 </div>
+
+<!-- Keep private inputs outside the folder's upload, paste and shortcut handlers. -->
+{#if bills}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <Bills {ctx} onclose={() => { bills = false; }} />
+  </div>
+{/if}
 
 <style>
   /* The window's width, not the screen's, decides the layout. */
