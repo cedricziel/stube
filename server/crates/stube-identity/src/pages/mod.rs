@@ -276,6 +276,7 @@ impl Pages {
             .fallback(page_not_found)
             .method_not_allowed_fallback(method_not_allowed)
             .layer(middleware::from_fn_with_state(self.clone(), session_gate))
+            .layer(middleware::from_fn(resume::forget_with_the_session))
             .layer(middleware::from_fn_with_state(self.clone(), origin_check))
             .layer(middleware::from_fn(security_headers))
             .with_state(self.clone())
@@ -500,19 +501,7 @@ async fn session_gate(State(pages): State<Pages>, request: Request, next: Next) 
     if !allowed {
         match pages.session(request.headers()).await {
             Ok(Some(session)) if session.restricted => {
-                let mut response = Redirect::to("/account/security").into_response();
-                // An app's sign-in request resumes once a method is added.
-                let asked = request
-                    .uri()
-                    .path_and_query()
-                    .map(http::uri::PathAndQuery::as_str);
-                if let Some(cookie) = asked
-                    .filter(|_| request.method() == Method::GET)
-                    .and_then(resume::remember)
-                {
-                    response.headers_mut().append(header::SET_COOKIE, cookie);
-                }
-                return response;
+                return Redirect::to("/account/security").into_response();
             }
             Ok(_) => {}
             // Fail closed: an unreadable session must not pass the gate.
@@ -821,7 +810,7 @@ async fn recovery_sign_in(State(pages): State<Pages>, request: Request) -> Respo
                     "/account/security",
                 )
                 .await;
-            if let Some(cookie) = resume::remember(next) {
+            if let Some(cookie) = resume::remember(pages.0.authorizer.as_ref(), next) {
                 response.headers_mut().append(header::SET_COOKIE, cookie);
             }
             response

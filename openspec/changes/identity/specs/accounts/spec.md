@@ -462,8 +462,18 @@ When a person who had to add a sign-in method has added it and has no unused rec
 
 #### Scenario: Sign-in started by an app
 
-- **WHEN** the sign-in began with an authorization request and ended in adding a method
+- **WHEN** an app's authorization request sent the person to sign in, they used a recovery code within 10 minutes, and they add a method
 - **THEN** the request resumes afterwards, also after "Later"
+
+#### Scenario: Nothing else chooses where to return
+
+- **WHEN** the browser visits a page while enrolment is pending, or the recovery sign-in carries an authorization request without a valid sign-in marker
+- **THEN** that request is not remembered
+
+#### Scenario: Another sign-in
+
+- **WHEN** the person signs out, or the browser signs in again another way
+- **THEN** the remembered request is forgotten
 
 #### Scenario: Codes already saved
 

@@ -209,7 +209,7 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 ## 35. Offer recovery codes
 
-- [x] 35.1 After the first sign-in method, offer recovery codes (copy, download, "Later"), remind on `/account/security` while there are none, and resume an app's authorization request afterwards; prove with `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes`, `a_recovery_code_sign_in_returns_to_the_app_that_asked`, `an_app_request_held_back_by_enrolment_resumes_after_later` and `the_recovery_code_page_says_what_to_do_without_a_code`
+- [x] 35.1 After the first sign-in method, offer recovery codes (copy, download, "Later"), remind on `/account/security` while there are none, and resume the authorization request a recovery-code sign-in came with (marked, forgotten on any other session change); prove with `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes`, `a_recovery_code_sign_in_returns_to_the_app_that_asked`, `later_returns_to_the_app_after_the_last_recovery_code`, `only_a_marked_app_request_is_remembered`, `a_page_visit_while_held_back_changes_nothing_remembered`, `signing_out_and_signing_in_again_forget_the_remembered_place` and `the_recovery_code_page_says_what_to_do_without_a_code`
 
 ## 32. Former members
 

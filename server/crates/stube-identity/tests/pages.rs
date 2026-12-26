@@ -949,31 +949,86 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     assert_eq!(again.headers()[header::LOCATION], "/account/security");
 }
 
-#[tokio::test]
-async fn a_recovery_code_sign_in_returns_to_the_app_that_asked() {
-    let fx = Fixture::new().await;
-    let pages = fx.pages();
-    let (alice, _) = alice_with_password(&fx).await;
-    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
-    let next = "/oauth/authorize?client_id=app&state=a%26b";
+/// The sign-in pages that also serve `/oauth/authorize`.
+fn app_pages(fx: &Fixture) -> axum::Router {
+    fx.authorize_pages(
+        std::sync::Arc::new(common::oauth::NoDocuments),
+        common::oauth::ISSUER,
+    )
+}
+
+/// Where an app's sign-in request sends a person who is signed out: the request
+/// with its sign-in marker.
+async fn app_request(fx: &Fixture) -> String {
+    use common::oauth::{Browser, CHALLENGE, TOOL, TOOL_REDIRECT};
+    common::oauth::dynamic_client(fx).await;
+    let answer = Browser::new(fx)
+        .authorize(&[
+            ("response_type", "code"),
+            ("client_id", TOOL),
+            ("redirect_uri", TOOL_REDIRECT),
+            ("code_challenge", CHALLENGE),
+            ("code_challenge_method", "S256"),
+            ("state", "a&b"),
+        ])
+        .await;
+    let next = answer.param("next").unwrap();
+    assert!(next.contains("stube_login="), "{next}");
+    next
+}
+
+/// Signs alice in with a recovery code, from the form that carries `next`.
+async fn recovery_sign_in(
+    pages: &axum::Router,
+    code: &str,
+    next: &str,
+) -> axum::response::Response {
     let form = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("username", "alice")
-        .append_pair("code", codes[0].as_str())
+        .append_pair("code", code)
         .append_pair("next", next)
         .finish();
-
-    let signed_in = pages
+    pages
         .clone()
         .oneshot(post_form("/login/recovery", &form))
         .await
-        .unwrap();
-    let cookies = signed_in
+        .unwrap()
+}
+
+/// What the browser holds after `response`: a cleared cookie is dropped.
+fn held_cookies(response: &axum::response::Response) -> String {
+    response
         .headers()
         .get_all(header::SET_COOKIE)
         .iter()
         .map(|value| value.to_str().unwrap().split(';').next().unwrap())
+        .filter(|pair| !pair.ends_with('='))
         .collect::<Vec<_>>()
-        .join("; ");
+        .join("; ")
+}
+
+/// Whether `response` tells the browser to forget the remembered place.
+fn forgets_the_place(response: &axum::response::Response) -> bool {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .any(|value| {
+            let value = value.to_str().unwrap();
+            value.starts_with("__Host-stube_resume=;") && value.ends_with("Max-Age=0")
+        })
+}
+
+#[tokio::test]
+async fn a_recovery_code_sign_in_returns_to_the_app_that_asked() {
+    let fx = Fixture::new().await;
+    let pages = app_pages(&fx);
+    let (alice, _) = alice_with_password(&fx).await;
+    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
+    let next = app_request(&fx).await;
+
+    let signed_in = recovery_sign_in(&pages, codes[0].as_str(), &next).await;
+    let cookies = held_cookies(&signed_in);
 
     // Codes are left, so there is no offer: straight back to the app.
     let saved = set_first_password(&fx, &pages, &cookies).await;
@@ -982,24 +1037,75 @@ async fn a_recovery_code_sign_in_returns_to_the_app_that_asked() {
 }
 
 #[tokio::test]
-async fn an_app_request_held_back_by_enrolment_resumes_after_later() {
+async fn later_returns_to_the_app_after_the_last_recovery_code() {
     let fx = Fixture::new().await;
-    let pages = fx.pages();
-    let cookie = new_account_session(&fx).await;
-    let next = "/oauth/authorize?client_id=app&state=xyz";
+    let pages = app_pages(&fx);
+    let (alice, _) = alice_with_password(&fx).await;
+    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
+    for code in &codes[1..] {
+        fx.login()
+            .recovery("alice", code.as_str(), [192, 0, 2, 11].into())
+            .await
+            .unwrap();
+    }
+    let next = app_request(&fx).await;
 
-    let held = get_page(&pages, next, &cookie).await;
-    assert_eq!(held.headers()[header::LOCATION], "/account/security");
-    let resume = session_cookie(&held);
-    let cookies = format!("{cookie}; {resume}");
-
+    let signed_in = recovery_sign_in(&pages, codes[0].as_str(), &next).await;
+    let cookies = held_cookies(&signed_in);
     let saved = set_first_password(&fx, &pages, &cookies).await;
     assert_eq!(saved.headers()[header::LOCATION], OFFER);
     let offer = body(get_page(&pages, OFFER, &cookies).await).await;
-    assert!(
-        offer.contains(r#"href="/oauth/authorize?client_id=app&#38;state=xyz">Later<"#),
-        "{offer}"
-    );
+    let link = format!(r#"href="{}">Later<"#, next.replace('&', "&#38;"));
+    assert!(offer.contains(&link), "{link}: {offer}");
+}
+
+#[tokio::test]
+async fn only_a_marked_app_request_is_remembered() {
+    let fx = Fixture::new().await;
+    let pages = app_pages(&fx);
+    let (alice, _) = alice_with_password(&fx).await;
+    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
+    let marked = app_request(&fx).await;
+    let unmarked = marked.split("&stube_login=").next().unwrap().to_owned();
+    let tampered = marked.replace("state=a%26b", "state=other");
+    assert_ne!(tampered, marked);
+
+    for (code, next) in codes.iter().zip([unmarked, tampered]) {
+        let signed_in = recovery_sign_in(&pages, code.as_str(), &next).await;
+        assert_eq!(signed_in.status(), StatusCode::SEE_OTHER, "{next}");
+        assert!(forgets_the_place(&signed_in), "{next}");
+        assert!(!held_cookies(&signed_in).contains("stube_resume"), "{next}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_visit_while_held_back_changes_nothing_remembered() {
+    let fx = Fixture::new().await;
+    let pages = app_pages(&fx);
+    let cookie = new_account_session(&fx).await;
+    let next = app_request(&fx).await;
+
+    let held = get_page(&pages, &next, &cookie).await;
+    assert_eq!(held.headers()[header::LOCATION], "/account/security");
+    assert!(!held.headers().contains_key(header::SET_COOKIE));
+}
+
+#[tokio::test]
+async fn signing_out_and_signing_in_again_forget_the_remembered_place() {
+    let fx = Fixture::new().await;
+    let pages = app_pages(&fx);
+    let (alice, _) = alice_with_password(&fx).await;
+    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
+
+    let again = recovery_sign_in(&pages, codes[0].as_str(), "").await;
+    assert!(forgets_the_place(&again));
+
+    let out = pages
+        .clone()
+        .oneshot(post_form("/logout", "csrf=none"))
+        .await
+        .unwrap();
+    assert!(forgets_the_place(&out));
 }
 
 #[tokio::test]
