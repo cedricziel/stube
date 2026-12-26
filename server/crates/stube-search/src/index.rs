@@ -586,8 +586,14 @@ impl SearchService {
     async fn execute_query(
         &self,
         principal: &Principal,
-        query: SearchQuery,
+        mut query: SearchQuery,
     ) -> Result<SearchPage, Problem> {
+        query.text = crate::document::storable(&query.text);
+        for filter in &mut query.facet_filters {
+            for value in &mut filter.values {
+                *value = crate::document::storable(value);
+            }
+        }
         let runtime = self
             .query_runtime
             .get()
