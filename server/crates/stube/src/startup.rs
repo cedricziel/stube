@@ -22,6 +22,7 @@ use stube_db::{Db, DbError, DbSettings};
 use stube_sdk::{CoreProblem, Problem};
 
 use crate::config::CoreConfig;
+use crate::update_record;
 
 const STARTING: u8 = 0;
 const READY: u8 = 1;
@@ -253,7 +254,14 @@ pub async fn start(
     let db = connect(core, health).await?;
     let mut sources = core_migration_sources();
     sources.extend(module_sources);
+    let record_file = core.server.update_record_file();
+    // What becomes of the copy step is decided and written before the first migration: they
+    // commit one by one, and a start that dies half-way must not lose the decision.
+    if let Ok(ledger) = update_record::before(&db, &sources).await {
+        update_record::prepare(&record_file, ledger);
+    }
     migrate::migrate(&db, &sources).await?;
+    update_record::finish(&record_file);
     health.migrations_current();
     invariants::check_schema(&db).await?;
     // Before anything serves or runs a job.

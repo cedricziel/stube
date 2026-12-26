@@ -255,7 +255,12 @@ An operator SHALL upgrade by changing `STUBE_VERSION` (or the pinned digests) in
 #### Scenario: Destination that cannot take the copy
 
 - **WHEN** the destination is configured but its marker is missing, it is full or unreachable
-- **THEN** `upgrade` exits 2 naming the cause, `stube` never starts and the running server is left alone, unless `STUBE_UPGRADE__WITHOUT_COPY=true` is set
+- **THEN** `upgrade` exits 2 naming the cause, `stube` never starts, the database and files are unchanged, and the server may be down because Compose replaces its container when the image changed, unless `STUBE_UPGRADE__WITHOUT_COPY=true` is set
+
+#### Scenario: The step run on its own before `up`
+
+- **WHEN** the destination cannot take the copy and an operator runs `docker compose run --rm --no-deps upgrade` before `up -d`
+- **THEN** the step exits 2 naming the cause, the running server's container is untouched and keeps answering, and `up -d` is never run
 
 #### Scenario: Tag downgrade
 

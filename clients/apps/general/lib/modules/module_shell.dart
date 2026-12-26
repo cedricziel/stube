@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +25,7 @@ import '../household_members_page.dart';
 import '../household_search_page.dart';
 import '../household_switcher.dart';
 import '../incoming_links.dart';
+import '../mac_folder.dart';
 import '../modules_index.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
@@ -450,7 +453,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
-  void _openAccountPage({MyHousehold? household}) {
+  void _openAccountPage({MyHousehold? household, bool offline = false}) {
+    final home = widget.session.tokens.household;
     if (_accountRoute != null) return;
     if (household != null && !_isCurrentHousehold(household.id)) return;
     final session = widget.session;
@@ -465,7 +469,15 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         _switching == null &&
         (household == null || _isCurrentHousehold(household.id));
     route = MaterialPageRoute<void>(
-      builder: (context) => household == null
+      builder: (context) => offline && home != null
+          ? MacFolderPage(
+              session: session,
+              household: home,
+              httpClient: widget.httpClient,
+              isCurrent: () => current() && _isCurrentHousehold(home),
+              onAuthenticationFailure: _endSession,
+            )
+          : household == null
           ? SessionsPage(
               client: MySessionsClient(
                 session: session,
@@ -1399,6 +1411,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             value: 'Review sign-ins or sign out another device',
             onTap: _openAccountPage,
           ),
+          if (defaultTargetPlatform == TargetPlatform.macOS &&
+              widget.session.tokens.household != null)
+            StubeValueTile(
+              title: 'Offline folder',
+              value: 'Keep a private copy on this Mac',
+              onTap: () => _openAccountPage(offline: true),
+            ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(
               icon: 'link',

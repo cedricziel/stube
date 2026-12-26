@@ -282,6 +282,17 @@ void main() {
     },
   );
 
+  testWidgets('mac_offline_folder_opens_from_settings', (tester) async {
+    await open(tester);
+    await tester.tap(inBar('Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Offline folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline folder'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Offline folder'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('settings_is_the_account_page_with_sign_out', (tester) async {
     await open(tester);
 

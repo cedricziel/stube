@@ -13,7 +13,7 @@
 
   interface LastUpdate {
     readonly at: string;
-    readonly outcome: "copied" | "no_destination" | "without_copy";
+    readonly outcome: "copied" | "no_destination" | "without_copy" | "no_step";
     readonly reason: string | null;
   }
 
@@ -47,6 +47,8 @@
         return `Last update: ${when}, with a copy of the database made first.`;
       case "no_destination":
         return `The last update (${when}) ran without a copy of the database, because no backup destination is set up.`;
+      case "no_step":
+        return `The last update (${when}) ran without the copy step, so no copy of the database was made first. The backup guide describes how to get one.`;
       default:
         return `Warning: the last update (${when}) ran without a copy of the database, because it could not be made: ${update.reason ?? "no reason recorded"}.`;
     }
