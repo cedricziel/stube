@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/signed_in_screen.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
@@ -141,6 +142,8 @@ void main() {
     double textScale = 1,
   }) async {
     await openAlbums(tester, size: size, textScale: textScale);
+    await tester.ensureVisible(find.text('Hillside'));
+    await tester.pump();
     await tester.tap(find.text('Hillside'));
     await settle(tester);
     expect(find.byType(StubeMediaGrid), findsOneWidget);
@@ -180,13 +183,13 @@ void main() {
         findsOneWidget,
       );
       expect(
-        tester.getRect(find.byIcon(Icons.photo_album_outlined).first).left,
+        tester.getRect(find.byType(PhotosAlbumCover).first).left,
         pane + left,
       );
 
       for (final (open, title) in [
         (find.text('New album'), 'New album'),
-        (find.byTooltip('Edit album Hillside'), 'Edit album'),
+        (find.text('Hillside'), 'Hillside'),
         (find.text('Albums left behind (1)'), 'Albums left behind'),
       ]) {
         await tester.ensureVisible(open);

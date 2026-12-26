@@ -34,6 +34,18 @@ final class PhotosSearchAlbum {
   int get count => summary.count;
 }
 
+/// The module-local id of an album's cover photo, or null for none or a malformed one.
+String? albumCoverAssetId(String? id) {
+  const prefix = 'stube:photos:asset:';
+  if (id == null || !id.startsWith(prefix)) return null;
+  final local = id.substring(prefix.length);
+  return _uuid.hasMatch(local) ? local : null;
+}
+
+final _uuid = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
+
 /// The albums a search found, in memory for one screen.
 ///
 /// It is asked with each query the photo search sends and keeps to itself: a failure, a refusal or
@@ -142,7 +154,7 @@ class PhotosSearchAlbumsController extends ChangeNotifier {
       for (final album in found)
         PhotosSearchAlbum(
           summary: album,
-          coverAssetId: _localAssetId(album.cover),
+          coverAssetId: albumCoverAssetId(album.cover),
           sharedBy: album.role == 'owner' ? null : names[album.owner],
         ),
     ];
@@ -157,17 +169,6 @@ class PhotosSearchAlbumsController extends ChangeNotifier {
     } on Object {
       return const {};
     }
-  }
-
-  static const _assetPrefix = 'stube:photos:asset:';
-  static final _uuid = RegExp(
-    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-  );
-
-  static String? _localAssetId(String? id) {
-    if (id == null || !id.startsWith(_assetPrefix)) return null;
-    final local = id.substring(_assetPrefix.length);
-    return _uuid.hasMatch(local) ? local : null;
   }
 
   @override

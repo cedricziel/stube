@@ -2119,6 +2119,8 @@ void main() {
       expect(requests.single.headers['authorization'], 'Bearer $accessToken');
       final albumScroll = _albumListScroll();
       await tester.ensureVisible(find.text('Load more albums'));
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.pump();
       await tester.tap(find.text('Load more albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 20'), findsOneWidget);
@@ -2222,6 +2224,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Home album 20'), findsOneWidget);
       await tester.ensureVisible(find.text('Load more albums'));
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.pump();
       await tester.tap(find.text('Load more albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 21'), findsOneWidget);
@@ -2905,6 +2909,8 @@ void main() {
 
     await _selectDestination(tester, 'Albums');
     await settle(tester, done: () => find.text('Family').evaluate().isNotEmpty);
+    await tester.ensureVisible(find.text('Family'));
+    await tester.pump();
     await tester.tap(find.text('Family'));
     await settle(
       tester,

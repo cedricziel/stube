@@ -360,6 +360,10 @@ class AccountSessions {
   final void Function(AccountRecord)? _onRevoked;
   final Directory _locks;
   final AccountDirectories _directories;
+
+  /// Private durable storage for a signed-in account on its server.
+  Directory durableFor(AccountSession session) =>
+      _directories.durableFor(session.server.origin, session.record.accountId);
   final FileAccountStorage _accounts;
   final _retiring = <Future<void>>[];
 

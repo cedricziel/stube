@@ -131,7 +131,7 @@ Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrad
 #### Scenario: What the record holds
 
 - **WHEN** an update that changes the schema ran `stube upgrade`
-- **THEN** the record holds when it ran, `copied`, `no_destination` or `without_copy` (with the cause for the last), replaces the record of the update before, and needs no setting that an older server would refuse
+- **THEN** the record holds when it ran, `copied`, `no_destination` or `without_copy` (with the cause for the last), and the server adds `no_step` when an update reached it without the step, replaces the record of the update before, and needs no setting that an older server would refuse
 - **AND** a record that cannot be read is no record
 
 #### Scenario: The switch was needed
@@ -143,6 +143,29 @@ Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrad
 
 - **WHEN** no destination is configured
 - **THEN** `last_update.outcome` is `no_destination`
+
+#### Scenario: The update ran without the step
+
+- **WHEN** the server starts on a database whose ledger was not empty and applies at least one migration, and `update.json` is missing, unreadable, or its `at` is not later than the newest `applied_at` the ledger held before this start migrated
+- **THEN** the server writes the record with `outcome` `no_step`, `reason` `null` and `at` the database's time before it migrated, and logs that this update ran without the copy step
+- **AND** it needs no backup login and never stops the start; when the file cannot be written, only the log line remains
+
+#### Scenario: The step ran for this update
+
+- **WHEN** the server applies migrations and `update.json` has an `at` later than the newest earlier `applied_at`
+- **THEN** the record is left as the step wrote it
+
+#### Scenario: A start that dies half-way
+
+- **WHEN** a start applied some of the migrations of an update and died before the next one, and the container restarts without the step running again
+- **THEN** the record keeps what was decided for that update: a `copied` record stays `copied` and a `no_step` record stays `no_step`
+- **AND** the server wrote that decision before the first migration, as a mark on the record (a member `GET /api/v1/system/backup` and MCP never return), took a marked record for the decision of the start before, and cleared the mark once a start migrated everything, so a later update is judged on its own
+- **AND** when the mark cannot be written or cleared, only a log line remains and the start goes on
+
+#### Scenario: Nothing to note
+
+- **WHEN** the database is new (the ledger was empty), no migration was applied by this start, or the server restarts after an update
+- **THEN** the record is not touched
 
 #### Scenario: Nothing was recorded
 

@@ -1173,10 +1173,28 @@ void main() {
     matching: find.byType(EditableText),
   );
 
+  /// Opens Hillside, unless it is open, and its editor from the album's bar.
+  Future<void> openEditor(WidgetTester tester) async {
+    final edit = find.byTooltip('Edit album Hillside');
+    if (find.byTooltip('Back to Albums').evaluate().isEmpty) {
+      await tester.ensureVisible(find.text('Hillside'));
+      await tester.pump();
+      await tester.tap(find.text('Hillside'));
+      await idle(tester);
+    }
+    if (edit.evaluate().isEmpty) {
+      await tester.tap(find.byTooltip('More actions'));
+      await idle(tester);
+      await tester.tap(find.text('Edit album Hillside'));
+    } else {
+      await tester.tap(edit);
+    }
+    await idle(tester);
+  }
+
   Future<void> editAlbum(WidgetTester tester) async {
     await openAlbums(tester);
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     expect(find.text('Hillside'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Album name'),
@@ -1707,9 +1725,10 @@ void main() {
       } else if (leave) {
         expect(FocusManager.instance.primaryFocus, same(before));
       } else {
+        // Focus is back on the renamed album's card.
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await idle(tester);
-        expect(find.text('Edit album'), findsOneWidget);
+        expect(find.byTooltip('Back to Albums'), findsOneWidget);
         expect(find.text('Summer'), findsOneWidget);
       }
       expect(server.patches, hasLength(1));
@@ -2084,10 +2103,16 @@ void main() {
       await tester.enterText(find.byType(TextField), 'win');
       await idle(tester);
       expect(find.text('Hillside'), findsNothing);
-      final action = find.descendant(
-        of: find.widgetWithText(ListTile, 'Winter'),
-        matching: picker ? find.text('Add') : find.byIcon(Icons.edit_outlined),
-      );
+      // The picker's row has its own button; a card is one itself.
+      final action = picker
+          ? find.descendant(
+              of: find.widgetWithText(ListTile, 'Winter'),
+              matching: find.text('Add'),
+            )
+          : find.descendant(
+              of: find.widgetWithText(PhotosAlbumCard, 'Winter'),
+              matching: find.text('Winter'),
+            );
       final button = Focus.of(tester.element(action));
       button.requestFocus();
       await idle(tester);
@@ -2448,8 +2473,7 @@ void main() {
     testWidgets(name, (tester) async {
       server.albumDescription = 'First trip';
       await openAlbums(tester);
-      await tester.tap(find.byIcon(Icons.edit_outlined));
-      await idle(tester);
+      await openEditor(tester);
       final field = find.widgetWithText(TextField, 'Description');
       expect(find.text('First trip'), findsOneWidget);
       await tester.enterText(field, 'x' * 2001);
@@ -2486,8 +2510,7 @@ void main() {
   ]) {
     testWidgets(name, (tester) async {
       await openAlbums(tester);
-      await tester.tap(find.byTooltip('Edit album Hillside'));
-      await idle(tester);
+      await openEditor(tester);
       String? selected() => tester
           .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
           .groupValue;
@@ -2512,8 +2535,7 @@ void main() {
         expect(find.text('Changed elsewhere, try again'), findsOneWidget);
         expect(selected(), 'added_desc');
       } else {
-        await tester.tap(find.byTooltip('Edit album Hillside'));
-        await idle(tester);
+        await openEditor(tester);
         expect(selected(), 'taken_asc');
         await tester.tap(find.text('Recently added first'));
         await tester.tap(find.text('Cancel'));
@@ -2554,8 +2576,7 @@ void main() {
     await viewHillside(tester);
     server.albumDescription = 'Updated elsewhere';
     server.revision = 8;
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     expect(find.text('Updated elsewhere'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Album name'),
@@ -2572,8 +2593,7 @@ void main() {
 
   testWidgets('cancel_open_album_edit', (tester) async {
     await viewHillside(tester);
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     await tester.tap(find.text('Cancel'));
     await idle(tester);
     expect(find.byTooltip('Back to Albums'), findsOneWidget);
@@ -2637,8 +2657,7 @@ void main() {
   Future<void> askToDelete(WidgetTester tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     await tester.ensureVisible(find.text('Delete album'));
     await tester.tap(find.text('Delete album'));
     await idle(tester);
@@ -2675,7 +2694,7 @@ void main() {
     await tester.tap(inAlbum);
     await idle(tester);
     expect(server.count('/api/photos/v1/albums'), 1);
-    expect(find.byTooltip('Edit album Hillside'), findsOneWidget);
+    expect(find.widgetWithText(PhotosAlbumCard, 'Hillside'), findsOneWidget);
     await tester.pageBack();
     await idle(tester);
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
@@ -2749,8 +2768,7 @@ void main() {
   ) async {
     await open(tester);
     await pasteLink(tester, albumLink());
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     await tester.tap(find.text('Cancel'));
     await idle(tester);
     expect(inAlbum, findsOneWidget);

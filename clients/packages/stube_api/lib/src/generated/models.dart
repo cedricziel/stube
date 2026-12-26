@@ -4682,7 +4682,8 @@ class TrackSummary {
 enum UpdateOutcome {
   copied('copied'),
   noDestination('no_destination'),
-  withoutCopy('without_copy');
+  withoutCopy('without_copy'),
+  noStep('no_step');
 
   const UpdateOutcome(this.wire);
 

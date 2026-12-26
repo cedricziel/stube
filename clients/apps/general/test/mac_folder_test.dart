@@ -42,12 +42,15 @@ void main() {
         switch (call.method) {
           case 'current':
             return binding;
+          case 'inspect':
+            return Uint8List.fromList(utf8.encode(local));
           case 'verify':
             return null;
           case 'create':
             expect(binding, isNull);
             return binding = {
               'folder': args['folder'] as String,
+              'identity': '1:2',
               'name': 'Stube-Test',
             };
           case 'install':
@@ -96,6 +99,7 @@ void main() {
                 'name': 'Trip: notes.txt',
                 'origin': 'managed',
                 'size': 5,
+                'content_version': 1,
                 'blake3': digest(utf8.encode('Train')),
               },
             ];
@@ -109,6 +113,7 @@ void main() {
       MaterialApp(
         theme: StubeTheme.light(),
         home: MacFolderPage(
+          storage: phone.sessions().durableFor(session),
           session: session,
           household: session.tokens.household!,
           httpClient: client,
@@ -164,8 +169,20 @@ void main() {
     await tap(t, 'Check now');
     expect(local, 'Train');
   });
+  testWidgets('reopen_without_files_access_shows_pending_edit', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    local = 'Offline edit';
+    denied = true;
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.textContaining('1 pending'), findsOneWidget);
+    expect(find.textContaining('Last check'), findsOneWidget);
+    expect(reports, ['checked']);
+  });
   testWidgets('mac_denial_keeps_edits', (t) async {
-    binding = {'folder': folder, 'name': 'Stube-Test'};
+    binding = {'folder': folder, 'identity': '1:2', 'name': 'Stube-Test'};
     local = 'Draft';
     denied = true;
     await open(t);

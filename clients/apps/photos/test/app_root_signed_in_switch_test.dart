@@ -2390,6 +2390,8 @@ void main() {
     );
     await albums(tester);
     await settle(tester);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
     expect(find.text('Retry in 30 s'), findsOneWidget);
