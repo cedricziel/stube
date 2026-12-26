@@ -15,7 +15,9 @@ A download is a native browser download, and a native download is a GET. A selec
 1. `POST /api/photos/v1/downloads` through the normal client (idempotency off, read scope, as `assets/lookup`) with `{"assets": [...]}` (1 to 500 ids) or `{"album": "<id>"}`. It answers `201` with `{download, name, items, bytes}`.
 2. The browser opens `download`, `GET /api/photos/v1/downloads/{token}`, which streams the ZIP.
 
-The token is 32 random bytes, base64url. The server keeps it in memory with the account, the session, what to download, the name and a deadline of 60 seconds. The first `GET` that belongs to that account and session consumes it, so a copied address is dead. An unknown, expired, used or foreign token is the same `404`. At most 8 are kept for an account; the oldest goes first. A restart loses them all and the client says "try again". Nothing is stored in the database and nothing is logged with the token in it.
+The token is 32 random bytes, base64url. The server keeps it in memory with the account, the session, what to download, the name and a deadline of 60 seconds after it was made. Any `GET` of that account and session before the deadline starts a download, however many: some mobile browsers and download managers ask for the same address twice, and the address adds no protection by being used up, because it is bound to the account and session and every photo is checked as its bytes are read. The deadline counts only until a stream starts; a running download is never cut off. An unknown, expired or foreign token is the same `404`. At most 8 are kept for an account; the oldest goes first. A restart loses them all and the client says "try again". Nothing is stored in the database and nothing is logged with the token in it.
+
+The browser opens the address with a native `GET`. That carries the web session as the media routes do: the session cookie is `__Host-stube_web` (`Secure`, `HttpOnly`, `SameSite=Lax`), and `GET` and `HEAD` are the safe methods the gateway authenticates from the cookie alone, with no CSRF header; the thumbnails and videos of Photos web already load through `ctx.api.mediaUrl` that way. Files' folder archive is not an example of this: Files web fetches it with `ctx.api.fetch` and saves the blob, which holds the whole ZIP in the page; a native `GET` does not. On a phone-size browser the request that makes the address is an `await` before the download starts, so the page starts the download by navigating to the address (or clicking a link with `download`) and not by opening a window, which a browser may block once the tap's gesture has passed. The web group checks that on a phone-size browser.
 
 ### 2. The address grants nothing
 
@@ -35,7 +37,7 @@ The list is read when the stream starts, and each photo is checked just before i
 
 ### 6. What is coming
 
-`items` and `bytes` come from the same query that finds the photos: the sum of the stored sizes of the photos the person may see and of their clips. They describe the moment of the `POST`. The web says "223 items, 1.8 GB" before it starts, and says "about" because things can change until the bytes are read.
+`items` is the number of photos and videos as the album counts them, so a Live Photo is one; `bytes` is the sum of their stored sizes with the clips of the Live Photos. Both come from the same query that finds the photos and describe the moment of the `POST`. The web says "223 items, 1.8 GB" before it starts, and says "about" because things can change until the bytes are read. The ZIP holds more files than `items` when there are Live Photos, which is one file more for each.
 
 ### 7. The name of the ZIP
 
@@ -51,6 +53,6 @@ The streaming writer, the producer that stops when the client leaves, the entry 
 
 ## Risks
 
-- A download that is still running when the deadline of its address would have passed is fine: the deadline counts only until first use.
+- A download that is still running when the deadline of its address passes is fine: the deadline counts only until a stream starts. A second request for the same address starts a second stream; the photos are read again and nobody is given more than they may read.
 - A very large album streams for a long time. The routes add no cap beyond what the gateway applies to any streaming route, as for Files.
 - The summary can be out of date by the time the bytes are read. The ZIP says what it left out.

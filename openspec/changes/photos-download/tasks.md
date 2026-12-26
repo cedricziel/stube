@@ -9,11 +9,11 @@ One group, one PR, about 500 changed lines, in order. Each task names the failin
 
 ## 2. The download address
 
-- [ ] 2.1 A token store in memory: 32 random bytes, 60 seconds, first use consumes it, bound to account and session, at most 8 for an account; prove with `downloads::tests::a_token_works_once`, `::a_token_expires`, `::another_session_gets_nothing`, `::the_ninth_token_drops_the_oldest` and `::a_restart_forgets_every_token`
+- [ ] 2.1 A token store in memory: 32 random bytes, 60 seconds after it was made, any number of starts, bound to account and session, at most 8 for an account; prove with `downloads::tests::a_token_works_more_than_once`, `::a_token_expires_after_a_minute`, `::a_running_download_outlives_the_deadline`, `::another_session_gets_nothing`, `::the_ninth_token_drops_the_oldest` and `::a_restart_forgets_every_token`
 
 ## 3. Asking
 
-- [ ] 3.1 `POST /downloads` takes 1 to 500 assets or an album, refuses links, answers items, bytes, name and the address; prove with `downloads::tests::a_selection_answers_items_and_bytes`, `::an_album_answers_what_the_viewer_sees`, `::more_than_500_is_refused`, `::a_link_is_refused`, `::an_unseen_album_is_404` and `::names_of_albums_are_cleaned`
+- [ ] 3.1 `POST /downloads` takes 1 to 500 assets or an album, refuses links, answers items, bytes, name and the address; prove with `downloads::tests::a_selection_answers_items_and_bytes`, `::an_album_counts_a_live_photo_once_and_sizes_its_clip`, `::an_album_answers_what_the_viewer_sees`, `::more_than_500_is_refused`, `::a_link_is_refused`, `::an_unseen_album_is_404` and `::names_of_albums_are_cleaned`
 - [ ] 3.2 Regenerate the OpenAPI document and the Dart client (`make api-client`)
 
 ## 4. Streaming
@@ -24,5 +24,5 @@ One group, one PR, about 500 changed lines, in order. Each task names the failin
 
 ## 5. Web and guide
 
-- [ ] 5.1 **Download** for a selection and for an album: it asks, says what is coming ("223 items, 1.8 GB"), opens the address as a native download, says "try again" when the address is gone, and downloads one selected photo as the file itself; prove with `web/tests/download.test.ts::downloads_a_selection_as_one_zip`, `::says_what_is_coming`, `::one_photo_downloads_itself`, `::asks_again_when_the_address_is_gone` and `::one_live_photo_downloads_as_today`; Day and Evening captures on `pr-evidence`
+- [ ] 5.1 **Download** for a selection and for an album: it asks, says what is coming ("223 items, 1.8 GB"), opens the address as a native download, says "try again" when the address is gone, and downloads one selected photo as the file itself; prove with `web/tests/download.test.ts::downloads_a_selection_as_one_zip`, `::says_what_is_coming`, `::one_photo_downloads_itself`, `::asks_again_when_the_address_is_gone` and `::one_live_photo_downloads_as_today`; Day and Evening captures on `pr-evidence`; a manual check that the download starts from the tap in a phone-size browser (iOS Safari or Android Chrome), although a request comes first, recorded in the PR
 - [ ] 5.2 The user guide says how to download a selection or an album, that originals keep their location, and what `_stube-skipped.txt` means; prove with the guide's pins in `tests/photos_guide.rs`

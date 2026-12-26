@@ -37,12 +37,17 @@ Photos SHALL give a person who may see photos one ZIP of the originals of up to 
 
 ### Requirement: The address is short-lived and gives no right
 
-`POST /api/photos/v1/downloads` SHALL answer with a random address, `GET /api/photos/v1/downloads/{token}`, that is kept in memory, bound to the account and session that asked, valid for 60 seconds until it is first used and then spent. At most 8 SHALL be kept for an account.
+`POST /api/photos/v1/downloads` SHALL answer with a random address, `GET /api/photos/v1/downloads/{token}`, that is kept in memory, bound to the account and session that asked, valid for 60 seconds after it was made, for any number of starts. A download that has started SHALL NOT be cut off by the deadline. At most 8 SHALL be kept for an account.
 
-#### Scenario: The address works once
+#### Scenario: The address works more than once within a minute
 
-- **WHEN** the person who asked opens the address within a minute, and again afterwards
-- **THEN** the first request streams the ZIP and the second is 404
+- **WHEN** the person who asked opens the address twice within a minute, as some mobile browsers and download managers do
+- **THEN** both requests stream the ZIP
+
+#### Scenario: A running download goes on
+
+- **WHEN** a download that started within the minute is still streaming after the minute
+- **THEN** it is not cut off, and a new request for the address is 404
 
 #### Scenario: Someone else
 
@@ -51,7 +56,7 @@ Photos SHALL give a person who may see photos one ZIP of the originals of up to 
 
 #### Scenario: Too late, too many, or a restart
 
-- **WHEN** the address is older than 60 seconds unused, was pushed out by a ninth one, or the server restarted
+- **WHEN** the address is older than 60 seconds, was pushed out by a ninth one, or the server restarted
 - **THEN** it is 404, and the client says to try again
 
 #### Scenario: The address does not widen access
@@ -61,12 +66,12 @@ Photos SHALL give a person who may see photos one ZIP of the originals of up to 
 
 ### Requirement: The answer says what is coming
 
-The answer to the request SHALL give the number of items, the total of their sizes and the name of the ZIP, taken from the photos the person may see at that moment, with a Live Photo's clip counted in both.
+The answer to the request SHALL give the number of items as the album counts them, a Live Photo being one, the total of their sizes including the clips, and the name of the ZIP, taken from the photos the person may see at that moment.
 
 #### Scenario: Items and size
 
 - **WHEN** B asks for an album that shows B 223 photos, two of them Live Photos
-- **THEN** `items` is 225, `bytes` is the sum of the 223 stills and 2 clips, and `name` is the album's cleaned title with `.zip`
+- **THEN** `items` is 223, `bytes` is the sum of the 223 files and the 2 clips, and `name` is the album's cleaned title with `.zip`
 
 #### Scenario: Name of a selection
 
