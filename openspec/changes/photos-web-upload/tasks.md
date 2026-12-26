@@ -33,8 +33,8 @@ A member uploads from the timeline page. Tests in `server/crates/stube-photos/we
 
 A member uploads straight into an album. Tests in `server/crates/stube-photos/web/tests/upload-album.test.ts`.
 
-- [ ] 4.1 Add upload to the Add photos dialog, after the audience note; prove with `contributor_uploads_into_a_shared_album`, `nothing_is_sent_before_the_note`.
-- [ ] 4.2 Stage dropped files in the dialog; prove with `drop_opens_the_dialog_and_waits`, `viewer_has_no_control_and_no_drop`.
-- [ ] 4.3 Show the album step's result and its retry; prove with `denied_add_is_told_and_retried_alone`.
-- [ ] 4.4 Add albums to the guide section from 3.5.
+- [x] 4.1 Add upload to the Add photos dialog, after the audience note; prove with `contributor_uploads_into_a_shared_album`, `nothing_is_sent_before_the_note`.
+- [x] 4.2 Stage dropped files in the dialog; prove with `drop_opens_the_dialog_and_waits`, `viewer_has_no_control_and_no_drop`.
+- [x] 4.3 Show the album step's result and its retry; prove with `denied_add_is_told_and_retried_alone`.
+- [x] 4.4 Add albums to the guide section from 3.5.
 - [ ] 4.5 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes. The `verify` skill needs no update, because no endpoint is added.
