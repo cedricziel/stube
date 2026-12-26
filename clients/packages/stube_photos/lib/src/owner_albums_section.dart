@@ -37,6 +37,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.openAlbumId,
     this.findRequests,
     this.copies,
+    this.filledByBackup,
     this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.onBack,
@@ -83,6 +84,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
+
+  /// Whether this device's backup puts new photos into an album; null where there is none.
+  final Future<bool> Function(String album)? filledByBackup;
 
   /// Who may add to a shared album and who added what.
   final AlbumContributions contributions;
@@ -1451,6 +1455,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         ownerName: _names[openAlbum.owner],
         onLeft: _leftAlbum,
         copies: widget.copies,
+        filledByBackup: widget.filledByBackup,
         fillsPage: widget.fillsPage,
         innerBack: _innerBack,
         focusBackOnOpen:

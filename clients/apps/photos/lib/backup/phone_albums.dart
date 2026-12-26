@@ -121,6 +121,12 @@ final class PhoneAlbumRecord {
     await _write(entries);
   }
 
+  /// The album of Stube this phone made for each phone album, by the phone's id of it.
+  Future<Map<String, String>> made() async => {
+    for (final MapEntry(:key, :value) in (await _read()).entries)
+      if (value.albumId case final id? when !value.gone) key: id,
+  };
+
   File get _choice => File('${file.path}.choice');
 
   static Future<void> _replace(File target, String contents) async {

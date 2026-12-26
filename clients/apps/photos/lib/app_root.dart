@@ -3499,6 +3499,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  Future<bool> _filledByBackup(AccountSession session, String album) async {
+    final services = _services;
+    if (services == null || !_backupAllowed || !_isActiveSession(session)) {
+      return false;
+    }
+    final record = session.record;
+    final albums = await _backupFor(session, services.directories).filledAlbums(
+      services.directories.durableFor(record.server, record.accountId),
+    );
+    return albums.contains(album);
+  }
+
   /// Pushes the Backup screen of the active [session]'s account on this phone and says when the
   /// person left it.
   void _openBackup(AccountSession session, {VoidCallback? onLeft}) {
@@ -4215,6 +4227,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           retryDeadline: _ownerAlbumRetryDeadline,
           onRetryAfter: _rememberOwnerAlbumRetryDeadline,
           copies: _sendCopy,
+          filledByBackup: _filledByBackup,
           now: widget.now ?? DateTime.now,
           onSignOut: _signOut,
           notice: notice,
