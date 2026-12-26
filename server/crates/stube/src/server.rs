@@ -879,6 +879,7 @@ pub(crate) fn core_module(
                 crate::household_jobs::contribute(contributions, &handle)
             }
         })
+        .with_part("system", crate::system::contribute(household_jobs))
         .with_part(
             "module-purge",
             crate::module_purge::contribute(module_purge),

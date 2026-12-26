@@ -18,6 +18,12 @@ Require evidence for **every** other P0 outcome before approaching anyone.
       camera backup on physical iPhones and Android phones.
 - [ ] Moving in and out (#1600–1603) covers a private, resumable, reconciled
       copy, selective sharing and revocation, and verified export without admin help.
+- [ ] Sharing (#1605–1607) covers selected album contributions and expiring
+      guest uploads, including revocation and isolation of private items.
+- [ ] Calendar and Contacts (#1609–1610) cover a recurring event across time
+      zones and a shared address book on two phones. Private entries stay private.
+- [ ] Every P0 workflow in [#1823](https://github.com/cedricziel/stube/issues/1823)
+      has evidence for API, MCP, web and in-app use, including denied access.
 
 List supported devices, platforms, workflows and known exclusions from those
 checks. A proposal or passing build alone cannot tick a box. For example,

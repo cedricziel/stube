@@ -2,7 +2,7 @@
 //! design 4) and, for who added any, their own (change `photos-album-contributors`,
 //! decision 3). Someone who added nothing never sees more through their own library.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use stube_sdk::{HouseholdTx, Problem};
 use uuid::Uuid;
@@ -70,15 +70,71 @@ pub(crate) async fn added_to(
     album: Uuid,
     account: Uuid,
 ) -> Result<bool, Problem> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM m_photos.album_items \
-          WHERE album_id = $1 AND added_by = $2)",
+    Ok(added_among(tx, &[album], account).await?.contains(&album))
+}
+
+/// Those of `albums` that `account` put anything into.
+pub(crate) async fn added_among(
+    tx: &mut HouseholdTx,
+    albums: &[Uuid],
+    account: Uuid,
+) -> Result<HashSet<Uuid>, Problem> {
+    let added: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT album_id FROM m_photos.album_items \
+          WHERE album_id = ANY($1) AND added_by = $2",
     )
-    .bind(album)
+    .bind(albums)
     .bind(account)
-    .fetch_one(tx.conn())
+    .fetch_all(tx.conn())
     .await
-    .map_err(|error| Problem::internal(&error))
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(added.into_iter().collect())
+}
+
+/// [`visible`] of what each of `albums` grants, read at once: per album in the order it
+/// lists them, the cover first. An album that passes nothing on has no entry.
+pub(crate) async fn passed(
+    tx: &mut HouseholdTx,
+    albums: &[Uuid],
+) -> Result<HashMap<Uuid, Visible>, Problem> {
+    passed_of(tx, albums, None).await
+}
+
+/// [`passed`], of the photos somebody other than `besides` added when one is named.
+async fn passed_of(
+    tx: &mut HouseholdTx,
+    albums: &[Uuid],
+    besides: Option<Uuid>,
+) -> Result<HashMap<Uuid, Visible>, Problem> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(concat!(
+        "SELECT i.album_id, a.id FROM (SELECT DISTINCT household_id, album_id, asset_id \
+                            FROM m_photos.album_items WHERE album_id = ANY($1) \
+                             AND ($2::uuid IS NULL OR added_by <> $2)) i \
+         JOIN m_photos.albums al ON al.household_id = i.household_id AND al.id = i.album_id \
+         JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
+         JOIN m_photos.album_grants g ON g.household_id = i.household_id \
+          AND g.album_id = i.album_id AND g.asset_id = i.asset_id \
+         WHERE a.trashed_at IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM m_photos.assets still \
+                 JOIN m_photos.album_grants sg ON sg.household_id = still.household_id \
+                  AND sg.asset_id = still.id \
+                 WHERE still.household_id = a.household_id AND still.id = a.motion_of \
+                   AND sg.album_id = i.album_id AND still.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("a", "still"),
+        ") \
+         ORDER BY i.album_id, COALESCE(a.id = al.cover_asset_id, false) DESC, \
+                  a.taken_local DESC, a.id DESC"
+    ))
+    .bind(albums)
+    .bind(besides)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut passed: HashMap<Uuid, Visible> = HashMap::new();
+    for (album, id) in rows {
+        passed.entry(album).or_default().ids.push(id);
+    }
+    Ok(passed)
 }
 
 /// The photos others added to `album` that it passes on, as `account` sees them: without one
@@ -88,28 +144,46 @@ pub(crate) async fn from_others(
     album: Uuid,
     account: Uuid,
 ) -> Result<Vec<Uuid>, Problem> {
-    let granted = granted(tx, album).await?;
-    let passed = visible(tx, album, &granted).await?.ids;
-    sqlx::query_scalar(
-        "SELECT x.id FROM m_photos.assets x WHERE x.id = ANY($3) \
-           AND EXISTS (SELECT 1 FROM m_photos.album_items i \
-                        WHERE i.album_id = $1 AND i.asset_id = x.id AND i.added_by <> $2) \
-           AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+    let mut others = from_others_in(tx, &[album], account).await?;
+    Ok(others.remove(&album).unwrap_or_default())
+}
+
+/// [`from_others`] of each of `albums`, read at once.
+async fn from_others_in(
+    tx: &mut HouseholdTx,
+    albums: &[Uuid],
+    account: Uuid,
+) -> Result<HashMap<Uuid, Vec<Uuid>>, Problem> {
+    let (of, ids): (Vec<Uuid>, Vec<Uuid>) = passed_of(tx, albums, Some(account))
+        .await?
+        .into_iter()
+        .flat_map(|(album, visible)| visible.ids.into_iter().map(move |id| (album, id)))
+        .unzip();
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT p.album_id, x.id FROM unnest($1::uuid[], $3::uuid[]) p (album_id, asset_id) \
+           JOIN m_photos.assets x ON x.id = p.asset_id \
+          WHERE NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
                  JOIN m_photos.assets h \
                    ON h.household_id = s.household_id AND h.id = s.asset_id \
                 WHERE s.household_id = x.household_id AND s.account_id = $2 AND s.hidden \
                   AND (h.id = x.id OR h.content_blake3 = x.content_blake3))",
     )
-    .bind(album)
+    .bind(of)
     .bind(account)
-    .bind(passed)
+    .bind(ids)
     .fetch_all(tx.conn())
     .await
-    .map_err(|error| Problem::internal(&error))
+    .map_err(|error| Problem::internal(&error))?;
+    let mut others: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    for (album, id) in rows {
+        others.entry(album).or_default().push(id);
+    }
+    Ok(others)
 }
 
 /// What `album` shows `account`: the photos they added and still hold, then what others added
 /// and the album passes on, each photo once, their own first.
+#[derive(Default)]
 pub(crate) struct Shown {
     pub(crate) ids: Vec<Uuid>,
     pub(crate) favourite: Vec<bool>,
@@ -126,39 +200,76 @@ pub(crate) async fn shown_to(
     account: Uuid,
     listed: Option<&Listed>,
 ) -> Result<Shown, Problem> {
-    let (mut ids, mut favourite, mut archived) = (Vec::new(), Vec::new(), Vec::new());
-    if let Some(listed) = listed {
-        let members: Vec<(Uuid, bool)> = sqlx::query_as(
-            "SELECT a.id, a.state = 'failed' FROM m_photos.assets a \
-             WHERE a.trashed_at IS NULL AND a.id IN ( \
-               SELECT asset_id FROM m_photos.album_items WHERE album_id = $1 AND added_by = $2)",
+    let mut shown = shown_in(tx, &[album], account, listed).await?;
+    Ok(shown.remove(&album).unwrap_or_default())
+}
+
+/// [`shown_to`] of each of `albums`, read at once.
+pub(crate) async fn shown_in(
+    tx: &mut HouseholdTx,
+    albums: &[Uuid],
+    account: Uuid,
+    listed: Option<&Listed>,
+) -> Result<HashMap<Uuid, Shown>, Problem> {
+    let mut members: HashMap<Uuid, Vec<(Uuid, bool)>> = HashMap::new();
+    if listed.is_some() {
+        let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+            "SELECT i.album_id, a.id, a.state = 'failed' \
+               FROM (SELECT DISTINCT household_id, album_id, asset_id FROM m_photos.album_items \
+                      WHERE album_id = ANY($1) AND added_by = $2) i \
+               JOIN m_photos.assets a \
+                 ON a.household_id = i.household_id AND a.id = i.asset_id \
+              WHERE a.trashed_at IS NULL",
         )
-        .bind(album)
+        .bind(albums)
         .bind(account)
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-        let own = listed.among(members);
-        (ids, favourite, archived) = (own.ids, own.favourite, own.archived);
+        for (album, id, failed) in rows {
+            members.entry(album).or_default().push((id, failed));
+        }
     }
-    let own = ids.len();
-    let mut others = from_others(tx, album, account).await?;
-    if own > 0 && !others.is_empty() {
-        let every: Vec<Uuid> = ids.iter().chain(&others).copied().collect();
-        let content = crate::curation::content_of(tx, &every).await?;
-        let mine: HashSet<Uuid> = ids.iter().copied().collect();
-        let taken: HashSet<_> = ids.iter().filter_map(|id| content.get(id)).collect();
-        others.retain(|id| {
-            !mine.contains(id) && content.get(id).is_none_or(|own| !taken.contains(own))
-        });
+    let mut others = from_others_in(tx, albums, account).await?;
+    let mut shown: HashMap<Uuid, Shown> = HashMap::new();
+    // Every photo of the albums that hold both, to tell identical ones apart.
+    let mut every: HashSet<Uuid> = HashSet::new();
+    for &album in albums {
+        let mut own = Shown::default();
+        if let (Some(listed), Some(members)) = (listed, members.remove(&album)) {
+            let among = listed.among(members);
+            own = Shown {
+                own: among.ids.len(),
+                ids: among.ids,
+                favourite: among.favourite,
+                archived: among.archived,
+            };
+        }
+        if let Some(others) = others.get(&album)
+            && own.own > 0
+        {
+            every.extend(own.ids.iter().chain(others));
+        }
+        shown.insert(album, own);
     }
-    favourite.resize(own + others.len(), false);
-    archived.resize(own + others.len(), false);
-    ids.extend(others);
-    Ok(Shown {
-        ids,
-        favourite,
-        archived,
-        own,
-    })
+    let every: Vec<Uuid> = every.into_iter().collect();
+    let content = if every.is_empty() {
+        HashMap::new()
+    } else {
+        crate::curation::content_of(tx, &every).await?
+    };
+    for (album, shown) in &mut shown {
+        let mut others = others.remove(album).unwrap_or_default();
+        if shown.own > 0 {
+            let mine: HashSet<Uuid> = shown.ids.iter().copied().collect();
+            let taken: HashSet<_> = shown.ids.iter().filter_map(|id| content.get(id)).collect();
+            others.retain(|id| {
+                !mine.contains(id) && content.get(id).is_none_or(|own| !taken.contains(own))
+            });
+        }
+        shown.favourite.resize(shown.own + others.len(), false);
+        shown.archived.resize(shown.own + others.len(), false);
+        shown.ids.extend(others);
+    }
+    Ok(shown)
 }

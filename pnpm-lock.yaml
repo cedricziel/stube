@@ -247,15 +247,15 @@ importers:
 
   server/crates/stube-files/web:
     dependencies:
-      '@noble/hashes':
-        specifier: 2.0.1
-        version: 2.0.1
       '@stube/sdk':
         specifier: workspace:*
         version: link:../../../../web/packages/sdk
       '@stube/ui':
         specifier: workspace:*
         version: link:../../../../web/packages/ui
+      '@stube/upload':
+        specifier: workspace:*
+        version: link:../../../../web/packages/upload
       svelte:
         specifier: 'catalog:'
         version: 5.60.2(@typescript-eslint/types@8.74.0)
@@ -299,6 +299,9 @@ importers:
       '@stube/ui':
         specifier: workspace:*
         version: link:../../../../web/packages/ui
+      '@stube/upload':
+        specifier: workspace:*
+        version: link:../../../../web/packages/upload
       svelte:
         specifier: 'catalog:'
         version: 5.60.2(@typescript-eslint/types@8.74.0)
@@ -415,6 +418,15 @@ importers:
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11)
+
+  web/packages/upload:
+    dependencies:
+      '@noble/hashes':
+        specifier: 2.0.1
+        version: 2.0.1
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../sdk
 
   web/packages/vite-plugin:
     dependencies:

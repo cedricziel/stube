@@ -340,6 +340,28 @@ impl Fixture {
         )
     }
 
+    /// A token of `kind` that the OAuth client `client` holds for `account`.
+    pub fn client_token(
+        &self,
+        client: &str,
+        account: AccountId,
+        kind: &str,
+        scopes: &str,
+        audience: &str,
+    ) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": account.to_string(),
+            "aud": format!("http://{}{audience}", self.addr), "exp": now + 600, "iat": now,
+            "jti": Uuid::now_v7(), "client_id": client, "scope": scopes,
+            "kind": kind, "sid": Uuid::now_v7(), "auth_time": now,
+            "hh": self.home.to_string(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
     /// Adds a member to the household. Approve it with [`Self::approve_account`] before
     /// it calls `/mcp`.
     pub async fn new_member(&self) -> AccountId {
