@@ -1,9 +1,22 @@
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from clients.fastlane.verify_mac import verify_metadata
+from clients.fastlane.verify_mac import verify_architecture, verify_metadata
 
 
 class MacPackageTest(unittest.TestCase):
+    @patch("clients.fastlane.verify_mac.subprocess.check_output")
+    def test_apple_silicon_only(self, output):
+        binary = Path("Stube Hub.app/Contents/MacOS/Stube Hub")
+        output.return_value = "arm64\n"
+        verify_architecture(binary)
+        output.assert_called_once_with(["lipo", "-archs", binary], text=True)
+        for archs in ("x86_64", "arm64 x86_64", "x86_64 arm64", ""):
+            with self.subTest(archs=archs), self.assertRaises(ValueError):
+                output.return_value = archs
+                verify_architecture(binary)
+
     def test_native_signed_hub_only(self):
         info = {
             "CFBundleIdentifier": "dev.stube.general",

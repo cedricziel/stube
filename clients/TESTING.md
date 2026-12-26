@@ -603,7 +603,7 @@ to `general` for iOS Hub, `mac` for native macOS Hub or `photos` for Stube Photo
 gh workflow run ios-signing.yml --ref main -f app=general -f testflight=true -f version=0.1.0
 ```
 
-For Mac Hub use the same command with `-f app=mac`. This requires TestFlight
+For Mac Hub on Apple silicon use the same command with `-f app=mac`. This requires TestFlight
 and a Mac App Store profile for `dev.stube.general` in match, along with the
 distribution and installer identities. Check the processed build under macOS
 in App Store Connect. Install it through TestFlight on Mac and look for

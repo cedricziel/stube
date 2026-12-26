@@ -9,4 +9,5 @@
 ## 2. Install Hub from internal TestFlight on macOS
 
 - [x] 2.1 Fail `test_signing_workflow_testflight_request_check` for the Mac choice and `test_mac_testflight_dispatch` for platform routing. Fail `test_mac_build_number_continues_across_version_bumps` before removing the version filter. Add the signed native build, internal upload and operator instructions.
-- [ ] 2.2 Run the Fastlane tests, strict spec validation, disposable verify and required CI. Verify native build and record App Store Connect processing separately.
+- [x] 2.2 Fail `test_apple_silicon_only` before limiting the Mac archive to arm64 and checking the exported executable.
+- [ ] 2.3 Run the Fastlane tests, strict spec validation, disposable verify and required CI. Verify native build and record App Store Connect processing separately.

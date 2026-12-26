@@ -309,6 +309,7 @@ platform :mac do
       pkg = build_mac_app(
         workspace: File.join(mac, "Runner.xcworkspace"), scheme: "Runner",
         configuration: "Release", export_method: "app-store",
+        xcargs: "ARCHS=arm64 EXCLUDED_ARCHS=x86_64",
         output_directory: File.join(CLIENTS_DIR, "build/mac"),
         export_options: {
           signingStyle: "manual", teamID: TEAM_ID,

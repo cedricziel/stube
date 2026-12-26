@@ -43,7 +43,7 @@ Hub on macOS SHALL use its existing OIDC authorization flow with PKCE and the co
 
 ### Requirement: Internal testers can install native Hub on a Mac
 
-The signing workflow SHALL distribute the macOS Runner as a signed installer to internal TestFlight testers only after an explicit selection on main.
+The signing workflow SHALL distribute the arm64-only macOS Runner as a signed installer to internal TestFlight testers only after an explicit selection on main.
 
 #### Scenario: The maintainer selects Mac Hub
 
@@ -52,5 +52,5 @@ The signing workflow SHALL distribute the macOS Runner as a signed installer to 
 
 #### Scenario: Refuse the wrong platform or missing signature
 
-- **WHEN** the app targets iOS, lacks its Mac sandbox or fails signature verification
+- **WHEN** the app targets iOS, includes an Intel executable slice, lacks its Mac sandbox or fails signature verification
 - **THEN** the workflow stops before upload and leaves the existing builds available

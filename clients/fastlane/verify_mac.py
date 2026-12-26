@@ -28,6 +28,12 @@ def verify_metadata(info, rights, bundle, team, version, number):
         raise ValueError("Unexpected Mac signing entitlements")
 
 
+def verify_architecture(binary):
+    archs = subprocess.check_output(["lipo", "-archs", binary], text=True)
+    if archs.split() != ["arm64"]:
+        raise ValueError("Mac Hub requires an Apple silicon only executable")
+
+
 def verify_package(package, bundle, team, version, number):
     subprocess.run(["pkgutil", "--check-signature", package], check=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -36,6 +42,7 @@ def verify_package(package, bundle, team, version, number):
         app, = root.rglob("Payload/Stube Hub.app")
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        verify_architecture(app / "Contents/MacOS" / info["CFBundleExecutable"])
         rights = plistlib.loads(subprocess.check_output(
             ["codesign", "--display", "--entitlements", "-", "--xml", app]
         ))
