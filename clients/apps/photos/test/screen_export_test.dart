@@ -471,7 +471,10 @@ void main() {
       case 'album-edit':
         await tester.pump();
         if (screen == 'album-new') {
-          await tester.tap(find.text('New album'));
+          final named = find.text('New album');
+          await tester.tap(
+            named.evaluate().isEmpty ? find.byTooltip('New album') : named,
+          );
           await tester.pump();
           await settle(tester);
         } else {

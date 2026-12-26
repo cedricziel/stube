@@ -17,6 +17,7 @@ import 'photos_album_cover_slot.dart';
 import 'photos_choice_pills.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
+import 'photos_new_album_action.dart';
 import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
@@ -45,6 +46,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.filledByBackup,
     this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
+    this.newAlbum,
     this.onBack,
     this.now,
     super.key,
@@ -100,6 +102,10 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// open album draws its own bar, which it tells the host with a [StubePageBarNotification].
   final bool fillsPage;
 
+  /// Set by a host that draws **New album** in its own bar; the list then has no
+  /// button of its own.
+  final PhotosNewAlbumAction? newAlbum;
+
   /// What a system Back does from the album list; none leaves it to the page around it.
   final VoidCallback? onBack;
 
@@ -146,7 +152,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   // Keep focus here while the editor buttons are disabled or the list is
   // reloading. A Tab away during either step takes precedence over restoration.
   final _sectionFocus = FocusNode();
-  final _newAlbum = FocusNode();
+  final _ownNewAlbum = FocusNode();
+  FocusNode get _newAlbum => widget.newAlbum?.focusNode ?? _ownNewAlbum;
   final _albumRow = FocusNode();
   String? _albumRowId;
   final _filterFocus = FocusNode();
@@ -317,7 +324,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     widget.findRequests?.removeListener(_findAlbum);
     _deadlineTimer?.cancel();
     _sectionFocus.dispose();
-    _newAlbum.dispose();
+    _ownNewAlbum.dispose();
     _albumRow.dispose();
     _covers?.dispose();
     _leftBehindEntry.dispose();
@@ -1377,6 +1384,39 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     );
   }
 
+  bool get _canStartAlbum =>
+      !_loading && !_loadingMore && !_busy && _remaining == null;
+
+  void _startAlbum() {
+    if (!_canStartAlbum) return;
+    final filter = _filter.text.trim();
+    setState(() {
+      if (_nextCursor == null && _matches(filter.toLowerCase()).isEmpty) {
+        _name.text = filter;
+      }
+      _creating = true;
+      _nameFocus.requestFocus();
+      _notice = null;
+      _addingTo = null;
+    });
+  }
+
+  /// Tells a host's bar what this list offers, once the frame is done.
+  void _offerNewAlbum() {
+    final action = widget.newAlbum;
+    if (action == null || widget.addAssetIds != null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final shown = !_creating && _editing == null && _openAlbum == null;
+      action.offer(
+        offered: !_shared && _error == null,
+        onPressed: shown && !_leftBehindOpen && _canStartAlbum
+            ? _startAlbum
+            : null,
+      );
+    });
+  }
+
   Widget _refreshButton(StubeProblem? error) => Align(
     alignment: AlignmentDirectional.centerEnd,
     child: IconButton(
@@ -1552,6 +1592,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   }
 
   Widget _body() {
+    _offerNewAlbum();
     final editing = _editing;
     if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
@@ -1698,25 +1739,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         children: [
           if (_loading) const StubeLoading(label: 'Refreshing albums'),
           if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
-          if (error == null && !_shared)
+          if (widget.newAlbum == null && error == null && !_shared)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: Padding(
                 padding: EdgeInsetsDirectional.only(start: tokens.space2),
                 child: TextButton.icon(
                   focusNode: _newAlbum,
-                  onPressed:
-                      _loading || _loadingMore || _busy || remaining != null
-                      ? null
-                      : () => setState(() {
-                          if (_nextCursor == null && matches.isEmpty) {
-                            _name.text = _filter.text.trim();
-                          }
-                          _creating = true;
-                          _nameFocus.requestFocus();
-                          _notice = null;
-                          _addingTo = null;
-                        }),
+                  onPressed: _canStartAlbum ? _startAlbum : null,
                   icon: const Icon(Icons.add),
                   label: const Text('New album'),
                 ),

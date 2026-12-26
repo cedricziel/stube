@@ -188,7 +188,13 @@ void main() {
       );
 
       for (final (open, title) in [
-        (find.text('New album'), 'New album'),
+        // A phone has the round plus; a wider window names it.
+        (
+          size.width < 600
+              ? find.byTooltip('New album')
+              : find.text('New album'),
+          'New album',
+        ),
         (find.text('Hillside'), 'Hillside'),
         (find.text('Albums left behind (1)'), 'Albums left behind'),
       ]) {
