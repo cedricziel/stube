@@ -32,5 +32,5 @@
 
 ## 7. Export the original inside Hub
 
-- [ ] 7.1 Start with `shares only the original image inside Hub` and `refuses a revoked Hub export`. Verify exact bytes, cancellation, retry and denial without a bridge or browser fallback.
-- [ ] 7.2 Verify Files, the built touch host, OpenSpec and a disposable server. Require isolated review and green CI. Track system sheet evidence on #1831.
+- [x] 7.1 Start with `shares only the original image inside Hub` and `refuses a revoked Hub export`. Verify exact bytes, cancellation, retry and denial without a bridge or browser fallback.
+- [x] 7.2 Verify Files, the built touch host, OpenSpec and a disposable server. Require isolated review and green CI. Track system sheet evidence on #1831.
