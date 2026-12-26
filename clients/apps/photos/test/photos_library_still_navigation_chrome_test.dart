@@ -12,6 +12,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 const _april = '2026-04';
 
@@ -703,9 +704,7 @@ void main() {
         ('escape', (rig) => tester.sendKeyEvent(LogicalKeyboardKey.escape)),
       ]) {
         final rig = await _Rig.open(tester);
-        final scroll = tester.state<ScrollableState>(
-          find.byType(Scrollable).first,
-        );
+        final scroll = tester.state<ScrollableState>(verticalScrollable.first);
         final offset = scroll.position.pixels;
         await close(rig);
         await tester.pump();

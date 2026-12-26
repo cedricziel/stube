@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_grid_viewport.dart';
 import 'support/semantics_labels.dart';
+import 'support/vertical_scrollable.dart';
 
 void main() {
   testWidgets('library_keys_preserve_selection_on_a_narrow_pane', (
@@ -161,7 +162,7 @@ void main() {
     await resize(390);
     final scroll = find.descendant(
       of: find.byType(PhotosLibraryTimelineGrid),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     ScrollPosition position() => tester.state<ScrollableState>(scroll).position;
     final top = tester.getTopLeft(scroll).dy;
@@ -227,7 +228,7 @@ void main() {
     await show();
     final scroll = find.descendant(
       of: find.byType(PhotosLibraryTimelineGrid),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     ScrollPosition position() => tester.state<ScrollableState>(scroll).position;
 
@@ -276,7 +277,7 @@ void main() {
         await tester.pumpAndSettle();
         final scroll = find.descendant(
           of: find.byType(PhotosLibraryTimelineGrid),
-          matching: find.byType(Scrollable),
+          matching: verticalScrollable,
         );
         final position = tester.state<ScrollableState>(scroll).position;
         position.jumpTo(600);
@@ -326,7 +327,7 @@ void main() {
       await show();
       final scroll = find.descendant(
         of: find.byType(PhotosLibraryTimelineGrid),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
       );
       final position = tester.state<ScrollableState>(scroll).position;
       position.jumpTo(600.004);
@@ -454,7 +455,7 @@ void main() {
 
       final scrollable = find.descendant(
         of: grid,
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
       );
       final scrollState = tester.state<ScrollableState>(scrollable.first);
       await tester.drag(
@@ -507,7 +508,7 @@ void main() {
 
     final scrollable = find.descendant(
       of: find.byType(PhotosLibraryTimelineGrid),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
     expect(position.maxScrollExtent, 0);
@@ -617,7 +618,7 @@ void main() {
 
       final scrollable = find.descendant(
         of: find.byType(PhotosLibraryTimelineGrid),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
       );
       final position = tester.state<ScrollableState>(scrollable.first).position;
       position.jumpTo(position.maxScrollExtent / 2);
@@ -658,7 +659,7 @@ void main() {
       await tester.pumpAndSettle();
       final scrollable = find.descendant(
         of: find.byType(PhotosLibraryTimelineGrid),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
       );
       tester.state<ScrollableState>(scrollable.first).position.jumpTo(1);
       expect(scrollNotifications, greaterThan(0));
