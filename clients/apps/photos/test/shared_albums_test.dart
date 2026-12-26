@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -23,6 +24,40 @@ const _everyone = 'stube:core:household:00000000-0000-7000-8000-0000000000ff';
 const _png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
 
+final _zip = [
+  80,
+  75,
+  3,
+  4,
+  ...utf8.encode('location'),
+  80,
+  75,
+  5,
+  6,
+  ...List.filled(18, 0),
+];
+
+class _Picker implements SaveDialog {
+  _Picker(this.root);
+  final Directory root;
+  Directory? folder;
+  List<int>? received;
+  String mode = '';
+  @override
+  Future<Directory> createScratchDirectory() async {
+    final scratch = folder = await root.createTemp();
+    if (mode == 'write') await Directory('${scratch.path}/Photos.zip').create();
+    return scratch;
+  }
+
+  @override
+  Future<bool> save({required String sourcePath}) async {
+    received = await File(sourcePath).readAsBytes();
+    if (mode == 'error') throw const FileSystemException();
+    return mode != 'cancel';
+  }
+}
+
 /// The server as Bea sees it: Alex shared one album with her.
 class _Home {
   final requests = <http.Request>[];
@@ -33,6 +68,9 @@ class _Home {
   /// Holds back the end of a share.
   Completer<void>? leaveGate;
 
+  String mode = '';
+  Completer<void>? gate;
+  bool active = true;
   bool membersFail = false;
   bool originalGone = false;
 
@@ -45,6 +83,28 @@ class _Home {
   late final http.Client client = MockClient((request) async {
     requests.add(request);
     final path = request.url.path;
+    const downloads = '/api/photos/v1/downloads';
+    final address = '$downloads/${'a' * 43}';
+    if (path == downloads) {
+      return http.Response(
+        jsonEncode({
+          'download': address,
+          'items': mode == 'empty' ? 0 : 1,
+          'bytes': 32,
+          'name': 'Hillside.zip',
+        }),
+        201,
+      );
+    }
+    if (path == address) {
+      await gate?.future;
+      if (mode == 'denied') return _problem('Gone', 404);
+      return http.Response.bytes(
+        mode == 'truncated' ? _zip.sublist(0, 10) : _zip,
+        200,
+        headers: {'content-type': 'application/zip'},
+      );
+    }
     final query = request.url.queryParameters;
     final visible = subjects.isNotEmpty;
     if (request.method == 'DELETE' && path.startsWith('/api/v1/shares/')) {
@@ -181,10 +241,12 @@ class _Home {
 void main() {
   late Directory locks;
   late _Home home;
+  final visible = ValueNotifier(true);
 
   setUp(() async {
     locks = await Directory.systemTemp.createTemp('shared-albums');
     home = _Home();
+    visible.value = true;
   });
 
   tearDown(() async {
@@ -203,17 +265,22 @@ void main() {
       MaterialApp(
         theme: StubeTheme.light(),
         home: Scaffold(
-          body: SingleChildScrollView(
-            child: OwnerAlbumsSection(
-              openAlbumId: link,
-              addAssetIds: add,
-              copies: copies,
-              session: session,
-              httpClient: home.client,
-              isSessionActive: (_) => true,
-              onAuthenticationFailure: (_) async {},
-              retryDeadline: (_) => null,
-              onRetryAfter: (_, _) {},
+          body: ValueListenableBuilder<bool>(
+            valueListenable: visible,
+            builder: (_, enabled, child) =>
+                TickerMode(enabled: enabled, child: child!),
+            child: SingleChildScrollView(
+              child: OwnerAlbumsSection(
+                openAlbumId: link,
+                addAssetIds: add,
+                copies: copies,
+                session: session,
+                httpClient: home.client,
+                isSessionActive: (_) => home.active,
+                onAuthenticationFailure: (_) async {},
+                retryDeadline: (_) => null,
+                onRetryAfter: (_, _) {},
+              ),
             ),
           ),
         ),
@@ -244,6 +311,108 @@ void main() {
   Iterable<String> changes() => home.requests
       .where((request) => request.method != 'GET')
       .map((request) => '${request.method} ${request.url.path}');
+
+  Future<_Picker> prepare(WidgetTester tester) async {
+    final picker = _Picker(locks);
+    await openShared(
+      tester,
+      copies: PhotosSendCopyService(
+        sharer: FakeSharer(),
+        archiveDialog: picker,
+      ),
+    );
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Save ZIP to Files'));
+    expect(find.textContaining('location'), findsOneWidget);
+    expect(changes(), isEmpty);
+    return picker;
+  }
+
+  Future<void> start(WidgetTester tester, String result) async {
+    await tap(tester, find.text('Prepare ZIP'));
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining(result).evaluate().isNotEmpty,
+      what: result,
+    );
+  }
+
+  testWidgets('album_save_visible_to_viewer album_zip_saved_then_cleaned', (
+    tester,
+  ) async {
+    final picker = await prepare(tester);
+    await start(tester, 'ZIP saved');
+    expect(
+      jsonDecode(home.requests.singleWhere((r) => r.method == 'POST').body),
+      {'album': _album},
+    );
+    expect(picker.received, _zip);
+    expect(picker.folder!.existsSync(), isFalse);
+    expect(find.textContaining('_stube-skipped.txt'), findsOneWidget);
+  });
+
+  for (final mode in [
+    'empty',
+    'denied',
+    'truncated',
+    'write',
+    'cancel',
+    'error',
+  ]) {
+    testWidgets(
+      'album_save_denied_or_empty album_zip_cancel_and_failure_clean_up $mode',
+      (tester) async {
+        home.mode = mode;
+        final picker = await prepare(tester);
+        picker.mode = mode;
+        await start(tester, switch (mode) {
+          'empty' => 'Nothing to save',
+          'cancel' => 'Save cancelled',
+          _ => 'Could not save',
+        });
+        expect(find.textContaining('ZIP saved'), findsNothing);
+        expect(picker.received != null, ['cancel', 'error'].contains(mode));
+        expect(picker.folder!.existsSync(), isFalse);
+      },
+    );
+  }
+
+  for (final leave in [false, true, null]) {
+    testWidgets(
+      leave == null
+          ? 'album_zip_hidden_tab_never_opens_picker'
+          : leave
+          ? 'album_zip_stale_session_never_opens_picker'
+          : 'album_save_cancel_is_not_success',
+      (tester) async {
+        home.gate = Completer<void>();
+        final picker = await prepare(tester);
+        await tap(tester, find.text('Prepare ZIP'));
+        await settleOrFail(
+          tester,
+          done: () =>
+              home.requests.any((r) => r.url.path.endsWith('/${'a' * 43}')),
+          what: 'archive request',
+        );
+        if (leave == null) {
+          visible.value = false;
+          await tester.pump();
+        } else if (leave) {
+          home.active = false;
+        } else {
+          await tap(tester, find.text('Cancel'));
+        }
+        home.gate!.complete();
+        await settleOrFail(
+          tester,
+          done: () => !picker.folder!.existsSync(),
+          what: 'scratch cleanup',
+        );
+        expect(picker.received, isNull);
+        expect(find.textContaining('ZIP saved'), findsNothing);
+      },
+    );
+  }
 
   testWidgets('shared_with_me_lists_albums_with_their_owner', (tester) async {
     await show(tester);

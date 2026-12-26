@@ -223,3 +223,5 @@ Web Settings → Households uses the `readOnly` variant of `web/system/src/admin
 In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.
 
 On the web, Photos → Phone backups opens the same account reports in a dialog. Abort outstanding reads when the dialog closes or the module unmounts.
+
+For a native Files export, inject `SaveDialog` from the host. General and iOS Photos share `package:stube_module/platform_save_dialog.dart`. Stage a complete file in its private scratch directory, recheck the session before opening the picker and clean up on every outcome. Only a confirmed save counts as success.
