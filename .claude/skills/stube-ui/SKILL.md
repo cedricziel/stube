@@ -192,3 +192,5 @@ Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the curre
 Use the active membership in `HouseholdSwitcher` for Hub's Household members page. The roster comes from `HouseholdMembersClient`. Clear it during reload and on denial. A household role never implies instance administration.
 
 Keep one `MemberInvitation` through retries in Hub. Share the link only on a separate tap with a non-secret widget key. Do not put an invitation token in a route, clipboard, log or model response.
+
+Web Settings → Households uses the `readOnly` variant of `web/system/src/admin/Members.svelte`. Keep management actions and email addresses confined to Admin.
