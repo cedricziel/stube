@@ -67,21 +67,26 @@ pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
 /// `updated_at DESC, object_id DESC`.
 ///
 /// The queries come from a subquery that cannot be pulled up (`OFFSET 0`): built per row
-/// they cost ten times as much. A row the refold job has not rewritten (`fold < 2`) is
-/// matched with the query as typed, the way it was indexed, and takes no prefix.
+/// they cost ten times as much. A row the refold job has not rewritten is
+/// matched the way it was indexed: `fold = 2` with the separator-folded query (and its prefix),
+/// `fold < 2` with the query as typed.
 ///
 /// `$1` visible ids, `$2` the language, `$3` the query, `$4` types, `$5` facets,
 /// `$6`/`$7` the `updated_at` window, `$8` the limit, `$9` the prefix word and `$10` the
 /// query before it (both empty without a prefix).
 const LEXICAL_SQL: &str = "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d, \
-    (SELECT core.search_whole_query($2::regconfig, $3) AS tsq, \
-            core.search_match_query($2::regconfig, $3, $10, $9) AS matching, \
+    (SELECT core.search_whole_query3($2::regconfig, $3) AS tsq, \
+            core.search_match_query3($2::regconfig, $3, $10, $9) AS matching, \
+            core.search_whole_query($2::regconfig, $3) AS tsq2, \
+            core.search_match_query($2::regconfig, $3, $10, $9) AS matching2, \
             websearch_to_tsquery($2::regconfig, $3) \
             || websearch_to_tsquery('simple', $3) AS legacy \
      OFFSET 0) q \
   WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
-    AND ((d.fold >= 2 AND d.tsv @@ q.matching) OR (d.fold < 2 AND d.tsv @@ q.legacy)) \
+    AND ((d.fold >= 3 AND d.tsv @@ q.matching) \
+         OR (d.fold = 2 AND d.tsv @@ q.matching2) \
+         OR (d.fold < 2 AND d.tsv @@ q.legacy)) \
     AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
     AND NOT EXISTS ( \
           SELECT 1 FROM jsonb_each($5::jsonb) AS f(key, values) \
@@ -91,9 +96,10 @@ const LEXICAL_SQL: &str = "\
     AND ($6::timestamptz IS NULL OR d.updated_at >= $6) \
     AND ($7::timestamptz IS NULL OR d.updated_at <= $7) \
   ORDER BY (lower(d.title) = lower(btrim($3))) DESC, \
-           (d.fold < 2 OR d.tsv @@ q.tsq) DESC, \
+           (d.fold < 2 OR (d.fold = 2 AND d.tsv @@ q.tsq2) OR (d.fold >= 3 AND d.tsv @@ q.tsq)) DESC, \
            CASE WHEN d.fold < 2 THEN ts_rank_cd(d.tsv, q.legacy, 32) \
-                WHEN d.tsv @@ q.tsq THEN ts_rank_cd(d.tsv, q.tsq, 32) \
+                WHEN d.fold = 2 AND d.tsv @@ q.tsq2 THEN ts_rank_cd(d.tsv, q.tsq2, 32) \
+                WHEN d.fold >= 3 AND d.tsv @@ q.tsq THEN ts_rank_cd(d.tsv, q.tsq, 32) \
                 ELSE 0 END DESC, \
            d.updated_at DESC, d.object_id DESC \
   LIMIT $8";
@@ -422,7 +428,7 @@ mod tests {
             facets: serde_json::Value,
             updated_at: OffsetDateTime,
         ) {
-            self.indexed(object_id, title, body, language, facets, updated_at, 2)
+            self.indexed(object_id, title, body, language, facets, updated_at, 3)
                 .await;
         }
 
@@ -474,7 +480,7 @@ mod tests {
                  (household_id, object_id, kind, revision, title, body, lang, facets, \
                   created_at, updated_at, generation, tsv, fold) \
                  VALUES ($1, $2, 'notes/note', 1, $3, $4, $5::regconfig, $6, $7, $7, 1, \
-                  core.search_tsv($5::regconfig, $3, $4), $8)",
+                  core.search_tsv3($5::regconfig, $3, $4), $8)",
             )
             .bind(self.household)
             .bind(object_id)
@@ -483,6 +489,28 @@ mod tests {
             .bind(&lang)
             .bind(&facets)
             .bind(updated_at)
+            .bind(fold)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// A document in a given version of the index: `tsv_function` is the function that
+        /// built its vector and `fold` the version it records.
+        async fn indexed_with(&self, object_id: Uuid, title: &str, tsv_function: &str, fold: i16) {
+            let mut tx = self.begin().await;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv, fold) \
+                 VALUES ($1, $2, 'notes/note', 1, $3, '', 'simple', '{{}}', $4, $4, 1, \
+                  {tsv_function}('simple', $3, ''), $5)"
+            )))
+            .bind(self.household)
+            .bind(object_id)
+            .bind(title)
+            .bind(at(0))
             .bind(fold)
             .execute(tx.conn())
             .await
@@ -1091,5 +1119,239 @@ mod tests {
         assert_eq!(hit_ids, document_ids);
         assert_eq!(hit_ids.len(), 2);
         assert!(!hit_ids.contains(&ids[2]));
+    }
+
+    /// Documents titled `titles` in a household whose language is `language` (`None`: the
+    /// default, which matches German and English together).
+    async fn names_in(language: Option<&str>, titles: &[&str]) -> (Fixture, Vec<Uuid>) {
+        let fx = Fixture::new().await;
+        if let Some(language) = language {
+            fx.language(language).await;
+        }
+        let mut ids = Vec::new();
+        for (index, title) in titles.iter().enumerate() {
+            let id = Uuid::now_v7();
+            fx.document(
+                id,
+                title,
+                "",
+                None,
+                serde_json::json!({}),
+                at(i64::try_from(index).unwrap()),
+            )
+            .await;
+            ids.push(id);
+        }
+        (fx, ids)
+    }
+
+    /// Spellings of one word that must find each other: singular and plural, with dots,
+    /// transliterated and with the plain vowel.
+    const SAME_WORD: &[&[&str]] = &[
+        &["Steuer", "Steuern"],
+        &["Frau", "Frauen"],
+        &["Haus", "Häuser", "Haeuser", "Hauser"],
+        &["Buch", "Bücher", "Buecher", "Bucher"],
+        &["Tür", "Türen", "Tuer", "Tueren", "Tur"],
+        &["Rechnung", "Rechnungen"],
+        &["Mutter", "Mütter", "Muetter", "Mutter"],
+        &["Käse", "Kaese", "Kase"],
+        &["Straße", "Strasse", "Straßen", "Strassen"],
+        &["Größe", "Groesse", "Grosse"],
+        &["Öl", "Oel", "Ol"],
+        &["neu", "neue"],
+        &["Müller", "Mueller", "Muller"],
+        &["Grüße", "gruesse", "grusse"],
+    ];
+
+    /// English forms: matched in the default household, which has the English stemmer.
+    const ENGLISH: &[&[&str]] = &[
+        &["house", "houses"],
+        &["photo", "photos"],
+        &["queue", "queues"],
+        &["blue", "blues"],
+    ];
+
+    /// Words that are only themselves: found by their own spelling, whatever the fold does.
+    const ONLY_ITSELF: &[&str] = &["Israel", "Michael", "Poesie"];
+
+    #[tokio::test]
+    async fn spellings_of_a_word_find_each_other() {
+        let titles: Vec<String> = SAME_WORD
+            .iter()
+            .chain(ENGLISH)
+            .flat_map(|group| group.iter())
+            .chain(ONLY_ITSELF)
+            .map(|word| format!("{word}.txt"))
+            .collect();
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        // The default household, and one that chose German.
+        for language in [None, Some("german")] {
+            let (fx, ids) = names_in(language, &titles).await;
+            let id_of = |word: &str| {
+                ids[titles
+                    .iter()
+                    .position(|t| *t == format!("{word}.txt"))
+                    .unwrap()]
+            };
+            let groups = SAME_WORD
+                .iter()
+                .chain(if language.is_none() { ENGLISH } else { &[] });
+            for group in groups {
+                for query in *group {
+                    let got = found(&fx, query).await;
+                    for word in *group {
+                        assert!(
+                            got.contains(&id_of(word)),
+                            "{language:?}: `{query}` should find `{word}`"
+                        );
+                    }
+                }
+            }
+            for word in ONLY_ITSELF {
+                assert!(found(&fx, word).await.contains(&id_of(word)), "{word}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn spellings_that_differ_do_not_match() {
+        let titles = [
+            "Steuer.txt",
+            "Stur.txt",
+            "Frau.txt",
+            "Fru.txt",
+            "Bauer.txt",
+            "Baer.txt",
+            "Quelle.txt",
+            "Qulle.txt",
+            "Haus.txt",
+            "Hass.txt",
+            "Kaese.txt",
+            "Kese.txt",
+            "house.txt",
+            "hose.txt",
+        ];
+        let (fx, ids) = names_in(None, &titles).await;
+        for (query, wrong) in [
+            ("Steuer", "Stur"),
+            ("Stur", "Steuer"),
+            ("Frau", "Fru"),
+            ("Bauer", "Baer"),
+            ("Baer", "Bauer"),
+            ("Quelle", "Qulle"),
+            ("Haus", "Hass"),
+            ("Kaese", "Kese"),
+            ("house", "hose"),
+        ] {
+            let wrong = ids[titles
+                .iter()
+                .position(|t| *t == format!("{wrong}.txt"))
+                .unwrap()];
+            assert!(
+                !found(&fx, query).await.contains(&wrong),
+                "`{query}` must not find `{wrong}`"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_explicit_language_keeps_its_stemmer() {
+        // English chosen: German endings are not stemmed, the exact word still matches.
+        let (fx, ids) = names_in(Some("english"), &["Rechnung.txt", "houses.txt"]).await;
+        assert!(!found(&fx, "Rechnungen").await.contains(&ids[0]));
+        assert!(found(&fx, "Rechnung").await.contains(&ids[0]));
+        assert!(found(&fx, "house").await.contains(&ids[1]));
+        // German chosen: its forms and the letters.
+        let (fx, ids) = names_in(Some("german"), &["Rechnung.txt", "Müller.txt"]).await;
+        assert!(found(&fx, "Rechnungen").await.contains(&ids[0]));
+        assert!(found(&fx, "Mueller").await.contains(&ids[1]));
+    }
+
+    #[tokio::test]
+    async fn typing_a_word_never_loses_its_hit() {
+        // Every spelling, letter by letter from the third: the hit must not vanish and come
+        // back.
+        let words = [
+            ("Müller.txt", "Müller"),
+            ("Müller.txt", "Mueller"),
+            ("Müller.txt", "Muller"),
+            ("Häuser.txt", "Häuser"),
+            ("Häuser.txt", "Haeuser"),
+            ("Straße.txt", "Straße"),
+            ("Straße.txt", "Strasse"),
+            ("Größe.txt", "Groesse"),
+            ("Größe.txt", "Größe"),
+            ("Steuern.txt", "Steuern"),
+            ("Frauen.txt", "Frauen"),
+            ("Bücher.txt", "Buecher"),
+            ("Poesie.txt", "Poesie"),
+            ("Israel.txt", "Israel"),
+            ("Michael.txt", "Michael"),
+            ("Kaese.txt", "Käse Kaese"),
+        ];
+        let titles: Vec<&str> = words.iter().map(|(title, _)| *title).collect();
+        let (fx, ids) = names_in(None, &titles).await;
+        for (index, (title, typed)) in words.iter().enumerate() {
+            let typed = typed.split(' ').next_back().unwrap();
+            let letters: Vec<char> = typed.chars().collect();
+            for length in 3..=letters.len() {
+                let prefix: String = letters[..length].iter().collect();
+                assert!(
+                    found(&fx, &prefix).await.contains(&ids[index]),
+                    "typing `{prefix}` toward `{title}` lost its hit"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_of_stop_words_finds_the_title_that_is_exactly_that() {
+        let (fx, ids) = names_in(None, &["der", "the", "Der Vertrag.txt", "other.txt"]).await;
+        assert_eq!(found(&fx, "der").await.first(), Some(&ids[0]));
+        assert_eq!(found(&fx, "the").await.first(), Some(&ids[1]));
+    }
+
+    #[tokio::test]
+    async fn facet_counts_and_results_agree_for_a_spelling() {
+        let (fx, ids) = names_in(None, &["Müller Rechnung.pdf", "Mueller.txt", "Notiz.txt"]).await;
+        let mut tx = fx.begin().await;
+        let visible = fx.visible().await;
+        for query in ["muller", "Rechnungen", "Mue"] {
+            let lang = household_language(&mut tx).await.unwrap();
+            let hits = lexical(&mut tx, &lang, query, &Filters::default(), &visible, 10)
+                .await
+                .unwrap();
+            let documents = crate::facets::documents(
+                &mut tx,
+                &Filters::default(),
+                Some(&visible),
+                &lang,
+                query,
+            )
+            .await
+            .unwrap();
+            let mut hit_ids: Vec<_> = hits.iter().map(|c| c.object_id).collect();
+            let mut document_ids: Vec<_> = documents.iter().map(|d| d.object_id).collect();
+            hit_ids.sort();
+            document_ids.sort();
+            assert_eq!(hit_ids, document_ids, "{query}");
+            assert!(!hit_ids.contains(&ids[2]), "{query}");
+        }
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rows_indexed_before_the_letter_fold_are_found_as_they_were() {
+        let fx = Fixture::new().await;
+        let old = Uuid::now_v7();
+        // Indexed by the previous version: separators folded (`fold = 2`), letters as written.
+        fx.indexed_with(old, "Müller Rechnung.pdf", "core.search_tsv", 2)
+            .await;
+        assert_eq!(found(&fx, "Müller").await, [old]);
+        assert_eq!(found(&fx, "Rechnung").await, [old]);
+        // The other spellings wait for the rewrite.
+        assert_eq!(found(&fx, "Muller").await, Vec::<Uuid>::new());
+        assert_eq!(found(&fx, "Mueller").await, Vec::<Uuid>::new());
     }
 }
