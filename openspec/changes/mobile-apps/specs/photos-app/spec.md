@@ -1033,6 +1033,16 @@ The app SHALL let the person send and, where the device can, save the original o
 - **WHEN** a video is larger than 2 GiB
 - **THEN** nothing is sent or saved, and the app says to open Stube in a browser to download it
 
+#### Scenario: Video container of any brand
+
+- **WHEN** the video viewer's original is an ISO or QuickTime container, whatever its brand
+- **THEN** it is sent or saved as a video
+
+#### Scenario: Video type the app cannot name
+
+- **WHEN** the video viewer's original is in no such container
+- **THEN** nothing is sent or saved, and the app says to open Stube in a browser to download it
+
 ### Requirement: Metadata removal for a sent copy
 
 The app SHALL be able to rewrite a JPEG into a file that keeps the picture and its orientation and carries none of the metadata it was taken with. It SHALL build the file from the unchanged image data and headers it writes itself, carry a colour profile only when it is, apart from its ID field, exactly a listed standard one, verify what it wrote, read in bounded pieces, and refuse, producing no file, anything it cannot classify with certainty.

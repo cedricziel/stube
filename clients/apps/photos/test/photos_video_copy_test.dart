@@ -141,12 +141,30 @@ void main() {
     expect(sharer.shared.single.file.name, 'Video.mp4');
   });
 
-  testWidgets('a video of an uncommon MP4 kind is still a video', (
+  for (final brand in ['dash', '3gp6', '3g2a', 'hvc1', 'msf1']) {
+    testWidgets('a video of the MP4 kind $brand is still a video', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        original: [0, 0, 0, 24, ...ascii.encode('ftyp$brand'), 1, 2, 3, 4],
+      );
+
+      await tester.tap(find.byTooltip('Save to device'));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+      await run(tester);
+
+      expect(saver.saved.single.file.mimeType, 'video/mp4');
+    });
+  }
+
+  testWidgets('an old QuickTime movie without a brand is a video', (
     tester,
   ) async {
     await open(
       tester,
-      original: [0, 0, 0, 24, ...ascii.encode('ftypmp71'), 1, 2, 3, 4, 5, 6],
+      original: [0, 0, 0, 24, ...ascii.encode('moov'), 0, 0, 0, 0, 1, 2],
     );
 
     await tester.tap(find.byTooltip('Save to device'));
@@ -154,7 +172,31 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
     await run(tester);
 
-    expect(saver.saved.single.file.mimeType, 'video/mp4');
+    expect(saver.saved.single.file.mimeType, 'video/quicktime');
+  });
+
+  testWidgets('a video of a type the app cannot name points to the browser', (
+    tester,
+  ) async {
+    // The start of a WebM file.
+    await open(
+      tester,
+      original: [0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    );
+
+    await tester.tap(find.byTooltip('Save to device'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
+    await run(tester);
+
+    expect(saver.saved, isEmpty);
+    expect(
+      find.text(
+        'This video cannot be saved here. Open Stube in a browser to '
+        'download it.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a refused copy takes the actions away', (tester) async {

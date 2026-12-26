@@ -359,6 +359,23 @@ class PhotosCopyKind {
         : const PhotosCopyKind._('video/mp4', '.mp4');
   }
 
+  /// The kind of a file the library calls a video, whatever its brand: any ISO or `QuickTime`
+  /// container, or null when [head] starts like neither. Old `QuickTime` movies carry no brand.
+  static PhotosCopyKind? video(List<int> head) {
+    final atom = head.length >= 8
+        ? String.fromCharCodes(head.sublist(4, 8))
+        : '';
+    return switch (atom) {
+      'ftyp' => clip(head),
+      'moov' ||
+      'mdat' ||
+      'wide' ||
+      'free' ||
+      'skip' => const PhotosCopyKind._('video/quicktime', '.mov'),
+      _ => null,
+    };
+  }
+
   /// The kind [head] (the first bytes of a file) starts like.
   static PhotosCopyKind of(List<int> head) {
     bool starts(List<int> signature) =>
@@ -857,14 +874,11 @@ class PhotosSendCopyService {
 
     void open() {
       final bytes = head.toBytes();
-      var kind = motion ? PhotosCopyKind.clip(bytes) : PhotosCopyKind.of(bytes);
-      // The library says it is a video, so an MP4 brand not listed here is one too.
-      if (ofVideo &&
-          kind == PhotosCopyKind.unknown &&
-          bytes.length >= 8 &&
-          String.fromCharCodes(bytes.sublist(4, 8)) == 'ftyp') {
-        kind = PhotosCopyKind.clip(bytes);
-      }
+      final kind = motion
+          ? PhotosCopyKind.clip(bytes)
+          : ofVideo
+          ? PhotosCopyKind.video(bytes)!
+          : PhotosCopyKind.of(bytes);
       final video = !motion && kind.mimeType.startsWith('video/');
       if (video) limit = maxVideoBytes;
       final name =
@@ -889,6 +903,9 @@ class PhotosSendCopyService {
       sink!.add(head.takeBytes());
     }
 
+    // A video in no container known here would be stored as a file nothing can play.
+    bool nameless() => ofVideo && PhotosCopyKind.video(head.toBytes()) == null;
+
     try {
       while (true) {
         final step = await Future.any<Object>([
@@ -903,14 +920,16 @@ class PhotosSendCopyService {
         // The source may reuse its buffer for the next chunk: keep our own copy.
         final chunk = Uint8List.fromList(iterator.current);
         total += chunk.length;
-        // Until the kind is known, only the larger limit can be held against it.
-        if (total > (sink == null ? max(maxBytes, maxVideoBytes) : limit)) {
+        if (total > (sink == null ? maxVideoBytes : limit)) {
           return PhotosSendCopyStatus.tooLarge;
         }
         final writing = sink;
         if (writing == null) {
           head.add(chunk);
-          if (head.length >= _sniffBytes) open();
+          if (head.length >= _sniffBytes) {
+            if (nameless()) return PhotosSendCopyStatus.unsupported;
+            open();
+          }
           // The first chunks are counted before the kind, and so the limit, is known.
           if (sink != null && total > limit) {
             return PhotosSendCopyStatus.tooLarge;
@@ -926,7 +945,10 @@ class PhotosSendCopyService {
         }
       }
       if (total == 0) return PhotosSendCopyStatus.failed;
-      if (sink == null) open();
+      if (sink == null) {
+        if (nameless()) return PhotosSendCopyStatus.unsupported;
+        open();
+      }
       if (total > limit) return PhotosSendCopyStatus.tooLarge;
       final writing = sink!;
       closing = true;
