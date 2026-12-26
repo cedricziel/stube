@@ -46,6 +46,15 @@ enum Error {
     },
     /// An update step that stops, or reports, with this message.
     Upgrade(String),
+    /// A database-only set is restored onto the file store it was made with.
+    KeepFiles,
+    /// `--keep-files` found no file store.
+    NoFiles,
+    /// The restore finished, but these files' content is not in the file store.
+    Missing {
+        count: usize,
+        first: Vec<String>,
+    },
 }
 
 /// What a person can do about [`Error::Full`].
@@ -79,10 +88,12 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
         ["backup", "schedule"] => schedule::run(false).await.map(Some),
         ["backup", "schedule", "--once"] => schedule::run(true).await.map(Some),
         ["backup", "healthcheck"] => schedule::health().map(Some),
-        ["restore", "--from", set] => restore::restore(set, None, known).await.map(Some),
-        ["restore", "--from", set, "--key-file", file] => {
-            restore::restore(set, Some(file), known).await.map(Some)
-        }
+        ["restore", rest @ ..] => match restore_arguments(rest) {
+            Some((set, key_file, keep_files)) => restore::restore(set, key_file, keep_files, known)
+                .await
+                .map(Some),
+            None => Err(Error::Config),
+        },
         ["backup", "verify", set] => verify::verify(set, false).await.map(Some),
         ["backup", "verify", set, "--deep"] => verify::verify(set, true).await.map(Some),
         ["backup", "create", "--with-blobs"] => {
@@ -155,11 +166,50 @@ fn explain(error: Error, args: &[&str]) -> (u8, String) {
                 newer::message(&made_by, env!("CARGO_PKG_VERSION"), &migration),
             ),
             Error::Upgrade(message) => (2, message),
+            Error::KeepFiles => (
+                2,
+                "this set holds the database only, made before an update. Restore it onto \
+                 the file store it was made with: add --keep-files (the files are not \
+                 changed). Nothing was changed"
+                    .to_owned(),
+            ),
+            Error::NoFiles => (
+                2,
+                format!(
+                    "--keep-files found no file store at {}: mount the one this server \
+                     used before, or restore a full set. Nothing was changed",
+                    data().display()
+                ),
+            ),
+            Error::Missing { count, first } => (
+                3,
+                format!(
+                    "the restore finished, but the content of {count} stored files is not \
+                     in the file store, because it was removed after the copy was made. \
+                     The first: {}",
+                    first.join(", ")
+                ),
+            ),
             Error::Integrity(what) => (
                 3,
                 format!("missing data, checksum mismatch or inconsistent restore: {what}"),
             ),
         }
+}
+
+/// The set, the separate key file and `--keep-files` of a `restore` command line.
+fn restore_arguments<'a>(args: &[&'a str]) -> Option<(&'a str, Option<&'a str>, bool)> {
+    let (mut set, mut key_file, mut keep_files) = (None, None, false);
+    let mut rest = args.iter();
+    while let Some(&arg) = rest.next() {
+        match arg {
+            "--from" if set.is_none() => set = Some(*rest.next()?),
+            "--key-file" if key_file.is_none() => key_file = Some(*rest.next()?),
+            "--keep-files" if !keep_files => keep_files = true,
+            _ => return None,
+        }
+    }
+    Some((set?, key_file, keep_files))
 }
 
 fn setting(name: &str, default: &str) -> PathBuf {
