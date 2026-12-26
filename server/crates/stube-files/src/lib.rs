@@ -179,10 +179,7 @@ impl Module for Files {
             contributions.add(path_ids::describe(route));
         }
         add_history(contributions)?;
-        for route in sync_report::routes() {
-            contributions.add(path_ids::describe(route));
-        }
-        contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+        add_sync_report(contributions)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -292,6 +289,14 @@ impl Module for Files {
         self.install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    for route in sync_report::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
 }
 
 fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
