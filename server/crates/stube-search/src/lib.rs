@@ -88,6 +88,7 @@ mod facets;
 mod feed;
 pub mod index;
 pub mod language;
+mod misspelling;
 mod prefix;
 mod purge;
 pub mod query;

@@ -628,9 +628,9 @@ impl SearchService {
             .collect()
     }
 
-    /// The word hits and semantic hits fused, with the near titles right after the last word
-    /// hit: a near title never ranks above a word hit, whichever list it is also in. Each
-    /// near title is kept out of the semantic list so that it carries no score of its own.
+    /// The word hits and semantic hits fused as they are, then the near titles taken out of the
+    /// result and put right after the last word hit: a near title never ranks above a word hit,
+    /// whichever list it is also in, and takes no rank from the others.
     fn fuse_with_near_titles(
         lists: &[Vec<Candidate>],
         path: crate::rank::FusionPath,
@@ -640,12 +640,9 @@ impl SearchService {
             return Vec::new();
         };
         let near_ids: BTreeSet<_> = near.iter().map(|candidate| candidate.object_id).collect();
-        let semantic: Vec<_> = semantic
-            .iter()
-            .filter(|candidate| !near_ids.contains(&candidate.object_id))
-            .cloned()
-            .collect();
-        let mut fused = Self::fuse_candidates(lexical, &semantic, path, cut);
+        let mut fused =
+            Self::fuse_candidates(lexical, semantic, path, cut.saturating_add(near.len()));
+        fused.retain(|(candidate, _)| !near_ids.contains(&candidate.object_id));
         let word_hits: BTreeSet<_> = lexical
             .iter()
             .map(|candidate| candidate.object_id)
@@ -826,6 +823,7 @@ impl SearchService {
             .collect();
         // A post-filter search checks what it retrieved before it keeps the first
         // `NEAR_LIMIT`, so titles the caller may not view never take a place from one they may.
+        // A misspelling is decided on the titles the index returns, so it looks at all of them.
         let scan = if post_filter {
             candidate_limit
         } else {
@@ -848,7 +846,7 @@ impl SearchService {
                     context,
                     crate::query::Near::Misspelled,
                     &found,
-                    scan,
+                    candidate_limit,
                     post_filter,
                 )
                 .await?;
@@ -4612,6 +4610,25 @@ mod tests {
                 assert_eq!(with, without, "`{query}`, prefilter {prefilter}");
             }
         }
+    }
+
+    #[test]
+    fn taking_a_near_title_out_leaves_the_order_of_the_word_hits() {
+        let at = |id: u128, updated: i64| Candidate {
+            object_id: object(id),
+            kind: "notes/note".to_owned(),
+            updated_at: OffsetDateTime::from_unix_timestamp(updated).unwrap(),
+        };
+        // Lexical [A, B], semantic [B, T, A]: B scores above A. A is the newer, so the two
+        // would tie, and A would come first, had T left the semantic list before the fusion.
+        let (a, b, t) = (at(1, 20), at(2, 10), at(3, 10));
+        let lists = [vec![a.clone(), b.clone()], vec![b, t.clone(), a], vec![t]];
+
+        let fused =
+            SearchService::fuse_with_near_titles(&lists, crate::rank::FusionPath::PostFilter, 50);
+
+        let order: Vec<_> = fused.iter().map(|(c, _)| c.object_id).collect();
+        assert_eq!(order, [object(2), object(1), object(3)]);
     }
 
     #[tokio::test]

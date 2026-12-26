@@ -56,6 +56,9 @@ pub struct Candidate {
 
 type Row = (Uuid, String, OffsetDateTime);
 
+/// A near-title row: the candidate, then the folded title and the folded query.
+type NearRow = (Uuid, String, OffsetDateTime, String, String);
+
 /// The largest post-filter window accepted by the search configuration.
 pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
 
@@ -199,10 +202,6 @@ pub(crate) const NEAR_LIMIT: usize = 50;
 /// The fewest letters (and digits) of a query that is checked against titles for a near match.
 const NEAR_MIN_LETTERS: usize = 4;
 
-/// The fewest letters of a query that is checked for a misspelling. Two titles sharing only
-/// the start of a word (`März`, `Marienplatz`) reach the similarity threshold below this.
-const MISSPELLED_MIN_LETTERS: usize = 6;
-
 /// How much of the query must lie inside a title (`pg_trgm.word_similarity_threshold`) for a
 /// misspelling: one slipped key or two swapped letters in a seven-letter word stay above it.
 const NEAR_THRESHOLD: &str = "0.5";
@@ -231,7 +230,8 @@ macro_rules! contains_query {
 macro_rules! near_sql {
     ($cond:expr) => {
         concat!(
-            "SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d \
+            "SELECT d.object_id, d.kind, d.updated_at, core.search_trigram_text(d.title), \
+                    core.search_trigram_text($2) FROM core.search_documents d \
              WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) AND ",
             $cond,
             " AND d.object_id <> ALL($3::uuid[]) \
@@ -261,21 +261,17 @@ const MISSPELLED_SQL: &str = near_sql!(concat!(
 /// Set once the first near-title statement failed and was reported.
 static NEAR_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The query as a near-title match of kind `near` sees it, or `None` when it asks for exactly
-/// what it says: a quoted phrase, an excluded word, query syntax (`miet:*`, `a OR b`), fewer
-/// than four letters, or fewer than six for a misspelling.
-fn near_text(query: &str, near: Near) -> Option<&str> {
+/// The query as a near-title match sees it, or `None` when it asks for exactly what it says:
+/// a quoted phrase, an excluded word, query syntax (`miet:*`, `a OR b`), or fewer than four
+/// letters.
+fn near_text(query: &str) -> Option<&str> {
     let query = query.trim();
     let exact_intent = query.contains(['"', ':', '*', '&', '|', '!', '(', ')', '<', '>', '\\'])
         || query
             .split_whitespace()
             .any(|term| term.starts_with('-') || term.eq_ignore_ascii_case("or"));
     let letters = query.chars().filter(|c| c.is_alphanumeric()).count();
-    let fewest = match near {
-        Near::Contained => NEAR_MIN_LETTERS,
-        Near::Misspelled => MISSPELLED_MIN_LETTERS,
-    };
-    (!exact_intent && letters >= fewest).then_some(query)
+    (!exact_intent && letters >= NEAR_MIN_LETTERS).then_some(query)
 }
 
 /// Documents whose title nearly matches `query` in the way `near` says, best first, leaving out
@@ -296,10 +292,13 @@ pub(crate) async fn fuzzy_titles(
     exclude: &[Uuid],
     limit: usize,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    let Some(text) = near_text(query, near) else {
+    let Some(text) = near_text(query) else {
         return Ok(Vec::new());
     };
-    if limit == 0 || visible.is_some_and(<[Uuid]>::is_empty) {
+    if limit == 0
+        || visible.is_some_and(<[Uuid]>::is_empty)
+        || (near == Near::Misspelled && !crate::misspelling::could_slip(text))
+    {
         return Ok(Vec::new());
     }
     sqlx::query("SAVEPOINT stube_search_near")
@@ -310,7 +309,7 @@ pub(crate) async fn fuzzy_titles(
             .bind(NEAR_THRESHOLD)
             .execute(&mut *tx.conn())
             .await?;
-        sqlx::query_as::<_, Row>(match near {
+        sqlx::query_as::<_, NearRow>(match near {
             Near::Contained => CONTAINED_SQL,
             Near::Misspelled => MISSPELLED_SQL,
         })
@@ -332,7 +331,13 @@ pub(crate) async fn fuzzy_titles(
             sqlx::query("RELEASE SAVEPOINT stube_search_near")
                 .execute(tx.conn())
                 .await?;
-            Ok(rows.into_iter().map(candidate).collect())
+            Ok(rows
+                .into_iter()
+                .filter(|(.., title, query)| {
+                    near == Near::Contained || crate::misspelling::is_misspelling(query, title)
+                })
+                .map(|(object_id, kind, updated_at, ..)| candidate((object_id, kind, updated_at)))
+                .collect())
         }
         Err(error) => {
             sqlx::query("ROLLBACK TO SAVEPOINT stube_search_near")
@@ -1555,6 +1560,7 @@ mod tests {
         ("Rechnung.pdf", "Rechnug"),
         ("Kündigung.pdf", "Kuendigung"),
         ("Müller Rechnung.pdf", "Mueller Rechnug"),
+        ("Rechnung 2026.pdf", "Rechnug 2026"),
         ("Haftpflichtversicherung.pdf", "versicherung"),
     ];
 
@@ -1572,25 +1578,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_misspelling_is_kept_apart_from_a_title_that_contains_the_query() {
-        let (fx, ids) = names_in(None, &["Mietvertrag.pdf", "Mietspiegel.pdf", "Urlaub.jpg"]).await;
+        let (fx, ids) = names_in(
+            None,
+            &["Mietvertrag.pdf", "Mietvertag Kopie.pdf", "Urlaub.jpg"],
+        )
+        .await;
 
-        // `mietver` lies inside `Mietvertrag`; `Mietspiegel` only starts alike.
-        assert_eq!(
-            near_of(&fx, Near::Contained, "mietver", &[]).await,
-            [ids[0]]
-        );
-        assert_eq!(
-            near_of(&fx, Near::Misspelled, "mietver", &[]).await,
-            [ids[1]]
-        );
-        // A slipped key is no title's substring.
+        // `Mietvertag` lies inside the second title; the first is a slip away from it.
         assert_eq!(
             near_of(&fx, Near::Contained, "Mietvertag", &[]).await,
-            Vec::<Uuid>::new()
+            [ids[1]]
         );
         assert_eq!(
             near_of(&fx, Near::Misspelled, "Mietvertag", &[]).await,
             [ids[0]]
+        );
+        // Nothing is a slip of the start of a word.
+        assert_eq!(
+            near_of(&fx, Near::Misspelled, "mietver", &[]).await,
+            Vec::<Uuid>::new()
         );
     }
 
@@ -1646,15 +1652,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_short_word_is_no_misspelling_of_a_title_that_starts_alike() {
-        let (fx, ids) = names_in(None, &["Marienplatz.jpg", "Märzbericht.pdf"]).await;
+    async fn a_year_does_not_lift_a_short_word_over_the_misspelling_limit() {
+        let (fx, ids) = names_in(
+            None,
+            &[
+                "Marienplatz 2026.jpg",
+                "Rechnung 2026.pdf",
+                "Romantik 2025.pdf",
+                "Strand 2026.jpg",
+                "Mietspiegel.pdf",
+                "Kindle.pdf",
+                "Schulden.pdf",
+                "Märzbericht 2026.pdf",
+            ],
+        )
+        .await;
 
-        // Four letters reach a title only when it contains them.
+        for query in [
+            "März 2026",
+            "Rom 2025",
+            "Strom 2026",
+            "mietver",
+            "Kinder",
+            "Schule",
+        ] {
+            assert_eq!(
+                near_of(&fx, Near::Misspelled, query, &[]).await,
+                Vec::<Uuid>::new(),
+                "{query}"
+            );
+        }
+        // The title that holds the word is another matter, and so is a real slip with a year.
         assert_eq!(
-            near_of(&fx, Near::Misspelled, "März", &[]).await,
+            near_of(&fx, Near::Contained, "März 2026", &[]).await,
             Vec::<Uuid>::new()
         );
-        assert_eq!(near_of(&fx, Near::Contained, "März", &[]).await, [ids[1]]);
+        assert_eq!(
+            near_of(&fx, Near::Misspelled, "Rechnug 2026", &[]).await,
+            [ids[1]]
+        );
     }
 
     #[tokio::test]

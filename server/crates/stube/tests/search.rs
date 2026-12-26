@@ -845,6 +845,27 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn a_year_does_not_make_a_short_word_a_misspelling() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let photo = create_markdown(&f, &token, &root, "Marienplatz 2026.jpg", "");
+            let bill = create_markdown(&f, &token, &root, "Rechnung 2026.pdf", "");
+            for (name, id) in [("Marienplatz 2026", photo), ("Rechnung 2026", bill)] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+
+            // `März 2026` shares only the start of a word with one title and the year with
+            // the other: neither is a guess worth showing.
+            assert_eq!(hit_ids(&f, &token, "März 2026"), Vec::<String>::new());
+            assert_eq!(
+                hit_ids(&f, &token, "Rechnug 2026"),
+                [format!("stube:files:file:{bill}")]
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn enough_word_hits_add_nothing() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);

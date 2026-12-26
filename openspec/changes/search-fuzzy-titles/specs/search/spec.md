@@ -8,7 +8,7 @@ A family finds a file by a slightly wrong name or by a word inside a compound, w
 
 ### Requirement: Near titles are added when little is found
 
-For a query of at least four letters the core SHALL add titles after the word hits, counting only hits the caller may view: a title containing the query inside a longer word (`vertrag` in `Mietvertrag`) when there are fewer than five word hits, and a merely similar title (one wrong, missing or swapped letter; from six letters) only when there is neither a word hit nor a containing title. Letters are folded; titles only. A quoted phrase, an excluded word, `OR` or query syntax gets none.
+For a query of at least four letters the core SHALL add titles after the word hits, counting only hits the caller may view: a title containing the query inside a longer word (`vertrag` in `Mietvertrag`) below five word hits, else, with no word hit, a title with a misspelled word: each query word is a title word or a slip of one (same first letter; one wrong, missing or swapped letter, two from eight; none in short words or numbers). A quoted phrase, `OR` or query syntax gets none.
 
 #### Scenario: A word inside a compound, and a slipped key
 
@@ -19,11 +19,6 @@ For a query of at least four letters the core SHALL add titles after the word hi
 
 - **WHEN** ein Mitglied `Rechnug` oder `Kuendigung` eingibt und Dateien `Rechnung.pdf` und `Kündigung.pdf` heißen
 - **THEN** werden beide Dateien gefunden
-
-#### Scenario: A similar title only without a word hit or a containing title
-
-- **WHEN** a member searches `mietver` or `mietver ` and files are named `Mietvertrag.pdf` and `Mietspiegel.pdf`
-- **THEN** only `Mietvertrag.pdf` is found
 
 #### Scenario: A containing title, not a similar one
 
@@ -40,15 +35,15 @@ For a query of at least four letters the core SHALL add titles after the word hi
 - **WHEN** a member searches `"vertrag"`, `-vertrag draft`, `miet:*` or `ver`
 - **THEN** no near title is added
 
-#### Scenario: A short word is no misspelling
+#### Scenario: A short word, even with a year, is no misspelling
 
-- **WHEN** a member searches `März` and a file is named `Marienplatz.jpg`
-- **THEN** it is not found, while `Märzbericht.pdf` is
+- **WHEN** a member searches `März 2026` and files are named `Marienplatz 2026.jpg` and `Rechnung 2026.pdf`, or `Kinder` and a file is named `Kindle.pdf`, or `mietver` and a file is named `Mietspiegel.pdf`
+- **THEN** none of them is found, while `Rechnug 2026` finds `Rechnung 2026.pdf`
 
-#### Scenario: Kurzes Wort, kein Tippfehler
+#### Scenario: Kurzes Wort mit Jahreszahl, kein Tippfehler
 
-- **WHEN** ein Mitglied `März` sucht und eine Datei `Marienplatz.jpg` heißt
-- **THEN** wird sie nicht gefunden
+- **WHEN** ein Mitglied `März 2026` sucht und Dateien `Marienplatz 2026.jpg` und `Rechnung 2026.pdf` heißen
+- **THEN** wird keine davon gefunden
 
 #### Scenario: OR is query syntax
 
