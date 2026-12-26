@@ -4,7 +4,7 @@
 
 ## 2. Open Calendar on web
 
-- [ ] 2.1 Start with “shows the moved pickup once” and “clears on denial”. Register the bundled agenda, test the web view and update stube-ui.
+- [x] 2.1 Start with “shows the moved pickup once” and “clears on denial”. Register the bundled agenda, test the web view and update stube-ui.
 
 ## 3. Share a weekly pickup
 
