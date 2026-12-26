@@ -243,3 +243,20 @@ final class _ActiveTransport extends http.BaseClient {
     return client.send(request);
   }
 }
+
+/// Whether a fresh listing still identifies the same direct managed document.
+bool sameDocument(
+  FilesNode current, {
+  required String id,
+  required String? parent,
+  required String name,
+}) =>
+    current.managed &&
+    current.kind == 'file' &&
+    current.id == id &&
+    current.parent == parent &&
+    current.name == name;
+
+/// A confirmed server snapshot does not settle a later local edit.
+bool hasLaterEdit(List<int>? local, String confirmedHash) =>
+    local == null || digest(local) != confirmedHash;

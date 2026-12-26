@@ -149,17 +149,18 @@ final class OfflineDraft {
 
   /// Never use the response to an earlier PUT as current confirmation.
   DraftDecision reconcile(FilesNode node, List<int> local) {
-    if (!node.managed ||
-        node.id != document.id ||
-        node.parent != folder ||
-        node.name != document.name ||
-        node.kind != 'file') {
+    if (!sameDocument(
+      node,
+      id: document.id,
+      parent: folder,
+      name: document.name,
+    )) {
       return DraftDecision.review;
     }
     if (node.blake3 == _hash) {
-      return digest(local) == _hash
-          ? DraftDecision.confirmed
-          : DraftDecision.laterEdit;
+      return hasLaterEdit(local, _hash)
+          ? DraftDecision.laterEdit
+          : DraftDecision.confirmed;
     }
     return node.contentVersion == document.version &&
             node.blake3 == document.hash
@@ -198,9 +199,10 @@ final class OfflineDraft {
   /// Export to a fresh private directory before forgetting an unsent edit.
   Future<File> recover(Directory base) async {
     final destination = await base.createTemp('Unsent-');
-    final file = await File('${destination.path}/${document.name}')
+    final temp = await File('${destination.path}/.saving')
         .create(exclusive: true);
-    await file.writeAsBytes(_bytes, flush: true);
+    await temp.writeAsBytes(_bytes, flush: true);
+    final file = await temp.rename('${destination.path}/${document.name}');
     await finish();
     return file;
   }
