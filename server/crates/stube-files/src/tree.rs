@@ -1,6 +1,7 @@
 //! Tree primitives (files design D4, D5 and D27): the ancestor chain, liveness, depth, the
 //! visible path and sibling name conflicts.
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 use http::StatusCode;
@@ -114,40 +115,56 @@ impl Chain {
     /// `internal` on a database error, `files:too-deep` when the chain is deeper than
     /// [`MAX_DEPTH`] (which no write allows).
     pub async fn load(tx: &mut HouseholdTx, node: Uuid) -> Result<Option<Self>, Problem> {
+        Ok(Self::load_many(tx, &[node]).await?.remove(&node))
+    }
+
+    /// The chains of `nodes`, by node, read with one recursive query; a node that does not
+    /// exist in the transaction's household has none.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chain::load`], for any of them.
+    pub async fn load_many(
+        tx: &mut HouseholdTx,
+        nodes: &[Uuid],
+    ) -> Result<HashMap<Uuid, Self>, Problem> {
         // One row beyond the limit tells a too-deep chain from a full one, and the limit
         // stops the walk even if a cycle were ever written.
-        let rows: Vec<(Uuid, String, String, Option<Uuid>, bool)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Uuid, String, String, Option<Uuid>, bool)> = sqlx::query_as(
             "WITH RECURSIVE chain AS ( \
-               SELECT id, kind, name, parent_id, trashed_at IS NOT NULL AS trashed, 0 AS depth \
-               FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1 \
+               SELECT id AS origin, id, kind, name, parent_id, \
+                 trashed_at IS NOT NULL AS trashed, 0 AS depth \
+               FROM m_files.nodes \
+               WHERE household_id = core.current_household() AND id = ANY($1) \
                UNION ALL \
-               SELECT n.id, n.kind, n.name, n.parent_id, n.trashed_at IS NOT NULL, c.depth + 1 \
+               SELECT c.origin, n.id, n.kind, n.name, n.parent_id, \
+                 n.trashed_at IS NOT NULL, c.depth + 1 \
                FROM chain c JOIN m_files.nodes n \
                  ON n.household_id = core.current_household() AND n.id = c.parent_id \
                WHERE c.depth <= $2) \
-             SELECT id, kind, name, parent_id, trashed FROM chain ORDER BY depth",
+             SELECT origin, id, kind, name, parent_id, trashed FROM chain \
+             ORDER BY origin, depth",
         )
-        .bind(node)
+        .bind(nodes)
         .bind(i32::try_from(MAX_DEPTH).unwrap_or(i32::MAX))
         .fetch_all(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        if rows.len() > MAX_DEPTH + 1 {
-            return Err(too_deep());
+        let mut chains: HashMap<Uuid, Self> = HashMap::new();
+        for (origin, id, kind, name, parent, trashed) in rows {
+            let chain = chains.entry(origin).or_insert_with(|| Self(Vec::new()));
+            if chain.0.len() > MAX_DEPTH {
+                return Err(too_deep());
+            }
+            chain.0.push(Ancestor {
+                id,
+                kind: Kind::parse(&kind)?,
+                name,
+                parent,
+                trashed,
+            });
         }
-        let chain = rows
-            .into_iter()
-            .map(|(id, kind, name, parent, trashed)| {
-                Ok(Ancestor {
-                    id,
-                    kind: Kind::parse(&kind)?,
-                    name,
-                    parent,
-                    trashed,
-                })
-            })
-            .collect::<Result<Vec<_>, Problem>>()?;
-        Ok((!chain.is_empty()).then_some(Self(chain)))
+        Ok(chains)
     }
 
     /// The node itself.
