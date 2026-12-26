@@ -35,6 +35,7 @@ class AlbumShareView extends StatefulWidget {
     this.enabled = true,
     this.fillsPage = false,
     this.sharing,
+    this.filledByBackup,
     super.key,
   });
 
@@ -70,6 +71,9 @@ class AlbumShareView extends StatefulWidget {
 
   /// Where the shares are read and changed; the session's server when null.
   final AlbumSharing? sharing;
+
+  /// Whether this device's backup puts new photos into an album; null where there is none.
+  final Future<bool> Function(String album)? filledByBackup;
 
   @override
   State<AlbumShareView> createState() => _AlbumShareViewState();
@@ -114,10 +118,22 @@ class _AlbumShareViewState extends State<AlbumShareView> {
 
   bool get _adding => _sharing?.adding ?? false;
 
+  bool _backupFills = false;
+
   @override
   void initState() {
     super.initState();
+    unawaited(_askBackup());
     unawaited(_run(() async {}, failure: _loadFailure));
+  }
+
+  Future<void> _askBackup() async {
+    try {
+      final fills = await widget.filledByBackup?.call(widget.album.id) ?? false;
+      if (mounted && fills) setState(() => _backupFills = true);
+    } on Object {
+      // This phone's record cannot be read; backup adds nothing then either.
+    }
   }
 
   @override
@@ -381,6 +397,21 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             if (_notice case final notice?
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),
+            // Known from this phone, so said even when who has access could not be read.
+            if (_backupFills)
+              Padding(
+                padding: inset.add(
+                  EdgeInsets.only(
+                    top: Theme.of(context).extension<StubeTokens>()!.space3,
+                  ),
+                ),
+                child: const StubeMessageBlock.info(
+                  message:
+                      'Backup adds new photos from your phone’s album to this '
+                      'album. Everyone it is shared with sees them, with the '
+                      'location they carry.',
+                ),
+              ),
             if (_busy && _changing == null)
               const StubeLoading(label: 'Updating who can see it'),
             if (sharing != null)

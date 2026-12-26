@@ -193,6 +193,13 @@ final class BackupWorld {
     directories = AccountDirectories(Directory('${dir.path}/app'));
     network = MockClient.streaming((request, body) async {
       final path = request.url.path;
+      if (routes?.call(request.url) case final answer?) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode(answer))),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
       // A continued backup is completed only after the household is asked for again.
       if (path == '/api/v1/me/households') {
         return http.StreamedResponse(
@@ -408,6 +415,9 @@ final class BackupWorld {
   final FakeFilesServer files;
   final FakeUploadServer uploads;
   late final http.Client network;
+
+  /// Answers, as JSON, what the fakes have no route for; null leaves the request to them.
+  Object? Function(Uri url)? routes;
   final WorldLibrary source;
   final AccountScope scope;
   final space = WorldSpace(100 << 30);
