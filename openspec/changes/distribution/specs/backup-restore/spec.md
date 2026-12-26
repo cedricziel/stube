@@ -442,10 +442,10 @@ to reconnect and retry without creating an alternate local directory.
 
 ### Requirement: Read recovery guidance without leaving Stube
 
-Web Admin SHALL show a current instance admin the last success, full destination, failure, stopped schedule or absent record and offer a fresh read. They SHALL distinguish a recorded success from a verified copy and describe offline recovery without requesting a key or running host commands.
+Web Admin and Hub Settings SHALL show a current instance admin the last success, full destination, failure, stopped schedule or absent record and offer a fresh read. They SHALL distinguish a recorded success from a verified copy and describe offline recovery without requesting a key or running host commands.
 
 #### Scenario: Check again after a repair
 
-- **WHEN** an instance admin refreshes in web Admin after reconnecting storage
+- **WHEN** an instance admin refreshes in either client after reconnecting storage
 - **THEN** the panel uses the new report and offers the steps for checking a trusted set on an empty replacement
-- **AND** a refusal clears the previous report and guidance, including the web shell notice. The guide warns about restored credentials and requires keeping the replacement offline after any failure
+- **AND** a refusal clears the previous report and guidance, including the web shell notice. Both guides warn about restored credentials and require keeping the replacement offline after any failure
