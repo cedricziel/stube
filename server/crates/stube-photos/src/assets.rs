@@ -331,7 +331,7 @@ async fn visible_asset(
 /// Whether `still` withholds `clip` from the caller: the still is live, its pair with the
 /// clip still holds (see `pair_holds!`) and the caller may view it. Otherwise the caller
 /// sees the clip as an ordinary video.
-async fn still_withholds(
+pub(crate) async fn still_withholds(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     principal: &Principal,

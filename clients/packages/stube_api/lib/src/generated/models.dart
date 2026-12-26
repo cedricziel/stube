@@ -3121,6 +3121,56 @@ class PhotosAssetSources {
   };
 }
 
+/// What is coming, and where to get it.
+class PhotosDownload {
+  const PhotosDownload({
+    required this.bytes,
+    required this.download,
+    required this.items,
+    required this.name,
+  });
+
+  factory PhotosDownload.fromJson(Map<String, dynamic> json) => PhotosDownload(
+    bytes: json['bytes'] as int,
+    download: json['download'] as String,
+    items: json['items'] as int,
+    name: json['name'] as String,
+  );
+
+  final int bytes;
+  final String download;
+  final int items;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'bytes': bytes,
+    'download': download,
+    'items': items,
+    'name': name,
+  };
+}
+
+/// What to download: photos or an album, not both.
+class PhotosDownloadRequest {
+  const PhotosDownloadRequest({this.album, this.assets});
+
+  factory PhotosDownloadRequest.fromJson(Map<String, dynamic> json) =>
+      PhotosDownloadRequest(
+        album: json['album'] == null ? null : json['album'] as String,
+        assets: json['assets'] == null
+            ? null
+            : (json['assets'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final String? album;
+  final List<String>? assets;
+  Map<String, dynamic> toJson() => {
+    if (album != null) 'album': album!,
+    if (assets != null) 'assets': assets!.map((item) => item).toList(),
+  };
+}
+
 /// A shared album whose owner left, as a household owner sees it.
 class PhotosLeftBehindAlbum {
   const PhotosLeftBehindAlbum({

@@ -34,6 +34,15 @@ class PhotosApi {
     decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
   );
 
+  /// createDownload
+  Future<PhotosDownload> createDownload({
+    required PhotosDownloadRequest body,
+  }) => _client.post<PhotosDownload>(
+    '/api/photos/v1/downloads',
+    body: body.toJson(),
+    decode: (json) => PhotosDownload.fromJson(json as Map<String, dynamic>),
+  );
+
   /// deleteAlbum
   Future<void> deleteAlbum({required String id}) =>
       _client.delete<void>('/api/photos/v1/albums/${id}');
