@@ -334,12 +334,12 @@ describe("A late answer of a closed picker", () => {
 
     await waitFor(() => {
       expect(sent).toHaveLength(3);
+      expect(ondone).toHaveBeenCalledTimes(1);
     });
     expect(sent[1]?.key).toMatch(/^"[^"]+"$/);
     expect(sent[1]?.key).not.toBe(sent[0]?.key);
     expect(sent[2]?.key).toBe(sent[1]?.key);
     expect(sent[2]?.body).toBe(sent[1]?.body);
-    expect(ondone).toHaveBeenCalledTimes(1);
   });
 
   it("another_album_after_that_failure_renews_the_key", async () => {
