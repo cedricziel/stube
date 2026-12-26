@@ -150,6 +150,21 @@ IOS_DARK_ICON = "Icon-App-1024x1024-dark.png"
 IOS_TINTED_ICON = "Icon-App-1024x1024-tinted.png"
 IOS_LAUNCH_SCALES = (1, 2, 3)
 
+# Xcode's macOS AppIcon catalog uses these base/retina slots. Keep the same
+# 62% safe area as the approved iOS and Android house mark.
+MACOS_ICON_SLOTS = (
+    (16, 1, "app_icon_16.png"),
+    (16, 2, "app_icon_32.png"),
+    (32, 1, "app_icon_32.png"),
+    (32, 2, "app_icon_64.png"),
+    (128, 1, "app_icon_128.png"),
+    (128, 2, "app_icon_256.png"),
+    (256, 1, "app_icon_256.png"),
+    (256, 2, "app_icon_512.png"),
+    (512, 1, "app_icon_512.png"),
+    (512, 2, "app_icon_1024.png"),
+)
+
 
 def ios_icon_pixels(size: str, scale: int) -> int:
     return round(float(size.split("x")[0]) * scale)
@@ -240,6 +255,29 @@ def ios_assets(mark: Mark, catalog: Path) -> dict[Path, Image | bytes]:
     return files
 
 
+def macos_contents_json() -> str:
+    images = [
+        {
+            "size": f"{size}x{size}",
+            "idiom": "mac",
+            "filename": name,
+            "scale": f"{scale}x",
+        }
+        for size, scale, name in MACOS_ICON_SLOTS
+    ]
+    return _json({"images": images, "info": {"version": 1, "author": "xcode"}})
+
+
+def macos_assets(mark: Mark, catalog: Path) -> dict[Path, Image | bytes]:
+    icons = catalog / "AppIcon.appiconset"
+    files: dict[Path, Image | bytes] = {
+        icons / name: full_bleed(mark, size * scale, DAY)
+        for size, scale, name in MACOS_ICON_SLOTS
+    }
+    files[icons / "Contents.json"] = macos_contents_json().encode()
+    return files
+
+
 # --- Android -----------------------------------------------------------------------------------
 
 ANDROID_DENSITIES = (("mdpi", 1.0), ("hdpi", 1.5), ("xhdpi", 2.0), ("xxhdpi", 3.0), ("xxxhdpi", 4.0))
@@ -294,6 +332,8 @@ def native_assets(root: Path) -> dict[Path, Image | bytes]:
         mark = read_mark(root / source)
         files.update(ios_assets(mark, APPS / app / "ios/Runner/Assets.xcassets"))
         files.update(android_assets(mark, APPS / app / "android/app/src/main/res"))
+        if app == "general":
+            files.update(macos_assets(mark, APPS / app / "macos/Runner/Assets.xcassets"))
     return files
 
 

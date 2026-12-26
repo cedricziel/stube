@@ -73,6 +73,15 @@ void main() {
     );
   });
 
+  test('the_macos_runner_sets_the_exclusion_flag_on_the_path_dart_sends', () {
+    final swift = _read('macos/Runner/MainFlutterWindow.swift');
+
+    expect(swift, contains('"$generalStorageChannelName"'));
+    expect(swift, contains('"$excludeFromBackupMethod"'));
+    expect(swift, contains('isExcludedFromBackup = true'));
+    expect(swift, contains('FlutterError('));
+  });
+
   test('the_runner_answers_the_sign_in_channel_dart_uses', () {
     expect(
       _read('ios/Runner/AuthenticationSessionCoordinator.swift'),
@@ -83,4 +92,16 @@ void main() {
       contains("MethodChannel('dev.stube.general/auth')"),
     );
   });
+
+  test(
+    'the_macos_runner_answers_the_storage_channel_before_account_storage',
+    () {
+      final swift = _read('macos/Runner/MainFlutterWindow.swift');
+
+      expect(swift, contains('"$generalStorageChannelName"'));
+      expect(swift, contains('"$excludeFromBackupMethod"'));
+      expect(swift, contains('isExcludedFromBackup = true'));
+      expect(swift, contains('FlutterError('));
+    },
+  );
 }
