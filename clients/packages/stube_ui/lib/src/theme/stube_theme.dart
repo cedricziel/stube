@@ -51,6 +51,9 @@ abstract final class StubeTheme {
     );
     return ThemeData(
       brightness: brightness,
+      // For the styles the theme does not set itself, such as a navigation label.
+      fontFamily: _family(StubeFonts.sans),
+      fontFamilyFallback: StubeFonts.sansFallback,
       colorScheme: scheme,
       scaffoldBackgroundColor: Color(colors.surface),
       canvasColor: Color(colors.surfaceRaised),
@@ -77,9 +80,12 @@ abstract final class StubeTheme {
     labelLarge: _style(StubeText.label, ink),
   );
 
+  /// The bundled font's name. `TextStyle.package` would prefix the system fallbacks too.
+  static String _family(String name) => 'packages/stube_ui/$name';
+
   static TextStyle _style(StubeTextStyle role, Color ink) => TextStyle(
     color: ink,
-    fontFamily: role.fontFamily,
+    fontFamily: _family(role.fontFamily),
     fontFamilyFallback: role.fontFamily == StubeFonts.mono
         ? StubeFonts.monoFallback
         : StubeFonts.sansFallback,

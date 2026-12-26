@@ -22,6 +22,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/bundled_font.dart';
 import 'support/library_capture_fixture.dart';
 import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
@@ -69,10 +70,6 @@ final _textScale = double.parse(
   const String.fromEnvironment('PHOTOS_SCREEN_TEXT', defaultValue: '1'),
 );
 const _pixelRatio = 3.0;
-const _fontFamily = 'Atkinson Hyperlegible Next';
-final _fontPath =
-    Platform.environment['PHOTOS_SCREEN_EXPORT_FONT'] ??
-    '/System/Library/Fonts/Supplemental/Arial.ttf';
 const _syntheticThumbnailColors = {
   '00000000-0000-7000-8000-000000000001': 0xffb5122f,
   '00000000-0000-7000-8000-000000000002': 0xff99c62c,
@@ -88,12 +85,7 @@ void main() {
   setUp(() async {
     phone = await Phone.create();
     locks = await Directory.systemTemp.createTemp('photos-screen-locks');
-    final font = await File(_fontPath).readAsBytes();
-    for (final family in [_fontFamily, 'Roboto']) {
-      await (FontLoader(
-        family,
-      )..addFont(Future.value(ByteData.sublistView(font)))).load();
-    }
+    await loadBundledFont();
     final flutterRoot = Platform.environment['FLUTTER_ROOT'];
     if (flutterRoot == null) {
       fail('Run this exporter through flutter so FLUTTER_ROOT is set.');

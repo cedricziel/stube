@@ -1357,6 +1357,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             httpClient: widget.httpClient,
             onAuthenticationFailure: _endSession,
           ),
+          const StubeLicensesTile(appName: 'Stube Hub'),
         ],
       ),
     );

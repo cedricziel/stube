@@ -62,7 +62,7 @@ A Live Photo is shared as its still and its video together. How Photos hands ove
 
 ## Regenerate the sample renders
 
-The sample images are host renders at 393 × 852 logical pixels, 3× pixel ratio, with macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. From `clients/`:
+The sample images are host renders at 393 × 852 logical pixels, 3× pixel ratio, with the active Flutter SDK's cached Material Icons font. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Run `flutter precache --material` if the Material Icons font is missing. From `clients/`:
 
 ```sh
 PHOTOS_SHARE_EXPORT_DIR=../docs/images/photos-share-import "${FLUTTER_BIN:-flutter}" test apps/photos/test/import/share_sheet_capture_test.dart

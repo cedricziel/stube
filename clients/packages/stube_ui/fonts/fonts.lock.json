@@ -1,0 +1,21 @@
+{
+  "$description": "Atkinson Hyperlegible from Google Fonts (SIL Open Font License 1.1, see OFL.txt), the same release as web/packages/tokens/fonts. The Flutter apps need TTF. test/theme/fonts_test.dart verifies each SHA-256; update the hash only together with the file.",
+  "fonts": [
+    {
+      "family": "Atkinson Hyperlegible Next",
+      "version": "2.001",
+      "file": "atkinson-hyperlegible-next.ttf",
+      "source": "https://raw.githubusercontent.com/google/fonts/afbb27a87bc4be2b0005e17c144831438e82ab37/ofl/atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext%5Bwght%5D.ttf",
+      "weight": "200 800",
+      "sha256": "5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745"
+    },
+    {
+      "family": "Atkinson Hyperlegible Mono",
+      "version": "2.001",
+      "file": "atkinson-hyperlegible-mono.ttf",
+      "source": "https://raw.githubusercontent.com/google/fonts/3a0be2fdd3252b377a0851f0ba01c3609f99b7ab/ofl/atkinsonhyperlegiblemono/AtkinsonHyperlegibleMono%5Bwght%5D.ttf",
+      "weight": "200 800",
+      "sha256": "5ce8b1698d1ded7dff2178c1a3ad159470085a58ea239e8b2cb88f4fb4a6f646"
+    }
+  ]
+}

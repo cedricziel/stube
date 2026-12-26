@@ -190,7 +190,7 @@ When the Photos app can't reach your server, it shows **Offline, showing saved i
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory, on a Mac, with the system Arial:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory:
 
 ```sh
 for screen in library library-320-short still-viewer still-viewer-320-short still-viewer-wide library-empty library-error; do
@@ -201,6 +201,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial or Liberation Sans, which has the same letter widths. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. A render draws text with the app's bundled Atkinson Hyperlegible, on any system. The committed images are older and used Arial, so text widths and weights differ from them. The two grid renders show the Select button beside the month heading.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

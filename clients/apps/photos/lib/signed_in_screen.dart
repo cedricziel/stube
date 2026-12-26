@@ -361,6 +361,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                       ].join('\n'),
                       icon: 'info',
                     ),
+                    const StubeLicensesTile(appName: 'Stube Photos'),
                   ],
                 ),
                 if (albums case final ownerAlbums?)
