@@ -57,7 +57,7 @@ In the timeline and in an album, a right click or a long press on an item, or th
 
 ### Requirement: What the menu offers
 
-The menu SHALL offer only the actions that exist there and that the person may do: Open, Set as album cover, Add to album, Favourite or Unfavourite, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item.
+The menu SHALL offer only the actions that exist there and that the person may do: Open, Set as album cover, Add to album, Favourite or Unfavourite, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
 
 #### Scenario: An album of one's own
 

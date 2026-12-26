@@ -197,6 +197,12 @@
     padding-inline-start: var(--space-4);
     color: var(--ink-muted);
   }
+  /* A key says nothing on a touch screen. */
+  @media (hover: none) {
+    .hint {
+      display: none;
+    }
+  }
   [role="menuitem"] {
     display: flex;
     align-items: center;
