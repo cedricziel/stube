@@ -467,4 +467,63 @@ void main() {
       expect(opened, isTrue);
     });
   }
+
+  for (final scenario in [
+    'two_writers_keep_both',
+    'reviewed_version_changed_again',
+    'local_digest_changed_during_review',
+    'denied_resolution_preserves_drafts',
+    'publish_reviewed_mac_edit',
+  ]) {
+    testWidgets(scenario, (t) async {
+      await pending(t);
+      remote = 'Plane';
+      writes = 1;
+      await tap(t, 'Check now');
+      expect(reports.last, 'conflict');
+      expect(local, 'Draft');
+      expect(find.text('Review both copies'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await open(t);
+      await tap(t, 'Check now');
+      expect(find.text('Review both copies'), findsOneWidget);
+      expect(find.text('Review edit'), findsNothing);
+      await tap(t, 'Review both copies');
+      expect(find.text('Files version 2'), findsOneWidget);
+      if (scenario == 'two_writers_keep_both') {
+        await tap(t, 'Keep both');
+        expect(local, 'Draft');
+        expect(remote, 'Plane');
+        expect(uploads.seen, isEmpty);
+        return;
+      }
+      if (scenario == 'reviewed_version_changed_again') {
+        remote = 'Train';
+        writes++;
+      }
+      if (scenario == 'local_digest_changed_during_review') local = 'Later';
+      refuseWrite = scenario == 'denied_resolution_preserves_drafts';
+      final before = writes;
+      await t.tap(find.text('Send Mac copy'));
+      await settleOrFail(
+        t,
+        done: () => find.text('Close').evaluate().isNotEmpty,
+        what: 'resolution',
+      );
+      await tap(t, 'Close');
+      if (scenario == 'publish_reviewed_mac_edit') {
+        await settleOrFail(
+          t,
+          done: () => reports.last == 'checked',
+          what: 'confirmed report',
+        );
+        expect(remote, 'Draft');
+        expect(writes, before + 1);
+      } else {
+        expect(uploads.seen, isEmpty);
+        expect(writes, before);
+        expect(reports.last, 'conflict');
+      }
+    });
+  }
 }
