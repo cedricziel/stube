@@ -46,7 +46,7 @@ They see only photos that you can edit and have not hidden. The page says how ma
 
 On the phone, **Share with** appears after Photos checks whether backup adds photos to this album. If the check fails, choose **Retry backup check**. You can still remove access while the check is pending or unavailable.
 
-If backup on your phone adds photos to the album, the share page says so: new photos from that phone album are added and shared by themselves, with their location. The backup settings name the albums like this that are already shared. Only the phone that backs up an album can tell you; the web and your other devices cannot. The two renders below are of current main.
+If backup on your phone adds photos to the album, the share page says so: new photos from that phone album are added and shared by themselves, with their location. The backup settings name the albums like this that are already shared. Only the phone that backs up an album knows that it does; the web and your other devices say instead that a phone's backup may add and share new photos. The two renders below are of current main.
 
 ![Synthetic share page of an album that backup fills, saying that new photos are shared by themselves](images/photos-getting-started/album-share-backup.png)
 

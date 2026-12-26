@@ -18,6 +18,7 @@ use tokio::io::AsyncReadExt;
 use crate::backend::Backend;
 use crate::config::BlobsConfig;
 use crate::layout::object_key;
+use crate::space;
 use crate::staging::Staged;
 use crate::usage::{self, DefaultQuotas, backend};
 
@@ -41,8 +42,6 @@ pub struct StoreSettings {
     pub gc_grace: Duration,
     /// `blobs.gc_delete`.
     pub gc_delete: bool,
-    /// Free bytes on the staging volume at startup; `max_size` is capped at it.
-    pub staging_available: u64,
     /// The default quotas.
     pub quotas: DefaultQuotas,
 }
@@ -55,8 +54,6 @@ impl From<&BlobsConfig> for StoreSettings {
             upload_expiry: config.upload_expiry,
             gc_grace: config.gc_grace,
             gc_delete: config.gc_delete,
-            // Set by `BlobStore::new` from the backend's volume.
-            staging_available: u64::MAX,
             quotas: DefaultQuotas {
                 household: config.default_household_quota,
                 account: config.default_account_quota,
@@ -151,10 +148,7 @@ pub fn lock_key(household: HouseholdId, hash: &BlobHash) -> i64 {
 impl BlobStore {
     /// A store over `db` and `backend`.
     #[must_use]
-    pub fn new(db: Db, backend: Backend, mut settings: StoreSettings) -> Self {
-        // The staging volume bounds every write, whatever `max_upload_size` says.
-        settings.staging_available = backend.staging_available();
-        settings.max_size = settings.max_size.min(settings.staging_available);
+    pub fn new(db: Db, backend: Backend, settings: StoreSettings) -> Self {
         Self {
             inner: Arc::new(Inner {
                 tx: ModuleTxSource::core(db.clone()),
@@ -371,8 +365,11 @@ impl BlobStore {
     async fn publish(&self, household: HouseholdId, staged: &Staged) -> Result<(), BlobError> {
         let store = self.inner.backend.store();
         let key = object_key(household, &staged.digests.blake3);
-        let io = |e: std::io::Error| BlobError::Backend(format!("staging file: {e}"));
-        let os = |e: object_store::Error| BlobError::Backend(e.to_string());
+        if !self.inner.backend.can_publish(staged.len) {
+            return Err(space::full());
+        }
+        let io = |e: std::io::Error| space::failed("staging file", &e);
+        let os = |e: object_store::Error| space::failed("blob store", &e);
         let mut file = tokio::fs::File::open(&staged.path).await.map_err(io)?;
         if staged.len <= SINGLE_PUT {
             let mut bytes = Vec::with_capacity(usize::try_from(staged.len).unwrap_or(0));
@@ -881,7 +878,7 @@ mod tests {
         store: BlobStore,
         events: Arc<Recorded>,
         household: HouseholdId,
-        _staging: tempfile::TempDir,
+        staging: tempfile::TempDir,
     }
 
     impl Fixture {
@@ -890,6 +887,9 @@ mod tests {
         }
 
         async fn with_available(available: u64) -> Self {
+            Self::with_free_space(Arc::new(std::sync::atomic::AtomicU64::new(available))).await
+        }
+        async fn with_free_space(free: Arc<std::sync::atomic::AtomicU64>) -> Self {
             let test_db = TestDb::new().await.unwrap();
             migrate(
                 test_db.db(),
@@ -906,14 +906,13 @@ mod tests {
             let store = BlobStore::new(
                 test_db.db().clone(),
                 Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned())
-                    .with_available_space(available),
+                    .with_free_space(free),
                 StoreSettings {
                     max_size: 1 << 30,
                     claim_ttl: Duration::from_secs(86_400),
                     upload_expiry: Duration::from_secs(86_400),
                     gc_grace: Duration::from_secs(7 * 86_400),
                     gc_delete: false,
-                    staging_available: u64::MAX,
                     quotas: DefaultQuotas {
                         household: crate::config::Quota::Unlimited,
                         account: crate::config::Quota::Unlimited,
@@ -927,7 +926,7 @@ mod tests {
                 store,
                 events,
                 household,
-                _staging: staging,
+                staging,
             }
         }
 
@@ -1044,6 +1043,34 @@ mod tests {
         fx.corrupt(&hash, seen).await.unwrap();
 
         assert_eq!(fx.state().await, "corrupt");
+    }
+
+    #[tokio::test]
+    async fn space_is_checked_as_bytes_arrive() {
+        let free = Arc::new(std::sync::atomic::AtomicU64::new(1 << 30));
+        let fx = Fixture::with_free_space(free.clone()).await;
+        let reservation = || {
+            let path = fx.staging.path().join(uuid::Uuid::now_v7().to_string());
+            crate::reservation::Reservation::new(fx.store.clone(), fx.household, None, path)
+        };
+        let mut before = reservation();
+        before.grow_to(100).await.unwrap();
+        before.abort().await;
+
+        free.store(10, std::sync::atomic::Ordering::Relaxed);
+        let mut full = reservation();
+        assert_eq!(
+            full.grow_to(100).await.unwrap_err(),
+            BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance
+            }
+        );
+        full.abort().await;
+
+        free.store(1 << 30, std::sync::atomic::Ordering::Relaxed);
+        let mut after = reservation();
+        after.grow_to(100).await.unwrap();
+        after.abort().await;
     }
 
     #[tokio::test]

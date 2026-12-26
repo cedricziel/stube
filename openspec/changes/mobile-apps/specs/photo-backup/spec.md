@@ -574,7 +574,7 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 
 ### Requirement: The person is told when backup shares photos
 
-While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with the location they carry. Where a backup lookup is available, the screen SHALL wait for its result before offering new recipients. Removing access SHALL remain available throughout. A phone SHALL say this only of the albums its own backup fills, so not of one made from an iCloud Shared Album that is no longer ticked.
+While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with their location. With a backup lookup, new recipients SHALL wait for its result; removing access stays available. A phone SHALL state this only of albums its own backup fills, not of one from an iCloud Shared Album no longer ticked. Other share screens, the web's included, SHALL say quietly that a phone's backup may fill the album.
 
 #### Scenario: Sharing an album that backup fills
 
@@ -585,12 +585,14 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 
 - **WHEN** the share list is ready and the phone is still checking backup
 - **THEN** the owner can remove access but cannot grant a person or the household access
+- **AND** the screen does not yet say that a phone's backup may fill the album
 - **AND** if backup fills this album, the warning appears before the new recipient actions in reading order when they become available
 
 #### Scenario: Backup cannot be checked
 
 - **WHEN** the phone cannot read its backup record
 - **THEN** the owner sees that the check failed and can retry or remove access, without new recipients being offered until the check succeeds
+- **AND** that error stands alone, without the quiet line about a phone's backup
 
 #### Scenario: Who has access cannot be read
 
@@ -605,7 +607,7 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 #### Scenario: Another album
 
 - **WHEN** backup is off, the phone albums setting is off, the phone album is not covered, or this phone did not make the album
-- **THEN** the share screen says nothing about backup
+- **THEN** the share screen says nothing about this phone's backup, only that if a phone's backup fills the album, new photos are added and shared too, with their location
 
 #### Scenario: A shared album in the backup settings
 

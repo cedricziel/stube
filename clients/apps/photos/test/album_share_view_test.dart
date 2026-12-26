@@ -295,6 +295,7 @@ void main() {
     roles.list.add((id: 'b', subject: _bea, role: AlbumRole.view, etag: null));
     await open(tester, sharing: roles, filledByBackup: (_) => pending.future);
 
+    expect(find.textContaining('If a phone'), findsNothing);
     await tap(tester, find.bySemanticsLabel('Remove: Bea'));
     expect(find.text('Stop sharing with Bea?'), findsOneWidget);
     expect(roles.list.single.subject, _bea);
@@ -323,6 +324,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.bySemanticsLabel('Share: $_everyone'), findsNothing);
+    expect(find.textContaining('If a phone'), findsNothing);
     await tap(tester, find.bySemanticsLabel('Remove: Bea'));
     expect(find.text('Stop sharing with Bea?'), findsOneWidget);
     expect(roles.list.single.subject, _bea);
@@ -345,6 +347,7 @@ void main() {
       },
     );
     expect(asked, [_album]);
+    expect(find.textContaining('If a phone'), findsNothing);
     final notice = find.text(
       'Backup adds new photos from your phone’s album to this album. '
       'Everyone it is shared with sees them, with the location they carry.',
@@ -366,9 +369,27 @@ void main() {
     expect(find.textContaining('Backup adds new photos'), findsOneWidget);
   });
 
-  testWidgets('says_nothing_about_backup_for_another_album', (tester) async {
+  testWidgets('says_only_what_may_happen_for_another_album', (tester) async {
     await open(tester, sharing: roles, filledByBackup: (_) async => false);
     expect(find.textContaining('Backup adds'), findsNothing);
+    expect(
+      find.text(
+        'If a phone’s backup fills this album, new photos are added and shared '
+        'too, with their location.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('says_what_may_happen_where_the_app_cannot_know', (tester) async {
+    await open(tester, sharing: roles);
+    expect(
+      find.text(
+        'If a phone’s backup fills this album, new photos are added and shared '
+        'too, with their location.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('stop_sharing_asks_first', (tester) async {
