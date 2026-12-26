@@ -118,7 +118,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
 
   bool get _adding => _sharing?.adding ?? false;
 
-  bool _backupFills = false;
+  /// Whether this phone's backup fills the album; null until it was asked.
+  bool? _backupFills;
 
   @override
   void initState() {
@@ -130,9 +131,11 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   Future<void> _askBackup() async {
     try {
       final fills = await widget.filledByBackup?.call(widget.album.id) ?? false;
-      if (mounted && fills) setState(() => _backupFills = true);
+      if (mounted) setState(() => _backupFills = fills);
     } on Object {
-      // This phone's record cannot be read; backup adds nothing then either.
+      // This phone's record cannot be read; backup adds nothing from it then. Another
+      // phone's still may.
+      if (mounted) setState(() => _backupFills = false);
     }
   }
 
@@ -398,7 +401,22 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),
             // Known from this phone, so said even when who has access could not be read.
-            if (_backupFills)
+            if (_backupFills == false)
+              Padding(
+                padding: inset.add(
+                  EdgeInsets.only(
+                    top: Theme.of(context).extension<StubeTokens>()!.space3,
+                  ),
+                ),
+                child: Text(
+                  'If a phone’s backup fills this album, new photos are added '
+                  'and shared too, with their location.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (_backupFills ?? false)
               Padding(
                 padding: inset.add(
                   EdgeInsets.only(

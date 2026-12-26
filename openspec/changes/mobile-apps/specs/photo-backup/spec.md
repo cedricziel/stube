@@ -574,7 +574,7 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 
 ### Requirement: The person is told when backup shares photos
 
-While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with the location they carry. Nothing is blocked. A phone SHALL say this only of the albums its own backup fills, so not of one made from an iCloud Shared Album that is no longer ticked.
+While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with the location they carry. Nothing is blocked. A phone SHALL say this as a fact only of the albums its own backup fills, so not of one made from an iCloud Shared Album that is no longer ticked. Every other share screen, the web included, SHALL say quietly that a phone's backup may fill the album.
 
 #### Scenario: Sharing an album that backup fills
 
@@ -594,7 +594,7 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 #### Scenario: Another album
 
 - **WHEN** backup is off, the phone albums setting is off, the phone album is not covered, or this phone did not make the album
-- **THEN** the share screen says nothing about backup
+- **THEN** the share screen says nothing about this phone's backup, only that if a phone's backup fills the album, new photos are added and shared too, with their location
 
 #### Scenario: A shared album in the backup settings
 
