@@ -184,7 +184,7 @@ async fn default_purge_empties_every_shipped_module_for_one_household() {
     // The modules the server binary ships.
     let modules: [(Box<dyn Module>, &str); 3] = [
         (Box::new(stube_files::Files::default()), FILES),
-        (Box::new(stube_music::Music), MUSIC),
+        (Box::new(stube_music::Music::default()), MUSIC),
         (Box::new(stube_photos::Photos::default()), PHOTOS),
     ];
     let test_db = TestDb::new().await.unwrap();

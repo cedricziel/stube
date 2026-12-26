@@ -30,11 +30,15 @@ To check sharing on a phone, use a test account with access to a shared itinerar
 
 Files keeps one previous distinct save for files in your Home. It counts toward storage. Another change replaces that save, even if an editor or an autosave made it. Copies start without history. Moving a file out of Home or permanently deleting it removes its history. Keep a separate backup for older versions.
 
-To recover a file such as a household budget, select it in **Home** and open **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
+To recover a file such as a household budget, press and hold it in **Home**, then tap **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
 
 If someone saved another change while you were deciding, choose **Refresh history** and check the new details. After a restore, **Undo restore** lets you bring back the contents you just replaced until someone saves another change.
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
+
+To give someone in your household access, open the folder with nothing selected and tap **Details**. Under **Sharing**, check **Person** and **Access** before tapping **Share**. Choose **Can edit** only if they should be able to change files. To end that grant, tap **Remove access** beside their name. Other grants and copies they already downloaded may remain.
+
+To collect files without sharing the folder, open **Upload → File requests** in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests use the [upload page](file-requests.md) in a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
 
 On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
 
@@ -47,6 +51,8 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
 To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
+
+To save a managed folder, open it with no file selected and choose **Details → Download ZIP**. Pick a private destination outside any synced folders. Extract the ZIP and open the files with your usual apps. See [Take directions offline](offline-directions.md) for a practice run. A ZIP saves a copy without the desktop export’s automatic checksum comparison.
 
 While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs. Tap the arrow beside the progress bar (**Return to Files**) to go back to the same folder without reloading Files. The row disappears when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
 

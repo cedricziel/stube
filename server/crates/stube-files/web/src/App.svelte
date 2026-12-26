@@ -92,6 +92,8 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
+  import NextcloudPreview from "./NextcloudPreview.svelte";
+  import { picker } from "./nextcloud.ts";
   import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
@@ -1054,7 +1056,7 @@
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
     // The folder under a search is not a place to paste into.
-    if (!data || editing || searching || leaveClipboardToBrowser(event)) return;
+    if (!data || inspecting || editing || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1161,7 +1163,7 @@
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
-    if (naming || renameOpen || previewing) return;
+    if (inspecting || naming || renameOpen || previewing) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
       event.preventDefault();
@@ -1206,6 +1208,7 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  let inspecting = $state(false);
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -1291,7 +1294,7 @@
   }}
   onpaste={pasted}
   ondragenter={(event: DragEvent) => {
-    if (editing || !carriesFiles(event)) return;
+    if (inspecting || editing || !carriesFiles(event)) return;
     depth += 1;
     dropping = uploadTarget.refusal === null;
   }}
@@ -1310,7 +1313,7 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
-    if (editing) return;
+    if (inspecting || editing) return;
     if (searching) {
       ctx.toast("Close the search to add files to a folder.", { kind: "error" });
       return;
@@ -1399,6 +1402,12 @@
                 pick(folderPicker);
               },
             },
+            ...(typeof picker.showDirectoryPicker === "function" && !ctx.objects.save ? [{
+              id: "nextcloud",
+              label: "Preview Nextcloud folder",
+              icon: "folder" as const,
+              onselect: () => { inspecting = true; },
+            }] : []),
             {
               id: "note",
               label: note ? "Resume note" : "Edit offline note",
@@ -1641,7 +1650,7 @@
         {/key}
       {/snippet}
       {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") !== "function"}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && (typeof ctx.objects.save === "function" || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
           {#key item.id}
             <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
           {/key}
@@ -1666,6 +1675,9 @@
     {formats}
     onclose={() => { requests = false; }}
   />
+{/if}
+{#if inspecting}
+  <NextcloudPreview signal={ctx.signal} {formats} onclose={() => { inspecting = false; }} />
 {/if}
 {#if exporting}
   <FolderExport

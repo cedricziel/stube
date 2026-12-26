@@ -170,7 +170,7 @@ void main() {
       json,
       isNot(matches(RegExp('token|secret|cookie|csrf', caseSensitive: false))),
     );
-    expect(_config.toJson()['contractVersion'], '1.3.0');
+    expect(_config.toJson()['contractVersion'], '1.4.0');
   });
 
   test('pending_uploads_are_a_marker_in_the_config_and_nothing_more', () {

@@ -40,6 +40,8 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Web UI on the desktop         | `WebBundle`, from `stube_web_embed::bundle!("web/dist")`                       | client-architecture          |
    | Server work shown in shell    | `BackgroundActivityProvider` (at most one per module)                          | shell-background-activity    |
 
+For read-only list and detail tools, see Music’s `src/mcp.rs` and `stube/tests/music_parity.rs`. Keep the module context on the started instance, begin with the tool call’s scope and use the same transaction-level reads as REST. Treat tag text as user-controlled. Compare both clients before and after the source file’s viewer grant is removed.
+
 A route that accepts a secret in its body (a link password, a pairing code) sets `RouteMeta::counted_per_address()` (module contract 1.11), so that a caller cannot leave the per-address limit by attaching a valid token.
 
 A module needs no `PurgeHook` when its household data lives only in its own `m_<id>` tables: the default purge deletes that household's rows from every table with a `household_id` column, referencing tables first. Contribute a `PurgeHook` (module contract 1.10, `db` capability) only for state outside those tables, such as scratch files; call `stube_sdk::default_purge(tx, ctx.module_id())` for the rest, write through the given transaction and make outside effects repeatable. The core deletes the module's settings either way, and blob references, tuples and search documents belong to the core's `dev.stube.core.module.purged` subscribers.
@@ -67,6 +69,7 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 12. **Errors** are `Problem`s: core slugs, or `Problem::module("<module>", "<slug>", status, title)`, which renders as `urn:stube:problem:<module>:<slug>`.
 
 Build the server with `--features contacts` to register CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
+Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
 
 For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
@@ -75,7 +78,7 @@ exact destination in the service. Never grant view or edit to the link.
 The default Tasks feature exposes GET and POST `/api/tasks/v1/shopping` alongside `tasks_list_shopping` and `tasks_add_item`. Use `Shopping::open` before returning a stored reply. Run `cargo test -p stube --test shopping` for parity and demotion checks.
 Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tasks_set_checked`. Send the revision from the current list and refresh on conflict. Reuse the same idempotency key for an interrupted request.
 
-Tasks uses the SDK default purge for its household tables. Its shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
+Tasks uses the SDK default purge for its household tables. Export names and legacy keys in `tasks/lists.json`. A null list_id in a task file denotes that file’s original default. Shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
 Weekly chores use the same edit check. Resolve `tasks/chore` only after host authorization. List eligible accounts through household edit, hide former assignees and export `tasks/chores.json` only for the household.
 Pair GET and POST `/api/tasks/v1/chores` with `tasks_list_chores` and `tasks_add_chore`. Supply the global account ID from the household member list and a YYYY-MM-DD date. Both writes use authorized transactional replay.
 Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the displayed due date and explicit `take_over` flag. Refresh on conflict.
@@ -131,3 +134,6 @@ on the locked path before publishing metadata, including on retries.
 For a single member-only collection, Calendar's `Store::open` checks
 `core/household#edit` even on reads. The household view audience includes
 guests. Keep the token scope check separate and reauthorize before replay.
+Calendar discovery uses the same member check for GET /events and
+`calendar_list_events`. Return global IDs only. Use the UUID segment for
+the module's REST event path and the complete ID for MCP.
