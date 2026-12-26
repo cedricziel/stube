@@ -26,6 +26,7 @@ croner = "5.0.1"
 ed25519-dalek = "3.0.0"
 exif = { package = "kamadak-exif", version = "0.6.1" }
 figment = "0.10.19"
+flate2 = "1.1.11"
 futures-core = "0.3.34"
 futures-lite = "2.6.1"
 futures-util = "0.3.34"
@@ -60,7 +61,7 @@ prometheus-client = "0.26.0"
 quick-xml = "0.43.0"
 quote = "1.0.47"
 reqwest = "0.13.5"
-rmcp = "~3.16"
+rmcp = "~3.17"
 rsa = "0.10.0"
 rustix = "1.1.6"
 rustls = "0.23.48"
@@ -83,6 +84,7 @@ stube-contacts = { path = "server/crates/stube-contacts" }
 stube-db = { path = "server/crates/stube-db" }
 stube-ops = { path = "server/crates/stube-ops" }
 stube-files = { path = "server/crates/stube-files" }
+stube-geo = { path = "server/crates/stube-geo" }
 stube-gateway = { path = "server/crates/stube-gateway" }
 stube-identity = { path = "server/crates/stube-identity" }
 stube-jobs = { path = "server/crates/stube-jobs" }

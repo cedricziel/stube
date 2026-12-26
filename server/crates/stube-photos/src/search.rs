@@ -1,8 +1,9 @@
 //! The Photos search source (online-search design, "Document and summary contract"): one
 //! document per eligible asset and the paging a reindex walks them by.
 //!
-//! A document holds what finds a photo for its viewers: description, file name, camera and
-//! capture month (in German and in English). Nothing that names a place, a path, a person or a per-account choice.
+//! A document holds what finds a photo for its viewers: description, file name, camera,
+//! capture month and the place the asset detail shows (each in German and in English).
+//! Nothing that names a path, a person or a per-account choice, and no coordinate.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -30,7 +31,8 @@ pub(crate) const ELIGIBLE: &str = "trashed_at IS NULL AND state = 'ready' AND mo
 
 /// The columns a document is built from.
 const COLUMNS: &str = "id, revision, kind, file_name, description, camera_make, camera_model, \
-                       lens, taken_local, taken_at, updated_at";
+                       lens, taken_local, taken_at, updated_at, place_city, place_region, \
+                       place_country, place_geoname";
 
 /// The code a job or delivery fails with, retryably, when a document cannot be queued.
 pub(crate) const INDEX_FAILED: &str = "search-index-failed";
@@ -39,9 +41,10 @@ pub(crate) const INDEX_FAILED: &str = "search-index-failed";
 const PAGE: i64 = 200;
 
 /// The version of an asset document. 1: file name, description, camera and the month in
-/// English; 2: the month in German too. Raise it when a document gets words it lacked: the
+/// English; 2: the month in German too; 3: the place (city, region, country) in German and
+/// English. Raise it when a document gets words it lacked: the
 /// core then rebuilds the household's photo documents once, by itself.
-const DOCUMENT_VERSION: u32 = 2;
+const DOCUMENT_VERSION: u32 = 3;
 
 /// Adds the asset source, paged by `context` once the module has started.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
@@ -88,6 +91,10 @@ pub(crate) struct AssetRow {
     taken_local: Option<PrimitiveDateTime>,
     taken_at: OffsetDateTime,
     updated_at: OffsetDateTime,
+    place_city: Option<String>,
+    place_region: Option<String>,
+    place_country: Option<String>,
+    place_geoname: Option<i32>,
 }
 
 /// The next page of eligible assets of the transaction's household, in id order.
@@ -320,6 +327,7 @@ fn body_of(row: &AssetRow) -> String {
         row.camera_model.clone(),
         row.lens.clone(),
         month,
+        place_words(row),
         video,
     ];
     let body = parts
@@ -329,6 +337,47 @@ fn body_of(row: &AssetRow) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     cut(&body, MAX_BODY_BYTES)
+}
+
+/// The place the asset detail shows, by its English and its German names: the city, region and
+/// country that are stored, no more (a photo beside a border has a city and no country). The
+/// names come from the shipped data by the stored `GeoNames` id; without it the stored English
+/// names stand alone. Nothing is held for a photo without a place.
+fn place_words(row: &AssetRow) -> Option<String> {
+    let resolved = row
+        .place_geoname
+        .and_then(|geoname| u32::try_from(geoname).ok())
+        .and_then(|geoname| stube_geo::shared()?.resolve(geoname));
+    let city = row
+        .place_city
+        .as_deref()
+        .map(|stored| both(resolved.and_then(|place| place.city), stored));
+    let region = row
+        .place_region
+        .as_deref()
+        .map(|stored| both(resolved.and_then(|place| place.region), stored));
+    let country = row
+        .place_country
+        .as_ref()
+        .and_then(|_| resolved.and_then(|place| place.country))
+        .map(|country| both(Some(country.names), ""));
+    let words = [city, region, country]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!words.is_empty()).then_some(words)
+}
+
+/// A name in English and in German, once where the two are the same; `stored` stands in when
+/// the data has no names for the place.
+fn both(names: Option<stube_geo::Names<'_>>, stored: &str) -> String {
+    match names {
+        Some(names) if names.en == names.de => names.en.to_owned(),
+        Some(names) => format!("{} {}", names.en, names.de),
+        None => stored.to_owned(),
+    }
 }
 
 /// A month by its English and its German name, once when they are the same (`April`): a
@@ -392,6 +441,10 @@ pub(crate) mod tests {
             taken_local: Some(datetime!(2026-07-14 09:30)),
             taken_at: datetime!(2026-07-14 07:30 UTC),
             updated_at: datetime!(2026-08-01 10:00 UTC),
+            place_city: None,
+            place_region: None,
+            place_country: None,
+            place_geoname: None,
         }
     }
 
@@ -678,11 +731,82 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn no_place_location_or_source_in_document() {
+    async fn the_document_holds_the_place_words_the_detail_shows() {
         let (document, _) = seeded().await;
 
-        let canaries = ["PlaceCanary", "48.1", "11.5", "SourceCanary", "managed"];
-        assert_absent(&document, &canaries);
+        // The seeded place has no data id, so its stored name stands alone; the coordinates
+        // and the source never are words.
+        assert!(document.body.lines().any(|line| line == "PlaceCanary"));
+        assert_absent(&document, &["48.1", "11.5", "SourceCanary", "managed"]);
+    }
+
+    fn munich() -> AssetRow {
+        AssetRow {
+            place_city: Some("Munich".to_owned()),
+            place_region: Some("Bavaria".to_owned()),
+            place_country: Some("DE".to_owned()),
+            place_geoname: Some(2_867_714),
+            ..row()
+        }
+    }
+
+    #[test]
+    fn a_place_is_named_in_german_and_in_english() {
+        let body = document(&munich()).unwrap().body;
+
+        assert!(
+            body.lines()
+                .any(|line| line == "Munich München Bavaria Bayern Germany Deutschland"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_photo_beside_a_border_has_a_city_and_no_country_words() {
+        let asset = AssetRow {
+            place_region: None,
+            place_country: None,
+            ..munich()
+        };
+
+        let body = document(&asset).unwrap().body;
+
+        assert!(body.lines().any(|line| line == "Munich München"), "{body}");
+        assert!(
+            !body.contains("Germany") && !body.contains("Bayern"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_photo_out_in_the_country_has_region_and_country_words_and_no_city() {
+        // The lookup found the place of a town but named no city, since none lies near; the
+        // data knows the town, the detail does not show it, so the words must not.
+        let asset = AssetRow {
+            place_city: None,
+            ..munich()
+        };
+
+        let body = document(&asset).unwrap().body;
+
+        assert!(
+            body.lines()
+                .any(|line| line == "Bavaria Bayern Germany Deutschland"),
+            "{body}"
+        );
+        assert!(
+            !body.contains("Munich") && !body.contains("München"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_photo_without_a_place_has_no_place_words() {
+        let with = document(&munich()).unwrap().body;
+        let without = document(&row()).unwrap().body;
+
+        assert!(with.contains("München"));
+        assert!(!without.contains("München") && !without.contains("Munich"));
     }
 
     #[tokio::test]

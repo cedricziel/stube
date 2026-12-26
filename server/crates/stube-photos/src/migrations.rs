@@ -80,6 +80,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "album-visits",
         sql: include_str!("../migrations/0015_album_visits.sql"),
     },
+    Migration {
+        version: 16,
+        name: "place-version",
+        sql: include_str!("../migrations/0016_place_version.sql"),
+    },
 ];
 
 #[cfg(test)]

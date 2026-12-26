@@ -258,6 +258,8 @@ pub async fn start(
     invariants::check_schema(&db).await?;
     // Before anything serves or runs a job.
     stube_db::versions::raise_floor(&db).await?;
+    // A restored database lacks the trigram index; this builds it where the role may.
+    stube_search::ensure_trigram(&db).await;
 
     open_services(db, core, blobs).await
 }
