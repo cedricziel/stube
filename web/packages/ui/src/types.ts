@@ -105,3 +105,17 @@ export interface CollectionProps<T> {
   /** Shown instead of the list when `items` is empty; usually an `EmptyState`. */
   empty?: Snippet | undefined;
 }
+
+/** One row of `UploadPanel`. */
+export interface UploadRow {
+  readonly id: string;
+  readonly name: string;
+  /** How much the server holds, from 0 to 1. */
+  readonly fraction: number;
+  readonly state: "active" | "done" | "failed" | "cancelled";
+  readonly error?: string | null;
+  /** Shown in place of the progress bar, or of "Cancelled". */
+  readonly note?: string | null;
+  /** Whether a failed row offers Retry; it does unless this says no. */
+  readonly retryable?: boolean;
+}

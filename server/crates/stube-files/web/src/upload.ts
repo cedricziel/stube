@@ -271,6 +271,21 @@ export class UploadQueue {
     this.#pump();
   }
 
+  /** Takes what is over off the list; failed uploads go too, with their Retry. */
+  clear(): void {
+    for (const [id, item] of this.#items) {
+      if (item.state === "queued" || item.state === "uploading") continue;
+      if (item.state === "failed") this.#discard(item);
+      this.#uncount(item);
+      this.#items.delete(id);
+    }
+    // A pause left by a full quota would hold the next upload.
+    if (this.#queued.length === 0) this.#paused = null;
+    // The tray entry ends here: an emptied batch no longer reports itself.
+    if (this.#batch.count === 0) this.#host?.progress(TASK, null);
+    this.#pump();
+  }
+
   /** Settles once nothing runs and nothing more will start. */
   idle(): Promise<void> {
     if (this.#settled()) return Promise.resolve();
