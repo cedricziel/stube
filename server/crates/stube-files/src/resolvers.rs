@@ -1,9 +1,9 @@
 //! Object resolvers (files task 16.1, design D17): files, folders and mounts as the
 //! shell, search and activity render them.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
@@ -12,6 +12,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::items::{NODE_COLUMNS, NodeRow};
 use crate::tree::{Chain, Kind};
 
 /// The resolver for `files/file`.
@@ -81,28 +82,47 @@ async fn resolve_nodes(
 ) -> Result<Vec<ObjectSummary>, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let by_others = by_others(&mut tx, scope, ids).await?;
+    let uuids: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
+    let sql = format!(
+        "SELECT {NODE_COLUMNS} FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1)"
+    );
+    let rows: HashMap<Uuid, NodeRow> = sqlx::query_as::<_, NodeRow>(sqlx::AssertSqlSafe(sql))
+        .bind(&uuids)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?
+        .into_iter()
+        .map(|node| (node.0, node))
+        .collect();
+    let chains = live_chains(&mut tx, &uuids).await?;
+    let mut paths = paths(ctx, &mut tx, scope, &chains).await?;
     let mut summaries = Vec::with_capacity(ids.len());
     for id in ids {
-        let Ok(node) = crate::nodes::row(&mut tx, id.uuid()).await else {
+        let Some(node) = rows.get(&id.uuid()) else {
             continue;
         };
-        if node.1 != kind.segment() {
+        if node.1 != kind.segment() || !chains.contains_key(&id.uuid()) {
             continue;
         }
-        let live = Chain::load(&mut tx, id.uuid())
-            .await?
-            .is_some_and(|chain| chain.is_live());
-        if !live {
-            continue;
-        }
-        let space = space_name(ctx, &mut tx, node.2, scope).await?;
+        let path = paths.remove(&id.uuid());
         summaries.push(
-            summary(kind, id.uuid(), &node.4, node.6.as_deref(), node.8, space)?
+            summary(kind, id.uuid(), &node.4, node.6.as_deref(), node.8, path)?
                 .with_by_others(by_others.contains(&id.uuid())),
         );
     }
     tx.commit().await?;
     Ok(summaries)
+}
+
+/// The chains of the `nodes` that exist and are not in the trash.
+async fn live_chains(
+    tx: &mut stube_sdk::HouseholdTx,
+    nodes: &[Uuid],
+) -> Result<HashMap<Uuid, Chain>, Problem> {
+    let mut chains = Chain::load_many(tx, nodes).await?;
+    chains.retain(|_, chain| chain.is_live());
+    Ok(chains)
 }
 
 /// Which of `ids` somebody other than the caller added or last changed. A managed node
@@ -139,43 +159,41 @@ async fn resolve_mounts(
     ids: &[GlobalId],
 ) -> Result<Vec<ObjectSummary>, Problem> {
     let mut tx = ctx.begin(scope).await?;
+    let mounts: Vec<(Uuid, Uuid, String, OffsetDateTime)> = sqlx::query_as(
+        "SELECT m.id, m.folder_id, n.name, n.modified_at FROM m_files.mounts m \
+         JOIN m_files.nodes n \
+           ON n.household_id = m.household_id AND n.id = m.folder_id \
+         WHERE m.household_id = core.current_household() AND m.id = ANY($1)",
+    )
+    .bind(ids.iter().map(GlobalId::uuid).collect::<Vec<_>>())
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let folders: Vec<Uuid> = mounts.iter().map(|mount| mount.1).collect();
+    let chains = live_chains(&mut tx, &folders).await?;
+    let paths = paths(ctx, &mut tx, scope, &chains).await?;
     let mut summaries = Vec::with_capacity(ids.len());
     for id in ids {
-        let row: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT folder_id, config_id FROM m_files.mounts \
-             WHERE household_id = core.current_household() AND id = $1",
-        )
-        .bind(id.uuid())
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        let Some((folder, config_id)) = row else {
+        let Some((_, folder, name, modified_at)) = mounts.iter().find(|m| m.0 == id.uuid()) else {
             continue;
         };
-        let Ok(node) = crate::nodes::row(&mut tx, folder).await else {
-            continue;
-        };
-        let live = Chain::load(&mut tx, folder)
-            .await?
-            .is_some_and(|chain| chain.is_live());
-        if !live {
+        if !chains.contains_key(folder) {
             continue;
         }
-        let space = space_name(ctx, &mut tx, node.2, scope).await?;
-        summaries.push(
-            ObjectSummary::new(
-                id.clone(),
-                "files/mount",
-                node.4.clone(),
-                "folder",
-                node.8,
-                "/files/mounts",
-            )
-            .with_subtitle(space.unwrap_or(config_id)),
+        let mut summary = ObjectSummary::new(
+            id.clone(),
+            "files/mount",
+            name.clone(),
+            "folder",
+            *modified_at,
+            "/files/mounts",
         );
+        if let Some(path) = paths.get(folder) {
+            summary = summary.with_subtitle(path.clone());
+        }
+        summaries.push(summary);
     }
     tx.commit().await?;
-    let _ = (ctx, scope);
     Ok(summaries)
 }
 
@@ -186,7 +204,7 @@ fn summary(
     name: &str,
     media_type: Option<&str>,
     modified_at: OffsetDateTime,
-    space: Option<String>,
+    path: Option<String>,
 ) -> Result<ObjectSummary, Problem> {
     let id = GlobalId::from_parts(crate::MODULE_ID, kind.segment(), id)
         .map_err(|_| Problem::core(CoreProblem::Internal))?;
@@ -199,8 +217,8 @@ fn summary(
         modified_at,
         deep_link,
     );
-    if let Some(space) = space {
-        summary = summary.with_subtitle(space);
+    if let Some(path) = path {
+        summary = summary.with_subtitle(path);
     }
     if let Some(media_type) = media_type {
         summary = summary.with_mime(media_type);
@@ -208,38 +226,66 @@ fn summary(
     Ok(summary)
 }
 
-/// The space's display name; a home space renders as "Home".
-async fn space_name(
+/// Where each node of `chains` lies, as far up as the caller may view: the space, then the
+/// folders down to the node's parent, such as `Home › Contracts › Flat` (D27). A space root
+/// names its space. A node with nothing viewable above it has no entry. One permission
+/// check answers for all chains together.
+async fn paths(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
-    space: Uuid,
     scope: &TxScope,
-) -> Result<Option<String>, Problem> {
+    chains: &HashMap<Uuid, Chain>,
+) -> Result<HashMap<Uuid, String>, Problem> {
     let Actor::Principal(principal) = scope.actor() else {
-        return Ok(None);
+        return Ok(HashMap::new());
     };
-    let row: Option<(String, String, Uuid)> = sqlx::query_as(
-        "SELECT kind, name, root_id FROM m_files.spaces \
-         WHERE household_id = core.current_household() AND id = $1",
+    let above = |chain: &Chain| usize::from(chain.depth() > 0);
+    let folders: BTreeMap<Uuid, ObjectRef> = chains
+        .values()
+        .flat_map(|chain| &chain.nodes()[above(chain)..])
+        .map(|folder| (folder.id, folder.object()))
+        .collect();
+    let (ids, objects): (Vec<Uuid>, Vec<ObjectRef>) = folders.into_iter().unzip();
+    let mut visible = HashSet::new();
+    for (ids, objects) in ids.chunks(MAX_BATCH).zip(objects.chunks(MAX_BATCH)) {
+        let flags = ctx
+            .authz()?
+            .check_batch(tx, principal, "view", objects)
+            .await?;
+        visible.extend(
+            ids.iter()
+                .zip(flags)
+                .filter_map(|(id, ok)| ok.then_some(*id)),
+        );
+    }
+    // A space root's own name is not what the space is called.
+    let spaces: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT root_id, kind, name FROM m_files.spaces \
+         WHERE household_id = core.current_household() AND root_id = ANY($1)",
     )
-    .bind(space)
-    .fetch_optional(tx.conn())
+    .bind(&ids)
+    .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let Some((kind, name, root)) = row else {
-        return Ok(None);
-    };
-    let visible = ctx
-        .authz()?
-        .check(tx, principal, "view", &ObjectRef::new("files/folder", root))
-        .await?;
-    Ok(visible.then(|| {
-        if kind == "home" {
-            "Home".to_owned()
-        } else {
-            name
-        }
-    }))
+    let spaces: HashMap<Uuid, String> = spaces
+        .into_iter()
+        .map(|(root, kind, name)| match kind.as_str() {
+            "home" => (root, "Home".to_owned()),
+            _ => (root, name),
+        })
+        .collect();
+    Ok(chains
+        .iter()
+        .filter_map(|(node, chain)| {
+            let mut names: Vec<&str> = chain.nodes()[above(chain)..]
+                .iter()
+                .take_while(|folder| visible.contains(&folder.id))
+                .map(|folder| spaces.get(&folder.id).unwrap_or(&folder.name).as_str())
+                .collect();
+            names.reverse();
+            (!names.is_empty()).then(|| (*node, names.join(" › ")))
+        })
+        .collect())
 }
 
 /// The shared icon set name for a node's kind and media type.
