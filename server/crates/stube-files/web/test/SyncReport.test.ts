@@ -5,6 +5,7 @@ import { pathId } from "../src/api.ts";
 import {
   HOME,
   SPACES,
+  fileId,
   filesContext,
   folder,
   folderId,
@@ -67,6 +68,35 @@ it("checks a Home folder in Files and clears the previous observation on denial"
     expect(ui.queryByText(/reported a conflict/)).toBeNull();
   } finally {
     vi.useRealTimers();
+    await handle.unmount();
+    el.remove();
+  }
+});
+
+it("shows a shared document without offering the owner's desktop report", async () => {
+  const trip = node(folderId(42), "Trip");
+  const el = document.createElement("div");
+  document.body.append(el);
+  const report = vi.fn(() => problem(404, "urn:stube:problem:not-found"));
+  const ctx = filesContext({
+    route: `/folder/${trip.id}`,
+    api: {
+      ...SPACES,
+      ...folder(trip, [node(fileId(43), "notes.txt")]),
+      [`GET /api/files/v1/folders/${pathId(trip.id)}/sync-report`]: report,
+    },
+  });
+  const handle = mount(el, ctx);
+  try {
+    const ui = within(el);
+    await ui.findByText("notes.txt");
+    const details = await ui.findByRole("button", { name: "Details" });
+    if (details.getAttribute("aria-pressed") !== "true")
+      fireEvent.click(details);
+    await ui.findByRole("button", { name: "Details", pressed: true });
+    expect(ui.queryByRole("button", { name: "Check desktop sync" })).toBeNull();
+    expect(report).not.toHaveBeenCalled();
+  } finally {
     await handle.unmount();
     el.remove();
   }
