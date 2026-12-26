@@ -15,6 +15,9 @@ import 'photos_jpeg_strip.dart';
 /// copy can take is bounded; the stream is written as it arrives and never held in memory.
 const photosSendCopyMaxBytes = 256 * 1024 * 1024;
 
+/// The most bytes a copy of a video may hold: phones record several hundred megabytes a minute.
+const photosSendCopyMaxVideoBytes = 2 * 1024 * 1024 * 1024;
+
 /// How old a temporary copy must be before a sweep removes it: longer than any copy that is
 /// still being sent.
 const photosSendCopySweepAge = Duration(hours: 1);
@@ -330,6 +333,8 @@ class PhotosCopyKind {
   /// another folder, such as the share plugin's cache.
   static Set<String> get fileNames => {
     for (final kind in [unknown, ..._kinds.values]) 'Photo${kind.extension}',
+    'Video.mp4',
+    'Video.mov',
   };
 
   static const _kinds = {
@@ -375,6 +380,21 @@ class PhotosCopyKind {
         'heic' || 'heix' || 'hevc' || 'hevx' => _kinds['heic']!,
         'mif1' || 'msf1' || 'heim' || 'heis' => _kinds['heif']!,
         'avif' || 'avis' => _kinds['avif']!,
+        // What phones and cameras write; anything else stays unknown.
+        'qt  ' => clip(head),
+        'isom' ||
+        'iso2' ||
+        'iso4' ||
+        'iso5' ||
+        'iso6' ||
+        'mp41' ||
+        'mp42' ||
+        'avc1' ||
+        'M4V ' ||
+        'MSNV' ||
+        'XAVC' ||
+        '3gp4' ||
+        '3gp5' => clip(head),
         _ => unknown,
       };
     }
@@ -395,6 +415,7 @@ class PhotosSendCopyService {
     this.saver,
     Future<Directory> Function()? tempRoot,
     this.maxBytes = photosSendCopyMaxBytes,
+    this.maxVideoBytes = photosSendCopyMaxVideoBytes,
     this.now = DateTime.now,
     Random? random,
     bool? sweepsShareCache,
@@ -422,8 +443,11 @@ class PhotosSendCopyService {
   bool hasSaved(AccountSession session, String assetId) =>
       _saved.contains(_savedKey(session, assetId));
 
-  /// The most bytes a copy may hold.
+  /// The most bytes a copy of a photo may hold.
   final int maxBytes;
+
+  /// The most bytes a copy of a video may hold.
+  final int maxVideoBytes;
 
   /// The clock a sweep reads.
   final DateTime Function() now;
@@ -810,6 +834,7 @@ class PhotosSendCopyService {
     IOSink? sink;
     PhotosCopyFile? described;
     var total = 0;
+    var limit = maxBytes;
     var pending = 0;
     // The flush, or the last flush and close, still running on the sink. A sink must not be
     // closed while it runs, so a send that ends early closes it once, after it settles.
@@ -828,7 +853,14 @@ class PhotosSendCopyService {
       final kind = motion
           ? PhotosCopyKind.clip(bytes)
           : PhotosCopyKind.of(bytes);
-      final name = '${motion ? 'Motion' : 'Photo'}${kind.extension}';
+      final video = !motion && kind.mimeType.startsWith('video/');
+      if (video) limit = maxVideoBytes;
+      final name =
+          '${motion
+              ? 'Motion'
+              : video
+              ? 'Video'
+              : 'Photo'}${kind.extension}';
       described = PhotosCopyFile(
         path: '${folder.path}/$name',
         name: name,
@@ -859,11 +891,17 @@ class PhotosSendCopyService {
         // The source may reuse its buffer for the next chunk: keep our own copy.
         final chunk = Uint8List.fromList(iterator.current);
         total += chunk.length;
-        if (total > maxBytes) return PhotosSendCopyStatus.tooLarge;
+        if (total > (sink == null ? maxVideoBytes : limit)) {
+          return PhotosSendCopyStatus.tooLarge;
+        }
         final writing = sink;
         if (writing == null) {
           head.add(chunk);
           if (head.length >= _sniffBytes) open();
+          // The first chunks are counted before the kind, and so the limit, is known.
+          if (sink != null && total > limit) {
+            return PhotosSendCopyStatus.tooLarge;
+          }
           continue;
         }
         writing.add(chunk);
@@ -876,6 +914,7 @@ class PhotosSendCopyService {
       }
       if (total == 0) return PhotosSendCopyStatus.failed;
       if (sink == null) open();
+      if (total > limit) return PhotosSendCopyStatus.tooLarge;
       final writing = sink!;
       closing = true;
       final ended = await unlessInterrupted(

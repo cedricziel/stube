@@ -36,11 +36,13 @@ String? photosSendCopyFailureMessage(
   PhotosSendCopyStatus status, {
   bool preview = false,
   PhotosCopyAction action = PhotosCopyAction.send,
+  bool video = false,
 }) {
   final nothing = action == PhotosCopyAction.send
       ? 'Nothing was shared.'
       : 'Nothing was saved.';
   final what = action == PhotosCopyAction.send ? 'send as a copy' : 'save';
+  final kind = video ? 'video' : 'photo';
   return switch (status) {
     PhotosSendCopyStatus.metadataNotRemoved =>
       'Metadata could not be removed from this photo, so nothing was shared. '
@@ -49,7 +51,7 @@ String? photosSendCopyFailureMessage(
           'colour profile, cannot be rewritten safely. Turn off "Remove '
           'metadata" to send the original instead.',
     PhotosSendCopyStatus.tooLarge =>
-      'This photo is too large to $what. $nothing',
+      'This $kind is too large to $what. $nothing',
     PhotosSendCopyStatus.unavailable =>
       preview
           ? 'The preview is not available right now. $nothing'
@@ -62,10 +64,10 @@ String? photosSendCopyFailureMessage(
     PhotosSendCopyStatus.noSpace =>
       'There is not enough space on this device. $nothing',
     PhotosSendCopyStatus.unconfirmed when action == PhotosCopyAction.save =>
-      'The device did not say whether the photo was saved. Check your Photos '
+      'The device did not say whether the $kind was saved. Check your Photos '
           'library before you try again.',
     PhotosSendCopyStatus.unsupported =>
-      'This device cannot store this kind of photo. $nothing',
+      'This device cannot store this kind of $kind. $nothing',
     _ => null,
   };
 }
@@ -134,6 +136,7 @@ class PhotosSendCopyController extends ChangeNotifier {
   var _action = PhotosCopyAction.send;
   var _savedBefore = false;
   var _hasMotion = false;
+  var _video = false;
   String? _failure;
   String? _notice;
   ThumbnailTransfer? _transfer;
@@ -164,6 +167,9 @@ class PhotosSendCopyController extends ChangeNotifier {
 
   /// Whether the photo has a motion clip that a save takes along.
   bool get hasMotion => _hasMotion;
+
+  /// Whether the copy is of a video, which goes as the original alone.
+  bool get video => _video;
 
   /// Whether the person chose to send a copy without its metadata. It is off for every send
   /// and never remembered, and it does not apply to saving.
@@ -202,6 +208,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     PhotosCopyAction action = PhotosCopyAction.send,
     bool savedBefore = false,
     bool hasMotion = false,
+    bool video = false,
   }) {
     if (busy) return;
     _failure = null;
@@ -209,6 +216,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     _action = action;
     _savedBefore = savedBefore;
     _hasMotion = hasMotion;
+    _video = video;
     _preview = false;
     _removeMetadata = false;
     _phase = PhotosSendCopyPhase.confirming;
@@ -321,6 +329,7 @@ class PhotosSendCopyController extends ChangeNotifier {
       result.status,
       action: _action,
       preview: _preview,
+      video: _video,
     );
     _notice = switch (result.status) {
       PhotosSendCopyStatus.saved when withMotion => photosSavedLivePhotoMessage,
@@ -400,7 +409,9 @@ class PhotosSendCopyPanel extends StatelessWidget {
       ? 'Its motion is saved with it, as a Live Photo.'
       : 'Its motion is saved beside it as a video.';
 
-  String get _questionText => controller.action == PhotosCopyAction.save
+  String get _questionText => controller.video
+      ? _videoQuestion
+      : controller.action == PhotosCopyAction.save
       ? 'This adds the original file, unchanged, to your Photos library on '
             'this device. It can include where and when the photo was taken. '
             '${controller.hasMotion ? '$_motionText ' : ''}'
@@ -414,12 +425,22 @@ class PhotosSendCopyPanel extends StatelessWidget {
             'and when the photo was taken. Nothing is sent until you pick '
             'an app or a person in the next step.';
 
+  String get _videoQuestion => controller.action == PhotosCopyAction.save
+      ? 'This adds the original file, unchanged, to your Photos library on '
+            'this device. It can include where and when the video was taken. '
+            '${controller.savedBefore ? 'You saved this video already, so this adds another copy. ' : ''}'
+            'Nothing is sent to anyone.'
+      : 'This sends the original file, unchanged. It can include where and '
+            'when the video was taken. Nothing is sent until you pick an app '
+            'or a person in the next step.';
+
   Widget _question(StubeTokens tokens) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       if (controller.action == PhotosCopyAction.send &&
-          !controller.removeMetadata) ...[
+          !controller.removeMetadata &&
+          !controller.video) ...[
         SegmentedButton<bool>(
           segments: const [
             ButtonSegment(value: false, label: Text('Original')),
@@ -432,7 +453,9 @@ class PhotosSendCopyPanel extends StatelessWidget {
         SizedBox(height: tokens.space3),
       ],
       StubeMessageBlock.info(message: _questionText),
-      if (controller.action == PhotosCopyAction.send && !controller.preview)
+      if (controller.action == PhotosCopyAction.send &&
+          !controller.preview &&
+          !controller.video)
         StubeSwitchTile(
           key: const ValueKey('photos-send-copy-remove-metadata'),
           title: 'Remove metadata (JPEG only)',

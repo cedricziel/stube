@@ -150,6 +150,65 @@ void main() {
     }
   });
 
+  List<int> mp4(String brand, [int extra = 64]) => [
+    0,
+    0,
+    0,
+    24,
+    ...ascii.encode('ftyp$brand'),
+    for (var i = 0; i < extra; i++) i % 251,
+  ];
+
+  test('a video is sent and saved as a video, byte for byte', () async {
+    final saver = FakeSaver();
+    service = PhotosSendCopyService(
+      sharer: sharer,
+      saver: saver,
+      tempRoot: () async => root,
+      sweepsShareCache: false,
+    );
+    for (final (brand, mime, name) in [
+      ('isom', 'video/mp4', 'Video.mp4'),
+      ('mp42', 'video/mp4', 'Video.mp4'),
+      ('qt  ', 'video/quicktime', 'Video.mov'),
+    ]) {
+      final bytes = mp4(brand);
+      final client = clientOver((_) async => ok(bytes));
+
+      sharer.shared.clear();
+      expect((await send(client)).status, PhotosSendCopyStatus.shared);
+      expect(sharer.shared.single.file.mimeType, mime, reason: brand);
+      expect(sharer.shared.single.file.name, name, reason: brand);
+
+      saver.saved.clear();
+      final saved = await service.save(
+        client: client,
+        assetId: _assetId,
+        transfer: ThumbnailTransfer(),
+        isCurrent: () => true,
+      );
+      expect(saved.status, PhotosSendCopyStatus.saved, reason: brand);
+      expect(saver.saved.single.file.mimeType, mime, reason: brand);
+      expect(saver.saved.single.bytes, bytes, reason: brand);
+    }
+  });
+
+  test('a video may be larger than a photo, up to its own limit', () async {
+    service = PhotosSendCopyService(
+      sharer: sharer,
+      tempRoot: () async => root,
+      sweepsShareCache: false,
+      maxBytes: 100,
+      maxVideoBytes: 1000,
+    );
+    Future<PhotosSendCopyStatus> of(List<int> bytes) async =>
+        (await send(clientOver((_) async => ok(bytes)))).status;
+
+    expect(await of(mp4('isom', 500)), PhotosSendCopyStatus.shared);
+    expect(await of(mp4('isom', 2000)), PhotosSendCopyStatus.tooLarge);
+    expect(await of(_jpegWithMetadata(500)), PhotosSendCopyStatus.tooLarge);
+  });
+
   test(
     'send_copy_streams_a_large_original_in_chunks_without_changing_it',
     () async {

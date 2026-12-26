@@ -965,6 +965,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             unawaited(widget.onAuthenticationFailure(session)),
         onDenied: () => _quarantineAsset(asset),
         attribution: _attribution(asset.id),
+        copies: widget.copies,
         removal: _owned || _mine(asset.id)
             ? (question: _removalQuestion(asset), run: () => _remove(asset))
             : null,
