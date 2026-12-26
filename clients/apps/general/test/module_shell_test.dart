@@ -22,7 +22,7 @@ void main() {
       ..items = [
         module('music', name: 'Music', icon: 'music'),
         module('files', name: 'Files'),
-        module('photos', name: 'Photos', icon: 'image'),
+        module('photos', name: 'Photos', icon: 'photos'),
       ];
     signInAgain = 0;
     signedOut = 0;
@@ -83,6 +83,76 @@ void main() {
     );
   });
 
+  testWidgets('module_icons_follow_navigation_across_widths', (tester) async {
+    list.items.addAll([
+      module('contacts', name: 'Contacts', icon: 'user'),
+      module('tasks', name: 'Tasks', icon: 'list'),
+    ]);
+    await open(tester);
+
+    void checkIcons(Type container, List<String> names) {
+      final icons = tester.widgetList<StubeIcon>(
+        find.descendant(
+          of: find.byType(container),
+          matching: find.byType(StubeIcon),
+        ),
+      );
+      expect(icons.map((icon) => icon.name), names);
+      expect({
+        for (final icon in icons) StubeIcon.sourceOf(icon.name),
+        StubeIcon.sourceOf(StubeIcon.fallback),
+      }, hasLength(names.length + 1));
+      for (final icon in icons) {
+        expect(
+          tester.getSize(find.byWidget(icon)).shortestSide,
+          greaterThan(0),
+        );
+      }
+    }
+
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    checkIcons(NavigationBar, ['user', 'folder', 'music', 'menu']);
+    await tester.tap(inBar('More'));
+    await tester.pumpAndSettle();
+    const all = ['user', 'folder', 'music', 'photos', 'list', 'settings'];
+    checkIcons(StubeSheet, all);
+    tester.view.physicalSize = const Size(320, 360);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Tasks'));
+    await tester.pumpAndSettle();
+    for (final size in [const Size(820, 1180), const Size(1280, 800)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      checkIcons(NavigationRail, all);
+    }
+  });
+
+  for (final denied in [false, true]) {
+    testWidgets('refresh_closes_stale_app_choices denied=$denied', (
+      tester,
+    ) async {
+      list.items.add(module('tasks', name: 'Tasks', icon: 'list'));
+      await open(tester);
+      await tester.tap(inBar('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('All apps'), findsOneWidget);
+      if (denied) {
+        list.status = 403;
+      } else {
+        list.items.removeLast();
+      }
+      await backgroundAndBack(tester);
+      expect(find.text('All apps'), findsNothing);
+      expect(find.text('Tasks'), findsNothing);
+    });
+  }
+
   testWidgets('disabled_open_module_moves_to_first_with_message', (
     tester,
   ) async {
@@ -94,7 +164,7 @@ void main() {
     list.items = [
       module('music', enabled: false),
       module('files', name: 'Files'),
-      module('photos', name: 'Photos', icon: 'image'),
+      module('photos', name: 'Photos', icon: 'photos'),
     ];
     await backgroundAndBack(tester);
 
@@ -114,7 +184,7 @@ void main() {
 
     list.items = [
       module('files', name: 'Files'),
-      module('photos', name: 'Photos', icon: 'image'),
+      module('photos', name: 'Photos', icon: 'photos'),
     ];
     await backgroundAndBack(tester);
 
@@ -220,5 +290,13 @@ void main() {
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(find.text('Sign out'), findsOneWidget);
+    final tile = tester.widget<StubeValueTile>(
+      find.widgetWithText(StubeValueTile, 'Open a link'),
+    );
+    expect(tile.icon, 'link');
+    expect(
+      StubeIcon.sourceOf('link'),
+      isNot(StubeIcon.sourceOf(StubeIcon.fallback)),
+    );
   });
 }
