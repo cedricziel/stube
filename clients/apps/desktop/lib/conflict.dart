@@ -57,7 +57,7 @@ extension Resolution on Pair {
         entry['reviewedHash'] != node.blake3) {
       throw StateError('Compare the current Files draft before publishing');
     }
-    final chosen = _read(_parent(name), node.name);
+    final chosen = _read(_parent(name), node.name, pairing: this);
     if (chosen == null) throw StateError('Local draft unavailable');
     entry.remove('reviewed');
     entry.remove('reviewedHash');

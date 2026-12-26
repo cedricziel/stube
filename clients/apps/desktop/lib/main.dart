@@ -64,6 +64,7 @@ class SyncApp extends StatefulWidget {
 }
 
 class _SyncAppState extends State<SyncApp> {
+  final destination = TextEditingController();
   final address = TextEditingController();
   final results = <String>[];
   List<FilesNode> folders = [];
@@ -78,6 +79,7 @@ class _SyncAppState extends State<SyncApp> {
   @override
   void dispose() {
     timer?.cancel();
+    destination.dispose();
     address.dispose();
     widget.transport.close();
     super.dispose();
@@ -120,7 +122,9 @@ class _SyncAppState extends State<SyncApp> {
           error is SocketException ||
           error is StubeProblem &&
               (error.status >= 500 || [408, 429].contains(error.status));
-      if (pair?.folder == null) {
+      if (selected != null && pair?.folder == null && error is StateError) {
+        message = 'Choose a new folder name that is not already in use.';
+      } else if (pair?.folder == null) {
         pair = null;
         selected = null;
         folders = [];
@@ -187,7 +191,23 @@ class _SyncAppState extends State<SyncApp> {
               'Sign in through your browser, then return here to choose a folder.',
             ),
           ] else if (paired) ...[
-            SelectableText('On this computer\n${session.local.path}'),
+            SelectableText('On this computer\n${session.localPath}'),
+            if (!disconnecting)
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await session.openLocal();
+                  } catch (_) {
+                    if (mounted && pair == session && !stopped) {
+                      setState(
+                        () => message =
+                            'Could not open the folder. Check the path above.',
+                      );
+                    }
+                  }
+                },
+                child: const Text('Open local folder'),
+              ),
             if (disconnecting)
               const Text(
                 'Both copies stay. Queued drafts are saved in Unsent- folders under ~/.stube-linux and will no longer be sent.',
@@ -211,13 +231,23 @@ class _SyncAppState extends State<SyncApp> {
               ),
             for (final folder in folders)
               OutlinedButton(
-                onPressed: () => setState(() => selected = folder),
+                onPressed: () => setState(() {
+                  destination.text = 'Stube - ${folder.name}';
+                  selected = folder;
+                }),
                 child: Text(folder.name),
               ),
           ] else ...[
             Text(chosen.name, style: Theme.of(context).textTheme.titleLarge),
-            Text(
-              'Create a new private folder inside ${widget.home.path}. Edits sync both ways. Copies remain after disconnect or loss of access.',
+            TextField(
+              controller: destination,
+              enabled: !busy,
+              decoration: InputDecoration(
+                labelText: 'New local folder in ${widget.home.parent.path}',
+              ),
+            ),
+            const Text(
+              'Edits sync both ways. Copies remain after disconnect or loss of access.',
             ),
             const Text(
               'Only existing documents up to 16 MiB. New files, subfolders, external storage, hidden and ambiguous names are excluded.',
@@ -268,7 +298,11 @@ class _SyncAppState extends State<SyncApp> {
           ),
         ] else if (chosen != null) ...[
           FilledButton(
-            onPressed: busy ? null : () => run(() => session.start(chosen.id)),
+            onPressed: busy
+                ? null
+                : () => run(
+                    () => session.start(chosen.id, localName: destination.text),
+                  ),
             child: const Text('Pair folder'),
           ),
           TextButton(

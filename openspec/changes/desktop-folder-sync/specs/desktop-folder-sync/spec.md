@@ -86,3 +86,19 @@ The client SHALL stop the current pass on upload denial and preserve queued docu
 #### Scenario: Disconnect after another edit
 - **WHEN** the local document has been edited again since an upload was queued
 - **THEN** disconnect leaves the newer local file in place and retains the queued version as a private ordinary file without contacting Files
+
+### Requirement: Choose a visible private Linux destination
+
+A member SHALL be able to name a new folder directly inside their Linux home before pairing. The client SHALL refuse links, occupied names, ambiguous paths and replacements of the selected folder. It SHALL open the folder in the file manager only on a local user action.
+
+#### Scenario: Name the local copy
+- **WHEN** a member types a free local name and confirms
+- **THEN** the app creates a private folder there and makes verified files accessible in the file manager
+
+#### Scenario: Destination already exists or was replaced
+- **WHEN** the chosen name is occupied, linked or points at a different directory on return
+- **THEN** the app stops without adopting or sending any of its contents
+
+#### Scenario: Access denied before creation
+- **WHEN** Files refuses the listing with HTTP 404 and RFC 9457 type `urn:stube:problem:not-found`
+- **THEN** neither the requested directory nor a pairing journal is created
