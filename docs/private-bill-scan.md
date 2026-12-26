@@ -46,3 +46,11 @@ The client encrypts both files before upload. Anyone who can already view Home c
 Open **Files → Upload → Private bills** in a folder. Choose your dedicated, single-identity age key under **Bill key**. Use only a Stube installation you trust. Its page code can read the selected key. Never upload the key as a regular file.
 
 Enter a printed phrase and choose **Find on this device**. Files reads encrypted transcripts in your Home and searches them locally. Choose **Export original** beside the supplier to download the decrypted photo, including any location metadata. Use a private download directory. Close the dialog when finished. A warning about incomplete results means a pair was missing or unreadable with that key.
+
+## Check an encrypted download through MCP
+
+Keep your age key on your computer. An assistant with Files read access can retrieve the encrypted copy. Never paste the key into a conversation or send it to an MCP tool.
+
+1. Approve **Read file** for the client. Use `files_list` on the bill folder and keep the original’s global file ID and `blake3` value.
+2. Up to 1 MiB, call `files_read` with that ID as `id`. Save the decoded `content_base64` or the exact UTF-8 bytes of `content`. Up to 4 MiB, use `resources/read` with the same ID as `uri` and decode the returned `blob` or save `text` as UTF-8. Preserve line endings. For larger files, download through Files.
+3. On your computer, compare the output of `b3sum original.jpg.age` with the listed hash. This checks the encrypted copy. If the hashes differ, get a fresh listing and download again. Only decrypt locally after the hashes agree, then compare the recovered image with your original as above.

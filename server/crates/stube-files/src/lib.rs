@@ -134,6 +134,11 @@ impl Module for Files {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(stube_sdk::mcp::ResourceSpec::new(
+            "file",
+            "application/octet-stream",
+            false,
+        ));
         for tool in mcp::tools().map_err(|e| ModuleError(e.to_string()))? {
             contributions.add(tool);
         }
@@ -233,6 +238,28 @@ impl Module for Files {
         add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
         Ok(())
+    }
+
+    fn read_resource<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        id: stube_sdk::GlobalId,
+    ) -> BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, stube_sdk::Problem>> {
+        use stube_sdk::mcp::ResourceContents;
+
+        Box::pin(async move {
+            let module = self
+                .context
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            let (mime, bytes) =
+                download::bounded_content(module, ctx.principal(), &id, 4 * 1024 * 1024).await?;
+            let uri = id.to_string();
+            Ok(match String::from_utf8(bytes) {
+                Ok(text) => ResourceContents::text(uri, mime, text),
+                Err(binary) => ResourceContents::blob(uri, mime, binary.into_bytes()),
+            })
+        })
     }
 
     fn call_tool<'a>(
