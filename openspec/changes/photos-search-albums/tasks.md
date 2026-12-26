@@ -1,0 +1,14 @@
+# Tasks
+
+One server PR, commit scope `photos`. Each task names the failing test that proves it, written first. The spec amendment is the first commit.
+
+## 1. Core: a type added by an upgrade
+
+- [x] 1.1 `core.search-versions` indexes a type it never recorded when the household has none of its documents and the source pages at least one, and still starts none when the source pages nothing; prove with `versions::tests::a_type_added_by_an_upgrade_is_indexed_once_for_a_household_that_has_its_objects` and the existing `versions::tests` for a household without objects.
+
+## 2. Photos: the album source
+
+- [x] 2.1 The source `photos/album` (`view`, version 1) builds a document from the title and the description only and pages one household's albums by id; prove with `album_search::tests::an_album_is_indexed_by_its_title_and_description_and_nothing_else` and `album_search::tests::the_source_pages_the_albums_of_one_household_in_id_order`.
+- [x] 2.2 Create, edit and delete queue the document or its removal in the write's transaction, and an index that refuses fails the write whole; prove with `album_search::tests::a_rename_queues_the_new_title_at_the_new_revision`, `a_delete_queues_the_removal_above_every_revision_the_album_had` and `an_index_that_refuses_the_document_fails_the_create_whole`; every other album delete path (account deletion, ending a left-behind album) passes `album_delete::delete_row`, covered by `members::tests::deleted_account_takes_its_albums` and `members::tests::household_owner_lists_and_deletes_without_photos`.
+- [x] 2.3 Through the real server: owner and sharee find it, others and guests do not, sharing and unsharing show at once, a rename moves and a delete ends the hit, a household share reaches every member, a viewer keeps finding an album its owner left behind, and albums made before the source are found by the versions job alone; prove with `photos_album_search::a_member_finds_their_album_by_title_and_description_and_nobody_else_does`, `sharing_and_unsharing_show_at_once_without_a_reindex`, `an_album_shared_with_the_household_is_found_by_every_member`, `a_rename_moves_the_hit_and_a_delete_ends_it`, `a_viewer_still_finds_an_album_its_owner_left_behind`, `albums_made_before_the_source_existed_are_found_without_anyone_acting` and `a_hit_names_the_album_and_nothing_of_its_photos_or_people`.
+- [x] 2.4 `docs/photos-online-search.md` says albums are found by name and description; prove with `photos_search_docs_test.dart`.

@@ -6,6 +6,7 @@ mod album_delete;
 mod album_edit;
 mod album_items;
 mod album_listing;
+mod album_search;
 mod album_viewer;
 mod album_visits;
 mod albums;
@@ -91,6 +92,7 @@ impl Module for Photos {
         curation::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
         search::contribute(contributions, self.0.clone());
+        album_search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
