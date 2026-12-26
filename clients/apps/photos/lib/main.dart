@@ -44,6 +44,7 @@ Future<void> backgroundBackupMain() => runBackgroundBackup();
 @visibleForTesting
 void startPhotos(TargetPlatform platform, void Function(Widget app) run) {
   WidgetsFlutterBinding.ensureInitialized();
+  registerFontLicenses();
   run(
     StubeApp(
       shareImport: shareImportFor(platform),

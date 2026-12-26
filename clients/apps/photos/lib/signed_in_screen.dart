@@ -428,6 +428,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                             ],
                           ),
                   ),
+                const StubeLicensesTile(appName: 'Stube Photos'),
                 if (notice case final said?) ...<Widget>[
                   SizedBox(height: tokens.space4),
                   Semantics(

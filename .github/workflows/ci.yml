@@ -315,10 +315,20 @@ jobs:
       packages: read
     uses: ./.github/workflows/images.yml
 
+  # The decoder tests that need Linux, the real media programs and the sandbox launcher: only for
+  # a change to what they cover (scripts/pr_jobs.py `decodes`), and daily on main by
+  # decoder-tests.yml itself. Never part of a push to main.
+  decoder-tests:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'decoder-tests')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/decoder-tests.yml
+
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, api, web, specs, semver, image]
+    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, api, web, specs, semver, image, decoder-tests]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

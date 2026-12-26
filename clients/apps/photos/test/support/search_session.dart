@@ -51,6 +51,13 @@ class SearchNet extends http.BaseClient {
 
   /// Answers a search request instead of the default page, when set.
   Future<http.Response> Function(http.Request request)? searchAnswer;
+
+  /// The `search.source_types` discovery lists.
+  List<Object?> sources = const ['photos/asset'];
+
+  /// Answers the album search, the album lists and the household members, when set; a request
+  /// for albums is otherwise answered with none.
+  Future<http.Response> Function(http.Request request)? albumsAnswer;
   var bucketAsks = <String, int>{};
 
   /// Answers a `preview` request instead of the default picture, when set.
@@ -93,9 +100,7 @@ class SearchNet extends http.BaseClient {
           'links': {
             'openid-configuration': '$origin/.well-known/openid-configuration',
           },
-          'search': {
-            'source_types': ['photos/asset'],
-          },
+          'search': {'source_types': sources},
         }),
       );
     }
@@ -108,6 +113,15 @@ class SearchNet extends http.BaseClient {
             ? searchJson({'buckets': const <Object?>[]})
             : searchProblem(status, 'forbidden'),
       );
+    }
+    final albums = albumsAnswer;
+    if (albums != null &&
+        request is http.Request &&
+        (path == '/api/photos/v1/albums' ||
+            path == '/api/v1/household/members' ||
+            (path == '/api/v1/search' &&
+                request.url.queryParameters['type'] == 'photos/album'))) {
+      return _reply(await albums(request));
     }
     if (path == '/api/v1/search') {
       final custom = searchAnswer;

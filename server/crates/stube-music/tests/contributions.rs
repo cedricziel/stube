@@ -81,6 +81,7 @@ fn contributions_pass_startup_validation() {
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let types: Vec<&AuthzTypeDef> = collected
@@ -113,6 +114,16 @@ fn contributions_pass_startup_validation() {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .collect();
     assert_eq!(surfaces.len(), 1, "Music contributes one surface");
+
+    let (_, bundle) = collected
+        .contributions
+        .get::<stube_sdk::web::WebBundle>()
+        .find(|(module, _)| *module == stube_music::MODULE_ID)
+        .expect("Music contributes its web bundle");
+    if bundle.meta.built {
+        assert_eq!(bundle.module, "music");
+        assert!(bundle.file(bundle.meta.entry).is_some());
+    }
 
     let schemas: Vec<_> = collected
         .contributions

@@ -16,7 +16,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
 ## Steps
 
 1. **Propose before coding.** New behaviour starts as an OpenSpec change (the `openspec-propose` skill). `openspec/config.yaml` lists what each artifact must contain.
-2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature. A module that must run a program over an untrusted file (an image or video decoder, a document text extractor) never does it in its own process: it starts it through the helper crate `stube-sandbox`, whose launcher confines the program (Landlock, seccomp, resource limits), and lists the program's Debian package in `deploy/image/runtime-packages.txt`.
+2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature. A module that must run a program over an untrusted file (an image or video decoder, a document text extractor) never does it in its own process: it starts it through the helper crate `stube-sandbox`, whose launcher confines the program (Landlock, seccomp, resource limits), and lists the program's Debian package in `deploy/image/runtime-packages.txt`. Declare the `scratch` capability for its working files, take new stages into the launcher's `STAGES`, and set `Request::quiet` when the program's own messages could quote a document (a text extractor): then only the stage, exit code and signal are logged. Files' `files.pdf-text` job is the example.
 3. **Write the manifest.** Choose an id (lowercase, no reserved core ids), the contract range, and declare every capability the module uses (`db`, `blobs`, `search`, `activity`, `jobs`, `events`, `mcp`, `authz`, …). An undeclared capability's `ModuleCtx` accessor returns an error.
 4. **Own your data.** Tables live in the module's own schema (`m_<module>`), every tenant row carries `household_id` under row-level security, and migrations are forward-only and schema-only. Open transactions with `ctx.begin(&TxScope::from_principal(&principal))`; never build a scope from a raw household id.
 5. **Contribute, don't call.** Register everything through `contribute()`:
@@ -71,11 +71,13 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 Build the server with `--features contacts` to register CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
 Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
 Expose /contacts/cards through ClientSurface and the same embedded module on web. Clear names, numbers and search input when access ends.
+Create via POST /cards or contacts_create_card. PUT /cards/phone and contacts_update_phone require the current revision. Preserve other vCard fields and require approval for overwrites. Recheck access on replay.
 
 For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
 exact destination in the service. Never grant view or edit to the link.
 
+Discover, create and rename shared lists with GET and POST `/api/tasks/v1/lists` and PUT `/api/tasks/v1/lists/{id}` (`tasks_list_lists`, `tasks_create_list`, `tasks_rename_list`). Use the current revision for rename. Pass the local UUID as `list_id` when reading or adding either kind of task. Omission selects the original default even after rename.
 The default Tasks feature exposes GET and POST `/api/tasks/v1/shopping` alongside `tasks_list_shopping` and `tasks_add_item`. Use `Shopping::open` before returning a stored reply. Run `cargo test -p stube --test shopping` for parity and demotion checks.
 Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tasks_set_checked`. Send the revision from the current list and refresh on conflict. Reuse the same idempotency key for an interrupted request.
 
@@ -112,6 +114,11 @@ The server must repeat the check in the create transaction. An empty
 `Authz::write` batch takes the household revision lock before reading the
 Home root and expanding `view` subjects. Keep the lock through commit.
 A successful preflight alone cannot protect a write racing a share.
+
+For a separate copy, `files_write` accepts `on_conflict: "rename"` and
+returns the assigned name. Keep the same `idempotency_key` for retries.
+Omitting the policy means `fail`. Keep `private_home_only` on `fail` and
+exclude `replace` from both the tool schema and its input type.
 
 ### Retrying MCP writes
 

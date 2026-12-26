@@ -712,6 +712,13 @@ impl SearchSource {
     /// without anyone starting a reindex, while search keeps answering from the old
     /// documents. A household without documents of the type, or created later, gets no run.
     /// Never lower it.
+    ///
+    /// A type that an upgrade adds to a module that has households already needs care: the
+    /// core indexes it for a household whose source pages objects and has no document yet,
+    /// but a household that has even one document by then (a member created or edited an
+    /// object before the job's first run, within five minutes) and no record counts as
+    /// holding version `1` and is rebuilt only when the type declares more. Declare `2` for
+    /// such a type from the start; a household without objects is then only recorded.
     #[must_use]
     pub const fn version(mut self, version: u32) -> Self {
         self.version = version;

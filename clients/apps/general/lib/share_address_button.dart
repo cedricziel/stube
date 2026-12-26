@@ -22,6 +22,9 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
     ),
   );
 
+  /// Release any failed share when dismissing a private link.
+  void clearShareError() => _failedAddress = null;
+
   /// Inline feedback for the affected address, cleared on the next attempt.
   Widget? shareError(String address) => _failedAddress == address
       ? Semantics(

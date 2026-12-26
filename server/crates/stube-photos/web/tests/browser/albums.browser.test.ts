@@ -110,11 +110,8 @@ const settled = async () => {
 };
 
 const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
-const optionAt = (index: number): HTMLElement => {
-  const found = options()[index];
-  if (!found) throw new Error(`no tile ${String(index)}`);
-  return found;
-};
+// By position, not by label: tiles whose previews are unavailable share theirs.
+const optionAt = (index: number) => page.getByRole("option").nth(index);
 const timeline = () => document.querySelector('[aria-label="Photo timeline"]');
 const albumsRegion = () => document.querySelector<HTMLElement>('section[aria-label="Albums"]');
 const navButton = (label: string) =>

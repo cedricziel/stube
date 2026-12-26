@@ -1,0 +1,11 @@
+## 1. Web Tasks
+
+- [x] 1.1 Make `named lists mix tasks and survive rename` pass for a new list, its two task types and navigation.
+- [x] 1.2 Update `shopping_phone_shows_confirmed_state`, `weekly_chore_on_two_phones` and `denied_chore_clears_names` for one workspace. Verify retry keys, shared updates and denied access. Update the household guide.
+- [x] 1.3 Make `the same list keeps its draft across aliases and rejected writes` pass so a member can correct a rejected entry.
+- [x] 1.4 Make `list names count Unicode characters after trimming` pass for the same 80-character limit as Hub.
+- [x] 1.5 Make the desktop sidebar check pass in a fresh 1250 × 840 shell window. Opening Tasks must expose Shopping directly alongside the current list when space permits. Confirm the compact picker at phone width.
+
+## Browser evidence
+
+Chromium with a fresh disposable server and synthetic household at each size passed at 1250 × 840 and 390 × 844. Open Tasks from /app/tasks/shopping. Confirm the sidebar on desktop and the picker on a phone. Create Trip, add Pack, assign Water plants weekly starting January 3, rename to Summer, switch to Shopping and back, complete and undo Pack, then complete Water plants. Reload the selected list and confirm Pack is open and Water plants is due January 10. The desktop sidebar assertion failed at the original 480-pixel default width.

@@ -18,7 +18,21 @@ import {
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 
 async function trial(
-  mode: "ok" | "shared" | "lost" | "mismatch" | "unsupported" | "switch" | "deleted" | "patch",
+  mode:
+    | "ok"
+    | "shared"
+    | "lost"
+    | "mismatch"
+    | "unsupported"
+    | "switch"
+    | "deleted"
+    | "patch"
+    | "restart"
+    | "revoked"
+    | "other"
+    | "changed"
+    | "corrupt"
+    | "busy",
 ) {
   const parent = await navigator.storage.getDirectory();
   const root = await parent.getDirectoryHandle(crypto.randomUUID(), {
@@ -47,6 +61,7 @@ async function trial(
     });
   const keys: (string | null)[] = [];
   const creates: unknown[] = [];
+  let reopened = false;
   let checks = 0;
   let uploads = 0;
   const starts: (string | null)[] = [];
@@ -55,15 +70,19 @@ async function trial(
     route: `/folder/${HOME}`,
     api: {
       ...SPACES,
-      "GET /api/v1/me/session": {
-        account_id: "account",
-        household_id: mode === "switch" ? "other" : "family",
-      },
+      "GET /api/v1/me/session": () =>
+        Response.json({
+          account_id: reopened && mode === "other" ? "another" : "account",
+          household_id: mode === "switch" ? "other" : "family",
+        }),
       ...folder(home, [dest]),
       ...folder(dest, [mode === "mismatch" ? { ...item, blake3: "bad" } : item]),
-      [nodePath(HOME) + "?private_home_only=true"]: () => checked(home),
+      [nodePath(HOME) + "?private_home_only=true"]: () =>
+        reopened && mode === "other" ? problem(403, "urn:stube:problem:forbidden") : checked(home),
       [nodePath(dest.id) + "?private_home_only=true"]: () =>
-        ++checks > 1 && mode === "shared" ? problem(403, "urn:stube:problem:forbidden") : checked(dest),
+        (++checks > 1 && mode === "shared") || (reopened && mode === "revoked")
+          ? problem(403, "urn:stube:problem:forbidden")
+          : checked(dest),
       [nodePath(item.id) + "?private_home_only=true"]: () => checked(item),
       "POST /api/files/v1/folders": async (r: Request) => {
         creates.push(await r.json());
@@ -85,7 +104,11 @@ async function trial(
       "POST /api/files/v1/files": async (r: Request) => {
         keys.push(r.headers.get("Idempotency-Key"));
         creates.push(await r.json());
-        if (mode === "lost" && keys.length === 1) throw new TypeError("disconnected");
+        if (
+          ["lost", "restart", "revoked", "other", "changed", "corrupt", "busy"].includes(mode) &&
+          keys.length === 1
+        )
+          throw new TypeError("disconnected");
         return Response.json(item);
       },
     },
@@ -93,16 +116,74 @@ async function trial(
   vi.stubGlobal("showDirectoryPicker", vi.fn().mockResolvedValue(root));
   const el = document.createElement("div");
   document.body.append(el);
-  const app = mount(el, ctx);
-  try {
+  let app = mount(el, ctx);
+  async function select() {
     await button("Upload").click();
     await page.getByText("Preview Nextcloud folder").click();
     await button("Choose folder").click();
     await page.getByRole("textbox", { name: "New folder in Home" }).fill("Trial");
+  }
+  try {
+    await select();
     if (mode === "deleted") await root.removeEntry("Empty");
     expect(creates).toEqual([]);
     await button("Copy to private Home").click();
-    if (mode === "lost" || mode === "patch") {
+    if (["restart", "revoked", "other", "changed", "corrupt", "busy"].includes(mode)) {
+      await expect.element(button("Retry copy")).toBeVisible();
+      await app.unmount();
+      reopened = true;
+      const saved = JSON.stringify(localStorage);
+      expect(saved).not.toContain("Image.txt");
+      expect(saved).not.toContain(root.name);
+      app = mount(el, mode === "other" ? { ...ctx, session: { ...ctx.session, accountId: "another" } } : ctx);
+      const key = Object.keys(localStorage).find((k) => k.startsWith("stube.files.trial.")) ?? "";
+      if (mode === "corrupt") {
+        const record = JSON.parse(localStorage.getItem(key) ?? "") as { rows: { blob?: string }[] };
+        for (const row of record.rows) delete row.blob;
+        localStorage.setItem(key, JSON.stringify(record));
+      }
+      if (mode === "changed")
+        vi.spyOn(FileSystemFileHandle.prototype, "getFile").mockResolvedValue(
+          new File(["xyz"], file.name, { lastModified: file.lastModified }),
+        );
+      await select();
+      if (mode === "busy") {
+        await navigator.locks.request(key, async () => {
+          await button("Copy to private Home").click();
+          await expect.element(page.getByRole("alert")).toBeVisible();
+          expect(keys).toHaveLength(1);
+        });
+        return;
+      }
+      await button("Copy to private Home").click();
+      if (mode === "other") {
+        await expect.element(page.getByRole("alert")).toBeVisible();
+        await expect.element(button("Resume copy")).not.toBeInTheDocument();
+        return;
+      }
+      if (mode === "restart") {
+        await expect.element(button("Resume copy")).toBeVisible();
+        await navigator.locks.request(key, async () => {
+          await button("Forget progress").click();
+          await expect.element(page.getByRole("alert")).toBeVisible();
+          await expect.element(button("Resume copy")).toBeVisible();
+          await expect.element(button("Retry copy")).not.toBeInTheDocument();
+        });
+      }
+      await button("Resume copy").click();
+      if (mode === "revoked" || mode === "changed" || mode === "corrupt") {
+        await expect.element(page.getByRole("alert")).toBeVisible();
+        expect(starts).toHaveLength(1);
+        expect(keys).toHaveLength(1);
+        await button("Forget progress").click();
+        await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      } else {
+        await expect.element(button("Open in Files")).toBeVisible();
+        expect(keys).toEqual([keys[0], keys[0]]);
+      }
+      expect(uploads).toBe(1);
+      expect(Object.keys(localStorage).filter((key) => key.startsWith("stube.files.trial."))).toHaveLength(0);
+    } else if (mode === "lost" || mode === "patch") {
       await button("Retry copy").click();
       await expect.element(button("Open in Files")).toBeVisible();
       const replay = mode === "patch" ? starts : keys;
@@ -133,6 +214,9 @@ async function trial(
   } finally {
     await app.unmount();
     el.remove();
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("stube.files.trial.")) localStorage.removeItem(key);
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     await parent.removeEntry(root.name, { recursive: true });
   }
@@ -146,3 +230,9 @@ it("requires explicit server privacy confirmation", () => trial("unsupported"));
 it("stops if another tab switched household", () => trial("switch"));
 it("stops if an empty folder disappeared", () => trial("deleted"));
 it("recovers a lost upload completion", () => trial("patch"));
+it("resumes after browser restart", () => trial("restart"));
+it("another account cannot resume", () => trial("other"));
+it("revocation stops restart and forgetting leaves the copy", () => trial("revoked"));
+it("refuses a record missing its upload digest", () => trial("corrupt"));
+it("rejects changed bytes with identical size and date", () => trial("changed"));
+it("respects another tab copying to the same destination", () => trial("busy"));

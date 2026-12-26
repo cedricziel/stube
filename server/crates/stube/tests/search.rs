@@ -1184,7 +1184,9 @@ mod http {
             step.commit().await.unwrap();
 
             wait_for_document(&f, "files/folder", tree.c, true, "restored").await;
-            assert_eq!(document_revision(&f, tree.c).await, Some(bumped));
+            // A Files document spans 16 revisions per node version (the words of a PDF arrive
+            // later, at the same version); a folder has none, so it sits at the first.
+            assert_eq!(document_revision(&f, tree.c).await, Some(bumped * 16));
             f.stop().await;
         }
 

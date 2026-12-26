@@ -31,7 +31,7 @@ With a photo focused in the grid, press **−** for smaller thumbnails or **+** 
 
 Resizing into another width range restores the default column count for that width. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. If you resize partway through a day, the first photo in the top row stays in that row where space allows. If a date is at the top, the first row beneath it stays in place. Near the end of the month, the grid stops at the last row.
 
-On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
+On a 390 dp wide screen the grid has three square columns, edge to edge, with 2 dp gaps:
 
 ![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
 
@@ -190,7 +190,7 @@ When the Photos app can't reach your server, it shows **Offline, showing saved i
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory, on a Mac, with the system Arial:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory:
 
 ```sh
 for screen in library library-320-short still-viewer still-viewer-320-short still-viewer-wide library-empty library-error; do
@@ -201,6 +201,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial or Liberation Sans, which has the same letter widths. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. A render draws text with the app's bundled Atkinson Hyperlegible, on any system. The committed images are older and used Arial, so text widths and weights differ from them. The two grid renders show the Select button beside the month heading.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

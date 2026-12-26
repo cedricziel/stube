@@ -3,7 +3,10 @@ import { listChildren, appendUpload, startUpload, pathId, post, send, type FileN
 import { hashInWorker } from "./hash.ts";
 import { inspect, manifest, type Preview, type Source } from "./nextcloud.ts";
 
+import { withProgress, type Progress } from "./trial-progress.ts";
+
 interface RecordEntry extends Source {
+  expected?: string;
   key?: string;
   uploadKey?: string;
   started?: number;
@@ -17,6 +20,7 @@ export interface Trial {
   account: string;
   household: string;
   rows: RecordEntry[];
+  progress?: Progress;
 }
 
 function matches(item: FileNode & { parent?: string }, row: RecordEntry, name: string, parent: string) {
@@ -85,67 +89,72 @@ export async function copyPrivate(
     }
   };
 
-  for (const [index, row] of trial.rows.entries()) {
-    signal.throwIfAborted();
-    progress(index);
-    const parent = parentId(row.path);
-    const name = leaf(row.path);
-    const file = row.file;
-    if (row.id || file) await checkPath(row.path);
-    if (file) {
-      if (!row.handle) throw new Error("Missing file handle");
+  return withProgress(trial, preview, signal, async (save) => {
+    for (const [index, row] of trial.rows.entries()) {
       signal.throwIfAborted();
-      const hash = await hashInWorker(file, signal);
-      if (!hash || (row.blob && row.blob !== hash)) throw new Error("Source changed");
-      if (!row.blob) {
-        await checkPath(row.path);
-        await identity();
-        row.uploadKey ??= `"${crypto.randomUUID()}"`;
-        const { location, completion } = await startUpload(api, file.size, hash, signal, row.uploadKey);
-        await checkPath(row.path);
-        await identity();
-        const uploaded = completion ?? (await appendUpload(api, location, 0, file, true, signal));
-        if (!("blake3" in uploaded) || uploaded.blake3 !== hash) throw new Error("Upload mismatch");
-        row.blob = hash;
+      progress(index);
+      const parent = parentId(row.path);
+      const name = leaf(row.path);
+      const file = row.file;
+      if (row.id || file) await checkPath(row.path);
+      if (file) {
+        if (!row.handle) throw new Error("Missing file handle");
+        signal.throwIfAborted();
+        const hash = row.expected;
+        if (!hash || (row.blob && row.blob !== hash)) throw new Error("Source changed");
+        if (!row.blob) {
+          await checkPath(row.path);
+          await identity();
+          row.uploadKey ??= `"${crypto.randomUUID()}"`;
+          save();
+          const { location, completion } = await startUpload(api, file.size, hash, signal, row.uploadKey);
+          await checkPath(row.path);
+          await identity();
+          const uploaded = completion ?? (await appendUpload(api, location, 0, file, true, signal));
+          if (!("blake3" in uploaded) || uploaded.blake3 !== hash) throw new Error("Upload mismatch");
+          row.blob = hash;
+        }
+        signal.throwIfAborted();
+        const current = await row.handle.getFile();
+        signal.throwIfAborted();
+        if (current.lastModified !== file.lastModified || (await hashInWorker(current, signal)) !== hash)
+          throw new Error("Source changed");
       }
-      signal.throwIfAborted();
-      const current = await row.handle.getFile();
-      signal.throwIfAborted();
-      if (current.lastModified !== file.lastModified || (await hashInWorker(current, signal)) !== hash)
-        throw new Error("Source changed");
+      if (!row.id) {
+        await checkPath(row.path);
+        row.key ??= `"${crypto.randomUUID()}"`;
+        row.started ??= Date.now();
+        const elapsed = Date.now() - row.started;
+        if (elapsed < 0 || elapsed >= 23 * 3600000) throw new Error("Expired retry");
+        save();
+        const data = { name, parent, private_home_only: true };
+        const response = await post(
+          api,
+          `/api/files/v1/${file ? "files" : "folders"}`,
+          file
+            ? {
+                ...data,
+                blob: row.blob,
+                on_conflict: "fail",
+                modified_at: new Date(file.lastModified).toISOString(),
+              }
+            : data,
+          signal,
+          "POST",
+          { "Idempotency-Key": row.key },
+        );
+        const { id } = (await response.json()) as FileNode;
+        if (!/^stube:files:(file|folder):[0-9a-f-]{36}$/u.test(id)) throw new Error("Missing identity");
+        row.id = id;
+        save();
+      }
+      if (!matches(await check(row.id), row, name, parent)) throw new Error("Private copy changed");
+      const listed = (await listChildren(api, parent, signal)).items.find((item) => item.id === row.id);
+      if (!listed || !matches(listed, row, name, parent)) throw new Error("Listing mismatch");
+      if (!file) folders.set(row.path, row);
+      progress(index + 1);
     }
-    if (!row.id) {
-      await checkPath(row.path);
-      row.key ??= `"${crypto.randomUUID()}"`;
-      row.started ??= Date.now();
-      const elapsed = Date.now() - row.started;
-      if (elapsed < 0 || elapsed >= 23 * 3600000) throw new Error("Expired retry");
-      const data = { name, parent, private_home_only: true };
-      const response = await post(
-        api,
-        `/api/files/v1/${file ? "files" : "folders"}`,
-        file
-          ? {
-              ...data,
-              blob: row.blob,
-              on_conflict: "fail",
-              modified_at: new Date(file.lastModified).toISOString(),
-            }
-          : data,
-        signal,
-        "POST",
-        { "Idempotency-Key": row.key },
-      );
-      const { id } = (await response.json()) as FileNode;
-      if (!/^stube:files:(file|folder):[0-9a-f-]{36}$/u.test(id)) throw new Error("Missing identity");
-      row.id = id;
-    }
-    if (!matches(await check(row.id), row, name, parent)) throw new Error("Private copy changed");
-    const listed = (await listChildren(api, parent, signal)).items.find((item) => item.id === row.id);
-    if (!listed || !matches(listed, row, name, parent)) throw new Error("Listing mismatch");
-    if (!file) folders.set(row.path, row);
-    progress(index + 1);
-  }
+  });
 }
 
 export function copyProblem(error: unknown) {
@@ -155,6 +164,12 @@ export function copyProblem(error: unknown) {
     if (error.type === "urn:stube:problem:insufficient-storage") return "Free up space before retrying.";
   }
   if (error instanceof Error) {
+    if (error.message === "Busy" || error.message === "Progress changed")
+      return "Another window has used this destination. Close and preview again.";
+    if (error.message === "Invalid progress" || error instanceof SyntaxError) return "Saved progress is damaged. Check Files and forget this record before starting again.";
+    if (error instanceof DOMException && ["SecurityError","QuotaExceededError"].includes(error.name)) return "Allow storage in a private browser profile with enough space for progress.";
+    if (error.message === "Expired retry")
+      return "The retry window expired. Check Files and choose a new destination.";
     if (error.message === "Session changed") return "Sign back in to the original account and household.";
     if (error.message === "Source changed") return "The source changed or could not be read. Preview again.";
     if (error.message.includes("mismatch") || error.message === "Private copy changed")

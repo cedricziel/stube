@@ -81,6 +81,30 @@ class HouseholdServer {
   /// A problem status for `GET /me/households`, or null to list them.
   int? householdsStatus;
 
+  /// Optional refusal of the current household roster.
+  int? rosterStatus;
+
+  /// Hold a roster read across repeated reload gestures.
+  Completer<void>? holdRoster;
+
+  /// Active household role.
+  String householdRole = 'member';
+
+  /// Response to invitation creation.
+  int? inviteStatus;
+
+  /// Synthetic invitation for a single recipient.
+  String inviteUrl = '$home/invite/test-link';
+
+  /// Attempt keys for identical member requests.
+  final inviteKeys = <String?>[];
+
+  /// Number of creation responses lost in transit.
+  int lostInvites = 0;
+
+  /// Simulates suspension during invitation creation.
+  void Function()? onInvite;
+
   /// Optional refusal of the session list.
   int? listSessionsStatus;
 
@@ -275,6 +299,41 @@ class HouseholdServer {
         otherSignedIn = false;
         if (loseDeleteResponses) throw http.ClientException('Lost reply');
         return http.Response('', 204);
+      case '/api/v1/household/invitations':
+        if (household != homeId || request.method != 'POST') {
+          return _problem(403);
+        }
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        if (body['role'] != 'member' ||
+            body['max_uses'] != 1 ||
+            body['expires_in_days'] != 7) {
+          return _problem(400);
+        }
+        inviteKeys.add(request.headers['idempotency-key']);
+        onInvite?.call();
+        if (inviteStatus case final status?) return _problem(status);
+        if (lostInvites > 0) {
+          lostInvites--;
+          throw http.ClientException('Lost reply');
+        }
+        return _json({'role': 'member', 'max_uses': 1, 'url': inviteUrl});
+      case '/api/v1/household/members':
+        if (household != homeId) return _problem(403);
+        if (holdRoster case final gate?) await gate.future;
+        if (rosterStatus case final status?) return _problem(status);
+        return _json({
+          'items': [
+            {
+              'id': 'stube:core:account:00000000-0000-7000-8000-000000000003',
+              'kind': 'person',
+              'username': 'alex',
+              'display_name': 'Alex Lake',
+              'email': 'hidden@example.test',
+              'role': 'admin',
+            },
+          ],
+          'next_cursor': null,
+        });
       case '/api/v1/me/households':
         final status = householdsStatus;
         if (status != null) return _problem(status);
@@ -284,7 +343,7 @@ class HouseholdServer {
               {
                 'id': entry.key,
                 'name': entry.value,
-                'role': 'member',
+                'role': householdRole,
                 'current': entry.key == household,
               },
           ],
