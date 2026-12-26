@@ -16,7 +16,7 @@ const _syntheticText = {
   'Search',
   'Search photos',
   'Search your photos',
-  'Type a word and press Enter.',
+  'Type a word to search.',
   'Results for “sunset”',
   photosSearchEmptyTitle,
   photosSearchEmptyHint,
@@ -251,7 +251,7 @@ void main() {
       expectSyntheticAndQuiet(tester, scene);
       switch (capture.state) {
         case SearchCaptureState.idle:
-          expect(find.text('Type a word and press Enter.'), findsOneWidget);
+          expect(find.text('Type a word to search.'), findsOneWidget);
           expect(find.byType(StubeMediaTile), findsNothing, reason: label);
           expect(find.text('Retry'), findsNothing, reason: label);
         case SearchCaptureState.results:

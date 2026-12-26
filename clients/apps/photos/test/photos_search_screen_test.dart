@@ -28,23 +28,33 @@ void main() {
     expect(rig.seen, isEmpty);
   });
 
-  testWidgets('photos_search_submits_on_enter_only', (tester) async {
+  testWidgets('photos_search_enter_searches_at_once_and_typing_after_a_pause', (
+    tester,
+  ) async {
     rig = await open(tester);
     await rig.pump();
 
+    // Typing is searched after a pause, not before.
     await tester.enterText(find.byType(TextField), 'sunset');
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(rig.seen, isEmpty, reason: 'not before the pause');
     await rig.settle();
-    expect(rig.seen, isEmpty, reason: 'typing is not a submit');
+    expect(rig.searches, hasLength(1));
+    expect(rig.searches.single.url.queryParameters['query'], 'sunset');
 
+    // A blank query is never sent, typed or submitted.
     await tester.enterText(find.byType(TextField), '   ');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await rig.settle();
-    expect(rig.seen, isEmpty, reason: 'a blank query is never sent');
+    expect(rig.searches, hasLength(1), reason: 'a blank query is never sent');
 
-    await rig.submit('  sunset  ');
-    expect(rig.searches, hasLength(1));
-    expect(rig.searches.single.url.queryParameters['query'], 'sunset');
-    expect(rig.searches.single.url.queryParameters['type'], 'photos/asset');
+    // Enter sends at once, with no pause, and the typing before it adds no second request.
+    await rig.submit('  moon  ');
+    expect(rig.searches, hasLength(2));
+    final last = rig.searches.last.url;
+    expect(last.queryParameters['query'], 'moon');
+    expect(last.queryParameters['type'], 'photos/asset');
+    expect(last.queryParameters['mode'], 'lexical');
   });
 
   testWidgets('photos_search_renders_results_in_grid', (tester) async {

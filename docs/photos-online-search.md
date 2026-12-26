@@ -38,9 +38,9 @@ The screen never shows how many photos matched, how many were left out, or wheth
 
 Open the Library and tap **Search** in the bar at the top. With a keyboard, press **Ctrl+F** or **Command+F** to open Search ready for typing. The action appears only after the Library loaded and the server confirmed that it supports photo search; if the server stops supporting it, the action goes away.
 
-![The idle search screen on a 390 dp wide screen: the Search title with a Back button, the Search photos field and the message Search your photos, Type a word and press Enter. A real-widget render with synthetic data.](images/photos-online-search/search-idle.png)
+![The idle search screen on a 390 dp wide screen: the Search title with a Back button, the Search photos field and the message Search your photos, Type a word to search. A real-widget render with synthetic data.](images/photos-online-search/search-idle.png)
 
-Type a word and press Enter (the search key on the keyboard). From the results, press **Ctrl+F** or **Command+F** to select the current search text. The results stay in place until you submit a new search. Nothing is sent while you type, and an empty or blank entry sends nothing and leaves the screen as it was.
+Type a word. When you pause for a moment (a fifth of a second) with at least two characters, the search runs, and each pause with new text replaces the search before it; a search that is replaced stops on the network. Pressing Enter (the search key on the keyboard) searches at once and closes the keyboard. Unchanged text sends nothing. While the next answer loads, the previous results stay under a thin progress bar. When the field is cleared or has fewer than two characters, the results go at once and nothing is sent. If the server asks you to wait, typing stays quiet: the results stay and the latest text is searched after the wait; Enter shows the wait. A screen reader hears the new heading, for example "Results for sunset", once the results settle, not for every letter, and never a number. From the results, press **Ctrl+F** or **Command+F** to select the current search text. An empty or blank entry sends nothing and leaves the screen as it was. With two letters the server finds whole words only; the empty message then suggests a whole word or at least three letters. Words you type on the way are not kept anywhere.
 
 Results show as thumbnails in a grid under **Results for "your word"**. On a 390 dp wide screen the grid has three square columns with a 4 dp margin and gap; on a 320 dp wide, short screen it still has three, smaller ones:
 
@@ -67,8 +67,8 @@ Tap a photo to open its preview. Double-tap a detail or choose **Zoom in** to ma
 Each state below is a live region, so a screen reader announces it when it appears. Focus does not move on every announcement. These are the places where the screen moves it:
 
 - When **Can't check whether search is available** appears, and when the screen turns to one of the explanations (Photos turned off, or search not available on this server), focus goes to that heading.
-- While search is being checked, or a search is loading, focus goes to **Checking search** or the loading message if it was on the part of the screen that just went away, such as the disabled field. Typing a word and pressing Enter leaves focus in the field.
-- When **Retry** brings search back, focus goes to the search field. The word is not sent: nothing runs until you press Enter.
+- While search is being checked, or a search is loading, focus goes to **Checking search** or the loading message if it was on the part of the screen that just went away, such as the disabled field. Typing a word, or pressing Enter, leaves focus in the field.
+- When **Retry** brings search back, focus goes to the search field. The word is not sent: nothing runs until you press Enter or change the word.
 - When you tap **Start a new search** (after a page link the server no longer accepts), the old word is selected and focus goes to the field.
 - After the app returns to the foreground and the same word runs again, focus goes to the results heading if results come back. If the check cannot confirm search, or search turns out to be off, that heading takes focus as described above instead. If the word finds nothing or the search fails, focus stays where it was.
 - When you leave a preview with **Back** or **Escape**, focus goes to the tile you opened, or to the results heading if that photo is gone.

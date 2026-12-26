@@ -12,9 +12,17 @@ pub(crate) struct FacetDocument {
     pub(crate) values: BTreeMap<String, Vec<String>>,
 }
 
+/// The documents that match the query and the filters, with their facets. As in
+/// `query::LEXICAL_SQL`, the queries come from a subquery that cannot be pulled up
+/// (`OFFSET 0`): built per row they cost ten times as much. `$6` the query, `$7` the
+/// language, `$8` the prefix word and `$9` the query before it.
 const FACET_DOCUMENTS_SQL: &str = "\
   SELECT d.object_id, d.kind, d.facets \
-  FROM core.search_documents d \
+  FROM core.search_documents d, \
+    (SELECT core.search_match_query($7::regconfig, $6, $9, $8) AS matching, \
+            websearch_to_tsquery($7::regconfig, $6) \
+            || websearch_to_tsquery('simple', $6) AS legacy \
+     OFFSET 0) q \
   WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
     AND (cardinality($2::text[]) = 0 OR d.kind = ANY($2)) \
     AND NOT EXISTS ( \
@@ -24,12 +32,9 @@ const FACET_DOCUMENTS_SQL: &str = "\
             WHERE d.facets @> jsonb_build_object(f.key, jsonb_build_array(v)))) \
     AND ($4::timestamptz IS NULL OR d.updated_at >= $4) \
     AND ($5::timestamptz IS NULL OR d.updated_at <= $5) \
-    AND ($6::text = '' OR (d.fold >= 2 AND d.tsv @@ ( \
-          websearch_to_tsquery($7::regconfig, core.search_fold_query($6)) \
-          || websearch_to_tsquery('simple', core.search_fold_query($6)))) \
-        OR (d.fold < 2 AND d.tsv @@ ( \
-          websearch_to_tsquery($7::regconfig, $6) \
-          || websearch_to_tsquery('simple', $6))))";
+    AND ($6::text = '' \
+         OR (d.fold >= 2 AND d.tsv @@ q.matching) \
+         OR (d.fold < 2 AND d.tsv @@ q.legacy))";
 
 pub(crate) async fn documents(
     tx: &mut HouseholdTx,
@@ -41,7 +46,9 @@ pub(crate) async fn documents(
     if visible.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
+    let (prefix_word, prefix_rest) = query::prefix_binds(query);
     let rows: Vec<(Uuid, String, serde_json::Value)> = sqlx::query_as(FACET_DOCUMENTS_SQL)
+        .persistent(false)
         .bind(visible)
         .bind(&filters.types)
         .bind(query::facets(filters))
@@ -49,6 +56,8 @@ pub(crate) async fn documents(
         .bind(filters.updated_before)
         .bind(query)
         .bind(lang)
+        .bind(prefix_word)
+        .bind(prefix_rest)
         .fetch_all(tx.conn())
         .await?;
     rows.into_iter()

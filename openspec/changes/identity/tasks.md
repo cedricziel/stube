@@ -227,6 +227,10 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 - [x] 36.1 A new account is told to add a sign-in method now instead of that it is recovering, and a joined or full session links to Stube; prove with `tests/invite_page.rs::visitor_creates_account_joins_and_continues_to_security` and `signed_in_account_confirms_with_csrf`.
 
+## 37. An invitation makes an account only with its first sign-in method
+
+- [x] 37.1 An account, its membership, the use of the invitation and a first password or passkey are saved in one transaction, or none; prove with `tests/invite_join.rs`.
+
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings

@@ -60,19 +60,28 @@ type Row = (Uuid, String, OffsetDateTime);
 pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
 
 /// The lexical list: the household-language tsquery OR the `simple` one, over folded
-/// text (`core.search_fold_query`), ranked by `ts_rank_cd`; a document titled exactly
-/// like the query comes first, then ties on `updated_at DESC, object_id DESC`. A row
-/// the refold job has not rewritten (`fold < 2`) is matched with the query as typed,
-/// the way it was indexed. `$1` visible ids, `$2` the language, `$3` the query, `$4`
-/// types, `$5` facets, `$6`/`$7` the `updated_at` window, `$8` the limit.
+/// text (`core.search_fold_query`), plus the last word as a prefix where the person is
+/// typing one (`core.search_match_query`). Ranked by a title equal to the query, then a
+/// whole-word match before a prefix-only one, then `ts_rank_cd` of the whole query (a
+/// prefix-only row ranks 0, so the many rows a short prefix matches are not ranked), then
+/// `updated_at DESC, object_id DESC`.
+///
+/// The queries come from a subquery that cannot be pulled up (`OFFSET 0`): built per row
+/// they cost ten times as much. A row the refold job has not rewritten (`fold < 2`) is
+/// matched with the query as typed, the way it was indexed, and takes no prefix.
+///
+/// `$1` visible ids, `$2` the language, `$3` the query, `$4` types, `$5` facets,
+/// `$6`/`$7` the `updated_at` window, `$8` the limit, `$9` the prefix word and `$10` the
+/// query before it (both empty without a prefix).
 const LEXICAL_SQL: &str = "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d, \
-    (SELECT websearch_to_tsquery($2::regconfig, core.search_fold_query($3)) \
-            || websearch_to_tsquery('simple', core.search_fold_query($3)) AS tsq, \
+    (SELECT core.search_whole_query($2::regconfig, $3) AS tsq, \
+            core.search_match_query($2::regconfig, $3, $10, $9) AS matching, \
             websearch_to_tsquery($2::regconfig, $3) \
-            || websearch_to_tsquery('simple', $3) AS legacy) q \
+            || websearch_to_tsquery('simple', $3) AS legacy \
+     OFFSET 0) q \
   WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
-    AND ((d.fold >= 2 AND d.tsv @@ q.tsq) OR (d.fold < 2 AND d.tsv @@ q.legacy)) \
+    AND ((d.fold >= 2 AND d.tsv @@ q.matching) OR (d.fold < 2 AND d.tsv @@ q.legacy)) \
     AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
     AND NOT EXISTS ( \
           SELECT 1 FROM jsonb_each($5::jsonb) AS f(key, values) \
@@ -82,7 +91,10 @@ const LEXICAL_SQL: &str = "\
     AND ($6::timestamptz IS NULL OR d.updated_at >= $6) \
     AND ($7::timestamptz IS NULL OR d.updated_at <= $7) \
   ORDER BY (lower(d.title) = lower(btrim($3))) DESC, \
-           ts_rank_cd(d.tsv, CASE WHEN d.fold >= 2 THEN q.tsq ELSE q.legacy END, 32) DESC, \
+           (d.fold < 2 OR d.tsv @@ q.tsq) DESC, \
+           CASE WHEN d.fold < 2 THEN ts_rank_cd(d.tsv, q.legacy, 32) \
+                WHEN d.tsv @@ q.tsq THEN ts_rank_cd(d.tsv, q.tsq, 32) \
+                ELSE 0 END DESC, \
            d.updated_at DESC, d.object_id DESC \
   LIMIT $8";
 
@@ -131,6 +143,14 @@ pub async fn lexical(
     .await
 }
 
+/// The prefix word and the query before it, as the statements bind them; both empty when
+/// the query has no prefix.
+pub(crate) fn prefix_binds(query: &str) -> (String, String) {
+    crate::prefix::parse(query)
+        .map(|prefix| (prefix.word, prefix.rest))
+        .unwrap_or_default()
+}
+
 /// Retrieves the lexical list, optionally constrained to a pre-authorized object set.
 pub(crate) async fn lexical_candidates(
     tx: &mut HouseholdTx,
@@ -143,7 +163,11 @@ pub(crate) async fn lexical_candidates(
     if query.trim().is_empty() || visible.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
+    let (prefix_word, prefix_rest) = prefix_binds(query);
+    // Not persistent: a named statement gets a generic plan after five runs, which costs
+    // ten times as much here (the planner cannot see the size of `$1`).
     let rows: Vec<Row> = sqlx::query_as(LEXICAL_SQL)
+        .persistent(false)
         .bind(visible)
         .bind(lang)
         .bind(query)
@@ -152,6 +176,8 @@ pub(crate) async fn lexical_candidates(
         .bind(filters.updated_after)
         .bind(filters.updated_before)
         .bind(scan_limit(limit))
+        .bind(prefix_word)
+        .bind(prefix_rest)
         .fetch_all(tx.conn())
         .await?;
     Ok(rows.into_iter().map(candidate).collect())
@@ -265,12 +291,12 @@ pub(crate) async fn snippets(
             serde_json::json!({"object_id": object_id.to_string(), "body": &body[..end]})
         })
         .collect();
+    let (prefix_word, prefix_rest) = prefix_binds(query);
     let snippets: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT input.object_id, \
          CASE WHEN $3::text = '' THEN left(input.body, 300) \
          ELSE ts_headline($2::regconfig, input.body, \
-           websearch_to_tsquery($2::regconfig, core.search_fold_query($3)) \
-             || websearch_to_tsquery('simple', core.search_fold_query($3)) \
+           core.search_match_query($2::regconfig, $3, $5, $4) \
              || websearch_to_tsquery($2::regconfig, $3) \
              || websearch_to_tsquery('simple', $3), \
            'MaxFragments=2,MaxWords=20,MinWords=5') END \
@@ -279,6 +305,8 @@ pub(crate) async fn snippets(
     .bind(serde_json::Value::Array(bodies))
     .bind(lang)
     .bind(query)
+    .bind(prefix_word)
+    .bind(prefix_rest)
     .fetch_all(tx.conn())
     .await?;
     Ok(snippets
@@ -886,5 +914,182 @@ mod tests {
         assert_eq!(found(&fx, "Mietvertrag.txt").await, [old]);
         assert_eq!(found(&fx, "Mietvertrag").await, [new]);
         assert_eq!(found(&fx, "Mietvertrag.pdf").await, [new]);
+    }
+
+    #[tokio::test]
+    async fn the_beginning_of_the_last_word_finds_a_name() {
+        let (fx, ids) = names(&[
+            "Mietvertrag.txt",
+            "Miete März (Entwurf).docx",
+            "steuer_2026-final.txt",
+            "Notiz.txt",
+        ])
+        .await;
+
+        for (query, expected) in [
+            ("mietver", vec![ids[0]]),
+            ("Mietvertrag.txt", vec![ids[0]]),
+            ("miet", vec![ids[0], ids[1]]),
+            ("steuer 202", vec![ids[2]]),
+            ("steuer_2026-fin", vec![ids[2]]),
+            ("entw", vec![ids[1]]),
+            ("not", vec![ids[3]]),
+            // Two characters are too short, and a whole word needs no prefix.
+            ("mi", vec![]),
+            ("Mietvertrag.tx", vec![]),
+            ("mietvertrag", vec![ids[0]]),
+        ] {
+            let mut got = found(&fx, query).await;
+            got.sort();
+            let mut expected = expected;
+            expected.sort();
+            assert_eq!(got, expected, "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn whole_words_rank_before_prefix_matches_and_the_full_name_first() {
+        // The prefix match is the newest and would win the tie on `updated_at`.
+        let (fx, ids) = names(&["Miet Liste.txt", "Miet.txt", "Mietvertrag.txt"]).await;
+        assert_eq!(found(&fx, "miet").await, [ids[1], ids[0], ids[2]]);
+        // A title equal to the query is first, a whole word before a longer name.
+        let (fx, ids) = names(&["Mietvertrag Entwurf", "Mietvertrag.txt", "miet"]).await;
+        assert_eq!(found(&fx, "miet").await[0], ids[2]);
+        assert_eq!(found(&fx, "Mietvertrag.txt").await[0], ids[1]);
+    }
+
+    #[tokio::test]
+    async fn no_prefix_for_a_finished_quoted_or_excluded_word() {
+        let (fx, ids) = names(&["Mietvertrag.txt", "Rechnung.txt"]).await;
+
+        for (query, expected) in [
+            ("mietver ", vec![]),
+            ("\"mietver\"", vec![]),
+            ("\"mietver", vec![]),
+            ("txt mietver", vec![ids[0]]),
+            // `-miet` excludes the word `miet`, not everything that starts with it.
+            ("txt -miet", vec![ids[0], ids[1]]),
+            ("txt -mietvertrag", vec![ids[1]]),
+            // After `or` the word is not a prefix, but `rechnung` still matches.
+            ("rechnung or mietver", vec![ids[1]]),
+        ] {
+            let mut got = found(&fx, query).await;
+            got.sort();
+            let mut expected = expected;
+            expected.sort();
+            assert_eq!(got, expected, "{query}");
+        }
+    }
+
+    /// A named, cached statement is planned for its parameters five times and then
+    /// generically; for these two the generic plan is up to a hundred times slower. So
+    /// neither may be prepared by name.
+    #[tokio::test]
+    async fn the_match_statements_are_never_cached_by_name() {
+        let (fx, _) = names(&["Mietvertrag.txt", "Rechnung.txt"]).await;
+        let mut tx = fx.begin().await;
+        let lang = household_language(&mut tx).await.unwrap();
+        let visible = fx.visible().await;
+        for query in [
+            "mietver",
+            "rechnung",
+            "txt",
+            "miet",
+            "rech",
+            "vertrag",
+            "mietvertrag",
+            "txt",
+        ] {
+            lexical(&mut tx, &lang, query, &Filters::default(), &visible, 10)
+                .await
+                .unwrap();
+            crate::facets::documents(&mut tx, &Filters::default(), Some(&visible), &lang, query)
+                .await
+                .unwrap();
+        }
+        let named: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_prepared_statements \
+             WHERE statement LIKE '%core.search_match_query%' \
+               AND statement NOT LIKE '%pg_prepared_statements%'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(named, 0);
+    }
+
+    #[tokio::test]
+    async fn any_input_is_a_query_and_never_an_error() {
+        let (fx, ids) = names(&["Mietvertrag.txt", "it's here.txt"]).await;
+
+        for query in [
+            "\"",
+            "\"\"",
+            "\\",
+            "mie\\",
+            "mie:*",
+            "ab:*c",
+            "a&b",
+            "a|b",
+            "!a",
+            "!!",
+            "a'b",
+            "'",
+            "''",
+            "mi'",
+            "😀",
+            "mi😀",
+            "😀mi",
+            "...",
+            ":*",
+            "-",
+            "--",
+            "-\"",
+            "\"a\" or",
+            "a<->b",
+            "a <-> mi",
+            "(a | b) & !c",
+            "miet\u{0301}",
+            "or",
+            "or or",
+            "mi or",
+            "mi:*:*",
+        ] {
+            let _ = found(&fx, query).await;
+        }
+        // Operator characters are punctuation, never tsquery syntax.
+        assert_eq!(found(&fx, "mietver&").await, Vec::<Uuid>::new());
+        assert_eq!(found(&fx, "txt & mietver").await, [ids[0]]);
+        assert_eq!(found(&fx, "it's").await, [ids[1]]);
+    }
+
+    #[tokio::test]
+    async fn facet_counts_and_results_agree_for_a_prefix() {
+        let (fx, ids) = names(&["Mietvertrag.txt", "Miete März.txt", "Rechnung.txt"]).await;
+        let mut tx = fx.begin().await;
+        let visible = fx.visible().await;
+
+        let hits = lexical(&mut tx, "simple", "miet", &Filters::default(), &visible, 10)
+            .await
+            .unwrap();
+        let documents = crate::facets::documents(
+            &mut tx,
+            &Filters::default(),
+            Some(&visible),
+            "simple",
+            "miet",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut hit_ids: Vec<_> = hits.iter().map(|c| c.object_id).collect();
+        let mut document_ids: Vec<_> = documents.iter().map(|d| d.object_id).collect();
+        hit_ids.sort();
+        document_ids.sort();
+        assert_eq!(hit_ids, document_ids);
+        assert_eq!(hit_ids.len(), 2);
+        assert!(!hit_ids.contains(&ids[2]));
     }
 }
