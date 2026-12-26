@@ -712,3 +712,25 @@ async fn an_account_tag_from_before_a_restore_is_412_after_it() {
     let stale = rename(&held, "Old client").await;
     assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
 }
+
+#[tokio::test]
+async fn recovery_code_status_says_whether_one_is_left() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, bob, "member").await;
+    let me = f.principal(bob, Some((home, Role::Member)), &["openid", "core:read"]);
+
+    let before = api.get(&me, "/me/recovery-codes").await;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.text);
+    assert_eq!(before.body, json!({ "unused": false }));
+
+    f.recovery_codes().regenerate(bob).await.unwrap();
+    let after = api.get(&me, "/me/recovery-codes").await;
+    assert_eq!(after.body, json!({ "unused": true }));
+
+    let files_only = f.principal(bob, Some((home, Role::Member)), &["files:read"]);
+    let refused = api.get(&files_only, "/me/recovery-codes").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+}

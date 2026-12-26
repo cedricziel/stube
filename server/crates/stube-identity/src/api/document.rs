@@ -63,6 +63,13 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                 "RecoveryAudit",
             ),
         ),
+        ("GET", "/me/recovery-codes") => operation.response(
+            "200",
+            json(
+                "Whether a recovery code is left to use",
+                "RecoveryCodeStatus",
+            ),
+        ),
         ("POST", "/me/sign-out") => operation
             .request_body(Some(body("SignOutRequest")))
             .response("204", Response::new("The other sign-ins have ended")),
@@ -91,10 +98,11 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 17] = [
+    const ROUTES: [(&str, &str); 18] = [
         ("POST", "/household/members/{id}/sign-out"),
         ("POST", "/me/sign-out"),
         ("GET", "/me/households"),
+        ("GET", "/me/recovery-codes"),
         ("GET", "/household/members"),
         ("GET", "/household/former-members"),
         ("GET", "/household/join-rules"),
@@ -125,6 +133,7 @@ pub(super) fn components() -> Components {
         ("ServiceAccountRequest", account_request()),
         ("CreatedServiceAccount", created_account()),
         ("RotatedSecret", secret()),
+        ("RecoveryCodeStatus", recovery_code_status()),
         ("RecoveryNamed", named()),
         ("RecoveryEntry", recovery()),
         ("RecoveryAudit", recovery_list()),
@@ -486,6 +495,11 @@ fn identity_provider_change() -> Schema {
 }
 
 /// The sign-out body: which device stays, and whether app passwords and
+/// Whether a recovery code is left to use.
+fn recovery_code_status() -> Schema {
+    object(&[("unused", inline(flag()))], &["unused"])
+}
+
 /// personal access tokens go too.
 fn sign_out_request() -> Schema {
     object(

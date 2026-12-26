@@ -3457,6 +3457,16 @@ class RecoveryAudit {
   };
 }
 
+class RecoveryCodeStatus {
+  const RecoveryCodeStatus({required this.unused});
+
+  factory RecoveryCodeStatus.fromJson(Map<String, dynamic> json) =>
+      RecoveryCodeStatus(unused: json['unused'] as bool);
+
+  final bool unused;
+  Map<String, dynamic> toJson() => {'unused': unused};
+}
+
 class RecoveryEntry {
   const RecoveryEntry({
     this.account,
