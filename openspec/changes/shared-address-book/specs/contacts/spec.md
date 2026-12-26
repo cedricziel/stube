@@ -88,5 +88,5 @@ the card data of one addressbook-multiget to 16 MiB.
 - **THEN** HTTP 207 returns the cards that fit and status 507 for each of the rest
 
 #### Scenario: Asking again
-- **WHEN** the client asks again for the cards answered with 507
-- **THEN** it receives them
+- **WHEN** the client keeps asking for the cards answered with 507
+- **THEN** each request returns at least one of them until none is left

@@ -508,7 +508,7 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
         .unwrap()
         .id;
     let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
-    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(100,199) AS i")
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), replace($2, 'UID:shop', 'UID:' || i) FROM generate_series(100,199) AS i")
         .bind(h.uuid()).bind(CARD.replace("unchanged", &"x".repeat(400_000)))
         .execute(book.0.conn()).await.unwrap();
     book.commit().await.unwrap();
@@ -516,6 +516,7 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
 
     let mut wanted: Vec<String> = (100..200).map(|i| i.to_string()).collect();
     let mut answers = 0;
+    let mut arrived = Vec::new();
     while !wanted.is_empty() {
         let hrefs: Vec<_> = wanted
             .iter()
@@ -531,6 +532,20 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
         assert!(body.len() < 18 << 20, "{}", body.len());
         let body = String::from_utf8_lossy(&body);
         let before = wanted.len();
+        for part in body.split("</D:response>") {
+            if !part.contains("BEGIN:VCARD") {
+                continue;
+            }
+            let name = part
+                .split("/dav/contacts/household/")
+                .nth(1)
+                .and_then(|rest| rest.split('<').next())
+                .unwrap();
+            assert!(part.contains("200 OK"), "{name}");
+            assert!(part.contains(&format!("UID:{name}")), "{name}");
+            assert!(part.contains(&"x".repeat(400_000)), "{name}");
+            arrived.push(name.to_owned());
+        }
         wanted = body
             .split("</D:response>")
             .filter(|part| part.contains("507 Insufficient Storage"))
@@ -542,4 +557,7 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
         answers += 1;
     }
     assert_eq!(answers, 3);
+    arrived.sort();
+    let all: Vec<_> = (100..200).map(|i| i.to_string()).collect();
+    assert_eq!(arrived, all, "every card exactly once");
 }
