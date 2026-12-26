@@ -7,6 +7,13 @@ Markdown note or open a local Markdown copy and raster map without network
 access in an already open folder. Files SHALL treat text as inert, leave
 originals intact and upload only on explicit request.
 
+#### Scenario: Start from a shared note
+
+- **WHEN** a signed-in traveler selects Edit note on a managed Markdown file in web Files or the Hub touch menu
+- **THEN** Files loads up to 1 MiB of UTF-8 through the authorized content route, keeps the source editable offline and queues an explicit copy to that folder
+- **AND** a denied read returns HTTP 404 `urn:stube:problem:not-found` without an editor or upload
+- **AND** an existing draft stays available instead of being replaced by another selection
+
 #### Scenario: Take a map out of coverage
 
 - **WHEN** a member downloads the originals, disconnects, opens both local files and edits the note
