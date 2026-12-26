@@ -20,3 +20,14 @@
 - [x] 3.1 Start with `resume_against_running_files`, `resume_after_disconnect_or_full_quota` and `lost_create_reply_reuses_key`. Keep progress locally and resume without duplicates, including a restart halfway through a file.
 - [x] 3.2 Start with `revoked_access_stops_resume` and `switching_households_hides_receipt`. Recheck both accounts, guard saved progress and offer a way to forget it. Document a trial and its limits using synthetic files.
 - [x] 3.3 Run focused client and Files checks, the `verify` skill and all applicable required CI checks on the PR.
+
+## 4. Preview a synced folder in Files web
+
+- [ ] 4.1 Start with `previews a synced folder locally`, `refuses partial root listings` and `stops before the next read`. Open the preview from Upload and account for gaps without writing.
+- [ ] 4.2 Run focused Files tests, make web-check, strict spec validation, the verify skill and applicable required CI checks.
+
+## 5. Finish the graphical trial
+
+- [ ] 5.1 Start with `confirms private copy`, `stops after sharing` and `resumes without duplicates`. Confirm the destination, use guarded writes and reconcile every local entry in Files web.
+- [ ] 5.2 Start with `previews in app`, `resumes private copy in app` and `revocation stops transfer`. Complete the same trial inside Stube and compare authorized and denied results across clients.
+- [ ] 5.3 Run focused checks, the verify skill and all applicable required CI checks. Document local device proof and outstanding limits.
