@@ -51,7 +51,7 @@ function show({
       if (url.pathname === "/api/v1/household/members")
         return json({ items: [], next_cursor: null });
       const upload =
-        /^\/api\/(files|v1\/uploads|v1\/share)/.test(url.pathname) ||
+        /^\/api\/(files|v1\/uploads|v1\/share|v1\/me\/households)/.test(url.pathname) ||
         url.pathname === "/api/photos/v1/assets/lookup" ||
         (init?.method === "POST" && url.pathname.endsWith("/assets"));
       return upload
@@ -92,10 +92,16 @@ const drop = async (files: File[]): Promise<boolean> => {
 };
 
 /** The home check has answered, so the screen knows whether there is anywhere to upload to. */
-const ready = (server: ReturnType<typeof fakeServer>): Promise<void> =>
-  waitFor(() => {
-    expect(server.routes("GET /api/files/v1/spaces").length).toBeGreaterThan(0);
+/** Waits for the window to know where uploads go: the home space, then the household. */
+const ready = async (server: ReturnType<typeof fakeServer>): Promise<void> => {
+  await waitFor(() => {
+    expect(
+      server.routes("GET /api/v1/me/households").length,
+    ).toBeGreaterThan(0);
   });
+  // Its answer is read a moment after the request.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
 
 const startAdding = async (): Promise<HTMLElement> => {
   await fireEvent.click(

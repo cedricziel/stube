@@ -107,14 +107,14 @@ describe("Upload in a real browser", () => {
       other: (url, init) => {
         if (url.pathname === "/api/v1/household/members")
           return json({ items: [], next_cursor: null });
-        return url.pathname.startsWith("/api/files/")
+        return /^\/api\/(files|v1\/me\/households)/.test(url.pathname)
           ? server.api.fetch(url.pathname, init)
           : undefined;
       },
     });
     opened.element.style.height = "100vh";
     await waitFor(() => {
-      expect(server.routes("GET /api/files/v1/spaces")).toHaveLength(1);
+      expect(server.routes("GET /api/v1/me/households")).toHaveLength(1);
       expect(button("Add photos")).toBeDefined();
     });
     button("Add photos")?.click();
