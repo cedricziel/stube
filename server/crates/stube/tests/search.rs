@@ -472,6 +472,29 @@ mod http {
             job
         }
 
+        /// Enqueues a Files job of `kind` with an empty payload, as the scheduler would.
+        #[cfg(feature = "files")]
+        async fn enqueue_files_job(f: &Fixture, kind: &str) -> uuid::Uuid {
+            let job = uuid::Uuid::now_v7();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+                 VALUES ($2, $1, 'default', $3, 'files', '{}', 'pending')",
+            )
+            .bind(f.home)
+            .bind(job)
+            .bind(kind)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query("SELECT pg_notify('core_jobs', 'default')")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            job
+        }
+
         #[cfg(feature = "files")]
         async fn wait_for_job_succeeded(f: &Fixture, job: uuid::Uuid) {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -571,6 +594,170 @@ mod http {
                     expected.0
                 );
             }
+            f.stop().await;
+        }
+
+        /// Waits until no Files index job of the household is waiting or running.
+        #[cfg(feature = "files")]
+        async fn wait_until_files_index_is_idle(f: &Fixture) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            loop {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let open: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM core.jobs WHERE household_id = $1 \
+                       AND kind = 'files.search-index' AND state IN ('pending', 'running')",
+                )
+                .bind(f.home)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+                if open == 0 {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "Files index jobs stayed open"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+
+        /// A search document for `id`, as a version of Files from before helper files were
+        /// skipped left it.
+        #[cfg(feature = "files")]
+        async fn index_helper_document(f: &Fixture, id: uuid::Uuid, title: &str) {
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            // The removal Files queued when it skipped the file left a tombstone; an
+            // older server never wrote it.
+            sqlx::query("DELETE FROM core.search_tombstones WHERE object_id = $1")
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv, fold) \
+                 VALUES ($1, $2, 'files/file', 1, $4, '', 'simple', '{}', now(), now(), 1, \
+                         core.search_tsv3('simple', $4, ''), $3)",
+            )
+            .bind(f.home)
+            .bind(id)
+            .bind(stube_search::INDEX_FOLD)
+            .bind(title)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        #[cfg(feature = "files")]
+        fn rename_node(f: &Fixture, token: &str, id: uuid::Uuid, name: &str) {
+            let node = f.rest(token, "GET", &format!("/api/files/v1/nodes/{id}"), None);
+            assert_eq!(node.status, 200, "{}", node.text);
+            let etag = node.headers["etag"].clone();
+            let renamed = f.rest_with_headers(
+                token,
+                "PATCH",
+                &format!("/api/files/v1/nodes/{id}"),
+                &[("If-Match", etag)],
+                Some(&json!({ "name": name }).to_string()),
+            );
+            assert_eq!(renamed.status, 200, "{}", renamed.text);
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn mac_helper_files_are_not_search_results() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
+            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
+            let finder = create_markdown(&f, &token, &root, ".DS_Store", "");
+            let dotfile = create_markdown(&f, &token, &root, ".gitignore.txt", "");
+            let draft = create_markdown(&f, &token, &root, "._Entwurf.txt", "");
+            let note = create_markdown(&f, &token, &root, "Notiz.txt", "");
+            for (name, id) in [
+                ("Mietvertrag", contract),
+                (".gitignore", dotfile),
+                ("Notiz", note),
+            ] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+            wait_until_files_index_is_idle(&f).await;
+            let id = |id: uuid::Uuid| format!("stube:files:file:{id}");
+
+            // The companion and the Finder file are no results, the real file is, once.
+            assert_eq!(hit_ids(&f, &token, "Mietvertrag"), [id(contract)]);
+            assert_eq!(hit_ids(&f, &token, "DS_Store"), Vec::<String>::new());
+            for helper in [companion, finder, draft] {
+                assert!(!document_exists(&f, "files/file", helper).await);
+            }
+            // Another dotfile stays searchable.
+            assert_eq!(hit_ids(&f, &token, "gitignore"), [id(dotfile)]);
+
+            // A helper renamed to a name of its own is found, a file renamed to a helper
+            // name is not.
+            rename_node(&f, &token, draft, "Entwurf.txt");
+            wait_for_document(&f, "files/file", draft, true, "renamed to a normal name").await;
+            assert_eq!(hit_ids(&f, &token, "Entwurf"), [id(draft)]);
+            rename_node(&f, &token, note, "._Notiz.txt");
+            wait_for_document(&f, "files/file", note, false, "renamed to a helper name").await;
+            assert_eq!(hit_ids(&f, &token, "Notiz"), Vec::<String>::new());
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn indexed_helper_files_are_removed_by_the_cleanup() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
+            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
+            wait_for_document(&f, "files/file", contract, true, "created").await;
+            wait_until_files_index_is_idle(&f).await;
+            // What a server from before this change holds: the companion, indexed.
+            index_helper_document(&f, companion, "._Mietvertrag.txt").await;
+            assert!(document_exists(&f, "files/file", companion).await);
+
+            for _ in 0..2 {
+                let job = enqueue_files_job(&f, "files.search-helper-cleanup").await;
+                wait_for_job_succeeded(&f, job).await;
+            }
+
+            wait_for_document(&f, "files/file", companion, false, "cleaned up").await;
+            assert!(document_exists(&f, "files/file", contract).await);
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertrag"),
+                [format!("stube:files:file:{contract}")]
+            );
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_reindex_drops_indexed_helper_files() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
+            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
+            wait_for_document(&f, "files/file", contract, true, "created").await;
+            wait_until_files_index_is_idle(&f).await;
+            index_helper_document(&f, companion, "._Mietvertrag.txt").await;
+            promote_admin(&f, f.home).await;
+            let manager = f.token("user", "core:write core:admin", "/api", f.home);
+
+            let started = f.rest(&manager, "POST", "/api/v1/search/reindex", Some(json!({})));
+            assert_eq!(started.status, 202, "{}", started.text);
+            wait_for_document(&f, "files/file", companion, false, "reindexed").await;
+
+            assert!(document_exists(&f, "files/file", contract).await);
             f.stop().await;
         }
 
