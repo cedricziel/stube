@@ -24,6 +24,12 @@ impl Module for Calendar {
             .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
+        c.add(stube_web_embed::bundle!("web/dist"));
+        c.add(
+            stube_sdk::surface::ClientSurface::new()
+                .nav("Calendar", "list")
+                .route("/calendar/agenda"),
+        );
         c.add(stube_sdk::WellKnownClaim::new("caldav", "/dav/calendar/"));
         for route in dav::routes() {
             c.add(route);
