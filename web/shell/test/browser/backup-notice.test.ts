@@ -46,6 +46,20 @@ describe("backup notice", () => {
     expect(said()?.trim()).toBe("");
   });
 
+  it("rechecking_clears_a_revoked_notice", async () => {
+    const { fetch } = show("full");
+    await vi.waitFor(() => {
+      expect(said()).toContain("destination is full");
+    });
+    fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    window.dispatchEvent(new Event("stube:backup-recheck"));
+    flushSync();
+    expect(said()?.trim()).toBe("");
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("shows_nothing_without_an_alert", async () => {
     const { fetch } = show(null);
     await vi.waitFor(() => {

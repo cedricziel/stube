@@ -74,8 +74,11 @@ pub struct PhotosConfig {
     pub sandbox_runner_path: Option<PathBuf>,
     /// `[modules.photos.derivatives]`.
     pub derivatives: DerivativesConfig,
-    /// `[modules.photos.geocoding]`.
-    pub geocoding: GeocodingConfig,
+    /// The `[modules.photos.geocoding]` section of an older configuration. The place data is
+    /// part of the server now and nothing here is read: it is accepted so that a server that
+    /// still has the section starts.
+    #[doc(hidden)]
+    pub geocoding: Option<serde_json::Value>,
     /// `[modules.photos.map]`.
     pub map: MapConfig,
 }
@@ -96,7 +99,7 @@ impl Default for PhotosConfig {
             ffprobe_path: None,
             sandbox_runner_path: None,
             derivatives: DerivativesConfig::default(),
-            geocoding: GeocodingConfig::default(),
+            geocoding: None,
             map: MapConfig::default(),
         }
     }
@@ -109,15 +112,6 @@ impl Default for PhotosConfig {
 pub struct DerivativesConfig {
     /// Formats `thumb` and `preview` are additionally stored in (design D6).
     pub extra_formats: Vec<String>,
-}
-
-/// `[modules.photos.geocoding]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-#[non_exhaustive]
-pub struct GeocodingConfig {
-    /// The `GeoNames` extract's directory; `None` turns geocoding off (design D10).
-    pub dataset: Option<PathBuf>,
 }
 
 /// `[modules.photos.map]`.
@@ -449,7 +443,7 @@ mod tests {
         assert_eq!(config.ffprobe_path, None);
         assert_eq!(config.sandbox_runner_path, None);
         assert_eq!(config.derivatives.extra_formats, Vec::<String>::new());
-        assert_eq!(config.geocoding.dataset, None);
+        assert_eq!(config.geocoding, None);
         assert_eq!(config.map.tile_url, None);
         assert_eq!(config.map.attribution, None);
         assert_eq!(config.validate(), Ok(()));
@@ -531,6 +525,22 @@ mod tests {
                 "missing startup error for {key}: {errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_old_geocoding_section_is_accepted_and_ignored() {
+        // The place data is part of the server now; a configuration that still names a
+        // dataset starts as it did, and the directory is not read.
+        let config =
+            PhotosConfig::parse(&json!({"geocoding": {"dataset": "/data/photos/geonames"}}))
+                .unwrap();
+        assert_eq!(config.validate(), Ok(()));
+        assert_eq!(
+            PhotosConfig::parse(&json!({})).unwrap(),
+            PhotosConfig::default()
+        );
+        // Another section is still a typo.
+        assert!(PhotosConfig::parse(&json!({"geocode": {}})).is_err());
     }
 
     #[test]

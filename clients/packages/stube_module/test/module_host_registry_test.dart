@@ -162,7 +162,7 @@ void main() {
     test('a_bundle_needing_a_newer_app_than_this_one_is_not_accepted', () {
       expect(
         ModuleHostRegistry([])
-            .acceptsUploads(files(bundleContract: '^1.4'), 'files', '/save'),
+            .acceptsUploads(files(bundleContract: '^1.5'), 'files', '/save'),
         isFalse,
       );
     });

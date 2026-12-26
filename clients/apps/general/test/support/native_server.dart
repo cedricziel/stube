@@ -121,7 +121,7 @@ class NativeServer extends http.BaseClient {
     'version': '0.1.0',
     'authorized': photosAuthorized[household] ?? true,
     'surface': {
-      'nav': {'name': 'Photos', 'icon': 'image'},
+      'nav': {'name': 'Photos', 'icon': 'photos'},
       'routes': ['/photos', '/photos/asset/{id}', '/photos/album/{id}'],
       'open_with': <Object>[],
       'share_targets': <Object>[],
