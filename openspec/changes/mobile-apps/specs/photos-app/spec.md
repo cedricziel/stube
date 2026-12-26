@@ -466,9 +466,16 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 #### Scenario: Sort loaded albums by name
 
-- **WHEN** a member chooses Sort loaded albums by name in Albums or Add to album
+- **WHEN** a member chooses Sort: Name in Albums, or Sort loaded albums by name in Add to album
 - **THEN** the app shows matching loaded albums in ascending case-insensitive title order, including further pages as they arrive, without changing cursors or sending a sort request
-- **AND** Restore server order reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
+- **AND** Sort: Recent in Albums, or Restore server order in Add to album, reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
+
+#### Scenario: The line above the albums
+
+- **WHEN** a member looks at the Albums list
+- **THEN** a line names it, Your albums or Shared with you, with the sort in words
+- **AND** the filter field appears from 12 loaded albums on, or when more pages remain
+- **AND** pulling the list down, or Refresh albums in its menu, reads it again from the first page
 
 #### Scenario: Filter loaded albums by name or description
 

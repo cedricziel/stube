@@ -12,6 +12,7 @@ class StubeFilterField extends StatelessWidget {
     this.focusNode,
     this.enabled = true,
     this.onSubmitted,
+    this.slim = false,
     super.key,
   });
 
@@ -35,6 +36,9 @@ class StubeFilterField extends StatelessWidget {
 
   /// Whether edits are available.
   final bool enabled;
+
+  /// A lower field with a search icon, for a list's own line.
+  final bool slim;
 
   static void _clear(TextEditingController controller, VoidCallback onChanged) {
     controller.clear();
@@ -72,6 +76,8 @@ class StubeFilterField extends StatelessWidget {
       onChanged: (_) => onChanged(),
       decoration: InputDecoration(
         labelText: label,
+        isDense: slim,
+        prefixIcon: slim ? const Icon(Icons.search) : null,
         suffixIcon: controller.text.isEmpty
             ? null
             : IconButton(
