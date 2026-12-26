@@ -241,7 +241,7 @@ pub(crate) fn normalize_username(username: &str) -> Result<String, AccountError>
 }
 
 /// Trims `name` and checks its length and characters.
-fn normalize_display_name(name: &str) -> Result<String, AccountError> {
+pub(crate) fn normalize_display_name(name: &str) -> Result<String, AccountError> {
     normalize_label(name, MAX_DISPLAY_NAME).ok_or(AccountError::InvalidDisplayName)
 }
 

@@ -73,7 +73,7 @@ async fn a_password_and_its_account_are_saved_together() {
     let (method, secret) = password_of(&f, id).await;
 
     let (account, _) = invitations(&f)
-        .join_with(&token, NewAccount::person("nina", "Nina"), method)
+        .join(&token, NewAccount::person("nina", "Nina"), method)
         .await
         .unwrap();
 
@@ -112,10 +112,7 @@ async fn a_passkey_and_its_account_are_saved_together() {
         .finish_sign_up(ceremony, &token, &response)
         .await
         .unwrap();
-    let (account, _) = invitations(&f)
-        .join_with(&token, new, method)
-        .await
-        .unwrap();
+    let (account, _) = invitations(&f).join(&token, new, method).await.unwrap();
 
     let (ceremony, options) = passkeys.start_authentication().await.unwrap();
     let signed_in = passkeys
@@ -130,7 +127,7 @@ async fn a_taken_username_saves_nothing_and_keeps_the_invitation() {
     let token = invitation(&f).await;
     let (method, _) = password_of(&f, AccountId::new()).await;
     let refused = invitations(&f)
-        .join_with(&token, NewAccount::person("olga", "Olga"), method)
+        .join(&token, NewAccount::person("olga", "Olga"), method)
         .await;
 
     assert!(matches!(refused, Err(AccountError::UsernameTaken)));
@@ -147,8 +144,8 @@ async fn of_two_at_once_one_gets_the_single_use_invitation() {
     let service = invitations(&f);
 
     let (a, b) = tokio::join!(
-        service.join_with(&token, NewAccount::person("nina", "Nina"), one),
-        service.join_with(&token, NewAccount::person("noor", "Noor"), two),
+        service.join(&token, NewAccount::person("nina", "Nina"), one),
+        service.join(&token, NewAccount::person("noor", "Noor"), two),
     );
 
     assert!(a.is_ok() != b.is_ok(), "exactly one joins");
@@ -157,4 +154,70 @@ async fn of_two_at_once_one_gets_the_single_use_invitation() {
         1
     );
     assert_eq!(count(&f, "core.password_credentials").await, 1);
+}
+
+#[tokio::test]
+async fn a_link_that_dies_while_the_person_sets_up_creates_nothing() {
+    let f = Fixture::new().await;
+    let token = invitation(&f).await;
+    let (method, _) = password_of(&f, AccountId::new()).await;
+    f.clock.advance(time::Duration::days(8));
+
+    let refused = invitations(&f)
+        .join(&token, NewAccount::person("nina", "Nina"), method)
+        .await;
+
+    assert!(matches!(refused, Err(AccountError::NotFound)));
+    assert!(!exists(&f, "nina").await);
+    assert_eq!(count(&f, "core.password_credentials").await, 0);
+}
+
+#[tokio::test]
+async fn a_new_member_is_announced_once() {
+    let f = Fixture::new().await;
+    let token = invitation(&f).await;
+    let (method, _) = password_of(&f, AccountId::new()).await;
+    let joined = "core.events WHERE type = 'dev.stube.core.membership.created'";
+    let before = count(&f, joined).await;
+
+    invitations(&f)
+        .join(&token, NewAccount::person("nina", "Nina"), method)
+        .await
+        .unwrap();
+
+    assert_eq!(count(&f, joined).await, before + 1);
+}
+
+#[tokio::test]
+async fn a_sign_up_ceremony_works_once_expires_and_adds_nothing_to_an_account() {
+    let f = Fixture::new().await;
+    let token = invitation(&f).await;
+    let passkeys = f.passkeys();
+    let start = || passkeys.start_sign_up("nina", "Nina", &token);
+
+    let (ceremony, options) = start().await.unwrap();
+    let (_, response) = SoftKey::register(3, &options);
+    let olga = Accounts::new(f.db().clone())
+        .id_by_username("olga")
+        .await
+        .unwrap()
+        .unwrap();
+    let added = passkeys
+        .finish_registration(olga, ceremony, "Mine", &response)
+        .await;
+    assert!(added.is_err(), "a signed-in account cannot use it");
+
+    passkeys
+        .finish_sign_up(ceremony, &token, &response)
+        .await
+        .unwrap();
+    let again = passkeys.finish_sign_up(ceremony, &token, &response).await;
+    assert!(again.is_err(), "single use");
+
+    let (ceremony, options) = start().await.unwrap();
+    let (_, response) = SoftKey::register(4, &options);
+    f.clock.advance(time::Duration::minutes(6));
+    let late = passkeys.finish_sign_up(ceremony, &token, &response).await;
+    assert!(late.is_err(), "expired");
+    assert!(!exists(&f, "nina").await);
 }

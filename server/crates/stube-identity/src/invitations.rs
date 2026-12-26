@@ -229,37 +229,16 @@ impl Invitations {
         Ok(accepted)
     }
 
-    /// Creates the account `new` and admits it with the invitation `token`
-    /// names, all in one transaction: a dead link creates no account, and
-    /// a taken username admits nobody.
+    /// Creates the account `new` with its first sign-in method and admits it with the
+    /// invitation `token` names: account, membership, the use of the invitation and the
+    /// method are saved in one transaction, or none of them. A dead link creates no
+    /// account, and a taken username admits nobody.
     ///
     /// # Errors
     ///
-    /// As [`Self::accept`], and the refusals of [`Accounts::create`].
+    /// As [`Self::accept`], the refusals of [`Accounts::create`], and
+    /// [`AccountError::CredentialInUse`].
     pub async fn join(
-        &self,
-        token: &str,
-        new: NewAccount,
-    ) -> Result<(AccountId, Accepted), AccountError> {
-        let token = OpaqueToken::parse(OpaqueKind::Bare, token).ok_or(AccountError::NotFound)?;
-        let now = self.clock.now();
-        let mut tx = self.db.instance_tx().await?;
-        let live = live(&mut tx, &token, now)
-            .await?
-            .ok_or(AccountError::NotFound)?;
-        let account = Accounts::create_in(&mut tx, new).await?.id;
-        let accepted = admit(&mut tx, &token, now, &live, account).await?;
-        tx.commit().await?;
-        Ok((account, accepted))
-    }
-
-    /// [`Self::join`] with the account's first sign-in method: account, membership, the use
-    /// of the invitation and the method are saved in one transaction, or none of them.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::join`], and [`AccountError::CredentialInUse`].
-    pub async fn join_with(
         &self,
         token: &str,
         new: NewAccount,

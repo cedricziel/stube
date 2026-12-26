@@ -239,6 +239,11 @@ impl Pages {
             .route("/logout", post(logout))
             .route("/setup", get(setup_page).post(setup_submit))
             .route("/invite/{token}", get(invite::page).post(invite::submit))
+            .route("/invite/{token}/passkey/start", post(invite::passkey_start))
+            .route(
+                "/invite/{token}/passkey/finish",
+                post(invite::passkey_finish),
+            )
             .route("/recover/{token}", get(recover_page).post(recover))
             .route("/account/security", get(account_security))
             .route(
