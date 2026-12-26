@@ -700,7 +700,7 @@ async fn plant_foreign(f: &Fixture, owner: AccountId) -> Uuid {
         "INSERT INTO core.search_documents (household_id, object_id, kind, revision, title, \
          body, lang, facets, created_at, updated_at, generation, tsv, fold) \
          VALUES ($1, $2, 'photos/asset', 1, 'Marienplatz', 'Marienplatz', 'simple', '{}'::jsonb, \
-         now(), now(), 1, core.search_tsv('simple', 'Marienplatz', 'Marienplatz'), $3)",
+         now(), now(), 1, core.search_tsv3('simple', 'Marienplatz', 'Marienplatz'), $3)",
     )
     .bind(f.home)
     .bind(id)

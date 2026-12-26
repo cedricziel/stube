@@ -530,6 +530,52 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn a_german_family_finds_names_by_any_spelling() {
+            // No search language is set: the household matches German and English together.
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let create = |name: &str| {
+                let id = create_markdown(&f, &token, &root, name, "");
+                (name.to_owned(), format!("stube:files:file:{id}"), id)
+            };
+            let bill = create("Müller Rechnung.pdf");
+            let greetings = create("Grüße aus Italien.txt");
+            let recipe = create("Rezept Käse.md");
+            let houses = create("Haeuser.jpg");
+            let tax = create("Steuern 2026.pdf");
+            let plan = create("House plan.txt");
+            for (name, _, id) in [&bill, &greetings, &recipe, &houses, &tax, &plan] {
+                wait_for_document(&f, "files/file", *id, true, name).await;
+            }
+            let id = |entry: &(String, String, uuid::Uuid)| entry.1.clone();
+
+            for (query, expected) in [
+                ("Rechnungen", &bill),
+                ("Mueller", &bill),
+                ("muller", &bill),
+                ("gruesse", &greetings),
+                ("grusse", &greetings),
+                ("Kaese", &recipe),
+                ("Käse", &recipe),
+                ("Häuser", &houses),
+                ("Haeuser", &houses),
+                ("Steuer", &tax),
+                ("houses", &plan),
+                // Typed so far.
+                ("Mue", &bill),
+                ("Haeu", &houses),
+            ] {
+                assert!(
+                    hit_ids(&f, &token, query).contains(&id(expected)),
+                    "search for {query:?} should find {}",
+                    expected.0
+                );
+            }
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn words_of_a_file_name_are_found_across_separators() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);

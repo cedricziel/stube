@@ -166,7 +166,7 @@ pub(crate) async fn seed(f: &Fixture, corpus: &Corpus) -> Result<Seeded, String>
                (household_id, object_id, kind, revision, title, body, lang, facets, \
                 created_at, updated_at, generation, tsv, fold) \
              SELECT $1, x.o, 'notes/note', 1, x.t, x.b, 'simple', '{}'::jsonb, e.at, e.at, 1, \
-                    core.search_tsv('simple', x.t, x.b), $6 \
+                    core.search_tsv3('simple', x.t, x.b), $6 \
              FROM unnest($2::uuid[], $3::text[], $4::text[], $5::bigint[]) AS x(o, t, b, u), \
                   LATERAL (SELECT timestamptz '2026-01-01 00:00:00+00' \
                                   + x.u * interval '1 second' AS at) e",

@@ -146,7 +146,7 @@ impl Fixture {
                (household_id, object_id, kind, revision, title, body, lang, facets, \
                 created_at, updated_at, generation, tsv, fold) \
              VALUES ($1, $2, 'notes/note', 1, $3, $4, 'simple', '{}'::jsonb, now(), now(), 1, \
-               core.search_tsv('simple', $3, $4), $5)",
+               core.search_tsv3('simple', $3, $4), $5)",
         )
         .bind(self.home)
         .bind(id)

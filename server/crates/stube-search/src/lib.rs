@@ -5,7 +5,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/search`, applied after `core/jobs`.
-const MIGRATIONS: [Migration; 4] = [
+const MIGRATIONS: [Migration; 5] = [
     Migration {
         version: 1,
         name: "search_activity",
@@ -25,6 +25,11 @@ const MIGRATIONS: [Migration; 4] = [
         version: 4,
         name: "search_prefix",
         sql: include_str!("../migrations/0004_search_prefix.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "search_letters",
+        sql: include_str!("../migrations/0005_search_letters.sql"),
     },
 ];
 
