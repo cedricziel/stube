@@ -70,12 +70,17 @@ fn contributions_pass_startup_validation() {
     }
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(FilesTypes)).unwrap();
-    registry.register(Box::new(stube_music::Music)).unwrap();
+    registry
+        .register(Box::new(stube_music::Music::default()))
+        .unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
 
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let types: Vec<&AuthzTypeDef> = collected
@@ -118,6 +123,11 @@ fn contributions_pass_startup_validation() {
 
     assert_music_jobs(&collected);
 
+    assert_music_events(&collected);
+    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
+}
+
+fn assert_music_events(collected: &Collected) {
     let event_types: Vec<_> = collected
         .contributions
         .get::<stube_sdk::events::EventType>()
@@ -159,7 +169,6 @@ fn contributions_pass_startup_validation() {
             .iter()
             .any(|subscriber| { subscriber.name == "music.folders" && !subscriber.backfill })
     );
-    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions).unwrap();
 }
 
 fn assert_music_jobs(collected: &Collected) {

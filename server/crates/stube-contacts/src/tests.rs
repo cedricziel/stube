@@ -64,7 +64,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
             stube_db::core_migrations(),
             stube_identity::migrations(),
             stube_authz::migrations(),
-            MigrationSource::module("contacts", Contacts.migrations()),
+            MigrationSource::module("contacts", Contacts::default().migrations()),
         ],
     )
     .await
@@ -76,13 +76,14 @@ async fn setup() -> (TestDb, ModuleCtx) {
     )
     .unwrap();
     let ctx = ModuleCtxBuilder::new(
-        &Contacts.manifest(),
+        &Contacts::default().manifest(),
         ().into(),
         ModuleMetrics::new("contacts", Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(
         ModuleTxSource::new(db.db().clone(), "contacts").unwrap(),
     ))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),

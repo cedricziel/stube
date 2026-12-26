@@ -28,7 +28,9 @@ impl Book {
     /// # Errors
     /// Denies non-members and propagates database or authorization failures.
     pub async fn open(ctx: &ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
-        if principal.kind() != PrincipalKind::User || principal.account_id().is_none() {
+        if !matches!(principal.kind(), PrincipalKind::User | PrincipalKind::Agent)
+            || principal.account_id().is_none()
+        {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
         let scope = TxScope::from_principal(principal)?;

@@ -58,3 +58,19 @@ The client SHALL reconcile edits automatically while running, preserve pending w
 
 - **WHEN** the member disconnects a pairing with pending local changes and later reconnects to the network
 - **THEN** both copies remain, the member is warned about unsent edits and no further transfer occurs
+
+### Requirement: Pair and monitor from a Linux window
+
+The Linux app SHALL let a member connect over HTTPS using the existing system browser PKCE flow with credentials kept in memory, select a managed Home folder, and confirm a new private local copy after reading retention and exclusions. It SHALL bind the journal to the origin and the member's account and household, report progress and check every 30 seconds while open.
+
+#### Scenario: Check an offline copy
+- **WHEN** a member confirms an eligible folder and later reconnects to the same Home
+- **THEN** the window shows the local location, verification results and conflicts, retaining both drafts and reusing pending request keys
+
+#### Scenario: Access ends
+- **WHEN** a check returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden` or HTTP 404 with type `urn:stube:problem:not-found`
+- **THEN** automatic checks stop, remote results disappear and local copies remain
+
+#### Scenario: Another Home
+- **WHEN** a different Home or server is connected
+- **THEN** the app neither reveals the previous journal nor transfers its contents
