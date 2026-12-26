@@ -76,6 +76,7 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Bills from "./Bills.svelte";
   import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
@@ -768,6 +769,7 @@
   let naming = $state(false);
   let note = $state<{ parent: string; label: string } | null>(null);
   let editing = $state(false);
+  let bills = $state(false);
   let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
@@ -1408,6 +1410,12 @@
               },
             },
             {
+              id: "bills",
+              label: "Private bills",
+              icon: "search",
+              onselect: () => { bills = true; },
+            },
+            {
               id: "requests",
               label: "File requests",
               icon: "upload",
@@ -1649,6 +1657,9 @@
 </div>
 {#if note}
   <NoteEditor bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+{/if}
+{#if bills}
+  <Bills {ctx} onclose={() => { bills = false; }} />
 {/if}
 {#if requests}
   <Requests

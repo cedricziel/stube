@@ -40,3 +40,9 @@ Search reads one transcript per bill over WebDAV and compares the words locally,
 If a save is interrupted, check the last folder in Home before trying again. A retry creates a separate folder. Keep the local original and remove only incomplete copies you recognize.
 
 The client encrypts both files before upload. Anyone who can already view Home can see folder and file names, sizes and times, and download ciphertext. Keep the key private. Files cannot index the printed words or preview the image. Revoke the app password in settings when finished.
+
+## Find and export from the Files window
+
+Open **Files → Upload → Private bills** in a folder. Choose your dedicated, single-identity age key under **Bill key**. Use only a Stube installation you trust. Its page code can read the selected key. Never upload the key as a regular file.
+
+Enter a printed phrase and choose **Find on this device**. Files reads encrypted transcripts in your Home and searches them locally. Choose **Export original** beside the supplier to download the decrypted photo, including any location metadata. Use a private download directory. Close the dialog when finished. A warning about incomplete results means a pair was missing or unreadable with that key.
