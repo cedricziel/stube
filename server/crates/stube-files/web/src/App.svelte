@@ -93,7 +93,6 @@
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
   import NextcloudPreview from "./NextcloudPreview.svelte";
-  import { picker } from "./nextcloud.ts";
   import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
@@ -1402,12 +1401,12 @@
                 pick(folderPicker);
               },
             },
-            ...(typeof picker.showDirectoryPicker === "function" && !ctx.objects.save ? [{
+            {
               id: "nextcloud",
               label: "Preview Nextcloud folder",
               icon: "folder" as const,
               onselect: () => { inspecting = true; },
-            }] : []),
+            },
             {
               id: "note",
               label: note ? "Resume note" : "Edit offline note",

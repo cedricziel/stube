@@ -1,4 +1,5 @@
-import { page } from "vitest/browser";
+import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js/index-native.js";
+import { page, userEvent } from "vitest/browser";
 import { expect, it, vi } from "vitest";
 import { mount } from "../../src/index.ts";
 import { blake3Hex } from "../../src/blake3.ts";
@@ -19,6 +20,8 @@ const button = (name: string) => page.getByRole("button", { name, exact: true })
 
 async function trial(
   mode:
+    | "app"
+    | "app-denied"
     | "ok"
     | "shared"
     | "lost"
@@ -45,12 +48,13 @@ async function trial(
   if (mode === "deleted") await root.getDirectoryHandle("Empty", { create: true });
   const file = await handle.getFile();
   const hash = await blake3Hex(file);
+  const inApp = mode === "app" || mode === "app-denied";
   const home = node(HOME, "");
   const dest = { ...node(folderId(42), "Trial"), parent: HOME };
   const item = {
     ...node(fileId(8), file.name, {
       size: file.size,
-      modified_at: new Date(file.lastModified).toISOString(),
+      modified_at: new Date(inApp ? Date.UTC(2025, 0, 1) : file.lastModified).toISOString(),
       blake3: hash,
     }),
     parent: dest.id,
@@ -80,7 +84,7 @@ async function trial(
       [nodePath(HOME) + "?private_home_only=true"]: () =>
         reopened && mode === "other" ? problem(403, "urn:stube:problem:forbidden") : checked(home),
       [nodePath(dest.id) + "?private_home_only=true"]: () =>
-        (++checks > 1 && mode === "shared") || (reopened && mode === "revoked")
+        (++checks > 1 && (mode === "shared" || mode === "app-denied")) || (reopened && mode === "revoked")
           ? problem(403, "urn:stube:problem:forbidden")
           : checked(dest),
       [nodePath(item.id) + "?private_home_only=true"]: () => checked(item),
@@ -113,14 +117,25 @@ async function trial(
       },
     },
   });
-  vi.stubGlobal("showDirectoryPicker", vi.fn().mockResolvedValue(root));
+  vi.stubGlobal("showDirectoryPicker", inApp ? undefined : vi.fn().mockResolvedValue(root));
   const el = document.createElement("div");
   document.body.append(el);
   let app = mount(el, ctx);
   async function select() {
     await button("Upload").click();
     await page.getByText("Preview Nextcloud folder").click();
-    await button("Choose folder").click();
+    if (inApp) {
+      const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+      await zip.add("Holiday/Image.txt", new BlobReader(file), { lastModDate: new Date(item.modified_at) });
+      await expect.element(button("Choose ZIP")).toBeVisible();
+      const input = el.querySelector<HTMLInputElement>("dialog input[type=file]");
+      if (!input) throw new Error("Missing file picker");
+      await userEvent.upload(
+        input,
+        new File([await zip.close()], "Holiday.zip", { type: "application/zip" }),
+      );
+      await expect.element(page.getByText("Holiday", { exact: true })).toBeVisible();
+    } else await button("Choose folder").click();
     await page.getByRole("textbox", { name: "New folder in Home" }).fill("Trial");
   }
   try {
@@ -190,7 +205,7 @@ async function trial(
       expect(replay[0]).toBeTruthy();
       expect(replay).toEqual([replay[0], replay[0]]);
       expect(uploads).toBe(1);
-    } else if (mode === "ok") {
+    } else if (mode === "ok" || mode === "app") {
       await expect.element(button("Open in Files")).toBeVisible();
       expect(creates).toEqual([
         { name: "Trial", parent: HOME, private_home_only: true },
@@ -207,7 +222,7 @@ async function trial(
       expect(await (await handle.getFile()).text()).toBe("abc");
     } else {
       await expect.element(page.getByRole("alert")).toBeVisible();
-      if (mode !== "shared" && mode !== "mismatch") expect(creates).toEqual([]);
+      if (mode !== "shared" && mode !== "app-denied" && mode !== "mismatch") expect(creates).toEqual([]);
       if (mode !== "mismatch") expect(uploads).toBe(0);
       await expect.element(button("Open in Files")).not.toBeInTheDocument();
     }
@@ -236,3 +251,5 @@ it("revocation stops restart and forgetting leaves the copy", () => trial("revok
 it("refuses a record missing its upload digest", () => trial("corrupt"));
 it("rejects changed bytes with identical size and date", () => trial("changed"));
 it("respects another tab copying to the same destination", () => trial("busy"));
+it("previews in app and verifies the copy", () => trial("app"));
+it("revocation stops transfer in app", () => trial("app-denied"));

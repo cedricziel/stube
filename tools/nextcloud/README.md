@@ -1,6 +1,20 @@
 # Try one Nextcloud folder in Files
 
-## Copy a synced folder in Files web
+## Choose a ZIP in the General app
+
+Download one Nextcloud folder as a ZIP and save it on your device. In
+General, open **Files → Upload → Preview Nextcloud folder → Choose ZIP**.
+Select the saved ZIP in the document picker. Stay in Files for the preview,
+copy and verification. Browsers without a folder picker also use this route.
+
+Choose one top-level folder without links or encryption. The ZIP and its
+unpacked contents each have a 64 MiB limit. The limit of 1,000 items includes
+the root and implied folders. Check the snapshot against Nextcloud yourself.
+Later remote edits are outside the preview. To resume, choose the same ZIP
+in the same app profile and follow the confirmation steps below. Clearing
+app storage loses the progress record.
+
+## Choose a synced folder in Files web
 
 Make one Nextcloud folder available offline and let sync finish. In Files,
 choose **Upload → Preview Nextcloud folder → Choose folder** and grant read
@@ -9,6 +23,8 @@ desktop Chromium over HTTPS. Review the counts and excluded paths. A skipped
 folder excludes its contents. Hidden local files may be included. Stube cannot
 see what Nextcloud left out of the local folder or confirm available space.
 Close the preview to discard it. Preview sends no data and needs no password.
+
+## Confirm and verify either source
 
 Check **Included items** and **Account and household**. Enter a fresh name
 and select **Copy to private Home**. Files checks the local listing again,
@@ -33,6 +49,17 @@ If a folder was shared, stop and check its readers before starting again.
 Earlier copies may be visible to them. Use a fresh name for a new trial.
 Choose **Open in Files** after verification. Review exclusions separately.
 To read directly from Nextcloud, use WebDAV below.
+
+### Reproduce the app host trial
+
+From the repository root, run `make web` and then
+`pnpm exec vitest run clients/packages/stube_module/web/e2e/nextcloud.test.ts`.
+This exercises the built Files module in the General host page in Chromium
+with a synthetic ZIP and simulated API interruption. It covers reload,
+reselection and verification. Native picker behavior and storage persistence
+still need a device trial. Repeat the steps above with a disposable account,
+close and reopen the app during the copy, then check the receipt and folder
+contents. Keep the original ZIP.
 
 ## Copy from WebDAV
 

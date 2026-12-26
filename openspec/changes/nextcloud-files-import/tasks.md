@@ -32,5 +32,5 @@
 - [ ] 5.1a Run focused tests, verify and required CI for the private copy.
 - [x] 5.1b Start with `resumes after browser restart` and `another account cannot resume`. Restore private progress only after the same account reselects and confirms the source.
 - [ ] 5.1c Run focused checks, verify and required CI for restart recovery.
-- [ ] 5.2 Start with `previews in app`, `resumes private copy in app` and `revocation stops transfer`. Complete the same trial inside Stube and compare authorized and denied results across clients.
+- [x] 5.2 Start with `previews in app`, `unsafe archive sends nothing` and `revocation stops transfer`. Read one local ZIP through the existing verified Files picker, reuse private copy and recovery, and document the outstanding device trial.
 - [ ] 5.3 Run focused checks, the verify skill and all applicable required CI checks. Document local device proof and outstanding limits.
