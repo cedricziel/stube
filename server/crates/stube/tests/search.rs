@@ -503,6 +503,77 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn the_beginning_of_the_last_word_finds_a_file() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let folder = create_folder(&f, &token, &root, "Wohnung");
+            let contract = create_markdown(&f, &token, &folder, "Mietvertrag.txt", "");
+            let bill = create_markdown(&f, &token, &folder, "Stromrechnung.txt", "");
+            let outside = create_markdown(&f, &token, &root, "Mietspiegel.txt", "");
+            for (name, id) in [
+                ("Mietvertrag", contract),
+                ("Stromrechnung", bill),
+                ("Mietspiegel", outside),
+            ] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+            let id = |id: uuid::Uuid| format!("stube:files:file:{id}");
+            let sorted = |mut ids: Vec<String>| {
+                ids.sort();
+                ids
+            };
+
+            // Typing a name: from two characters on the last word is a prefix.
+            for (query, expected) in [
+                ("mietver", vec![id(contract)]),
+                ("Miet", vec![id(contract), id(outside)]),
+                ("mi", vec![id(contract), id(outside)]),
+                ("txt mietver", vec![id(contract)]),
+                ("m", vec![]),
+                // A finished word, a quoted word and an excluded word are not prefixes.
+                ("mietver ", vec![]),
+                ("\"mietver\"", vec![]),
+                ("txt -miet", vec![id(contract), id(bill), id(outside)]),
+                // Whatever is typed is a query, never an error.
+                ("miet:*", vec![]),
+                ("miet & | ! \\ ' \"", vec![]),
+            ] {
+                assert_eq!(
+                    sorted(hit_ids(&f, &token, query)),
+                    sorted(expected),
+                    "search for {query:?}"
+                );
+            }
+
+            // Below a folder, Files search gives the same answer as the whole household.
+            let response = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/search?q=mietver&folder={folder}"),
+                None,
+            );
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.body["items"].as_array().unwrap().len(), 1);
+            assert_eq!(response.body["items"][0]["id"], id(contract));
+
+            // The facet counts agree with the results.
+            let response = f.rest(&token, "GET", "/api/v1/search?query=miet&facets=kind", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let hits = response.body["items"].as_array().unwrap().len() as u64;
+            let counted: u64 = response.body["facets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|facet| facet["key"] == "kind")
+                .flat_map(|facet| facet["values"].as_array().unwrap())
+                .map(|value| value["count"].as_u64().unwrap())
+                .sum();
+            assert_eq!((hits, counted), (2, 2), "{}", response.text);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn empty_text_file_is_searchable_by_title() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);
