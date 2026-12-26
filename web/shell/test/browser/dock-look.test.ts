@@ -149,6 +149,29 @@ describe("bottom bar", () => {
 });
 
 describe("clock", () => {
+  it("moves_on_at_the_next_minute_and_the_ones_after", () => {
+    vi.useFakeTimers({ now: new Date("2026-07-12T10:00:58Z") });
+    try {
+      views.push(
+        mount(Clock, { target: document.body, props: { locale: "en-GB" } }),
+      );
+      flushSync();
+      const shown = () =>
+        document.querySelector("time .time")?.textContent ?? "";
+      const first = shown();
+      // Each step lands just past a minute, where a timer of the clock fires.
+      for (let minute = 0; minute < 3; minute++) {
+        const before = shown();
+        vi.advanceTimersByTime(minute === 0 ? 3_000 : 60_000);
+        flushSync();
+        expect(shown()).not.toBe(before);
+      }
+      expect(shown()).not.toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("writes_german_time_with_24_hours", () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 26, 14, 5) });
     views.push(

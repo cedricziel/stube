@@ -12,8 +12,10 @@
   $effect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const tick = (): void => {
-      now = new Date();
-      timer = setTimeout(tick, 60_000 - (now.getTime() % 60_000));
+      // The effect must not read `now`, which it writes: it would run itself again and again.
+      const at = new Date();
+      now = at;
+      timer = setTimeout(tick, 60_000 - (at.getTime() % 60_000));
     };
     tick();
     return () => {
