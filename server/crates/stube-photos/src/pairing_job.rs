@@ -223,7 +223,7 @@ pub(crate) mod tests {
         context_with_search(db, config, jobs, queue)
     }
 
-    fn context_with_search(
+    pub(crate) fn context_with_search(
         db: &stube_db::Db,
         config: serde_json::Value,
         jobs: Arc<dyn Jobs>,

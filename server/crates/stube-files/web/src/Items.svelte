@@ -80,6 +80,7 @@
   let held = false;
 
   function press(event: PointerEvent): void {
+    letGo();
     held = false;
     if (!onlongpress || event.pointerType === "mouse") return;
     const id =

@@ -1711,6 +1711,41 @@
         ],
         "type": "object"
       },
+      "FolderObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "description": "checked, pending, conflict or disconnected",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "FolderSyncReport": {
+        "properties": {
+          "received_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "state": {
+            "description": "The last reported state or unknown when there is no report.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "stale"
+        ],
+        "type": "object"
+      },
       "FormerHouseholdMember": {
         "additionalProperties": false,
         "properties": {
@@ -3138,6 +3173,14 @@
             ]
           },
           "country": {
+            "description": "The ISO 3166-1 alpha-2 code.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country_name": {
+            "description": "The English name of the country, for people to read; absent when the data has none.",
             "type": [
               "string",
               "null"
@@ -4819,7 +4862,7 @@
         "operationId": "createFile",
         "parameters": [
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -5176,7 +5219,7 @@
             }
           },
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -5268,7 +5311,7 @@
         "operationId": "createFolder",
         "parameters": [
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -5450,6 +5493,168 @@
           {
             "oidc": [
               "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/folders/{id}/sync-report": {
+      "get": {
+        "operationId": "getFolderSyncReport",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderSyncReport"
+                }
+              }
+            },
+            "description": "Latest client observation for this Home folder"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "No owned Home folder"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "post": {
+        "operationId": "reportFolderSync",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderObservation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Observation recorded"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "No editable Home folder"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
             ]
           }
         ],
@@ -7780,7 +7985,7 @@
         "operationId": "rescanLibrary",
         "parameters": [
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -10271,7 +10476,7 @@
         "operationId": "addChore",
         "parameters": [
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -10369,7 +10574,7 @@
             }
           },
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -10547,7 +10752,7 @@
         "operationId": "createTaskList",
         "parameters": [
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -10645,7 +10850,7 @@
             }
           },
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -10816,7 +11021,7 @@
         "operationId": "addShoppingItem",
         "parameters": [
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -10914,7 +11119,7 @@
             }
           },
           {
-            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,

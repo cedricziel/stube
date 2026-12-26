@@ -359,6 +359,8 @@ Map<String, Object?> module(
 
 /// The server's module list, changed by a test between two refreshes.
 class ModuleList {
+  bool instanceAdmin = false;
+  Map<String, Object?>? backupReport;
   List<Map<String, Object?>> items = [];
   int status = 200;
   String problem = 'forbidden';
@@ -366,6 +368,31 @@ class ModuleList {
 
   http.Client get client => MockClient((request) async {
     requests.add(request);
+    if (request.url.path == '/api/v1/me') {
+      return http.Response(
+        jsonEncode({'instance_admin': instanceAdmin}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    if (request.url.path == '/api/v1/system/backup') {
+      return http.Response(
+        jsonEncode(
+          backupReport ??
+              {
+                'type': 'urn:stube:problem:forbidden',
+                'title': 'Forbidden',
+                'status': 403,
+              },
+        ),
+        backupReport == null ? 403 : 200,
+        headers: {
+          'content-type': backupReport == null
+              ? 'application/problem+json'
+              : 'application/json',
+        },
+      );
+    }
     if (status != 200) {
       return http.Response(
         jsonEncode({

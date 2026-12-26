@@ -160,6 +160,11 @@ describe("host page", () => {
       return () => Reflect.deleteProperty(navigator, "userActivation");
     };
 
+    it("host_needs_native_archive_support", async () => {
+      const run = await mountFiles({ config: { contractVersion: "1.4.0" } });
+      expect(run.ctx.objects.folderArchives).not.toBe(true);
+    });
+
     it("a_save_sends_only_the_id", async () => {
       const run = await mountFiles({ answers: { "objects.save": { result: { saved: true } } } });
       const forget = tapped(true);

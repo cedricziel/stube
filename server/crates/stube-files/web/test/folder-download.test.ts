@@ -22,7 +22,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function detailsFor(response: Response) {
+async function detailsFor(
+  response: Response,
+  save?: () => Promise<{ saved: boolean }>,
+  folderArchives = false,
+) {
   const saved: string[] = [];
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
@@ -32,6 +36,7 @@ async function detailsFor(response: Response) {
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
+    ...(save ? { save } : {}),
     route: `/folder/${trip.id}`,
     api: {
       ...SPACES,
@@ -39,6 +44,7 @@ async function detailsFor(response: Response) {
       [archive]: () => response,
     },
   });
+  if (folderArchives) Object.assign(ctx.objects, { folderArchives: true });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   const ui = within(el);
@@ -84,4 +90,42 @@ it("denied_archive_saves_nothing", async () => {
     });
   });
   expect(saved).toEqual([]);
+});
+
+it.each(["cancel", "denied"])(
+  "host_%s_never_falls_back_to_browser",
+  async (outcome) => {
+    const { ui, saved, ctx } = await detailsFor(
+      new Response("PK"),
+      () => outcome === "denied"
+        ? Promise.reject(new Error("not-found"))
+        : Promise.resolve({ saved: false }),
+      true,
+    );
+    const button = await ui.findByRole("button", { name: "Download ZIP" });
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(ctx.calls.saves).toEqual([trip.id]);
+      expect(button.hasAttribute("disabled")).toBe(false);
+    });
+    expect(ctx.calls.api).not.toContain(archive);
+    expect(saved).toEqual([]);
+    expect(ctx.calls.toast).toEqual(
+      outcome === "cancel"
+        ? []
+        : [
+            {
+              message: "Trip could not be downloaded.",
+              opts: { kind: "error" },
+            },
+          ],
+    );
+  },
+);
+
+it("file_only_host_hides_zip", async () => {
+  const { ui } = await detailsFor(new Response("PK"), () =>
+    Promise.resolve({ saved: true }),
+  );
+  expect(ui.queryByRole("button", { name: "Download ZIP" })).toBeNull();
 });
