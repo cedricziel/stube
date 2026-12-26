@@ -18,7 +18,7 @@ pub(super) struct Manifest {
     status: String,
     pub(super) stube_version: String,
     postgres_major: u32,
-    applied_set_digest: String,
+    pub(super) applied_set_digest: String,
     pub kind: String,
     pub created_at: String,
     database: Dump,
@@ -43,6 +43,13 @@ pub(super) struct Blobs {
     pub metadata: BTreeMap<PathBuf, String>,
 }
 
+impl Blobs {
+    /// Whether the set carries the files, not only the database.
+    pub(super) fn included(&self) -> bool {
+        self.mode == "included"
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct Keys {
     pub versions: Vec<Version>,
@@ -52,6 +59,26 @@ pub(super) struct Keys {
 pub(super) struct Version {
     pub version: u32,
     pub fingerprint: String,
+}
+
+/// A set carries its files (`included`) or none, which only a `pre-upgrade` set does.
+fn blobs_fit(m: &Manifest) -> bool {
+    let blobs = &m.blobs;
+    match blobs.mode.as_str() {
+        "included" => {
+            m.kind != "pre-upgrade"
+                && blobs.count == blobs.objects.len()
+                && blobs.metadata.contains_key(Path::new("v1/README.txt"))
+        }
+        "none" => {
+            m.kind == "pre-upgrade"
+                && blobs.count == 0
+                && blobs.bytes == 0
+                && blobs.objects.is_empty()
+                && blobs.metadata.is_empty()
+        }
+        _ => false,
+    }
 }
 
 fn hexadecimal(value: &str, length: usize) -> bool {
@@ -71,7 +98,7 @@ fn read_inventory(set: &Path, name: &str) -> Result<Manifest> {
         || m.status != "complete"
         || m.stube_version.is_empty()
         || m.postgres_major < 16
-        || !matches!(m.kind.as_str(), "manual" | "scheduled")
+        || !matches!(m.kind.as_str(), "manual" | "scheduled" | "pre-upgrade")
         || time::OffsetDateTime::parse(
             &m.created_at,
             &time::format_description::well_known::Rfc3339,
@@ -81,8 +108,7 @@ fn read_inventory(set: &Path, name: &str) -> Result<Manifest> {
         || !hexadecimal(&m.database.sha256, 64)
         || m.database.file != "database.dump"
         || m.database.bytes == 0
-        || m.blobs.mode != "included"
-        || m.blobs.count != m.blobs.objects.len()
+        || !blobs_fit(&m)
         || m.rows.is_empty()
         || m.key.versions.is_empty()
         || m.key.versions.iter().any(|k| {
@@ -92,7 +118,6 @@ fn read_inventory(set: &Path, name: &str) -> Result<Manifest> {
                     .strip_prefix(&format!("v{}:", k.version))
                     .is_some_and(|s| hexadecimal(s, 16))
         })
-        || !m.blobs.metadata.contains_key(Path::new("v1/README.txt"))
     {
         return Err(damaged(&manifest));
     }
@@ -245,21 +270,23 @@ pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url
             )))
             .await?;
     }
-    let mut objects = BTreeMap::new();
-    for object in &manifest.blobs.objects {
-        objects.insert((object.household, object.hash.as_str()), object.size);
-    }
-    let restored: Vec<(Uuid, String, i64)> = sqlx::query_as(
-        "SELECT household_id,encode(hash,'hex'),size FROM core.blobs WHERE state='present'",
-    )
-    .fetch_all(&mut *inventory)
-    .await?;
-    if restored.len() != objects.len()
-        || restored.iter().any(|(id, hash, size)| {
-            objects.get(&(*id, hash.as_str())).copied() != u64::try_from(*size).ok()
-        })
-    {
-        return Err(wrong("core.blobs"));
+    if manifest.blobs.included() {
+        let mut objects = BTreeMap::new();
+        for object in &manifest.blobs.objects {
+            objects.insert((object.household, object.hash.as_str()), object.size);
+        }
+        let restored: Vec<(Uuid, String, i64)> = sqlx::query_as(
+            "SELECT household_id,encode(hash,'hex'),size FROM core.blobs WHERE state='present'",
+        )
+        .fetch_all(&mut *inventory)
+        .await?;
+        if restored.len() != objects.len()
+            || restored.iter().any(|(id, hash, size)| {
+                objects.get(&(*id, hash.as_str())).copied() != u64::try_from(*size).ok()
+            })
+        {
+            return Err(wrong("core.blobs"));
+        }
     }
     let keys:Vec<(i32,String)>=sqlx::query_as(
         "SELECT version,left(encode(sha256(key_check),'hex'),16) FROM core.sealing_keys ORDER BY version"
