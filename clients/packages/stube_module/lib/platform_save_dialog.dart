@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:stube_module/stube_module.dart';
+
+import 'src/object_saver.dart';
 
 /// The platform's own save dialog: the Storage Access Framework's create-document sheet on
 /// Android and the document picker's export on iOS (`flutter_file_dialog`).

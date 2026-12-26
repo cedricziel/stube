@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -581,6 +582,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       PhotosSendCopyService(
         sharer: const SharePlusCopySharer(),
         saver: const PlatformCopySaver(),
+        archiveDialog: defaultTargetPlatform == TargetPlatform.iOS
+            ? const PlatformSaveDialog()
+            : null,
       );
 
   late final SignInFlow _flow = SignInFlow(

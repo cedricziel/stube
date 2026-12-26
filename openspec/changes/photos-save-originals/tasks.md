@@ -6,8 +6,8 @@
 
 ## 2. Save an album from iPhone and iPad Photos
 
-- [ ] 2.1 Wire the system SaveDialog to Photos and stage one ZIP. Prove with album_zip_saved_then_cleaned, album_zip_cancel_and_failure_clean_up and album_zip_stale_session_never_opens_picker.
-- [ ] 2.2 Offer the album action with a location warning and accurate completion. Prove with album_save_visible_to_viewer, album_save_denied_or_empty and album_save_cancel_is_not_success. Update the guide and UI skill.
+- [x] 2.1 Wire the system SaveDialog to Photos and stage one ZIP. Prove with album_zip_saved_then_cleaned, album_zip_cancel_and_failure_clean_up and album_zip_stale_session_never_opens_picker.
+- [x] 2.2 Offer the album action with a location warning and accurate completion. Prove with album_save_visible_to_viewer, album_save_denied_or_empty and album_save_cancel_is_not_success and album_zip_hidden_tab_never_opens_picker. Update the guide and UI skill.
 - [ ] 2.3 Run focused Flutter tests, visuals, analysis, verify and CI. Record physical Files checks and outstanding coverage under #1833.
 
 ## 3. Follow-up selection
