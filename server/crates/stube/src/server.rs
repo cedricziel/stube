@@ -1135,6 +1135,7 @@ pub async fn serve(
     );
     blobs_api.set(services.blobs.clone());
     household_jobs.set(services.db.clone());
+    household_jobs.set_update_record(core.server.update_record_file.clone());
     set_household_modules_api(&household_modules, &services);
     set_module_purge_api(
         &module_purge,

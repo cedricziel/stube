@@ -124,6 +124,25 @@ Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrad
 - **WHEN** `stube restore` is given a `pre-upgrade` set without `--keep-files`
 - **THEN** it refuses, changes nothing and says to use `--keep-files`
 
+### Requirement: An instance admin sees whether the last update had a copy
+
+`stube upgrade` SHALL leave what became of an update that changes the schema in the file named by `STUBE_SERVER__UPDATE_RECORD_FILE`, replacing the record of the update before: when it ran, `copied`, `no_destination` or `without_copy`, and the cause for the last. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return it as `last_update`, `null` when there is none. It SHALL NOT be a value of `alert`, which shipped clients decode strictly. A record that cannot be read is no record.
+
+#### Scenario: The switch was needed
+
+- **WHEN** the destination could not take the copy and `STUBE_UPGRADE__WITHOUT_COPY=true` let the update go on
+- **THEN** `last_update.outcome` is `without_copy` and `reason` says why
+
+#### Scenario: No destination
+
+- **WHEN** no destination is configured
+- **THEN** `last_update.outcome` is `no_destination`
+
+#### Scenario: Nothing was recorded
+
+- **WHEN** no update has run `stube upgrade`, or the install has no such step
+- **THEN** `last_update` is `null`
+
 ### Requirement: Stack components move together
 
 Compose and TrueNAS definitions SHALL pin `stube` and `stube-ml` to the same release, and `make deploy-check` SHALL fail when they differ. The pinned database image changes only in a release whose notes describe the procedure; `stube upgrade` SHALL refuse when its bundled PostgreSQL client tools are older than the database's major version.

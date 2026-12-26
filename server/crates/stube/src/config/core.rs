@@ -23,6 +23,8 @@ pub struct ServerConfig {
     pub data_dir: PathBuf,
     /// The master key file; defaults to `<data_dir>/master.key`.
     pub master_key_file: Option<PathBuf>,
+    /// Where `stube upgrade` leaves what became of the last update, for the backup overview.
+    pub update_record_file: Option<PathBuf>,
     /// Reverse proxies whose forwarding headers are trusted.
     pub trusted_proxies: Vec<IpNet>,
     /// How long graceful shutdown waits for in-flight requests.
@@ -37,6 +39,7 @@ impl Default for ServerConfig {
             public_url: None,
             data_dir: PathBuf::from("./data"),
             master_key_file: None,
+            update_record_file: None,
             trusted_proxies: Vec::new(),
             shutdown_timeout: Duration::from_secs(30),
         }

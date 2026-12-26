@@ -958,6 +958,17 @@
                 "type": "null"
               }
             ]
+          },
+          "last_update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastUpdate",
+                "description": "What became of the last update that changed the schema, as `stube upgrade` left it;\n`null` when none is recorded (a new instance, or an install that has no such step)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -2254,6 +2265,32 @@
         "required": [
           "items",
           "providers"
+        ],
+        "type": "object"
+      },
+      "LastUpdate": {
+        "description": "What became of the last update that changed the schema.",
+        "properties": {
+          "at": {
+            "description": "When the update step ran (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/UpdateOutcome",
+            "description": "Whether a copy of the database was made first."
+          },
+          "reason": {
+            "description": "Why no copy was made when a destination was set; `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "outcome"
         ],
         "type": "object"
       },
@@ -4880,6 +4917,15 @@
           "artists"
         ],
         "type": "object"
+      },
+      "UpdateOutcome": {
+        "description": "Whether the update had a copy made first.",
+        "enum": [
+          "copied",
+          "no_destination",
+          "without_copy"
+        ],
+        "type": "string"
       },
       "WeeklyChore": {
         "additionalProperties": false,
