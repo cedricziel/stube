@@ -24,7 +24,7 @@
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(folder.id);
         if (saved && !ctx.signal.aborted)
-          ctx.toast(`Saved ${name}.zip.`, { kind: "success" });
+          ctx.toast("ZIP saved.", { kind: "success" });
         return;
       }
       const response = await folderArchive(ctx.api, folder.id, ctx.signal);

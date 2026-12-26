@@ -1616,7 +1616,7 @@
         {/key}
       {/snippet}
       {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available && item.origin === "managed" && (ctx.objects.save || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && (typeof ctx.objects.save === "function" || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
           {#key item.id}
             <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
           {/key}
