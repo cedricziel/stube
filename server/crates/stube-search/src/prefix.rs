@@ -11,12 +11,12 @@ pub(crate) struct Prefix {
 }
 
 /// The fewest characters a prefix has, and the most; a longer word is not a fragment.
-const MIN_CHARS: usize = 2;
+const MIN_CHARS: usize = 3;
 const MAX_CHARS: usize = 64;
 
 /// Splits `query` as typed at its last word, or `None` where nobody is typing a word: the
 /// query ends with a space, a closing quote or punctuation, the word is inside an open
-/// quote, is excluded (`-word`), follows `or`, or has fewer than two characters.
+/// quote, is excluded (`-word`), follows `or`, or has fewer than three characters.
 pub(crate) fn parse(query: &str) -> Option<Prefix> {
     if query.ends_with(char::is_whitespace) || query.matches('"').count() % 2 == 1 {
         return None;
@@ -67,19 +67,19 @@ mod tests {
     }
 
     #[test]
-    fn the_last_word_is_a_prefix_from_two_characters() {
+    fn the_last_word_is_a_prefix_from_three_characters() {
         for (query, expected) in [
             ("mietver", ("", "mietver")),
             ("Mietver", ("", "Mietver")),
-            ("mi", ("", "mi")),
+            ("mie", ("", "mie")),
             ("foo mietver", ("foo ", "mietver")),
-            ("Mietvertrag.tx", ("Mietvertrag.", "tx")),
-            ("steuer_2026-fi", ("steuer_2026-", "fi")),
+            ("Mietvertrag.txt", ("Mietvertrag.", "txt")),
+            ("steuer_2026-fin", ("steuer_2026-", "fin")),
             ("foo&mie", ("foo&", "mie")),
             ("\"foo bar\" mie", ("\"foo bar\" ", "mie")),
             ("😀miet", ("😀", "miet")),
             ("größ", ("", "größ")),
-            ("20", ("", "20")),
+            ("202", ("", "202")),
         ] {
             assert_eq!(split(query), Some(expected), "{query:?}");
         }
@@ -91,6 +91,8 @@ mod tests {
             "",
             "   ",
             "m",
+            "mi",
+            "20",
             "mietver ",
             "mietver\t",
             "\"mietver\"",

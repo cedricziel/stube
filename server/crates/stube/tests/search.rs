@@ -523,13 +523,13 @@ mod http {
                 ids
             };
 
-            // Typing a name: from two characters on the last word is a prefix.
+            // Typing a name: from three characters on the last word is a prefix.
             for (query, expected) in [
                 ("mietver", vec![id(contract)]),
                 ("Miet", vec![id(contract), id(outside)]),
-                ("mi", vec![id(contract), id(outside)]),
+                ("mie", vec![id(contract), id(outside)]),
                 ("txt mietver", vec![id(contract)]),
-                ("m", vec![]),
+                ("mi", vec![]),
                 // A finished word, a quoted word and an excluded word are not prefixes.
                 ("mietver ", vec![]),
                 ("\"mietver\"", vec![]),

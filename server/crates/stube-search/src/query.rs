@@ -62,8 +62,10 @@ pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
 /// The lexical list: the household-language tsquery OR the `simple` one, over folded
 /// text (`core.search_fold_query`), plus the last word as a prefix where the person is
 /// typing one (`core.search_match_query`). Ranked by a title equal to the query, then a
-/// whole-word match before a prefix-only one, then `ts_rank_cd`, then `updated_at DESC,
-/// object_id DESC`. A row the refold job has not rewritten (`fold < 2`) is matched with
+/// whole-word match before a prefix-only one, then `ts_rank_cd` of the whole query (a
+/// prefix-only row ranks 0, so the many rows a short prefix matches are not ranked), then
+/// `updated_at DESC, object_id DESC`. The queries come from a subquery that cannot be
+/// pulled up (`OFFSET 0`): built per row they cost ten times as much. A row the refold job has not rewritten (`fold < 2`) is matched with
 /// the query as typed, the way it was indexed, and takes no prefix. `$1` visible ids,
 /// `$2` the language, `$3` the query, `$4` types, `$5` facets, `$6`/`$7` the `updated_at`
 /// window, `$8` the limit, `$9` the prefix word and `$10` the query before it (both empty
@@ -73,7 +75,8 @@ const LEXICAL_SQL: &str = "\
     (SELECT core.search_whole_query($2::regconfig, $3) AS tsq, \
             core.search_match_query($2::regconfig, $3, $10, $9) AS matching, \
             websearch_to_tsquery($2::regconfig, $3) \
-            || websearch_to_tsquery('simple', $3) AS legacy) q \
+            || websearch_to_tsquery('simple', $3) AS legacy \
+     OFFSET 0) q \
   WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
     AND ((d.fold >= 2 AND d.tsv @@ q.matching) OR (d.fold < 2 AND d.tsv @@ q.legacy)) \
     AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
@@ -86,7 +89,9 @@ const LEXICAL_SQL: &str = "\
     AND ($7::timestamptz IS NULL OR d.updated_at <= $7) \
   ORDER BY (lower(d.title) = lower(btrim($3))) DESC, \
            (d.fold < 2 OR d.tsv @@ q.tsq) DESC, \
-           ts_rank_cd(d.tsv, CASE WHEN d.fold >= 2 THEN q.matching ELSE q.legacy END, 32) DESC, \
+           CASE WHEN d.fold < 2 THEN ts_rank_cd(d.tsv, q.legacy, 32) \
+                WHEN d.tsv @@ q.tsq THEN ts_rank_cd(d.tsv, q.tsq, 32) \
+                ELSE 0 END DESC, \
            d.updated_at DESC, d.object_id DESC \
   LIMIT $8";
 
@@ -917,14 +922,15 @@ mod tests {
 
         for (query, expected) in [
             ("mietver", vec![ids[0]]),
-            ("Mietvertrag.tx", vec![ids[0]]),
+            ("Mietvertrag.txt", vec![ids[0]]),
             ("miet", vec![ids[0], ids[1]]),
-            ("steuer 20", vec![ids[2]]),
-            ("steuer_2026-fi", vec![ids[2]]),
+            ("steuer 202", vec![ids[2]]),
+            ("steuer_2026-fin", vec![ids[2]]),
             ("entw", vec![ids[1]]),
-            ("no", vec![ids[3]]),
-            // One character is too short, and a whole word needs no prefix.
-            ("m", vec![]),
+            ("not", vec![ids[3]]),
+            // Two characters are too short, and a whole word needs no prefix.
+            ("mi", vec![]),
+            ("Mietvertrag.tx", vec![]),
             ("mietvertrag", vec![ids[0]]),
         ] {
             let mut got = found(&fx, query).await;
