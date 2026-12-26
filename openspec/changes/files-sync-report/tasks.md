@@ -1,7 +1,7 @@
 ## 1. Check a folder through REST and MCP
 
 - [x] 1.1 Start with failing sync_report_parity for missing, conflict, stale, denied and replayed reports. Add the Files table and shared read, plus user-only submission.
-- [ ] 1.2 Regenerate OpenAPI and Dart via make api-client. Verify with make api-check and sync_report_parity before wiring clients.
+- [x] 1.2 Regenerate OpenAPI and Dart via make api-client. Verify with make api-check and sync_report_parity before wiring clients.
 
 ## 2. Read in Files
 

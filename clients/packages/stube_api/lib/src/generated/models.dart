@@ -1530,6 +1530,42 @@ class FilesSearchResponse {
   };
 }
 
+class FolderObservation {
+  const FolderObservation({required this.state});
+
+  factory FolderObservation.fromJson(Map<String, dynamic> json) =>
+      FolderObservation(state: json['state'] as String);
+
+  final String state;
+  Map<String, dynamic> toJson() => {'state': state};
+}
+
+class FolderSyncReport {
+  const FolderSyncReport({
+    this.receivedAt,
+    required this.stale,
+    required this.state,
+  });
+
+  factory FolderSyncReport.fromJson(Map<String, dynamic> json) =>
+      FolderSyncReport(
+        receivedAt: json['received_at'] == null
+            ? null
+            : json['received_at'] as String,
+        stale: json['stale'] as bool,
+        state: json['state'] as String,
+      );
+
+  final String? receivedAt;
+  final bool stale;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    if (receivedAt != null) 'received_at': receivedAt!,
+    'stale': stale,
+    'state': state,
+  };
+}
+
 class FormerHouseholdMember {
   const FormerHouseholdMember({required this.displayName, required this.id});
 
