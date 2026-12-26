@@ -19,3 +19,8 @@
 
 - [x] 4.1 Start with `files only the encrypted photo and confirmed transcript` and `does not upload when Home is shared`. Require an explicit action after local review.
 - [x] 4.2 Run focused browser checks, spec validation and verify. Require CI and isolated review.
+
+## 5. Recognize printed text in Files
+
+- [x] 5.1 Start with `recognizes a printed charge only on request`. Bundle English OCR locally, with no network service.
+- [ ] 5.2 Verify the bundle, browser tests and specs. Require verify, CI and isolated review.
