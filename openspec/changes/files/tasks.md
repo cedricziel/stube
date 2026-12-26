@@ -148,7 +148,7 @@ Requires: files group 9 ("Downloads and archives"), mcp-host group 5 ("Tool pipe
 
 - [ ] 18.1 Add `files_list_spaces`, `files_stat`, `files_search` and `files_list_trash` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`
 - [x] 18.2 Add `files_read` (text, base64, 1 MiB limit); prove with `files_read_text_matches_rest_download` and `files_read_over_limit_is_payload_too_large`
-- [ ] 18.3 After mcp-host 11.1 supports module reads, add the `files/file` `ResourceSpec` (4 MiB); prove with `resource_read_without_view_is_invalid_params_not_found` and `resource_read_matches_rest_download`
+- [x] 18.3 Requires the registered module read dispatch in mcp-host 11.1. Add the `files/file` `ResourceSpec` (4 MiB); prove with `resource_read_without_view_is_invalid_params_not_found` and `resource_read_matches_rest_download`
 
 ## 19. MCP mutating tools
 
