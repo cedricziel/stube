@@ -9,7 +9,7 @@ Each group is a separate reviewed PR. Start each task with the named failing tes
 
 ## 2. Prevent publication to a moved document
 
-- [ ] 2.1 Fail `guarded_replace_races_parent_move`, `revoked_write_precedes_mismatch` and `legacy_server_rejects_guarded_body`. Add the destination check to Files replacement, preserve legacy clients, test idempotent retry, regenerate with make api-client and run make api-check. This unblocks safe writes without new grants.
+- [x] 2.1 Fail `guarded_replace_races_parent_move`, `revoked_write_precedes_mismatch` and `legacy_server_rejects_guarded_body`. Prove fresh unkeyed preflight, keyed refusal and no mutation through the gateway in `gateway_checks_destination_without_publishing`. Add the destination check to Files replacement, preserve legacy clients, test idempotent retry, regenerate with make api-client and run make api-check. This unblocks safe writes without new grants.
 
 ## 3. Recover interrupted edits before exposing upload
 

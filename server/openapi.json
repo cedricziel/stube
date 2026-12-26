@@ -5177,6 +5177,7 @@
         ]
       },
       "put": {
+        "description": "Ordinary blob retries keep legacy replay behavior. Guarded retries recheck permission. Send exactly one form: blob with optional media_type and modified_at, check alone, or guarded alone. Both nested forms require the exact name, direct folder UUID in your Home and one quoted content version in If-Match. Omit Idempotency-Key for check. Only a fresh 204 permits upload. Repeat the conditions with guarded and the uploaded blob. Never fall back to blob after refusal.",
         "operationId": "replaceFileContent",
         "parameters": [
           {
@@ -5189,7 +5190,15 @@
             }
           },
           {
-            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -5198,7 +5207,89 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "blob": {
+                    "type": "string"
+                  },
+                  "check": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "parent": {
+                        "format": "uuid",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "parent",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "guarded": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "blob": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "parent": {
+                        "format": "uuid",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "parent",
+                      "name",
+                      "blob"
+                    ],
+                    "type": "object"
+                  },
+                  "media_type": {
+                    "type": "string"
+                  },
+                  "modified_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesNode"
+                }
+              }
+            },
+            "description": "Replaced file",
+            "headers": {
+              "ETag": {
+                "description": "New content version on guarded replacement",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Destination checked without attachment"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -5218,6 +5309,9 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "412": {
+            "description": "Destination or content version changed"
           },
           "422": {
             "content": {

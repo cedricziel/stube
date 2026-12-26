@@ -8,6 +8,7 @@
 //! transaction within the same request. An SDK `Blobs::meta` would make it one write.
 
 mod budget;
+mod guarded;
 mod submissions;
 
 use axum::body::Bytes;
@@ -327,6 +328,21 @@ pub async fn replace(
     if_match.check(&ETag::strong(
         u64::try_from(file.content_version).unwrap_or_default(),
     ))?;
+    Ok(publish(ctx, principal, id, tx, file, request, hash)
+        .await?
+        .0)
+}
+
+async fn publish(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    mut tx: HouseholdTx,
+    file: Writable,
+    request: ReplaceContent,
+    hash: BlobHash,
+) -> Result<(NodeItem, i64), Problem> {
+    let scope = TxScope::from_principal(principal)?;
     attach(
         ctx,
         &mut tx,
@@ -343,7 +359,7 @@ pub async fn replace(
     .await?;
     let version = content_version(&mut tx, id).await?;
     tx.commit().await?;
-    settle(
+    let item = settle(
         ctx,
         &scope,
         principal,
@@ -353,7 +369,8 @@ pub async fn replace(
         request.media_type.as_deref(),
         Verb::Updated,
     )
-    .await
+    .await?;
+    Ok((item, version))
 }
 
 /// Creates `name` below `parent` from `body`, streaming the bytes into blob storage first
@@ -1181,35 +1198,16 @@ async fn create_route(
     Ok((status, Json(item)).into_response())
 }
 
-/// `PUT /files/{id}/content`.
-async fn replace_route(
-    State(ctx): State<ModuleCtx>,
-    principal: HouseholdPrincipal,
-    Path(id): Path<Uuid>,
-    if_match: IfMatch,
-    body: Bytes,
-) -> Result<Json<NodeItem>, Problem> {
-    let request: ReplaceContent = serde_json::from_slice(&body)
-        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
-    Ok(Json(
-        replace(&ctx, &principal, id, request, &if_match).await?,
-    ))
-}
-
 /// The content-write routes of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
-    let op = |id: &str| {
-        OperationBuilder::new()
-            .operation_id(Some(id))
-            .tag("files")
-            .build()
-    };
     // Both attach a blob the caller uploaded, so both need the upload scope too.
     let create_meta = RouteMeta::rest(&Method::POST)
         .with_extra_scope("core:write")
         .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
-    let replace_meta = RouteMeta::rest(&Method::PUT).with_extra_scope("core:write");
+    let replace_meta = RouteMeta::rest(&Method::PUT)
+        .with_extra_scope("core:write")
+        .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
     vec![
         submissions::route(),
         RouteSpec::new(
@@ -1228,8 +1226,8 @@ pub fn routes() -> Vec<RouteSpec> {
             1,
             Method::PUT,
             "/files/{id}/content",
-            put(replace_route),
-            op("replaceFileContent"),
+            put(guarded::replace_route),
+            guarded::operation(),
         )
         .with_meta(replace_meta),
     ]
