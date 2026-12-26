@@ -348,7 +348,10 @@ async fn an_update_without_the_step_is_reported() {
     let token = web(&f, f.account).await;
     let record =
         serde_json::json!({"at": "2026-12-26T10:30:00Z", "outcome": "no_step", "reason": null});
-    std::fs::write(&file, record.to_string()).unwrap();
+    // While a start is still migrating the record carries a mark that the API never returns.
+    let mut marked = record.clone();
+    marked["in_progress"] = true.into();
+    std::fs::write(&file, marked.to_string()).unwrap();
 
     let reply = f.rest(&token, "GET", PATH, None);
     assert_eq!(reply.status, 200, "{}", reply.text);

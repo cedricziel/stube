@@ -155,6 +155,13 @@ Going back SHALL consist of stopping the stack, restoring the newest `pre-upgrad
 - **WHEN** the server applies migrations and `update.json` has an `at` later than the newest earlier `applied_at`
 - **THEN** the record is left as the step wrote it
 
+#### Scenario: A start that dies half-way
+
+- **WHEN** a start applied some of the migrations of an update and died before the next one, and the container restarts without the step running again
+- **THEN** the record keeps what was decided for that update: a `copied` record stays `copied` and a `no_step` record stays `no_step`
+- **AND** the server wrote that decision before the first migration, as a mark on the record (a member `GET /api/v1/system/backup` and MCP never return), took a marked record for the decision of the start before, and cleared the mark once a start migrated everything, so a later update is judged on its own
+- **AND** when the mark cannot be written or cleared, only a log line remains and the start goes on
+
 #### Scenario: Nothing to note
 
 - **WHEN** the database is new (the ledger was empty), no migration was applied by this start, or the server restarts after an update
