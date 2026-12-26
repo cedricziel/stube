@@ -436,12 +436,24 @@ async fn write_renames_on_request() {
     let write = |token: &str, args: &Value| f.mcp_call(token, "files_write", args);
     let first = write(&agent, &original);
     assert_eq!(first.structured()["name"], "Route.md", "{}", first.text);
-    assert_eq!(write(&agent, &original).tool_problem()["status"], 409);
+    let problem = |value: &Value, status: u16, kind: &str| {
+        assert_eq!(value["status"], status);
+        assert_eq!(value["type"], format!("urn:stube:problem:{kind}"));
+    };
+    let mut fail = original.clone();
+    fail["on_conflict"] = json!("fail");
+    for input in [&original, &fail] {
+        problem(
+            write(&agent, input).tool_problem(),
+            409,
+            "files:name-conflict",
+        );
+    }
 
     let mut overwrite = original.clone();
     overwrite["on_conflict"] = json!("replace");
     overwrite["content"] = json!("must not overwrite");
-    assert_eq!(write(&agent, &overwrite).tool_problem()["status"], 400);
+    problem(write(&agent, &overwrite).tool_problem(), 400, "validation");
 
     let mut args = json!({"parent":root,"name":"Route.md","content":"offline","on_conflict":"rename","idempotency_key":"copy-mcp"});
     let sibling = write(&agent, &args);
@@ -484,14 +496,13 @@ async fn write_renames_on_request() {
     f.approve_account(other).await;
     let outsider = f.token_for(other, "agent", SCOPES, "/mcp");
     args["idempotency_key"] = json!("denied");
-    assert_eq!(write(&outsider, &args).tool_problem()["status"], 404);
-    assert_eq!(
-        create(&f.token_for(other, "user", SCOPES, "/api"), "denied-rest").status,
-        404
-    );
+    problem(write(&outsider, &args).tool_problem(), 404, "not-found");
+    let denied = create(&f.token_for(other, "user", SCOPES, "/api"), "denied-rest");
+    assert_eq!(denied.status, 404);
+    problem(&denied.body, 404, "not-found");
     args["private_home_only"] = json!(true);
     args["idempotency_key"] = json!("private");
-    assert_eq!(write(&agent, &args).tool_problem()["status"], 403);
+    problem(write(&agent, &args).tool_problem(), 403, "forbidden");
 
     for (item, expected) in [
         (first.structured(), "online"),
