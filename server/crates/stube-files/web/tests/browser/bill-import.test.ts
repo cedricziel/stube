@@ -52,6 +52,16 @@ async function review(shared = false) {
     new File([key], "private.key"),
   );
   (await screen.findByRole("button", { name: "Import scan" })).click();
+  const input = await screen.findByLabelText("Bill photo");
+  const transfer = new DataTransfer();
+  transfer.items.add(new File(["private"], "scan.png"));
+  const drop = new DragEvent("drop", {
+    bubbles: true,
+    cancelable: true,
+    dataTransfer: transfer,
+  });
+  input.dispatchEvent(drop);
+  expect(drop.defaultPrevented).toBe(true);
   const photo = await (
     await fetch(document.createElement("canvas").toDataURL())
   ).blob();
