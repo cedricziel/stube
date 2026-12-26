@@ -114,7 +114,7 @@ export function splitPath(
   line: string,
 ): readonly [above: string, last: string] {
   const at = line.lastIndexOf(" › ");
-  return at < 0 ? ["", line] : [line.slice(0, at + 3), line.slice(at + 3)];
+  return at < 0 ? ["", line] : [line.slice(0, at), line.slice(at + 3)];
 }
 
 /**
