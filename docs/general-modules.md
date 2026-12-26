@@ -2,6 +2,8 @@
 
 Stube Hub shows the apps your household has turned on. **Files** and **Photos** open inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
 
+To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes.
+
 If someone just added you to a household, tap **Refresh households** beside your household name in Settings. You stay in your current household until you choose another one.
 
 If a switch fails, you stay in your current household. Tap **Try again** to retry a temporary failure. If your membership ended, Hub removes that household from the list and stops offering a retry.

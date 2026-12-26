@@ -22,6 +22,7 @@ class HouseholdSwitcher extends StatefulWidget {
     required this.session,
     required this.httpClient,
     required this.switchTo,
+    required this.openMembers,
     required this.onSignInAgain,
     required this.onAuthenticationFailure,
     super.key,
@@ -35,6 +36,9 @@ class HouseholdSwitcher extends StatefulWidget {
 
   /// Switches to the chosen household.
   final SwitchHousehold switchTo;
+
+  /// Opens the active household's roster.
+  final ValueChanged<MyHousehold> openMembers;
 
   /// Starts sign-in again, when the token may not read the households.
   final VoidCallback onSignInAgain;
@@ -282,6 +286,12 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         row,
+        if (_current case final current? when _problem == null && !_switching)
+          StubeValueTile(
+            title: 'Household members',
+            value: 'People and roles',
+            onTap: () => widget.openMembers(current),
+          ),
         if (notice != null) ...<Widget>[
           SizedBox(height: tokens.space2),
           Semantics(
