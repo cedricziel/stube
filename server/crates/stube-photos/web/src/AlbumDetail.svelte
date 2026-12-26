@@ -4,9 +4,7 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
-  import AddPhotos from "./AddPhotos.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
-  import EditAlbumDialog from "./EditAlbumDialog.svelte";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
   import { uploading } from "./upload-context.ts";
@@ -79,6 +77,13 @@
   let album: AlbumDetailData | null = $state(null);
   let editing = $state(false);
   let adding = $state(false);
+  // Rarely opened, so each is fetched when it is first asked for; see the module's bundle budget.
+  let addDialog: Promise<typeof import("./AddPhotos.svelte")> | undefined = $state.raw();
+  let editDialog: Promise<typeof import("./EditAlbumDialog.svelte")> | undefined = $state.raw();
+  $effect(() => {
+    if (adding) addDialog ??= import("./AddPhotos.svelte");
+    if (editing) editDialog ??= import("./EditAlbumDialog.svelte");
+  });
   /** Files of the computer that wait in the Add photos dialog. */
   let staged = $state.raw<readonly File[]>([]);
   const canUpload = uploading();
@@ -356,34 +361,42 @@
     <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
     {#if album.role !== "owner" && ownerName}<p class="owner">Shared by {ownerName}</p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
-    <EditAlbumDialog
-      bind:open={editing}
-      {api}
-      {signal}
-      {album}
-      onsaved={saved}
-      onrefresh={reread}
-    />
+    {#if editDialog}
+      {#await editDialog then { default: EditAlbumDialog }}
+        <EditAlbumDialog
+          bind:open={editing}
+          {api}
+          {signal}
+          {album}
+          onsaved={saved}
+          onrefresh={reread}
+        />
+      {/await}
+    {/if}
     {#if offersAdding(album)}
       {@const target = album.id}
-      <AddPhotos
-        bind:open={adding}
-        bind:staged
-        {api}
-        {signal}
-        id={target}
-        title={album.title}
-        onadded={(message: string) => {
-          onadded?.(target);
-          if (album?.id !== target) return;
-          adds += 1;
-          onannounce(message);
-          void reread();
-        }}
-        onrefused={() => {
-          if (album?.id === target) void load(target);
-        }}
-      />
+      {#if addDialog}
+        {#await addDialog then { default: AddPhotos }}
+          <AddPhotos
+            bind:open={adding}
+            bind:staged
+            {api}
+            {signal}
+            id={target}
+            title={album.title}
+            onadded={(message: string) => {
+              onadded?.(target);
+              if (album?.id !== target) return;
+              adds += 1;
+              onannounce(message);
+              void reread();
+            }}
+            onrefused={() => {
+              if (album?.id === target) void load(target);
+            }}
+          />
+        {/await}
+      {/if}
     {/if}
     {#key `${album.id}:${album.sort}:${String(adds)}`}
       <AlbumPhotos

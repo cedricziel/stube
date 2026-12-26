@@ -24,7 +24,6 @@
   import AlbumGrid from "./AlbumGrid.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
-  import LeftBehindAlbums from "./LeftBehindAlbums.svelte";
   import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
 
   let {
@@ -599,17 +598,19 @@
   aria-busy={status === "loading" || undefined}
 >
   {#if listing === "left"}
-    <LeftBehindAlbums
-      {api}
-      signal={controller.signal}
-      albums={leftBehind}
-      names={formers}
-      onback={backFromLeftBehind}
-      ondeleted={(id: string) => {
-        leftBehind = leftBehind.filter((album) => album.id !== id);
-      }}
-      {onannounce}
-    />
+    {#await import("./LeftBehindAlbums.svelte") then { default: LeftBehindAlbums }}
+      <LeftBehindAlbums
+        {api}
+        signal={controller.signal}
+        albums={leftBehind}
+        names={formers}
+        onback={backFromLeftBehind}
+        ondeleted={(id: string) => {
+          leftBehind = leftBehind.filter((album) => album.id !== id);
+        }}
+        {onannounce}
+      />
+    {/await}
   {:else}
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
