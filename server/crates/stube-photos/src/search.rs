@@ -2,7 +2,7 @@
 //! document per eligible asset and the paging a reindex walks them by.
 //!
 //! A document holds what finds a photo for its viewers: description, file name, camera and
-//! capture month. Nothing that names a place, a path, a person or a per-account choice.
+//! capture month (in German and in English). Nothing that names a place, a path, a person or a per-account choice.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -304,7 +304,7 @@ pub(crate) fn title_of(description: Option<&str>, file_name: &str) -> String {
 fn body_of(row: &AssetRow) -> String {
     let month = row
         .taken_local
-        .map(|taken| format!("{} {}", taken.month(), taken.year()));
+        .map(|taken| format!("{} {}", month_words(taken.month()), taken.year()));
     let video = (row.kind == "video").then(|| "video".to_owned());
     let parts = [
         row.description.clone(),
@@ -323,6 +323,30 @@ fn body_of(row: &AssetRow) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     cut(&body, MAX_BODY_BYTES)
+}
+
+/// A month by its English and its German name, once when they are the same (`April`): a
+/// household searches `July` or `Juli` for the same photos. The letter fold of search lets
+/// `Maerz` and `Marz` find `März`.
+fn month_words(month: time::Month) -> &'static str {
+    use time::Month::{
+        April, August, December, February, January, July, June, March, May, November, October,
+        September,
+    };
+    match month {
+        January => "January Januar",
+        February => "February Februar",
+        March => "March März",
+        April => "April",
+        May => "May Mai",
+        June => "June Juni",
+        July => "July Juli",
+        August => "August",
+        September => "September",
+        October => "October Oktober",
+        November => "November",
+        December => "December Dezember",
+    }
 }
 
 /// The file name without its extension, split into words at `_`, `-` and `.`: full-text
@@ -410,7 +434,7 @@ pub(crate) mod tests {
         assert_eq!(document.title, "Beach day");
         assert_eq!(
             document.body,
-            "Beach day\nsecond line\nIMG_0001.jpg\nIMG 0001\nCanon\nEOS R5\nRF 24-70mm\nJuly 2026"
+            "Beach day\nsecond line\nIMG_0001.jpg\nIMG 0001\nCanon\nEOS R5\nRF 24-70mm\nJuly Juli 2026"
         );
         assert_eq!(document.created_at, asset.taken_at);
         assert_eq!(document.updated_at, asset.updated_at);
@@ -455,7 +479,29 @@ pub(crate) mod tests {
     fn capture_month_comes_from_taken_local() {
         let body = document(&row()).unwrap().body;
 
-        assert!(body.lines().any(|line| line == "July 2026"), "{body}");
+        assert!(body.lines().any(|line| line == "July Juli 2026"), "{body}");
+    }
+
+    #[test]
+    fn every_month_is_named_in_german_and_english() {
+        let expected = [
+            "January Januar",
+            "February Februar",
+            "March März",
+            "April",
+            "May Mai",
+            "June Juni",
+            "July Juli",
+            "August",
+            "September",
+            "October Oktober",
+            "November",
+            "December Dezember",
+        ];
+        for (index, words) in expected.into_iter().enumerate() {
+            let month = time::Month::try_from(u8::try_from(index + 1).unwrap()).unwrap();
+            assert_eq!(month_words(month), words, "{month}");
+        }
     }
 
     #[test]
@@ -467,7 +513,10 @@ pub(crate) mod tests {
 
         let body = document(&asset).unwrap().body;
 
-        assert!(!body.contains("2026") && !body.contains("July"), "{body}");
+        assert!(
+            !body.contains("2026") && !body.contains("July") && !body.contains("Juli"),
+            "{body}"
+        );
     }
 
     use crate::test_support::{begin, household, migrated};
