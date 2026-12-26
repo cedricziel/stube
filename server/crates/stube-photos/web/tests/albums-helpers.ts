@@ -64,6 +64,8 @@ afterEach(() => {
 });
 
 export interface Options {
+  /** The host has a save dialog of its own, as the Hub app's web view does. */
+  readonly hub?: boolean;
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
   /** Answers the sidebar's reads of the lists, which are empty otherwise. */
@@ -93,6 +95,7 @@ export function open(path: string, options: Options = {}) {
   const ctx: TestContext = createTestContext({
     module: { id: "photos", version: "0.1.0" },
     route: path,
+    ...(options.hub ? { save: () => Promise.resolve({ saved: false }) } : {}),
     ...(options.session
       ? { session: { kind: options.session.kind, role: options.session.role } }
       : {}),

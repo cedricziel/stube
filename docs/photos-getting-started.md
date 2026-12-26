@@ -191,9 +191,11 @@ You can close the Photos window in the web desktop while files upload, but keep 
 Current `main`, unreleased: Photos on the web can download photos you can see.
 
 - **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
-- **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered when you open Photos through a shared link.
+- **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
 
-Photos says what is coming, for example "Downloading 223 items, about 1.8 GB." Your browser then saves a file called `Photos 2026-07-12.zip`, or the album's name, and shows its own progress. The size is a guess made when you chose Download. If nothing starts, choose **Didn't start? Try again**. If there is nothing to download, because the photos were removed meanwhile, Photos says so and starts nothing.
+Download is not offered when you open Photos through a shared link, nor in the Stube app yet. In the app, open Photos in a web browser to download.
+
+Photos says what is coming, below the buttons, for example "Downloading 12 items, about 31.2 MB." Your browser then saves a file called `Photos 2026-07-12.zip`, or the album's name, and shows its own progress. The size is a guess made when you chose Download. If nothing starts, choose **Didn't start? Try again**. If there is nothing to download, because the photos were removed meanwhile, Photos says so and starts nothing.
 
 ![Synthetic photos selected on the web, with what Download says](images/photos-getting-started/download-selection-web.png)
 

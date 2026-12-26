@@ -5,6 +5,7 @@
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
   import DownloadButton from "./DownloadButton.svelte";
+  import { offersDownload } from "./download.ts";
   import AddPhotos from "./AddPhotos.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
@@ -78,6 +79,8 @@
   let heading: HTMLElement | undefined = $state();
   let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
   let album: AlbumDetailData | null = $state(null);
+  /** How many photos the album shows, as its list has loaded them; Download waits for one. */
+  let photos = $state(0);
   let editing = $state(false);
   let adding = $state(false);
   /** Files of the computer that wait in the Add photos dialog. */
@@ -313,9 +316,6 @@
         }}>Add photos</Button
       >
     {/if}
-    {#if status === "ready" && album && ctx.session.kind !== "link"}
-      <DownloadButton {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
-    {/if}
     {#if status === "ready" && album?.role === "owner"}
       <Button
         onclick={() => {
@@ -352,6 +352,10 @@
           onback();
         }}
       />
+    {/if}
+    <!-- Last, so that it moves none of the buttons when the photos arrive. -->
+    {#if status === "ready" && album && photos > 0 && offersDownload(ctx)}
+      <DownloadButton {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
     {/if}
   </div>
   {#if status === "loading"}
@@ -400,6 +404,9 @@
           heading?.focus();
         }}
         onshown={shown}
+        oncount={(count: number) => {
+          photos = count;
+        }}
         onstale={stale}
         {onremovalstart}
         {onremovalsettled}

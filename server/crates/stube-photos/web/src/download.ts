@@ -1,11 +1,28 @@
-import { ProblemError, type ApiAccess } from "@stube/sdk";
+import { ProblemError, type ApiAccess, type ModuleContext } from "@stube/sdk";
 import { saveBlob, clipName, filenameFrom } from "./save.ts";
 import { localId, motionPath, originalPath, throwProblem, type TimelineAsset } from "./timeline.ts";
 
-/** What to download: the photos a selection holds, or one album. */
+/**
+ * What to download: the photos a selection holds, by id, or one album. A selection of exactly one
+ * photo that is loaded passes it as `file`, and goes as that file; whatever else is selected, loaded
+ * or not, goes as a ZIP of what the ids say.
+ */
 export type Target =
-  | { readonly assets: readonly TimelineAsset[] }
+  | {
+      readonly assets: readonly string[];
+      readonly file?: TimelineAsset | undefined;
+    }
   | { readonly album: string };
+
+/** Whether Photos offers Download here: not in a link session, and not in the Hub's web view. */
+export function offersDownload(
+  ctx: Pick<ModuleContext, "session" | "objects">,
+): boolean {
+  // The Hub's web view is the host that has `objects.save`. It cancels the link navigation that
+  // starts a download (`ModuleWebViewNavigation` follows only the host's own page), so there the
+  // button would do nothing.
+  return ctx.session.kind !== "link" && ctx.objects.save === undefined;
+}
 
 /** What `POST /downloads` answers: where to get the ZIP, and what is in it. */
 export interface Made {
@@ -55,9 +72,7 @@ const PATH = "/api/photos/v1/downloads";
 /** Asks for an address; a problem of the server is thrown as a `ProblemError`. */
 export async function ask(api: ApiAccess, target: Target, signal: AbortSignal): Promise<Made> {
   const body =
-    "album" in target
-      ? { album: target.album }
-      : { assets: target.assets.map((asset) => asset.id) };
+    "album" in target ? { album: target.album } : { assets: target.assets };
   const response = await api.fetch(PATH, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -81,9 +96,13 @@ export function open(api: ApiAccess, made: Made): void {
   link.click();
 }
 
-/** Whether `asset` is downloaded as it is, with no ZIP: one photo or video, a Live Photo included. */
-const alone = (target: Target): target is { assets: readonly [TimelineAsset] } =>
-  "assets" in target && target.assets.length === 1;
+/** The photo that goes as its own file, with no ZIP: the one selected photo, when it is loaded. */
+const alone = (target: Target): TimelineAsset | undefined =>
+  "assets" in target &&
+  target.assets.length === 1 &&
+  target.file?.id === target.assets[0]
+    ? target.file
+    : undefined;
 
 /**
  * One photo as its own file, and for a Live Photo its clip after it, as the viewer does. A clip
@@ -133,10 +152,9 @@ async function start(
   signal: AbortSignal,
   locale?: string,
 ): Promise<Outcome> {
-  if (alone(target)) {
-    const [asset] = target.assets;
-    return { kind: "file", clipGone: await saveOriginal(api, asset, signal) };
-  }
+  const file = alone(target);
+  if (file)
+    return { kind: "file", clipGone: await saveOriginal(api, file, signal) };
   const made = await ask(api, target, signal);
   if (made.items === 0) return { kind: "nothing" };
   if (signal.aborted) return { kind: "nothing" };

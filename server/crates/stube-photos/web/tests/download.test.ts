@@ -33,8 +33,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const timeline = (count: number, extra: Partial<TimelineAsset> = {}): TimelineAsset[] =>
-  Array.from({ length: count }, (_, n) => photo(n + 1, extra) as unknown as TimelineAsset);
+const ids = (count: number): string[] =>
+  Array.from({ length: count }, (_, n) => asset(n + 1));
+
+/** One loaded photo, selected alone: the case that goes as the file itself. */
+const alone = (extra: Partial<TimelineAsset> = {}) => ({
+  assets: ids(1),
+  file: photo(1, extra) as unknown as TimelineAsset,
+});
 
 interface Calls {
   readonly requests: { method: string; path: string; body: unknown }[];
@@ -76,7 +82,7 @@ const press = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 describe("Download", () => {
   it("downloads_a_selection_as_one_zip", async () => {
     const api = fake();
-    const target = { assets: timeline(2) };
+    const target = { assets: ids(2) };
     render(DownloadButton, { props: { api, signal, target } });
 
     await press("Download");
@@ -102,7 +108,9 @@ describe("Download", () => {
   });
 
   it("says_what_is_coming", async () => {
-    render(DownloadButton, { props: { api: fake(), signal, target: { assets: timeline(2) }, locale: "en" } });
+    render(DownloadButton, {
+      props: { api: fake(), signal, target: { assets: ids(2) }, locale: "en" },
+    });
 
     await press("Download");
 
@@ -115,7 +123,7 @@ describe("Download", () => {
 
   it("one_photo_downloads_itself", async () => {
     const api = fake();
-    render(DownloadButton, { props: { api, signal, target: { assets: timeline(1) } } });
+    render(DownloadButton, { props: { api, signal, target: alone() } });
 
     await press("Download");
 
@@ -126,9 +134,52 @@ describe("Download", () => {
     expect(links).toEqual([]);
   });
 
+  it("the_selection_decides_not_what_is_loaded", async () => {
+    const api = fake();
+    // Three are selected, one of them is loaded: all three go, as a ZIP.
+    render(DownloadButton, {
+      props: {
+        api,
+        signal,
+        target: { assets: ids(3), file: photo(1) as unknown as TimelineAsset },
+      },
+    });
+
+    await press("Download");
+
+    await waitFor(() => {
+      expect(links).toHaveLength(1);
+    });
+    expect(api.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/photos/v1/downloads",
+        body: { assets: ids(3) },
+      },
+    ]);
+    expect(saved).toEqual([]);
+  });
+
+  it("one_selected_photo_that_is_not_loaded_goes_as_a_zip", async () => {
+    const api = fake();
+    render(DownloadButton, {
+      props: { api, signal, target: { assets: ids(1) } },
+    });
+
+    await press("Download");
+
+    await waitFor(() => {
+      expect(links).toHaveLength(1);
+    });
+    expect(api.requests[0]?.body).toEqual({ assets: ids(1) });
+    expect(saved).toEqual([]);
+  });
+
   it("one_live_photo_downloads_as_today", async () => {
     const api = fake();
-    render(DownloadButton, { props: { api, signal, target: { assets: timeline(1, { has_motion: true }) } } });
+    render(DownloadButton, {
+      props: { api, signal, target: alone({ has_motion: true }) },
+    });
 
     await press("Download");
 
@@ -144,7 +195,9 @@ describe("Download", () => {
 
   it("a_live_photo_whose_clip_is_gone_still_downloads", async () => {
     const api = fake(undefined, () => new Response(null, { status: 404 }));
-    render(DownloadButton, { props: { api, signal, target: { assets: timeline(1, { has_motion: true }) } } });
+    render(DownloadButton, {
+      props: { api, signal, target: alone({ has_motion: true }) },
+    });
 
     await press("Download");
 
@@ -168,7 +221,9 @@ describe("Download", () => {
       json(made(), { status: 201 }),
       json(made({ download: "/api/photos/v1/downloads/tok-2" }), { status: 201 }),
     ]);
-    render(DownloadButton, { props: { api, signal, target: { assets: timeline(2) } } });
+    render(DownloadButton, {
+      props: { api, signal, target: { assets: ids(2) } },
+    });
     await press("Download");
     await screen.findByText(/Downloading/);
 
@@ -198,11 +253,13 @@ describe("Download", () => {
   });
 
   it("says_it_could_not_start_for_any_other_failure", async () => {
-    render(DownloadButton, { props: {
-      api: fake([problem("Boom", 500)]),
-      signal,
-      target: { assets: timeline(2) },
-    } });
+    render(DownloadButton, {
+      props: {
+        api: fake([problem("Boom", 500)]),
+        signal,
+        target: { assets: ids(2) },
+      },
+    });
 
     await press("Download");
 
@@ -211,21 +268,30 @@ describe("Download", () => {
   });
 
   it("a_note_does_not_outlive_its_selection", async () => {
-    const view = render(DownloadButton, { props: { api: fake(), signal, target: { assets: timeline(2) } } });
+    const view = render(DownloadButton, {
+      props: { api: fake(), signal, target: { assets: ids(2) } },
+    });
     await press("Download");
     await screen.findByText(/Downloading/);
 
-    await view.rerender({ target: { assets: timeline(3) } });
+    await view.rerender({ target: { assets: ids(3) } });
 
     expect(screen.queryByText(/Downloading/)).toBeNull();
   });
 });
+
+const photosIn = (count: number) => () =>
+  json({
+    items: Array.from({ length: count }, (_, n) => photo(n + 1)),
+    next_cursor: null,
+  });
 
 describe("Download on the album screen", () => {
   it("an_album_offers_download_and_asks_for_that_album", async () => {
     const requests: { path: string; body: unknown }[] = [];
     open(albumPath(album(1).id), {
       detail: () => json(detailOf(1)),
+      assets: photosIn(2),
       other: (url, init) => {
         if (url.pathname !== "/api/photos/v1/downloads") return undefined;
         requests.push({ path: url.pathname, body: JSON.parse(typeof init?.body === "string" ? init.body : "null") });
@@ -234,7 +300,9 @@ describe("Download on the album screen", () => {
     });
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
 
-    await press("Download");
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Download" }),
+    );
 
     await waitFor(() => {
       expect(links).toHaveLength(1);
@@ -243,26 +311,97 @@ describe("Download on the album screen", () => {
   });
 
   it("a_shared_viewer_may_download_too", async () => {
-    open(albumPath(album(1).id), { detail: () => json(detailOf(1, { role: "viewer" })) });
+    open(albumPath(album(1).id), {
+      detail: () => json(detailOf(1, { role: "viewer" })),
+      assets: photosIn(1),
+    });
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
 
-    expect(screen.getByRole("button", { name: "Download" })).not.toBeNull();
+    expect(
+      await screen.findByRole("button", { name: "Download" }),
+    ).not.toBeNull();
+  });
+
+  it("an_album_that_shows_no_photos_offers_no_download", async () => {
+    open(albumPath(album(1).id), {
+      detail: () => json(detailOf(1)),
+      assets: photosIn(0),
+    });
+    await screen.findByRole("heading", { level: 1, name: "Album 1" });
+    await screen.findByText("Photos added to it show up here.");
+
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+  });
+
+  it("the_hub_offers_no_download_for_an_album", async () => {
+    open(albumPath(album(1).id), {
+      hub: true,
+      detail: () => json(detailOf(1)),
+      assets: photosIn(2),
+    });
+    await screen.findByRole("heading", { level: 1, name: "Album 1" });
+    await screen.findByRole("button", { name: /Edit/ });
+
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
   });
 });
 
+const twoInJuly = (url: URL) =>
+  url.pathname.endsWith("/2026-07")
+    ? json(
+        { items: [photo(1), photo(2)] },
+        { headers: { "content-type": "application/json", etag: '"c"' } },
+      )
+    : undefined;
+
+async function selectJuly(): Promise<HTMLElement> {
+  await fireEvent.click(await screen.findByRole("button", { name: "Select" }));
+  await fireEvent.click(
+    await screen.findByRole("button", { name: /^Select .*2026/ }),
+  );
+  return screen.findByRole("toolbar", { name: "Selection" });
+}
+
 describe("Download on the timeline", () => {
   it("a_selection_offers_download", async () => {
+    open("/", { timeline: twoInJuly });
+
+    const bar = await selectJuly();
+
+    expect(
+      within(bar).getByRole("button", { name: "Download" }),
+    ).not.toBeNull();
+  });
+
+  it("a_selection_asks_for_the_photos_it_holds", async () => {
+    const requests: unknown[] = [];
     open("/", {
-      timeline: (url) =>
-        url.pathname.endsWith("/2026-07")
-          ? json({ items: [photo(1), photo(2)] }, { headers: { "content-type": "application/json", etag: '"c"' } })
-          : undefined,
+      timeline: twoInJuly,
+      other: (url, init) => {
+        if (url.pathname !== "/api/photos/v1/downloads") return undefined;
+        requests.push(
+          JSON.parse(typeof init?.body === "string" ? init.body : "null"),
+        );
+        return json(made(), { status: 201 });
+      },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: "Select" }));
-    await fireEvent.click(await screen.findByRole("button", { name: /^Select .*2026/ }));
+    const bar = await selectJuly();
 
-    const bar = await screen.findByRole("toolbar", { name: "Selection" });
+    await fireEvent.click(
+      within(bar).getByRole("button", { name: "Download" }),
+    );
 
-    expect(within(bar).getByRole("button", { name: "Download" })).not.toBeNull();
+    await waitFor(() => {
+      expect(links).toHaveLength(1);
+    });
+    expect(requests).toEqual([{ assets: [asset(1), asset(2)] }]);
+  });
+
+  it("the_hub_offers_no_download_for_a_selection", async () => {
+    open("/", { hub: true, timeline: twoInJuly });
+
+    const bar = await selectJuly();
+
+    expect(within(bar).queryByRole("button", { name: "Download" })).toBeNull();
   });
 });

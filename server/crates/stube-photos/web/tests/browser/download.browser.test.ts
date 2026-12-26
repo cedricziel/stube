@@ -9,7 +9,7 @@ import "../../../../../../web/packages/tokens/dist/typography.css";
 const ALBUM = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const tile = (n: number) => ({
   id: `stube:photos:asset:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`,
-  taken_local: `2026-07-1${String(n)}T10:00:00`,
+  taken_local: `2026-07-${String(n).padStart(2, "0")}T10:00:00`,
   w: 1200,
   h: 800,
   kind: "photo",
@@ -18,12 +18,46 @@ const tile = (n: number) => ({
   thumbhash: null,
   thumb_v: "v1",
 });
+/** The photos of the month and of the album: what the note says matches what is on the page. */
+const PHOTOS = 12;
 const made = {
   download: "/api/photos/v1/downloads/tok",
   name: "Summer.zip",
-  items: 223,
-  bytes: 1_800_000_000,
+  items: PHOTOS,
+  bytes: PHOTOS * 2_600_000,
 };
+
+/** A small picture of a sunny hill, in colours that depend on `n`, so that tiles differ. */
+const pictures = new Map<string, string>();
+function picture(n: number): string {
+  const cached = pictures.get(String(n));
+  if (cached) return cached;
+  const canvas = document.createElement("canvas");
+  canvas.width = 300;
+  canvas.height = 200;
+  const paint = canvas.getContext("2d");
+  if (!paint) return "";
+  const hue = (n * 47) % 360;
+  const sky = paint.createLinearGradient(0, 0, 0, 200);
+  sky.addColorStop(0, `hsl(${String(hue)} 60% 62%)`);
+  sky.addColorStop(1, `hsl(${String((hue + 40) % 360)} 70% 85%)`);
+  paint.fillStyle = sky;
+  paint.fillRect(0, 0, 300, 200);
+  paint.fillStyle = "#fff6";
+  paint.beginPath();
+  paint.arc(60 + ((n * 23) % 180), 50, 22, 0, 2 * Math.PI);
+  paint.fill();
+  paint.fillStyle = `hsl(${String((hue + 120) % 360)} 35% 38%)`;
+  paint.beginPath();
+  paint.moveTo(0, 200);
+  paint.lineTo(0, 140 - (n % 4) * 8);
+  paint.quadraticCurveTo(150, 90 + (n % 5) * 10, 300, 150);
+  paint.lineTo(300, 200);
+  paint.fill();
+  const url = canvas.toDataURL("image/jpeg", 0.8);
+  pictures.set(String(n), url);
+  return url;
+}
 
 const json = (body: unknown, init: ResponseInit = {}) =>
   new Response(JSON.stringify(body), {
@@ -70,7 +104,15 @@ async function open(route: string, width: number, height = 700): Promise<void> {
       locale: "en-US",
     },
   });
-  const items = [tile(1), tile(2), tile(3)];
+  const items = Array.from({ length: PHOTOS }, (_, n) => tile(n + 1));
+  // The real thumbnail route is not served here: give each tile a picture of its own.
+  ctx.api.mediaUrl = (path: string) => {
+    const found = /assets\/([^/]+)\/thumbnail/.exec(path);
+    const n = found
+      ? Number(/(\d+)$/.exec(decodeURIComponent(found[1] ?? ""))?.[1])
+      : 0;
+    return found ? picture(n) : path;
+  };
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, location.origin);
     if (url.pathname === "/api/photos/v1/downloads" && init?.method === "POST")
@@ -105,6 +147,8 @@ async function open(route: string, width: number, height = 700): Promise<void> {
           updated_at: "2026-07-12T10:00:00Z",
         }),
       );
+    if (/^\/api\/photos\/v1\/albums\/[^/]+\/assets$/.test(url.pathname))
+      return Promise.resolve(json({ items, next_cursor: null }));
     return Promise.resolve(json({ items: [], next_cursor: null }));
   };
   const handle = mount(element, ctx);
@@ -126,7 +170,7 @@ function fits(): void {
 
 async function selectMonth(): Promise<void> {
   await waitFor(() => {
-    expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(PHOTOS);
   });
   await userEvent.click(screen.getByRole("button", { name: "Select" }));
   await userEvent.click(
@@ -134,7 +178,60 @@ async function selectMonth(): Promise<void> {
   );
 }
 
+const place = (node: Element): number[] => {
+  const box = node.getBoundingClientRect();
+  return [box.left, box.top, box.width, box.height].map(Math.round);
+};
+
+/** Press Download and check that the note comes below every button, flush with the row's left edge, and moves none. */
+async function noteMovesNothing(row: string): Promise<void> {
+  const container = document.querySelector(row);
+  if (!container) throw new Error(`no ${row}`);
+  const buttons = () => [...container.querySelectorAll(":scope > button")];
+  const before = buttons().map(place);
+  expect(before.length).toBeGreaterThan(1);
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Download" }),
+  );
+  const note = await screen.findByText(/Downloading 12 items/);
+
+  expect(buttons().map(place)).toEqual(before);
+  const box = note.getBoundingClientRect();
+  expect(box.top).toBeGreaterThanOrEqual(
+    Math.max(
+      ...buttons().map((button) => button.getBoundingClientRect().bottom),
+    ),
+  );
+  expect(Math.round(box.left)).toBe(
+    Math.round(container.getBoundingClientRect().left),
+  );
+  const retry = await screen.findByRole("button", {
+    name: "Didn't start? Try again",
+  });
+  expect(retry.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    Math.max(
+      ...buttons().map((button) => button.getBoundingClientRect().bottom),
+    ),
+  );
+}
+
 describe.each([320, 414, 1280])("Download at %s px", (width) => {
+  it("the_note_moves_no_button_in_the_selection_bar", async () => {
+    await open("/", width);
+    await selectMonth();
+    await screen.findByRole("button", { name: "Download" });
+
+    await noteMovesNothing('[role="toolbar"][aria-label="Selection"]');
+  });
+
+  it("the_note_moves_no_button_in_the_album_header", async () => {
+    await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
+    await screen.findByRole("button", { name: "Download" });
+
+    await noteMovesNothing(".head");
+  });
+
   it("a_selection_downloads_from_the_toolbar_and_fits", async () => {
     await open("/", width);
     await selectMonth();
@@ -152,7 +249,7 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
       ).toEqual([[true, made.name]]);
     });
     await expect
-      .element(page.getByText(/Downloading 223 items, about 1\.8 GB\./))
+      .element(page.getByText(/Downloading 12 items, about 31\.2 MB\./))
       .toBeVisible();
     fits();
   });
@@ -187,11 +284,15 @@ describe.runIf(import.meta.env["VITE_CAPTURE"])("The pictures", () => {
     document.body.style.cssText =
       "margin:0;background:var(--surface);color:var(--ink)";
     await open(route, width, 560);
+    const root = document.body.firstElementChild;
+    if (!(root instanceof HTMLElement)) throw new Error("nothing mounted");
+    root.style.background = "var(--surface)";
+    root.style.height = "560px";
     if (select) await selectMonth();
     await userEvent.click(
       await screen.findByRole("button", { name: "Download" }),
     );
-    await expect.element(page.getByText(/Downloading 223 items/)).toBeVisible();
+    await expect.element(page.getByText(/Downloading 12 items/)).toBeVisible();
     await Promise.all(
       document
         .getAnimations()
@@ -199,12 +300,12 @@ describe.runIf(import.meta.env["VITE_CAPTURE"])("The pictures", () => {
     );
     if (theme === "light" && width === 720)
       await page.screenshot({
-        element: document.body,
+        element: root,
         path: `${guide}/${name}.png`,
       });
     if (evidence)
       await page.screenshot({
-        element: document.body,
+        element: root,
         path: `${evidence}/${name}-${theme === "light" ? "day" : "evening"}-${String(width)}.png`,
       });
   };

@@ -6,6 +6,7 @@
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner, Toolbar } from "@stube/ui";
   import DownloadButton from "./DownloadButton.svelte";
+  import { offersDownload } from "./download.ts";
   import Albums from "./Albums.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
@@ -1523,8 +1524,13 @@
         {#if albumsAllowed}
           <Button disabled={bulkBusy} onclick={openAdd}>Add to album</Button>
         {/if}
-        {#if members}
-          <DownloadButton api={ctx.api} signal={ctx.signal} target={{ assets: chosen }} locale={ctx.session.locale} />
+        {#if offersDownload(ctx)}
+          <DownloadButton
+            api={ctx.api}
+            signal={ctx.signal}
+            target={{ assets: [...selection.ids], file: selection.ids.size === 1 ? chosen[0] : undefined }}
+            locale={ctx.session.locale}
+          />
         {/if}
       </Toolbar>
     </div>

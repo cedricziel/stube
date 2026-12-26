@@ -18,6 +18,16 @@ describe("The guide to Download", () => {
     expect(section).toContain(`**${messages.notStarted}**`);
   });
 
+  it("says_where_download_is_not_offered", () => {
+    expect(section).toContain("not offered for an album that shows no photos");
+    expect(section).toContain("nor in the Stube app yet");
+    expect(section).toContain("open Photos in a web browser");
+  });
+
+  it("says_what_is_coming_in_the_numbers_of_the_pictures", () => {
+    expect(section).toContain("Downloading 12 items, about 31.2 MB.");
+  });
+
   it("says_originals_keep_their_location", () => {
     expect(section).toMatch(/originals exactly as they are stored/);
     expect(section).toMatch(/where and when they were taken/);

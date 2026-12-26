@@ -29,7 +29,9 @@
   let run = 0;
 
   /** What the button acts on: a note about another selection is not about this one. */
-  const key = $derived("album" in target ? target.album : target.assets.map((asset) => asset.id).join(" "));
+  const key = $derived(
+    "album" in target ? target.album : target.assets.join(" "),
+  );
   let seen = untrack(() => key);
   $effect(() => {
     if (key === seen) return;
@@ -73,16 +75,37 @@
 </script>
 
 <Button loading={busy} onclick={() => void start()}>{messages.label}</Button>
-<!-- Always in the page, so a screen reader that watches it sees the text arrive. Not a `status`
-     region: the page keeps exactly one of those. -->
-<span class="note" aria-live="polite">{text}</span>
-{#if retry}
-  <Button variant="quiet" onclick={() => void start()}>
-    {note?.kind === "started" ? messages.notStarted : messages.tryAgain}
-  </Button>
-{/if}
+<!-- The note takes a row of its own below the buttons, so that it moves none of them. It is always in
+     the page, so that a screen reader which watches it sees the text arrive; it is not a `status`
+     region, as the page keeps exactly one of those. -->
+<span class="line" class:empty={!text && !retry}>
+  <span class="note" aria-live="polite">{text}</span>
+  {#if retry}
+    <Button variant="quiet" onclick={() => void start()}>
+      {note?.kind === "started" ? messages.notStarted : messages.tryAgain}
+    </Button>
+  {/if}
+</span>
 
 <style>
+  /* A row below the buttons of a flex container that wraps, flush with the text around it. */
+  .line {
+    display: flex;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    column-gap: var(--space-2);
+  }
+  /* Nothing to say: no row and no gap in the flex container, yet still there for a screen reader. */
+  .line.empty {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   .note {
     color: var(--ink-muted);
     font: var(--type-meta);
