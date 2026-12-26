@@ -1,6 +1,6 @@
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files**, **Photos** and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **Music** and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
 
 If someone just added you to a household, tap **Refresh households** beside your household name in Settings. You stay in your current household until you choose another one.
 
@@ -65,6 +65,12 @@ To check a shortcut before using it, paste it into **Settings → Open a link** 
 On iPhone and Android, you can also copy or share the web address of an enabled tab directly from **Open a link**. Paste the address or review a shortcut, then use the copy or share icon. Choose **Copy shortcut link** to save a shortcut instead. These actions leave you on the review screen and grant no access.
 
 In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub. If the message includes a title, choose **Use link only** to keep the single app address, then review it before choosing **Open**. A Photos address on your server opens the Photos tab, even on your first visit or when Files is turned off. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. You can also paste or share an app address when all your tabs open in the browser. Hub shows the app name and server. Check both, then choose **Open in browser**. You can leave the tab without opening the browser. If the app has no tab or Settings doesn’t offer **Open a link**, use **Settings → Modules → Open in browser**.
+
+## Find a track in Music
+
+Open **Music** in Hub or on the web. Choose **Artists** to browse an artist’s albums, then open an album and choose a track. To search by title, choose **Tracks**, enter part of the title and select **Find**. **Show more** loads the next page.
+
+To open the same track on your phone, copy its web address while viewing its details. In Hub, go to **Settings → Open a link**, paste `https://<your server>/app/music/track/stube:music:track:<uuid>` with the track’s actual ID and choose **Open**. Use the same server and household. The link gives nobody access. If the source file is no longer shared with you, the track is unavailable. If the connection fails, choose **Try again**.
 
 ## Open an album or photo link
 

@@ -84,7 +84,7 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 - [x] 11.3 Let members find a track by title across pages with the D10 `q` filter (#1836). Prove with `http::tests::track_title_search_pages_only_visible_matches`, regenerate OpenAPI and the Dart client with `make api-client`, run Music tests, `make api-check`, `verify` and required CI.
 - [x] 11.4 Expose the six D11 list and get tools for tracks, albums and artists over the same read services. Prove matching selections, denied and revoked reads, and scope denial with `music_parity::browse_library_before_and_after_revocation`, and query-bound paging with `music_parity::resume_title_search_in_another_client`. Run the Music tests, `verify` and required CI.
 - [x] 11.5 Ship the read-only part of D15 as the Music bundle with SDK routing, using client-architecture groups 4, 7 and 17. Prove with `music_library_navigation`, `music_file_metadata` and `music_retry_and_revocation` in Chromium and the bundle in `contributions_pass_startup_validation`. Group 26 retains the shared event stream, advanced views and playback integrations.
-- [ ] 11.6 Host the same bundle in Hub and open a track address in the signed-in household. Prove with `music_track_opens_in_hub` and `music_track_rejects_another_origin`. Update the guide, run focused checks, `verify` and required CI.
+- [x] 11.6 Host the same bundle in Hub and open a track address in the signed-in household. Prove with `music_track_opens_in_hub`, `music_track_system_link`, `music_track_denied_loads_no_bundle` and `music_track_rejects_another_origin`. Update the guide, run focused checks, `verify` and required CI.
 
 ## 12. Library MCP tools and parity
 

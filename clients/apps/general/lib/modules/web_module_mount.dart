@@ -217,6 +217,14 @@ final class WebModuleMount extends ChangeNotifier {
     await host.retry();
   }
 
+  /// Ask a retained page to recheck access when it becomes visible again.
+  Future<void> refreshRoute() async {
+    final host = _host;
+    if (!_retired && host != null && host.state == ModuleWebViewState.mounted) {
+      await _sendRoute(host, _routes.last);
+    }
+  }
+
   /// Shows the module-relative [path] as a step after the route the person is on, so Back returns
   /// to it.
   ///

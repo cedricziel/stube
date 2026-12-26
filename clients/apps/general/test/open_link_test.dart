@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/open_link_page.dart';
 import 'package:general/private_link.dart';
@@ -83,6 +84,7 @@ void main() {
     double textScale = 1,
     bool hosted = true,
     SharedLinkInbox? shared,
+    IncomingLinks? incoming,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -99,6 +101,7 @@ void main() {
           webSession: cleanup,
           loadHostPage: hosted ? () async => assets : null,
           sharedLinks: shared,
+          incomingLinks: incoming,
           openInBrowser: (url) async {
             launched.add(url);
             return true;
@@ -124,14 +127,19 @@ void main() {
 
   HostController page() => platform.page;
 
-  Future<void> mountFiles(WidgetTester tester) async {
-    await settle(
-      tester,
-      done: () =>
-          platform.controllers.isNotEmpty &&
-          page().pages.any((p) => p.baseUrl != null),
+  Future<HostController> mountModule(
+    WidgetTester tester, {
+    String name = 'Files',
+  }) async {
+    final pages = platform.controllers.whereType<HostController>().where(
+      (c) => c.pages.any(
+        (p) =>
+            p.baseUrl != null &&
+            p.html.contains('/ui/modules/${name.toLowerCase()}/index.js'),
+      ),
     );
-    page().post(
+    await settle(tester, done: () => pages.isNotEmpty);
+    pages.last.post(
       bridgeChannelName,
       jsonEncode({
         'id': 1,
@@ -139,7 +147,7 @@ void main() {
         'args': {'accountId': subject, 'householdId': homeId},
       }),
     );
-    page().post(
+    pages.last.post(
       bridgeChannelName,
       jsonEncode({
         'id': 2,
@@ -149,9 +157,14 @@ void main() {
     );
     await settle(
       tester,
-      done: () => find.textContaining('Opening Files').evaluate().isEmpty,
+      done: () => find.textContaining('Opening $name').evaluate().isEmpty,
     );
     await idle(tester);
+    return pages.last;
+  }
+
+  Future<void> mountFiles(WidgetTester tester) async {
+    await mountModule(tester);
   }
 
   Iterable<String> routePushes() => page().scripts.where(
@@ -195,6 +208,135 @@ void main() {
       find.byKey(const ValueKey('fake-webview')).evaluate().isNotEmpty;
 
   Finder refusal(String text) => find.textContaining(text);
+
+  const track = 'stube:music:track:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10';
+
+  void musicOnly({bool authorized = true}) {
+    server.modules[homeId] = [navModule('music', 'Music', icon: 'music')];
+    server.extraManifestModules.add({
+      'id': 'music',
+      'version': '0.1.0',
+      'authorized': authorized,
+      'surface': {
+        'nav': {'name': 'Music', 'icon': 'music'},
+        'routes': ['/music', '/music/track/{id}'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+      },
+      'bundle': {
+        'entry': '/ui/modules/music/index.js',
+        'css': <String>[],
+        'contract': '^1.3',
+        'runtime': 'shared',
+        'windows': {'multi': false},
+        'backgrounds': <Object>[],
+        'accepts': <String>[],
+      },
+      'content_reads': <String>[],
+    });
+  }
+
+  testWidgets('music_track_opens_in_hub', (tester) async {
+    musicOnly();
+    server.modules[homeId]!.insert(
+      0,
+      navModule('files', 'Files', icon: 'folder'),
+    );
+    await openShell(tester);
+    final files = await mountModule(tester);
+    await openLinkScreen(tester);
+    await paste(tester, '$home/app/music/track/$track');
+    await submit(tester);
+    expect(onLinkScreen(), isFalse);
+    await settle(tester, done: () => platform.controllers.length == 2);
+    final music = await mountModule(tester, name: 'Music');
+    expect(music.scripts.join(), contains('/track/$track'));
+    expect(files.scripts.join(), isNot(contains(track)));
+    await tester.tap(inBar('Files'));
+    await idle(tester);
+    expect(filesIsOpen(), isTrue);
+    await tester.tap(inBar('Music'));
+    await idle(tester);
+    expect(platform.controllers, hasLength(2));
+    expect(
+      music.scripts.where((script) => script.contains('/track/$track')),
+      hasLength(2),
+      reason: 'Returning to Music must recheck the selected track',
+    );
+    await tester.tap(inBar('Files'));
+    await idle(tester);
+    server.modules[homeId]!.removeWhere((module) => module['id'] == 'files');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester, done: () => inBar('Files').evaluate().isEmpty);
+    await idle(tester);
+    expect(
+      music.scripts.where((script) => script.contains('/track/$track')),
+      hasLength(3),
+    );
+    expect(launched, isEmpty);
+  });
+
+  for (final authorized in [true, false]) {
+    for (final wrapped in [true, false]) {
+      testWidgets(
+        'music_track_system_link authorized=$authorized wrapped=$wrapped',
+        (tester) async {
+          musicOnly(authorized: authorized);
+          final links = IncomingLinks();
+          await openShell(tester, incoming: links);
+          if (authorized) {
+            await mountModule(tester, name: 'Music');
+          } else {
+            await settle(
+              tester,
+              done: () => find.text('No access to Music').evaluate().isNotEmpty,
+            );
+          }
+          await tester.tap(inBar('Settings'));
+          await idle(tester);
+          final address = '$home/app/music/track/$track';
+          links.offer(
+            wrapped ? PrivateLink.shortcut(Uri.parse(address))! : address,
+          );
+          await idle(tester);
+          expect(launched, isEmpty);
+          if (authorized) {
+            expect(routePushes().last, contains('/track/$track'));
+          } else {
+            expect(find.text('No access to Music'), findsOneWidget);
+            expect(page().pages.where((p) => p.baseUrl != null), isEmpty);
+          }
+        },
+      );
+    }
+  }
+
+  testWidgets('music_track_denied_loads_no_bundle', (tester) async {
+    musicOnly(authorized: false);
+    await openShell(tester);
+    await settle(
+      tester,
+      done: () => find.text('No access to Music').evaluate().isNotEmpty,
+    );
+    await openLinkScreen(tester);
+    await paste(tester, '$home/app/music/track/$track');
+    await submit(tester);
+    await idle(tester);
+    expect(find.text('No access to Music'), findsOneWidget);
+    expect(find.text('Open in browser'), findsNothing);
+    expect(page().pages.where((p) => p.baseUrl != null), isEmpty);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('music_track_rejects_another_origin', (tester) async {
+    musicOnly();
+    await openShell(tester);
+    await openLinkScreen(tester);
+    await paste(tester, 'https://other.example.org/app/music/track/$track');
+    await submit(tester);
+    expect(onLinkScreen(), isTrue);
+    expect(launched, isEmpty);
+  });
 
   testWidgets('copy_files_shortcut_without_opening', (tester) async {
     await openShell(tester);
