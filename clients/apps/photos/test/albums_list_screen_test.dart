@@ -1559,7 +1559,8 @@ void main() {
     expect(find.text('Old account'), findsNothing);
     expect(find.text('Load more albums'), findsNothing);
     if (holdNewFirstPage) {
-      await tester.pump();
+      // The host list was scrolled further than the new list is tall.
+      await tester.pump(const Duration(seconds: 1));
       expect(find.byType(StubeLoading), findsOneWidget);
     } else {
       await loadAlbums(tester);
