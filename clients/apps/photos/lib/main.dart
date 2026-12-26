@@ -74,6 +74,7 @@ class StubeApp extends StatefulWidget {
     this.now,
     this.libraryContentBuilder,
     this.openBackupLedger,
+    this.openPillLedger,
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
@@ -155,6 +156,9 @@ class StubeApp extends StatefulWidget {
   /// Opens the backup ledger file of an account; none means `openExistingBackupLedger`, which
   /// opens an existing ledger and never creates one. Tests inject their own.
   final OpenBackupLedger? openBackupLedger;
+
+  /// How the backup pill reads the ledger; see [AppRoot.openPillLedger].
+  final OpenBackupLedger? openPillLedger;
 
   /// See [AppRoot.backupBuilder]; none in production.
   final PhotosBackup Function(
@@ -241,6 +245,7 @@ class _StubeAppState extends State<StubeApp> {
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
         openBackupLedger: widget.openBackupLedger,
+        openPillLedger: widget.openPillLedger,
         backupBuilder: widget.backupBuilder,
         openImportQueue: widget.openImportQueue,
         importStamp: widget.importStamp,

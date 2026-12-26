@@ -1,0 +1,402 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'backup/account_scope.dart';
+import 'backup/automatic_backup.dart';
+import 'backup/backup_enrollment.dart';
+import 'backup/backup_status_reader.dart';
+import 'backup/overdue_backup.dart';
+import 'backup/restore_attention.dart';
+import 'photos_backup_status.dart';
+import 'photos_backup_status_controller.dart';
+import 'when_words.dart';
+
+/// What the pill says about the backup.
+enum BackupPillKind {
+  /// No backup was set up on this phone.
+  notSetUp,
+
+  /// Nothing can be told, so nothing is claimed.
+  unknown,
+
+  /// The backup's record cannot be read.
+  unreadable,
+
+  /// A run goes.
+  backingUp,
+
+  /// The backup stands until the person does something.
+  needsYou,
+
+  /// Items failed.
+  failed,
+
+  /// The server was restored and is not checked yet.
+  check,
+
+  /// Automatic backup has not succeeded for a day.
+  overdue,
+
+  /// Items are not backed up yet.
+  waiting,
+
+  /// Everything known was backed up.
+  backedUp,
+}
+
+/// The backup in one line.
+@immutable
+final class BackupSummary {
+  /// A summary; [count] is of items and [at] of the last finished run.
+  const BackupSummary(this.kind, {this.count = 0, this.at});
+
+  /// What is said.
+  final BackupPillKind kind;
+
+  /// The items the words count.
+  final int count;
+
+  /// When the last run finished.
+  final DateTime? at;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BackupSummary &&
+      other.kind == kind &&
+      other.count == count &&
+      other.at == at;
+
+  @override
+  int get hashCode => Object.hash(kind, count, at);
+}
+
+/// The one thing to say of [status]. It says "backed up" only when nothing else is known to be
+/// open: no run, no stop that waits for the person, no item failed or waiting, and neither an
+/// [overdue] automatic backup nor a restored server still to be checked.
+BackupSummary summarizeBackup(
+  PhotosBackupStatus status, {
+  bool running = false,
+  String? stopReason,
+  bool automatic = false,
+  bool overdue = false,
+  bool restorePending = false,
+}) {
+  if (status.phase == PhotosBackupPhase.unreadable) {
+    return const BackupSummary(BackupPillKind.unreadable);
+  }
+  if (running) {
+    return BackupSummary(BackupPillKind.backingUp, count: status.waitingCount);
+  }
+  final hold =
+      status.hold ??
+      (stopReason == null ? null : PhotosBackupHold.fromCode(stopReason));
+  if (hold != null && (automatic ? !hold.endsByItself : hold.needsPerson)) {
+    return const BackupSummary(BackupPillKind.needsYou);
+  }
+  if (status.failedCount > 0) {
+    return BackupSummary(BackupPillKind.failed, count: status.failedCount);
+  }
+  if (restorePending) return const BackupSummary(BackupPillKind.check);
+  if (overdue) return const BackupSummary(BackupPillKind.overdue);
+  if (status.waitingCount > 0) {
+    return BackupSummary(BackupPillKind.waiting, count: status.waitingCount);
+  }
+  final at = status.lastRun;
+  return at == null || status.phase == PhotosBackupPhase.unknown
+      ? const BackupSummary(BackupPillKind.unknown)
+      : BackupSummary(BackupPillKind.backedUp, at: at);
+}
+
+/// Reads the account's backup from its files in [durable]. It registers nothing and creates
+/// nothing.
+Future<BackupSummary> readBackupSummary({
+  required Directory durable,
+  required AccountScope scope,
+  required OpenBackupLedger openLedger,
+  required DateTime now,
+  required bool running,
+}) async {
+  const unknown = BackupSummary(BackupPillKind.unknown);
+  try {
+    final overdue = await readOverdueBackup(
+      durable: durable,
+      scope: scope,
+      openLedger: openLedger,
+      now: now,
+    );
+    final restore = await readRestoreAttention(
+      durable: durable,
+      scope: scope,
+      openLedger: openLedger,
+    );
+    final automatic =
+        await AutomaticBackupSwitch(durable, scope).onSince() != null;
+    final enrollment = await resolveBackupEnrollment(
+      durable: durable,
+      scope: scope,
+      openLedger: openLedger,
+    );
+    if (enrollment is BackupNotEnrolled) {
+      return const BackupSummary(BackupPillKind.notSetUp);
+    }
+    if (enrollment is! BackupEnrolled) return unknown;
+    final controller = PhotosBackupStatusController(
+      ledger: enrollment.ledger,
+      deviceId: enrollment.deviceId,
+      listLimit: 1,
+      now: () => now,
+    );
+    try {
+      await controller.refresh();
+      final status = controller.status.value;
+      if (status == null) return unknown;
+      final outcome = await enrollment.ledger.lastOutcome(
+        since: DateTime.fromMillisecondsSinceEpoch(0),
+      );
+      return summarizeBackup(
+        status,
+        running: running,
+        stopReason: outcome.stopReason,
+        automatic: automatic,
+        // Only a wait for the phone itself is not worth saying.
+        overdue: overdue != null && !overdue.waitsForPhone,
+        restorePending: restore != null,
+      );
+    } finally {
+      controller.dispose();
+      await enrollment.ledger.close();
+    }
+  } on Object {
+    return unknown;
+  }
+}
+
+/// The small pill of the Library's header. It reads when it appears, when its page is in front
+/// again, when the app comes back, and every few seconds while a run goes.
+class BackupPill extends StatefulWidget {
+  /// Creates the pill; a null answer of [read] shows nothing.
+  const BackupPill({
+    required this.read,
+    required this.running,
+    required this.onOpen,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  /// How the backup stands now.
+  final Future<BackupSummary?> Function() read;
+
+  /// Whether a run goes, which is read more often.
+  final bool Function() running;
+
+  /// Opens the Backup screen.
+  final VoidCallback onOpen;
+
+  /// The clock "ago" is measured against.
+  final DateTime Function() now;
+
+  @override
+  State<BackupPill> createState() => _BackupPillState();
+}
+
+class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
+  static const _while = Duration(seconds: 5);
+  static const _otherwise = Duration(seconds: 30);
+
+  BackupSummary? _summary;
+  Timer? _next;
+  var _inFront = false;
+  var _reading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final inFront = ModalRoute.isCurrentOf(context) ?? true;
+    if (inFront && !_inFront) {
+      _inFront = true;
+      unawaited(_read());
+    } else if (!inFront) {
+      _inFront = false;
+      _next?.cancel();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _next?.cancel();
+    } else if (_inFront) {
+      unawaited(_read());
+    }
+  }
+
+  Future<void> _read() async {
+    if (_reading) return;
+    _reading = true;
+    _next?.cancel();
+    final summary = await widget.read();
+    _reading = false;
+    if (!mounted) return;
+    setState(() => _summary = summary);
+    if (_inFront) {
+      _next = Timer(widget.running() ? _while : _otherwise, _read);
+    }
+  }
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _summary;
+    if (summary == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final label = _words(context, summary);
+    final (ink, soft, icon) = switch (summary.kind) {
+      BackupPillKind.backedUp || BackupPillKind.backingUp => (
+        Color(tokens.colors.success),
+        Color(tokens.colors.successSoft),
+        'cloud',
+      ),
+      BackupPillKind.needsYou ||
+      BackupPillKind.failed ||
+      BackupPillKind.check ||
+      BackupPillKind.overdue ||
+      BackupPillKind.unreadable => (
+        Color(tokens.colors.warning),
+        Color(tokens.colors.warningSoft),
+        'warning',
+      ),
+      _ => (
+        theme.colorScheme.onSurfaceVariant,
+        theme.colorScheme.surfaceContainerLow,
+        'cloud',
+      ),
+    };
+    final style = theme.textTheme.bodySmall!.copyWith(color: ink);
+    final words = [
+      label,
+      ?_shortWords(summary),
+    ].where((text) => _fits(context, text, style)).firstOrNull;
+    // One height for words and icon alike, at any text size.
+    final height = math.max(
+      tokens.space8,
+      MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+              (style.height ?? 1) +
+          2 * tokens.space1,
+    );
+    return Semantics(
+      button: true,
+      label: label,
+      child: Tooltip(
+        message: words == null ? label : '',
+        excludeFromSemantics: true,
+        child: InkWell(
+          onTap: widget.onOpen,
+          customBorder: const StadiumBorder(),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: kMinInteractiveDimension,
+              minHeight: kMinInteractiveDimension,
+            ),
+            child: Center(
+              widthFactor: 1,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: soft,
+                  shape: const StadiumBorder(),
+                ),
+                child: Container(
+                  height: height,
+                  padding: EdgeInsets.symmetric(horizontal: tokens.space3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      StubeIcon(icon, size: tokens.space5, color: ink),
+                      if (words != null) ...<Widget>[
+                        SizedBox(width: tokens.space2),
+                        ExcludeSemantics(child: Text(words, style: style)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// What is said where the full words do not fit, or null for only the icon. An old backup
+  /// says its age, so that it never looks fresh.
+  String? _shortWords(BackupSummary summary) => switch (summary.kind) {
+    BackupPillKind.needsYou => 'Needs you',
+    BackupPillKind.unreadable => 'Problem',
+    BackupPillKind.backedUp => switch (widget.now().difference(summary.at!)) {
+      < const Duration(days: 1) => 'Backed up',
+      < const Duration(days: 2) => '1 day ago',
+      final age => '${age.inDays} days ago',
+    },
+    _ => null,
+  };
+
+  /// Whether the words fit beside the large title, the account and Go to month.
+  bool _fits(BuildContext context, String label, TextStyle style) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    double widthOf(String text, TextStyle? style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    final others =
+        widthOf('Library', theme.textTheme.displaySmall) +
+        2 * kMinInteractiveDimension +
+        tokens.space2 +
+        2 * tokens.space4;
+    final pill =
+        widthOf(label, style) +
+        tokens.space5 +
+        tokens.space2 +
+        2 * tokens.space3;
+    return others + pill <= MediaQuery.sizeOf(context).width;
+  }
+
+  String _words(BuildContext context, BackupSummary summary) =>
+      switch (summary.kind) {
+        BackupPillKind.notSetUp => 'Set up backup',
+        BackupPillKind.unknown => 'Backup',
+        BackupPillKind.unreadable => 'Backup problem',
+        BackupPillKind.backingUp =>
+          summary.count > 0 ? 'Backing up ${summary.count}' : 'Backing up',
+        BackupPillKind.needsYou => 'Backup needs you',
+        BackupPillKind.failed => '${summary.count} failed',
+        BackupPillKind.check => 'Check backup',
+        BackupPillKind.overdue => 'Backup overdue',
+        BackupPillKind.waiting => '${summary.count} to back up',
+        BackupPillKind.backedUp =>
+          'Backed up ${whenWords(context, summary.at!, widget.now())}',
+      };
+}

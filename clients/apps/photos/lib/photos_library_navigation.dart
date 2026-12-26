@@ -16,6 +16,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     required this.albums,
     required this.accountName,
     required this.onAccount,
+    this.backupPill,
     this.onLibraryReturned,
     this.onLibraryWillHide,
     this.notice,
@@ -40,6 +41,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
   /// Opens the account menu; null while it cannot open (the screen is saving a switch), so the
   /// button shows as off instead of taking a tap that does nothing.
   final VoidCallback? onAccount;
+
+  /// The state of the backup, in the Library's header.
+  final Widget? backupPill;
 
   /// Runs only when the person switches from Albums back to Library.
   final VoidCallback? onLibraryReturned;
@@ -223,6 +227,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             ),
         ],
         actions: <Widget>[
+          if (_current == 0) ?widget.backupPill,
           if (_current == 0 && _monthTitle.goToMonth.value != null)
             PhotosLibraryGoToMonthAction(title: _monthTitle),
           _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),

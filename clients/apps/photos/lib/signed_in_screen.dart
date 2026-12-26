@@ -40,6 +40,7 @@ class SignedInScreen extends StatefulWidget {
     this.searchOffered,
     this.onSearch,
     this.onBackup,
+    this.backupPill,
     this.importsOffered,
     this.onImports,
     this.aboveNavigation,
@@ -107,6 +108,9 @@ class SignedInScreen extends StatefulWidget {
 
   /// Opens the Backup screen for [session]; null offers none.
   final void Function(AccountSession session)? onBackup;
+
+  /// The pill that says how the account's backup stands.
+  final Widget Function(AccountSession session)? backupPill;
 
   /// Whether [session] has imports to show; null, or a listenable that is false, offers none.
   final ValueListenable<bool>? Function(AccountSession session)? importsOffered;
@@ -298,6 +302,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
           albums: ownerAlbums,
           accountName: name ?? '',
           onAccount: busy ? null : () => _pickAccount(context, renderedSession),
+          backupPill: widget.backupPill?.call(renderedSession),
           onLibraryReturned: () =>
               widget.onLibraryReturned?.call(renderedSession),
           onLibraryWillHide: () =>

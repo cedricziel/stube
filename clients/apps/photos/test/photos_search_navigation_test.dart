@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
+import 'package:photos/backup_pill.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_core/stube_core.dart';
@@ -631,9 +632,12 @@ void main() {
         expect(searchTab(), findsNothing);
         expect(find.text('Retry'), findsNothing);
         expect(
-          tester.widget<AppBar>(find.byType(AppBar)).actions,
+          tester
+              .widget<AppBar>(find.byType(AppBar))
+              .actions!
+              .where((action) => action is! BackupPill),
           hasLength(1),
-          reason: 'only the account avatar',
+          reason: 'besides the backup pill, only the account avatar',
         );
         expect(
           find.text('No photos yet'),
