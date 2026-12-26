@@ -380,6 +380,44 @@ describe("launcher panel", () => {
       .toBe("/app/files/search?q=Marienplatz");
   });
 
+  it("clears_the_words_with_its_own_button_and_keeps_the_keyboard", async () => {
+    showLauncher();
+    expect(page.getByRole("button", { name: "Clear search" }).query()).toBeNull();
+    typeQuery("zzz");
+    await userEvent.click(page.getByRole("button", { name: "Clear search" }));
+    const input = document.querySelector<HTMLInputElement>("[role=combobox]");
+    expect(input?.value).toBe("");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("heads_the_albums_with_the_photos_icon", async () => {
+    await found();
+    expect(
+      [...document.querySelectorAll(".section")].map(
+        (heading) => heading.querySelectorAll("svg").length,
+      ),
+    ).toEqual([1, 1, 1]);
+  });
+
+  it("keeps_the_key_hints_in_view_below_a_long_list", async () => {
+    const many = Array.from({ length: 30 }, (_, n) => ({
+      ...trip[0],
+      id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+    }));
+    showLauncher(answer([], many), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBeGreaterThan(29);
+    const dialog = document.querySelector("dialog");
+    const hints = document.querySelector("dialog .keys");
+    if (!dialog || !hints) throw new Error("no hints");
+    expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
+    expect(hints.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      dialog.getBoundingClientRect().bottom,
+    );
+  });
+
   it("has_no_axe_violations", async () => {
     await found();
     expect(await axeViolations(document.body)).toEqual([]);

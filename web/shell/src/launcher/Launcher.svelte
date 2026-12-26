@@ -3,7 +3,7 @@
   import { ICON_NAMES } from "@stube/tokens/icons";
   import type { Shell } from "../context/shell.ts";
   import { expectOk } from "../context/http.ts";
-  import { Dialog, Icon, RadioGroup, Spinner } from "@stube/ui";
+  import { Dialog, Icon, IconButton, RadioGroup, Spinner } from "@stube/ui";
   import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
 
@@ -26,6 +26,7 @@
   const ALBUM = "photos/album";
   const id = $props.id();
   let query = $state("");
+  let field: HTMLInputElement | undefined = $state();
   let active = $state(0);
   interface Hit {
     id: string;
@@ -79,7 +80,7 @@
       })),
       ...albums
         .filter((hit) => shown(appOf(hit)))
-        .map((hit) => hitOption(hit, "Albums")),
+        .map((hit) => ({ ...hitOption(hit, "Albums"), app: appOf(hit) })),
       ...answered.filter(shown).flatMap((id) => {
         const found = results.filter((hit) => appOf(hit) === id);
         if (!found.length) return [];
@@ -230,12 +231,25 @@
       aria-activedescendant={selected && optionId(active)}
       autocomplete="off"
       placeholder="Search apps and household content"
+      bind:this={field}
       bind:value={query}
       oninput={() => {
         active = 0;
       }}
       {onkeydown}
     />
+    {#if query}
+      <IconButton
+        label="Clear search"
+        icon="close"
+        size={fullscreen ? "lg" : "sm"}
+        onclick={() => {
+          query = "";
+          active = 0;
+          field?.focus();
+        }}
+      />
+    {/if}
     {#if !fullscreen}<kbd>Esc</kbd>{/if}
   </div>
   {#if answered.length}
@@ -346,6 +360,11 @@
     letter-spacing: var(--type-heading-tracking);
   }
 
+  /* The browser's own clear mark is replaced by ours, in the text's colour. */
+  .query::-webkit-search-cancel-button {
+    display: none;
+  }
+
   kbd {
     padding: 0 var(--space-2);
     border: 1px solid var(--line);
@@ -363,6 +382,9 @@
   }
 
   .keys {
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--surface-raised);
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-4);
@@ -417,6 +439,8 @@
   }
 
   [role="option"] {
+    /* Arrow keys must not scroll a row under the key hints. */
+    scroll-margin-block-end: var(--space-12);
     display: flex;
     align-items: center;
     gap: var(--space-3);
