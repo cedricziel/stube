@@ -140,12 +140,15 @@ Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"
 - [ ] 17.2 Prove the default purge with `module_purge_deletes_all_files_rows_of_household` and `module_purge_leaves_mount_directory_untouched`
 - [ ] 17.3 Amend identity's household hard-delete job (D20, F34): before deleting the `core.households` row, run every compiled-in module's `PurgeHook` or default purge in host-minted `HouseholdTx`s for that household, in batches, and delete the row only when every module schema is empty for it; prove with `hard_delete_removes_files_rows_before_household_row`, `hard_delete_resumes_module_purge_after_crash` and `hard_delete_leaves_other_households_rows`
 
-## 18. MCP read tools and resource
+## 18. MCP read tools
 
-Requires: mcp-host group 5 ("Tool pipeline"), mcp-host group 6 ("Core tools and parity harness"), mcp-host group 11 ("Resources and prompts").
+Requires: files group 9 ("Downloads and archives"), mcp-host group 5 ("Tool pipeline"), mcp-host group 6 ("Core tools and parity harness").
 
-- [ ] 18.1 Add `files_list_spaces`, `files_list`, `files_stat`, `files_search` and `files_list_trash` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`
-- [ ] 18.2 Add `files_read` (text, base64, 1 MiB limit) and the `files/file` `ResourceSpec` (4 MiB); prove with `files_read_text_matches_rest_download`, `files_read_over_limit_is_payload_too_large` and `resource_read_without_view_is_invalid_params_not_found`
+18.2 can land independently of export and purge (17) and the other tools. The managed download and its view check shipped in 9.1–2. The catalog, approval snapshot, provenance and parity fixture shipped in mcp-host 5–6. See `private_copy_listing_matches_rest_and_mcp` for the existing `files_list` proof. Resource dispatch is a separate dependency for 18.3 only.
+
+- [ ] 18.1 Add `files_list_spaces`, `files_stat`, `files_search` and `files_list_trash` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`
+- [x] 18.2 Add `files_read` (text, base64, 1 MiB limit); prove with `files_read_text_matches_rest_download` and `files_read_over_limit_is_payload_too_large`
+- [ ] 18.3 After mcp-host 11.1 supports module reads, add the `files/file` `ResourceSpec` (4 MiB); prove with `resource_read_without_view_is_invalid_params_not_found` and `resource_read_matches_rest_download`
 
 ## 19. MCP mutating tools
 
