@@ -187,6 +187,8 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 Keep the local stop available from Hub Settings even when Files is unavailable. Use the account route guard and the sandboxed offline channel. Keep pending counts local to the account and binding. A last check is not proof of upload. Run core’s `test/mac_journal_test.dart`, General’s `test/mac_folder_test.dart` and verify Finder and exclusive installation on macOS.
 
+For a reviewed Mac edit, keep the exact document, destination, account, household and directory together in `EditConsent`. Test the page with the actual controller and synthetic transport in General’s `test/mac_edit_integration_test.dart`. The harness alone does not enable uploads in Hub.
+
 ## Linux Files
 
 The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage` and the same locked `Pair` as the terminal. Keep consent, progress and disconnect in the window. Only system-browser PKCE leaves the app. Run `flutter test test/window_test.dart` from that package.

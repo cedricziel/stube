@@ -14,6 +14,7 @@ import 'package:stube_core/upload.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_upload_server.dart';
+import 'support/review_home.dart';
 
 final class _Transport extends http.BaseClient {
   _Transport(this.uploads, this.files, this.hold);
@@ -98,6 +99,8 @@ void main() {
       httpClient: _Transport(
         uploads,
         MockClient((request) async {
+          final listing = reviewHome(request.url.path, folder, 'Travel');
+          if (listing != null) return listing;
           if (request.method == 'GET') {
             events.add('stat');
             return http.Response(
@@ -153,6 +156,7 @@ void main() {
       base: base,
       folder: folder,
       document: doc,
+      destination: 'Travel',
       active: () => active,
       read: () async => (
         name: entry,
@@ -246,13 +250,22 @@ void main() {
     expect((await OfflineDraft.restore(base))!.matches([2, 3]), isTrue);
   });
 
-  for (final stage in ['initial', 'check', 'guard', 'verification']) {
+  for (final stage in [
+    'initial',
+    'spaces',
+    'children',
+    'check',
+    'guard',
+    'verification',
+  ]) {
     test('stop_during_${stage}_returns_before_late_response', () async {
       final draft = await OfflineDraft.stage(base, folder, doc, [2]);
       final stalled = Completer<http.BaseRequest>();
       final release = Completer<void>();
       hold = (request) async {
-        final phase = request.method == 'GET'
+        final phase = reviewHome(request.url.path, folder, 'Travel') != null
+            ? request.url.pathSegments.last
+            : request.method == 'GET'
             ? (keys.isEmpty ? 'initial' : 'verification')
             : events.last;
         if (phase != stage) return;

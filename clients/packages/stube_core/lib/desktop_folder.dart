@@ -1,12 +1,16 @@
 /// Verified desktop downloads shared by the standalone client and Hub.
 library;
 
+import 'dart:io';
+
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart'
     show FilesApi, FolderObservation, StubeClient;
 
 import 'hashing.dart';
+import 'reviewed_edit.dart';
 import 'stube_core.dart';
+import 'upload.dart';
 
 /// BLAKE3, in the same form as Files listings.
 String digest(List<int> bytes) => (Blake3Hasher()..update(bytes)).finalizeHex();
@@ -23,13 +27,15 @@ bool safeName(String name) =>
 Future<List<FilesNode>> choices(
   StubeClient client, {
   void Function()? guard,
+  Future<void>? abortTrigger,
 }) async {
   final files = FilesBackupClient(client);
-  final home = await files.homeRoot();
+  final home = await files.homeRoot(abortTrigger: abortTrigger);
   return (await children(
     files,
     home,
     guard: guard,
+    abortTrigger: abortTrigger,
   )).where((item) => item.kind == 'folder' && item.managed).toList();
 }
 
@@ -38,13 +44,18 @@ Future<List<FilesNode>> children(
   FilesBackupClient files,
   String parent, {
   void Function()? guard,
+  Future<void>? abortTrigger,
 }) async {
   final items = <FilesNode>[];
   final seen = <String>{};
   String? cursor;
   do {
     guard?.call();
-    final page = await files.listChildren(parent, cursor: cursor);
+    final page = await files.listChildren(
+      parent,
+      cursor: cursor,
+      abortTrigger: abortTrigger,
+    );
     for (final item in page.items) {
       if (item.parent != parent) throw const FilesAnswerMalformed('parent');
       items.add(item);
@@ -108,7 +119,8 @@ final class DesktopFolder {
     required http.Client httpClient,
     required bool Function() isCurrent,
     AccountSessionAuthHandler? auth,
-  }) : _active = isCurrent,
+  }) : _session = auth?.session,
+       _active = isCurrent,
        _client = StubeClient(
          baseUrl: baseUrl,
          httpClient: _ActiveTransport(httpClient, isCurrent),
@@ -132,6 +144,7 @@ final class DesktopFolder {
          isCurrent: isCurrent,
        );
 
+  final AccountSession? _session;
   final StubeClient _client;
   final bool Function() _active;
   void _check() {
@@ -144,6 +157,38 @@ final class DesktopFolder {
     final result = await choices(_client, guard: _check);
     _check();
     return result.where((node) => safeName(node.name)).toList();
+  }
+
+  /// Bind a single Send to the displayed copy and a fresh Home listing.
+  /// [current] reads the live account, household and directory on every check.
+  ReviewedEdit reviewedEdit({
+    required EditConsent approved,
+    required EditScope? Function() current,
+    required Directory base,
+    required UploadStateStore store,
+    required Future<LocalEdit?> Function() read,
+    required void Function(int) onProgress,
+  }) {
+    final scope = approved.scope;
+    bool active() =>
+        _active() &&
+        current() == scope &&
+        _session?.record.accountKey == scope.account &&
+        _session?.tokens.household == scope.household &&
+        scope.binding.isNotEmpty;
+    final expected = approved.review;
+    return ReviewedEdit(
+      client: _client,
+      base: base,
+      folder: expected.folder,
+      document: expected.document,
+      active: active,
+      store: store,
+      read: read,
+      onProgress: onProgress,
+      destination: approved.destination,
+      confirm: (fresh) async => fresh == expected,
+    );
   }
 
   /// The caller must install exclusively and return false for different local bytes.

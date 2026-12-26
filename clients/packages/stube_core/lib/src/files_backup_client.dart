@@ -233,8 +233,11 @@ final class FilesBackupClient {
   /// listing is not paged and also holds shared and handed-over spaces; exactly one item is
   /// the caller's `home`, anything else is [FilesAnswerMalformed]. The root folder's name is
   /// `Home`, not an empty one, so a root is told by this id and never by its name.
-  Future<String> homeRoot() async {
-    final body = await _client.get<Object?>('$_filesApi/spaces');
+  Future<String> homeRoot({Future<void>? abortTrigger}) async {
+    final body = await _client.get<Object?>(
+      '$_filesApi/spaces',
+      abortTrigger: abortTrigger,
+    );
     final items = body is Map ? body['items'] : null;
     if (items is! List) throw const FilesAnswerMalformed('homeRoot');
     String? root;
@@ -362,6 +365,7 @@ final class FilesBackupClient {
     String folder, {
     String? cursor,
     int? limit,
+    Future<void>? abortTrigger,
   }) async {
     final match = _globalId.firstMatch(folder);
     if (match == null || match.group(1) != 'folder') {
@@ -369,6 +373,7 @@ final class FilesBackupClient {
     }
     final body = await _client.get<Object?>(
       '$_filesApi/folders/${match.group(2)}/children',
+      abortTrigger: abortTrigger,
       query: {'cursor': ?cursor, if (limit != null) 'limit': '$limit'},
     );
     final items = body is Map ? body['items'] : null;
