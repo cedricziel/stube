@@ -565,7 +565,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":format!("#/components/schemas/{schema}")}}}},
             "responses":{(status):{"description":"Saved task list","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TaskList"}}}}}});
         if method == Method::PUT {
-            spec["parameters"] = json!([{"in":"path","name":"id","required":true,"schema":id}]);
+            spec["parameters"] = json!([{"in":"path","name":"id","description":"Module-local task list UUID.","required":true,"schema":id}]);
         }
         out.add(
             RouteSpec::new(1, method.clone(), path, handler, operation(spec)?).with_meta(

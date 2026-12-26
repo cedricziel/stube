@@ -10635,6 +10635,7 @@
         "operationId": "renameTaskList",
         "parameters": [
           {
+            "description": "Module-local task list UUID.",
             "in": "path",
             "name": "id",
             "required": true,
