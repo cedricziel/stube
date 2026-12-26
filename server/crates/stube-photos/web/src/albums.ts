@@ -344,7 +344,7 @@ export const newLabel = (album: AlbumSummary): string | null => {
   return `${count > 99 ? "99+" : String(count)} new`;
 };
 
-/** How many of the albums shared with the caller have something new, over every page. */
+/** The albums shared with the caller that have something new, over every page. */
 export async function listNewShared(api: ApiAccess, signal: AbortSignal): Promise<readonly string[]> {
   const found = new Set<string>();
   let cursor: string | null = null;

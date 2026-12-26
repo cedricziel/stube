@@ -639,7 +639,6 @@
     gap: var(--space-2);
   }
   .new {
-    margin-inline-start: var(--space-2);
     padding: 0 var(--space-2);
     border-radius: var(--radius-full);
     background: var(--accent);
