@@ -949,6 +949,8 @@ void main() {
     await settle(tester);
     await tester.tap(find.byTooltip('Refresh albums'));
     await tester.pump();
+    await tester.ensureVisible(find.text('Family'));
+    await tester.pump();
     await tester.tap(find.text('Family'));
     await tester.pump();
     await settle(tester);
@@ -984,7 +986,11 @@ void main() {
     });
     await pump(tester, await session(tester, subject), client);
     await settle(tester);
+    await tester.ensureVisible(find.text('Load more albums'));
+    await tester.pump();
     await tester.tap(find.text('Load more albums'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Family'));
     await tester.pump();
     await tester.tap(find.text('Family'));
     await tester.pump();
@@ -1195,6 +1201,8 @@ void main() {
     );
     await settle(tester);
     deadline = now.add(const Duration(seconds: 30));
+    await tester.ensureVisible(find.text('Family'));
+    await tester.pump();
     await tester.tap(find.text('Family'));
     await tester.pump();
     await settle(tester);
@@ -1236,6 +1244,8 @@ void main() {
     );
     await settle(tester);
     deadline = now.add(const Duration(seconds: 30));
+    await tester.ensureVisible(find.text('Family'));
+    await tester.pump();
     await tester.tap(find.text('Family'));
     await tester.pump();
     await settle(tester);
@@ -1415,6 +1425,8 @@ void main() {
       );
       await settle(tester);
       await settle(tester);
+      await tester.ensureVisible(find.text('Family'));
+      await tester.pump();
       await tester.tap(find.text('Family'));
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
