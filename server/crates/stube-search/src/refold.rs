@@ -9,9 +9,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
-use stube_sdk::{BoxFuture, Contributions, TxSource};
+use stube_sdk::problem::Problem;
+use stube_sdk::{BoxFuture, Contributions, HouseholdTx, TxScope, TxSource};
 
 use crate::index::{ApiHandle, SearchService, TRUNCATED_BODY, too_big};
+use crate::reindex::SYSTEM_REQUESTER;
 
 /// The recurring job kind that refolds old documents.
 pub(crate) const SEARCH_REFOLD_JOB: &str = "core.search-refold";
@@ -65,15 +67,7 @@ impl SearchService {
                 () = &mut cancelled => {
                     return JobOutcome::Retry { after: None, code: ErrorCode::CANCELLED };
                 }
-                batch = async {
-                    let mut tx = self.tx_source.begin(&scope).await.map_err(|problem| format!("{problem:?}"))?;
-                    let rewritten = refold_batch(&mut tx).await.map_err(|error| error.to_string())?;
-                    if rewritten == 0 {
-                        ctx.complete_in(&mut tx).await.map_err(|error| error.to_string())?;
-                    }
-                    tx.commit().await.map_err(|problem| format!("{problem:?}"))?;
-                    Ok::<_, String>(rewritten)
-                } => batch,
+                batch = self.refold_step(ctx, &scope) => batch,
             };
             match batch {
                 Ok(0) => return JobOutcome::Done,
@@ -88,10 +82,56 @@ impl SearchService {
             }
         }
     }
+
+    /// One transaction: rewrites a batch, or, when nothing is left, makes sure the
+    /// household is reindexed once and completes the job. Returns the rows rewritten.
+    async fn refold_step(&self, ctx: &JobCtx, scope: &TxScope) -> Result<u64, String> {
+        let mut tx = self
+            .tx_source
+            .begin(scope)
+            .await
+            .map_err(|problem| format!("{problem:?}"))?;
+        let rewritten = refold_batch(&mut tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        if rewritten == 0 {
+            self.reindex_once(&mut tx)
+                .await
+                .map_err(|problem| format!("{problem:?}"))?;
+            ctx.complete_in(&mut tx)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        tx.commit()
+            .await
+            .map_err(|problem| format!("{problem:?}"))?;
+        Ok(rewritten)
+    }
+
+    /// Starts the one reindex a household gets after an upgrade, unless it had one.
+    /// A text file whose NUL characters kept it out of the index before they were
+    /// dropped (search-storable-text) was never stored, so no rewrite of stored rows
+    /// can bring it back; only paging the sources does. A household whose run failed
+    /// is not retried; a manager can start another.
+    async fn reindex_once(&self, tx: &mut HouseholdTx) -> Result<(), Problem> {
+        let had_one: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.search_reindex_runs \
+                            WHERE household_id = core.current_household() \
+                              AND requested_by = $1)",
+        )
+        .bind(SYSTEM_REQUESTER)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        if !had_one {
+            self.start_system_reindex(tx).await?;
+        }
+        Ok(())
+    }
 }
 
 /// Rewrites up to [`BATCH`] documents and returns how many.
-async fn refold_batch(tx: &mut stube_sdk::HouseholdTx) -> Result<u64, sqlx::Error> {
+async fn refold_batch(tx: &mut HouseholdTx) -> Result<u64, sqlx::Error> {
     let ids: Vec<uuid::Uuid> = sqlx::query_scalar(
         "SELECT object_id FROM core.search_documents \
          WHERE household_id = core.current_household() AND fold < 2 \
@@ -127,7 +167,7 @@ async fn refold_batch(tx: &mut stube_sdk::HouseholdTx) -> Result<u64, sqlx::Erro
 
 /// One document whose folded text PostgreSQL refuses as a `tsvector`: the drain's
 /// fallback, a truncated body, and failing that the title alone.
-async fn rewrite_alone(tx: &mut stube_sdk::HouseholdTx, id: uuid::Uuid) -> Result<(), sqlx::Error> {
+async fn rewrite_alone(tx: &mut HouseholdTx, id: uuid::Uuid) -> Result<(), sqlx::Error> {
     for limit in [None, Some(TRUNCATED_BODY), Some(0)] {
         sqlx::query("SAVEPOINT stube_search_refold_row")
             .execute(tx.conn())
@@ -152,7 +192,7 @@ async fn rewrite_alone(tx: &mut stube_sdk::HouseholdTx, id: uuid::Uuid) -> Resul
 }
 
 async fn rewrite(
-    tx: &mut stube_sdk::HouseholdTx,
+    tx: &mut HouseholdTx,
     ids: &[uuid::Uuid],
     body_chars: Option<i32>,
 ) -> Result<(), sqlx::Error> {
@@ -282,6 +322,10 @@ mod tests {
             kinds.register(
                 stube_sdk::CORE_ID,
                 JobKind::new(SEARCH_INDEX_JOB, Arc::new(Noop)),
+            );
+            kinds.register(
+                stube_sdk::CORE_ID,
+                JobKind::new(crate::reindex::REINDEX_JOB, Arc::new(Noop)),
             );
             let service = Arc::new(SearchService::new(
                 db.db().clone(),
@@ -430,5 +474,69 @@ mod tests {
 
         assert_eq!(fixture.unfolded(fixture.household).await, 0);
         assert_eq!(fixture.find(fixture.household, "long").await, 1);
+    }
+
+    /// The household's reindex runs as `(requested by nobody, state)`.
+    async fn runs(fixture: &Fixture, household: HouseholdId) -> Vec<(bool, String)> {
+        let mut tx = fixture.begin(household).await;
+        let runs = sqlx::query_as(
+            "SELECT requested_by = $1, state FROM core.search_reindex_runs ORDER BY created_at",
+        )
+        .bind(SYSTEM_REQUESTER)
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        runs
+    }
+
+    #[tokio::test]
+    async fn every_household_is_reindexed_once_after_its_documents_are_rewritten() {
+        let fixture = Fixture::new().await;
+        fixture.legacy(fixture.household, "doc", 3).await;
+
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+
+        // One run for this household, none for the other, whatever the polls after it.
+        assert_eq!(
+            runs(&fixture, fixture.household).await,
+            [(true, "queued".to_owned())]
+        );
+        assert_eq!(runs(&fixture, fixture.other).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_run_someone_started_is_not_doubled_and_the_household_still_gets_its_own() {
+        let fixture = Fixture::new().await;
+        let mut tx = fixture.begin(fixture.household).await;
+        sqlx::query(
+            "INSERT INTO core.search_reindex_runs \
+               (id, household_id, kind, generation, state, requested_by) \
+             VALUES (gen_random_uuid(), $1, NULL, 2, 'running', gen_random_uuid())",
+        )
+        .bind(fixture.household)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+        assert_eq!(
+            runs(&fixture, fixture.household).await,
+            [(false, "running".to_owned())]
+        );
+
+        let mut tx = fixture.begin(fixture.household).await;
+        sqlx::query("UPDATE core.search_reindex_runs SET state = 'completed'")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+        assert_eq!(
+            runs(&fixture, fixture.household).await,
+            [(false, "completed".to_owned()), (true, "queued".to_owned())]
+        );
     }
 }

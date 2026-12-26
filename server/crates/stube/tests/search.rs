@@ -343,6 +343,60 @@ mod http {
         }
 
         #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn files_that_never_got_indexed_come_back_without_a_manual_reindex() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let id = create_markdown(
+                &f,
+                &token,
+                &root,
+                "Entwurf Mietvertrag.txt",
+                "K\0a\0u\0t\0i\0o\0n\0",
+            );
+            wait_for_document(&f, "files/file", id, true, "created").await;
+            // What an instance upgraded from before the NUL fix holds: the file, and no
+            // search document, because its submission failed ten times.
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query("DELETE FROM core.search_documents WHERE object_id = $1")
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(hit_ids(&f, &token, "kaution"), Vec::<String>::new());
+
+            // The recurring refold job, due within five minutes of the upgrade.
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let queue: String = sqlx::query_scalar(
+                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, \
+                                        priority, vstart, state, max_attempts) \
+                 SELECT $2, household_id, queue, 'core.search-refold', module, '{}', \
+                        priority, vstart, 'pending', max_attempts \
+                 FROM core.jobs WHERE household_id = $1 AND kind = 'core.search-index' \
+                 ORDER BY created_at DESC LIMIT 1 \
+                 RETURNING queue",
+            )
+            .bind(f.home)
+            .bind(uuid::Uuid::now_v7())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query("SELECT pg_notify('core_jobs', $1)")
+                .bind(queue)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+
+            wait_for_document(&f, "files/file", id, true, "reindexed after the upgrade").await;
+            let expected = vec![format!("stube:files:file:{id}")];
+            assert_eq!(hit_ids(&f, &token, "kaution"), expected);
+            assert_eq!(hit_ids(&f, &token, "entwurf"), expected);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
         /// The ids of the hits of `query` in Files search and in global search, in the
         /// order each returns them; the two must agree.
         fn hit_ids(f: &Fixture, token: &str, query: &str) -> Vec<String> {
@@ -380,7 +434,7 @@ mod http {
         async fn words_of_a_file_name_are_found_across_separators() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);
-            let mut create = |name: &str| {
+            let create = |name: &str| {
                 let id = create_markdown(&f, &token, &root, name, "");
                 (name.to_owned(), format!("stube:files:file:{id}"), id)
             };
@@ -1177,12 +1231,7 @@ mod http {
                 "POST",
                 "/api/files/v1/files",
                 Some(json!({"parent": parent, "name": name, "blob": upload.body["blake3"]})),
-                &format!(
-                    "search-{}",
-                    name.bytes()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect::<String>()
-                ),
+                &format!("search-{}", uuid::Uuid::now_v7()),
             );
             assert_eq!(file.status, 201, "{}", file.text);
             uuid::Uuid::parse_str(
