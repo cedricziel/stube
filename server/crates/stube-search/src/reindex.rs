@@ -1161,6 +1161,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_document_with_a_nul_character_does_not_stop_a_reindex() {
+        let fixture = Fixture::new().await;
+        let plain = Uuid::now_v7();
+        let nul = Uuid::now_v7();
+        let mut broken = note(nul, 1, "Mietvertrag.txt");
+        broken.body = "M\0i\0e\0t\0e".to_owned();
+        fixture
+            .source
+            .replace(vec![note(plain, 1, "plain"), broken]);
+
+        let run = fixture.start().await;
+        assert!(matches!(fixture.run(run).await, JobOutcome::Done));
+
+        assert_eq!(fixture.document(plain).await.unwrap().0, "plain");
+        assert_eq!(fixture.document(nul).await.unwrap().0, "Mietvertrag.txt");
+    }
+
+    #[tokio::test]
     async fn emits_completed_event() {
         let fixture = Fixture::new().await;
         let run = fixture.start().await;

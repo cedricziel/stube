@@ -285,6 +285,65 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn text_file_with_a_nul_character_is_found_by_name_and_content() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+
+            // A UTF-16 text file read as UTF-8 carries a NUL after every letter.
+            let german = create_markdown(
+                &f,
+                &token,
+                &root,
+                "Entwurf Mietvertrag.txt",
+                "K\0a\0u\0t\0i\0o\0n\0",
+            );
+            let english = create_markdown(
+                &f,
+                &token,
+                &root,
+                "Contract Rent.txt",
+                "d\0e\0p\0o\0s\0i\0t\0",
+            );
+            wait_for_document(&f, "files/file", german, true, "created").await;
+            wait_for_document(&f, "files/file", english, true, "created").await;
+
+            for (word, id) in [
+                ("entwurf", german),
+                ("kaution", german),
+                ("contract", english),
+                ("deposit", english),
+            ] {
+                let files = f.rest(
+                    &token,
+                    "GET",
+                    &format!("/api/files/v1/search?q={word}"),
+                    None,
+                );
+                assert_eq!(files.status, 200, "{word}: {}", files.text);
+                assert_eq!(
+                    files.body["items"][0]["id"],
+                    format!("stube:files:file:{id}"),
+                    "Files search for {word}: {}",
+                    files.text
+                );
+                let global = f.rest(&token, "GET", &format!("/api/v1/search?query={word}"), None);
+                assert_eq!(global.status, 200, "{word}: {}", global.text);
+                assert_eq!(
+                    global.body["items"][0]["id"],
+                    format!("stube:files:file:{id}"),
+                    "global search for {word}: {}",
+                    global.text
+                );
+            }
+            // A query with a NUL is a query, not a server error.
+            let nul_query = f.rest(&token, "GET", "/api/v1/search?query=entwurf%00", None);
+            assert_eq!(nul_query.status, 200, "{}", nul_query.text);
+            assert_eq!(nul_query.body["items"].as_array().map(Vec::len), Some(1));
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn empty_text_file_is_searchable_by_title() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);
