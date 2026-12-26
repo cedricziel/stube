@@ -23,4 +23,4 @@
 ## 5. Recognize printed text in Files
 
 - [x] 5.1 Start with `recognizes a printed charge only on request`. Bundle English OCR locally, with no network service.
-- [ ] 5.2 Verify the bundle, browser tests and specs. Require verify, CI and isolated review.
+- [x] 5.2 Verify the bundle, browser tests and specs. Require verify, CI and isolated review.
