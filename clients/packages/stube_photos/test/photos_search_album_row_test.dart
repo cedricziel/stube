@@ -1,8 +1,5 @@
-import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart' show ImageStreamListener;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -116,7 +113,7 @@ void main() {
 
       expect(
         tester.getSemantics(find.byType(PhotosAlbumRow)),
-        containsSemantics(
+        isSemantics(
           label: 'Urlaub in Ligurien, 12 items, shared by Anna',
           isButton: true,
           hasTapAction: true,
@@ -269,7 +266,7 @@ void main() {
 
       expect(
         tester.getSemantics(find.text('Albums')),
-        containsSemantics(label: 'Albums', isHeader: true),
+        isSemantics(label: 'Albums', isHeader: true),
       );
       await tester.tap(find.byType(PhotosAlbumRow));
       expect(opened?.title, 'Album 1');

@@ -255,6 +255,24 @@ void main() {
     expect(asked, ['urlaub']);
   });
 
+  test('refreshing_reads_the_lists_again_for_the_same_query', () async {
+    await albums.ask('urlaub');
+    lists = [lists.first];
+
+    await albums.refresh();
+
+    expect(asked, ['urlaub', 'urlaub']);
+    expect(listReads, 2);
+    expect([for (final row in albums.rows) row.id], [_own]);
+  });
+
+  test('refreshing_without_a_query_does_nothing', () async {
+    await albums.refresh();
+
+    expect(asked, isEmpty);
+    expect(albums.rows, isEmpty);
+  });
+
   test('a_disposed_controller_ignores_a_late_answer', () async {
     final gate = Completer<List<PhotosAlbumHit>>();
     final own = PhotosSearchAlbumsController(

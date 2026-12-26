@@ -101,6 +101,16 @@ class PhotosSearchAlbumsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Asks again for the current query and reads the lists again, after an album changed: the
+  /// person left a shared one, or its sharing changed.
+  Future<void> refresh() async {
+    final query = _query;
+    if (_disposed || query.isEmpty) return;
+    _known = null;
+    _query = '';
+    await ask(query);
+  }
+
   /// The query went away: no rows, and an answer on its way is dropped.
   void clear() {
     if (_disposed) return;
@@ -123,10 +133,7 @@ class PhotosSearchAlbumsController extends ChangeNotifier {
       if (stale()) return const [];
       known = _known = {for (final album in read) album.id: album};
     }
-    final found = [
-      for (final hit in hits)
-        if (known[hit.albumId] case final album?) album,
-    ];
+    final found = [for (final hit in hits) ?known[hit.albumId]];
     final names = found.any((album) => album.role != 'owner')
         ? await _memberNames()
         : const <String, String>{};
