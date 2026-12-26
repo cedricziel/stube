@@ -105,3 +105,25 @@ test("music_retry_and_revocation", async () => {
   expect(ctx.calls.api).toHaveLength(3);
   await close();
 });
+
+test("music_file_metadata", async () => {
+  const file = "stube:files:file:" + uuid;
+  const path = "/play/file/" + file;
+  const lookup =
+    "GET /api/music/v1/tracks?" + new URLSearchParams({ file }).toString();
+  const { ctx, ui, close } = open(path, {
+    [lookup]: { items: [track] },
+    ["GET /api/music/v1/tracks/" + track.id]: {
+      ...track,
+      artists: [artist, artist],
+    },
+  });
+  await ui.findByText(track.file_name);
+  expect(ui.getAllByText(artist.name)).toHaveLength(2);
+  expect(ctx.calls.api).toHaveLength(2);
+  await close();
+  const denied = open(path, { [lookup]: { items: [] } });
+  await denied.ui.findByText("Track unavailable");
+  expect(denied.ctx.calls.api).toHaveLength(1);
+  await denied.close();
+});

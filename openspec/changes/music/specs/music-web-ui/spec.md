@@ -15,7 +15,13 @@ The module SHALL ship a web bundle that implements the client-architecture modul
 - **WHEN** a member opens Music from the dock
 - **THEN** a Music window shows the albums view of the member's visible library
 
-#### Scenario: Open an audio file from Files
+#### Scenario: Open file metadata before playback is available
+
+- **WHEN** a member uses Open with Music on a file
+- **THEN** the library resolves the Files global ID through the authorized tracks filter and opens the visible track with all artist credits in order, or shows an unavailable state when there is no visible match
+- **AND** the metadata view requests no audio
+
+#### Scenario: Open an audio file from Files with playback enabled
 
 - **WHEN** a member chooses "Open with Music" on an indexed FLAC file in a Files window
 - **THEN** the track starts playing in the mini-player and a Music window shows the track

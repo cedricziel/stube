@@ -36,6 +36,7 @@
   }
   let collection = $state("albums");
   let id = $state("");
+  let file = $state("");
   let query = $state("");
   let draft = $state("");
   let rows = $state<Entry[]>([]);
@@ -54,7 +55,12 @@
       detail = undefined;
       cursor = undefined;
     }
+    if (!collection) {
+      loading = false;
+      return;
+    }
     const params = new URLSearchParams({
+      ...(file ? { file } : {}),
       ...(query ? { q: query } : {}),
       ...(cursor ? { cursor } : {}),
     }).toString();
@@ -72,6 +78,10 @@
       const data = (await response.json()) as Page | Entry;
       if (current !== generation) return;
       if ("items" in data) {
+        if (file && data.items[0]) {
+          ctx.navigate("/track/" + data.items[0].id, { replace: true });
+          return;
+        }
         rows = [...rows, ...data.items];
         cursor = data.next_cursor;
       } else detail = data;
@@ -97,12 +107,20 @@
 
   function show(route: Route) {
     const match = matchRoute(
-      ["/album/{id}", "/artist/{id}", "/track/{id}"],
+      ["/album/{id}", "/artist/{id}", "/track/{id}", "/play/file/{id}"],
       route.path,
     );
     const candidate = match?.params["id"];
     const kind = match?.pattern.split("/")[1] ?? "";
+    file =
+      candidate &&
+      kind === "play" &&
+      isGlobalId(candidate) &&
+      candidate.startsWith("stube:files:file:")
+        ? candidate
+        : "";
     id =
+      kind !== "play" &&
       candidate &&
       isGlobalId(candidate) &&
       candidate.startsWith("stube:music:" + kind + ":")
@@ -110,10 +128,17 @@
         : "";
     collection = id
       ? kind + "s"
-      : ["/artists", "/tracks"].includes(route.path)
-        ? route.path.slice(1)
-        : "albums";
-    query = !id && collection === "tracks" ? (route.query.get("q") ?? "") : "";
+      : file
+        ? "tracks"
+        : route.path === "/"
+          ? "albums"
+          : ["/albums", "/artists", "/tracks"].includes(route.path)
+            ? route.path.slice(1)
+            : "";
+    query =
+      !file && !id && collection === "tracks"
+        ? (route.query.get("q") ?? "")
+        : "";
     draft = query;
     void load();
   }
@@ -172,7 +197,7 @@
       </Button>
     {/each}
   </nav>
-  {#if collection === "tracks" && !id}
+  {#if collection === "tracks" && !id && !file}
     <form
       onsubmit={(e) => {
         e.preventDefault();
@@ -190,10 +215,16 @@
   {/if}
   {#if problem}
     <ProblemView {problem} onretry={() => void load()} />
+  {:else if !collection || (file && !loading)}
+    <EmptyState
+      icon="music"
+      title={file ? "Track unavailable" : "Page unavailable"}
+      description="Choose a library view to continue."
+    />
   {:else if detail}
     <h2>{detail.title ?? detail.name}</h2>
     {#if detail.year}<p>{detail.year}</p>{/if}
-    {#each detail.artists ?? [] as artist (artist.id)}{@render entry(
+    {#each detail.artists ?? [] as artist, position (position)}{@render entry(
         artist,
       )}{/each}
     {#if detail.album}{@render entry(detail.album)}{/if}
