@@ -108,9 +108,11 @@ fn area_title(owner: &str) -> String {
 /// unasked. `None` when it only reads.
 fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     let has = |access| {
-        exposed
-            .iter()
-            .any(|tool| tool.access == access && !tool.outside)
+        exposed.iter().any(|tool| {
+            tool.access == access
+                && !tool.outside
+                && tool.name != crate::core_tools::REVOKE_LINK_NAME
+        })
     };
     let deletes = has(ToolAccess::Delete);
     let mut items = Vec::new();
@@ -126,6 +128,15 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
         items.push(ConsentItem::note(
             format!("It can make {what} changes without asking you each time."),
             true,
+        ));
+    }
+    if exposed
+        .iter()
+        .any(|tool| tool.name == crate::core_tools::REVOKE_LINK_NAME)
+    {
+        items.push(ConsentItem::note(
+            "Revoking a share link always asks for confirmation.",
+            false,
         ));
     }
     if exposed.iter().any(|tool| tool.outside) {

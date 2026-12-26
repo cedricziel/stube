@@ -209,6 +209,21 @@ impl ApiHandle {
         crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
     }
 
+    /// Revokes a link for an agent within its module grant, including on replay.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::links::revoke`], or `not-ready` during startup.
+    pub async fn revoke_share_link(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        id: &str,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<serde_json::Value, Problem> {
+        crate::links::revoke_with_replay(ctx, self.get()?, principal, id, Some(replay)).await
+    }
+
     /// One batch of the module data purge (D17), in one transaction of `scope`'s
     /// household: removes at most 1,000 of `module`'s tuples, revokes at most 1,000
     /// links to its objects and drops at most 1,000 of their retained tuples, all written
