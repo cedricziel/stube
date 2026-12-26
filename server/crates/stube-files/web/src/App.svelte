@@ -1650,7 +1650,7 @@
   />
 {/if}
 {#if inspecting}
-  <NextcloudPreview signal={ctx.signal} {formats} onclose={() => { inspecting = false; }} />
+  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { inspecting = false; }} />
 {/if}
 {#if exporting}
   <FolderExport
