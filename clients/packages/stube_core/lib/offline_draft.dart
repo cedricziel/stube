@@ -182,18 +182,25 @@ final class OfflineDraft {
     StubeClient client, {
     required bool Function() active,
     required Future<void> Function(Uint8List) send,
+    Future<void>? abortTrigger,
   }) async {
     if (!active()) return false;
     final request = utf8.encode(jsonEncode({'check': _target}));
     try {
-      final response = await client.send(
+      final check = client.send(
         'PUT',
         path,
         headers: {'content-type': 'application/json', 'if-match': match},
         body: Stream.value(request),
         contentLength: request.length,
+        abortTrigger: abortTrigger,
       );
-      if (response.statusCode != 204 ||
+      final response = await Future.any([
+        check,
+        if (abortTrigger != null) abortTrigger.then((_) => null),
+      ]);
+      if (response == null ||
+          response.statusCode != 204 ||
           response.bodyBytes.isNotEmpty ||
           !active()) {
         return false;

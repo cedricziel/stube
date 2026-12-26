@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,7 +10,37 @@ import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/mac_journal.dart';
 import 'package:stube_core/offline_draft.dart';
 import 'package:stube_core/reviewed_edit.dart';
+import 'package:stube_core/upload.dart';
 import 'package:test/test.dart';
+
+import 'support/fake_upload_server.dart';
+
+final class _Transport extends http.BaseClient {
+  _Transport(this.uploads, this.files, this.hold);
+  final Future<void> Function(http.BaseRequest) hold;
+  final FakeUploadServer uploads;
+  final http.Client files;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    expect(request.url.host, 'example.org');
+    if (request.url.path.startsWith('/api/v1/')) {
+      expect(request.followRedirects, isFalse);
+      // Like IOClient, let the caller interrupt a pending response.
+      final abort = (request as http.Abortable).abortTrigger!;
+      return Future.any([
+        uploads.client.send(request),
+        abort.then<http.StreamedResponse>(
+          (_) => throw http.RequestAbortedException(request.url),
+        ),
+      ]);
+    }
+    return files.send(request).then((response) async {
+      await hold(request);
+      return response;
+    });
+  }
+}
 
 void main() {
   const parent = '00000000-0000-4000-8000-000000000001';
@@ -23,6 +54,11 @@ void main() {
     version: 3,
   );
   late Directory base;
+  late FakeUploadServer uploads;
+  late UploadStateStore store;
+  late ReviewedEdit edit;
+  late Future<void> Function(http.BaseRequest) hold;
+  final progress = <int>[];
   late int status, finalStatus, live, server;
   late bool active, allow, loseReply, hidden;
   late String identity, entry;
@@ -30,6 +66,18 @@ void main() {
   void Function()? duringConsent, duringCheck, afterTransfer;
   setUp(() async {
     base = await Directory.systemTemp.createTemp();
+    progress.clear();
+    hold = (_) async {};
+    uploads = FakeUploadServer();
+    store = InMemoryUploadStateStore();
+    uploads.intercept = (request) {
+      if (request.method == 'PATCH') {
+        events.add('bytes');
+        expect(request.body, [2]);
+        afterTransfer?.call();
+      }
+      return null;
+    };
     status = 204;
     finalStatus = 200;
     live = 2;
@@ -44,66 +92,73 @@ void main() {
     duringConsent = duringCheck = afterTransfer = null;
   });
   tearDown(() => base.deleteSync(recursive: true));
-  Future<EditOutcome> run() {
+  Future<EditOutcome> run({List<int> extra = const []}) {
     final client = StubeClient(
       baseUrl: Uri.https('example.org'),
-      httpClient: MockClient((request) async {
-        if (request.method == 'GET') {
-          events.add('stat');
-          return http.Response(
-            jsonEncode({
-              'id': id,
-              'kind': 'file',
-              'origin': 'managed',
-              'name': name,
-              'parent': hidden ? null : folder,
-              'content_version': server == 1 ? 3 : 4,
-              'blake3': digest([server]),
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
+      httpClient: _Transport(
+        uploads,
+        MockClient((request) async {
+          if (request.method == 'GET') {
+            events.add('stat');
+            return http.Response(
+              jsonEncode({
+                'id': id,
+                'kind': 'file',
+                'origin': 'managed',
+                'name': name,
+                'parent': hidden ? null : folder,
+                'content_version': server == 1 ? 3 : 4,
+                'blake3': digest([server]),
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          expect(request.method, 'PUT');
+          expect(
+            request.url.path,
+            '/api/files/v1/files/${id.split(':').last}/content',
           );
-        }
-        expect(request.method, 'PUT');
-        expect(
-          request.url.path,
-          '/api/files/v1/files/${id.split(':').last}/content',
-        );
-        expect(request.headers['if-match'], '"3"');
-        final body = jsonDecode(request.body) as Map;
-        if (body.containsKey('check')) {
-          events.add('check');
+          expect(request.headers['if-match'], '"3"');
+          final body = jsonDecode(request.body) as Map;
+          if (body.containsKey('check')) {
+            events.add('check');
+            expect(body, {
+              'check': {'parent': parent, 'name': name},
+            });
+            expect(request.headers.containsKey('idempotency-key'), isFalse);
+            duringCheck?.call();
+            if (status == 0) throw http.ClientException('offline');
+            return http.Response('', status);
+          }
+          events.add('guard');
           expect(body, {
-            'check': {'parent': parent, 'name': name},
+            'guarded': {
+              'parent': parent,
+              'name': name,
+              'blob': digest([2]),
+            },
           });
-          expect(request.headers.containsKey('idempotency-key'), isFalse);
-          duringCheck?.call();
-          if (status == 0) throw http.ClientException('offline');
-          return http.Response('', status);
-        }
-        events.add('guard');
-        expect(body, {
-          'guarded': {
-            'parent': parent,
-            'name': name,
-            'blob': digest([2]),
-          },
-        });
-        keys.add(request.headers['idempotency-key']!);
-        bodies.add(request.body);
-        if (finalStatus == 200) server = 2;
-        if (loseReply) throw http.ClientException('lost reply');
-        return http.Response('{}', finalStatus);
-      }),
+          keys.add(request.headers['idempotency-key']!);
+          bodies.add(request.body);
+          if (finalStatus == 200) server = 2;
+          if (loseReply) throw http.ClientException('lost reply');
+          return http.Response('{}', finalStatus);
+        }),
+        hold,
+      ),
     );
-    return ReviewedEdit(
+    edit = ReviewedEdit(
       client: client,
       base: base,
       folder: folder,
       document: doc,
       active: () => active,
-      read: () async =>
-          (name: entry, identity: identity, bytes: Uint8List.fromList([live])),
+      read: () async => (
+        name: entry,
+        identity: identity,
+        bytes: Uint8List.fromList([live, ...extra]),
+      ),
       confirm: (review) async {
         events.add('consent');
         expect(review.document, doc);
@@ -111,13 +166,151 @@ void main() {
         duringConsent?.call();
         return allow;
       },
-      transferOnce: (bytes) async {
-        events.add('bytes');
-        expect(bytes, [2]);
-        afterTransfer?.call();
-      },
-    ).attempt();
+      store: store,
+      onProgress: progress.add,
+    );
+    return edit.attempt();
   }
+
+  test('interrupted_append_needs_new_consent_and_check_before_head', () async {
+    uploads.intercept = (request) {
+      if (request.method == 'PATCH') throw http.ClientException('offline');
+      return null;
+    };
+    expect(await run(), EditOutcome.retained);
+    final draft = (await OfflineDraft.restore(base))!;
+    expect(draft.matches([2]), isTrue);
+    expect(uploads.requests('HEAD'), isEmpty);
+    expect(uploads.requests('PATCH'), hasLength(1));
+    expect(keys, isEmpty);
+    uploads.intercept = null;
+    allow = false;
+    await run();
+    allow = true;
+    status = 403;
+    await run();
+    expect(uploads.requests('HEAD'), isEmpty);
+    expect(uploads.requests('PATCH'), hasLength(1));
+    status = 204;
+    expect(await run(), EditOutcome.verified);
+    expect(events.where((e) => e == 'consent'), hasLength(4));
+    expect(events.where((e) => e == 'check'), hasLength(3));
+    expect(uploads.requests('HEAD'), hasLength(1));
+    expect(uploads.requests('PATCH').last.body, [2]);
+    expect(keys.single, jsonEncode(draft.key));
+  });
+
+  for (final code in [307, 401, 403, 410, 503]) {
+    test('append_${code}_does_not_redirect_restart_or_retry', () async {
+      uploads.intercept = (request) => request.method == 'PATCH'
+          ? http.StreamedResponse(
+              const Stream.empty(),
+              code,
+              headers: {'location': 'https://other.invalid/copy'},
+            )
+          : null;
+      expect(await run(), EditOutcome.retained);
+      expect(uploads.uploadCount, 1);
+      expect(uploads.requests('PATCH'), hasLength(1));
+      expect(uploads.requests('HEAD'), isEmpty);
+      expect(keys, isEmpty);
+      expect((await OfflineDraft.restore(base))!.matches([2]), isTrue);
+    });
+  }
+
+  test(
+    'lost_append_reply_resumes_at_confirmed_offset_only_after_approval',
+    () async {
+      uploads.loseResponse = (request) => request.method == 'PATCH';
+      expect(await run(), EditOutcome.retained);
+      expect(uploads.requests('PATCH'), hasLength(1));
+      expect(uploads.requests('HEAD'), isEmpty);
+      expect(keys, isEmpty);
+      uploads.loseResponse = null;
+      uploads.intercept = null;
+      expect(await run(), EditOutcome.verified);
+      expect(events.where((e) => e == 'consent'), hasLength(2));
+      expect(events.where((e) => e == 'check'), hasLength(2));
+      expect(uploads.requests('HEAD'), hasLength(1));
+      expect(uploads.requests('PATCH').last.body, isEmpty);
+      expect(uploads.stored(uploadId(1)), [2]);
+    },
+  );
+
+  test('stop_during_first_chunk_withholds_remaining_bytes', () async {
+    uploads.limitExtra = ', max-append-size=1';
+    afterTransfer = () => edit.stop();
+    expect(await run(extra: [3]), EditOutcome.retained);
+    expect(uploads.requests('PATCH').single.body, [2]);
+    expect(keys, isEmpty);
+    expect((await OfflineDraft.restore(base))!.matches([2, 3]), isTrue);
+  });
+
+  for (final stage in ['initial', 'check', 'guard', 'verification']) {
+    test('stop_during_${stage}_returns_before_late_response', () async {
+      final draft = await OfflineDraft.stage(base, folder, doc, [2]);
+      final stalled = Completer<http.BaseRequest>();
+      final release = Completer<void>();
+      hold = (request) async {
+        final phase = request.method == 'GET'
+            ? (keys.isEmpty ? 'initial' : 'verification')
+            : events.last;
+        if (phase != stage) return;
+        stalled.complete(request);
+        await release.future;
+      };
+      final outcome = run();
+      final request = await stalled.future.timeout(const Duration(seconds: 2));
+      edit.stop();
+      try {
+        expect(
+          await outcome.timeout(const Duration(seconds: 1)),
+          EditOutcome.retained,
+        );
+        await (request as http.Abortable).abortTrigger!.timeout(
+          const Duration(seconds: 1),
+        );
+      } finally {
+        release.complete();
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect((await OfflineDraft.restore(base))!.key, draft.key);
+      if (stage == 'verification' || stage == 'guard') {
+        expect(keys, [jsonEncode(draft.key)]);
+      } else {
+        expect(keys, isEmpty);
+        expect(uploads.seen, isEmpty);
+      }
+    });
+  }
+
+  test('stop_aborts_stalled_append_and_retains_snapshot', () async {
+    final stalled = Completer<http.StreamedResponse>();
+    uploads.intercept = (request) {
+      if (request.method != 'PATCH') return null;
+      edit.stop();
+      return stalled.future;
+    };
+    expect(
+      await run().timeout(const Duration(seconds: 3)),
+      EditOutcome.retained,
+    );
+    stalled.complete(http.StreamedResponse(const Stream.empty(), 201));
+    expect(uploads.requests('PATCH'), hasLength(1));
+    expect(keys, isEmpty);
+    expect((await OfflineDraft.restore(base))!.matches([2]), isTrue);
+  });
+
+  test('substitution_after_creation_withholds_the_body', () async {
+    uploads.intercept = (request) {
+      if (request.path == '/api/v1/uploads') identity = 'substitute';
+      return null;
+    };
+    expect(await run(), EditOutcome.retained);
+    expect(uploads.uploadCount, 1);
+    expect(uploads.requests('PATCH'), isEmpty);
+    expect(keys, isEmpty);
+  });
 
   test('malformed_intent_is_retained_without_requests', () async {
     await OfflineDraft.stage(base, folder, doc, [2]);
@@ -148,6 +341,7 @@ void main() {
   test('check_now_verifies_both_copies', () async {
     expect(await run(), EditOutcome.verified);
     expect(events, ['stat', 'consent', 'check', 'bytes', 'guard', 'stat']);
+    expect(progress.last, 1);
     expect(keys.single, matches(RegExp(r'^"[A-Za-z0-9_-]{32}"$')));
   });
   test('same_byte_atomic_replacement_invalidates_consent', () async {
