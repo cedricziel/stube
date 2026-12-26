@@ -165,16 +165,19 @@ impl Exporter for Tasks {
                 return Ok(());
             }
             let mut tx = ctx.begin(scope).await?;
+            // Lists cannot be deleted. Read them last so concurrent additions always
+            // have metadata for every list referenced by the exported tasks.
+            chores::export(ctx, &mut tx, out).await?;
             for (path, sql) in [
-                (
-                    "tasks/lists.json",
-                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists ORDER BY id",
-                ),
                 (
                     "tasks/shopping.json",
                     "SELECT json_build_object('id', id, 'label', label,
                          'checked', checked, 'revision', revision, 'list_id', list_id)::text
                  FROM shopping_items ORDER BY id",
+                ),
+                (
+                    "tasks/lists.json",
+                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists ORDER BY id",
                 ),
             ] {
                 let mut file = out.file(path).await?;
@@ -191,7 +194,6 @@ impl Exporter for Tasks {
                 drop(rows);
                 file.write_all(b"]")?;
             }
-            chores::export(ctx, &mut tx, out).await?;
             tx.commit().await
         })
     }

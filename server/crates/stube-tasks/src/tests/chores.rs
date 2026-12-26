@@ -13,7 +13,7 @@ async fn member(db: &TestDb, scope: &TxScope, role: &str) -> Uuid {
     id
 }
 
-async fn bins(ctx: &ModuleCtx, scope: &TxScope, id: Uuid) -> GlobalId {
+pub(super) async fn bins(ctx: &ModuleCtx, scope: &TxScope, id: Uuid) -> GlobalId {
     let mut tx = ctx.begin(scope).await.unwrap();
     let key = Uuid::now_v7();
     sqlx::query("INSERT INTO chores(household_id,id,title,due_on,assignee) VALUES($1,$2,'Bins','2026-12-29',$3)")

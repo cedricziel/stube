@@ -226,6 +226,7 @@ async fn shopping_json_preserves_state() {
     let ctx = context(&db);
     let milk = insert(&ctx, &a).await;
     insert(&ctx, &b).await;
+    let bins = chores::bins(&ctx, &a, Uuid::now_v7()).await;
     migrate(db.db(), &[MigrationSource::module("tasks", migrations)])
         .await
         .unwrap();
@@ -241,6 +242,18 @@ async fn shopping_json_preserves_state() {
             .unwrap();
         tx.commit().await.unwrap();
     }
+    let tent = Uuid::now_v7();
+    let mut tx = ctx.begin(&a).await.unwrap();
+    sqlx::query(
+        "INSERT INTO shopping_items(household_id,id,label,list_id) VALUES ($1,$2,'Tent',$3)",
+    )
+    .bind(a.household())
+    .bind(tent)
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     let mut archive = Archive::default();
     Tasks::default()
         .export(&ctx, &a, ExportTarget::Household, &mut archive)
@@ -252,7 +265,12 @@ async fn shopping_json_preserves_state() {
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&archive.0).unwrap(),
-        json!([{"id":milk.uuid().to_string(),"label":"Milk","checked":true,"revision":1,"list_id":null}])
+        json!([{"id":milk.uuid(),"label":"Milk","checked":true,"revision":1,"list_id":null},
+               {"id":tent,"label":"Tent","checked":false,"revision":0,"list_id":id}])
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&archive.1).unwrap(),
+        json!([{"id":bins.uuid(),"title":"Bins","due_on":"2026-12-29","assignee":null,"frequency":"weekly","list_id":null}])
     );
 }
 
