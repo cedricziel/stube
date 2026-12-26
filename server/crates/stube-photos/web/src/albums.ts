@@ -17,6 +17,10 @@ export interface AlbumSummary {
   /** The owner's account id, `stube:core:account:<uuid>`; their name is in the household's member list. */
   readonly owner?: string | null;
   readonly updated_at: string;
+  /** Shared with the caller and never opened by them. */
+  readonly never_opened?: boolean | null;
+  /** How many items others added since the caller last saw the album, counted up to 100. */
+  readonly new_count?: number | null;
 }
 
 export interface AlbumPage {
@@ -66,11 +70,20 @@ export async function listContributable(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly AlbumSummary[]> {
+  return (await listShared(api, signal)).filter(mayContribute);
+}
+
+/** Every album shared with the caller, over every page. */
+export async function listShared(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly AlbumSummary[]> {
+  // A page can repeat an album that moved across the cursor; it is listed once.
   const found = new Map<string, AlbumSummary>();
   let cursor: string | null = null;
   do {
     const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
-    for (const album of page.items) if (mayContribute(album)) found.set(album.id, album);
+    for (const album of page.items) found.set(album.id, album);
     cursor = page.nextCursor;
   } while (cursor !== null);
   return [...found.values()];
@@ -296,6 +309,8 @@ export interface AlbumDetail {
   /** For the owner and a person who may add; a server that lets only the owner add has none. */
   readonly audience?: AlbumAudience | null;
   readonly updated_at: string;
+  /** When the server read this album: what `markSeen` says the caller has seen. */
+  readonly read_at?: string | null;
 }
 
 /** One page of an album's photos, in the album's sort order. */
@@ -318,6 +333,25 @@ export async function getAlbum(
   if (!response.ok) return throwProblem(response, "The album could not be loaded");
   return (await response.json()) as AlbumDetail;
 }
+
+/** Says the caller saw the album as it was at `through`; whether the server took it. */
+export async function markSeen(api: ApiAccess, id: string, through: string, signal: AbortSignal): Promise<boolean> {
+  const response = await api.fetch(`${restPath(id)}/seen`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": `"${crypto.randomUUID()}"` },
+    body: JSON.stringify({ through }),
+    signal,
+  });
+  return response.ok;
+}
+
+/** What an album's tile says about what the caller has not seen, or null. */
+export const newLabel = (album: AlbumSummary): string | null => {
+  if (album.never_opened) return "New";
+  const count = album.new_count ?? 0;
+  if (count < 1) return null;
+  return `${count > 99 ? "99+" : String(count)} new`;
+};
 
 /** The fields an edit sends: only the ones the member changed, the title trimmed. */
 export interface AlbumEdit {

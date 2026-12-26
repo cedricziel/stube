@@ -67,6 +67,8 @@ async function openAlbums(width: number, hold: { removal?: Promise<void>; refres
   const posts: string[] = [];
   ctx.api.fetch = async (target, init) => {
     const url = new URL(target, location.origin);
+    // The switch's number reads the shared list beside every visit; these tests are about the own one.
+    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/timeline/buckets") return json({ buckets: [] });
     if (url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` && init?.method === "POST") {
       posts.push(typeof init.body === "string" ? init.body : "");

@@ -139,9 +139,15 @@ export function open(path: string, options: Options = {}) {
       return Promise.resolve(options.detail?.(url, details.length) ?? new Response(null, { status: 404 }));
     }
     if (url.pathname === "/api/photos/v1/albums") {
-      listed.push(`${url.pathname}${url.search}`);
-      albumCalls += 1;
-      return Promise.resolve(options.albums?.(url, albumCalls) ?? json({ items: [], next_cursor: null }));
+      // The count on the switch reads the shared list beside every visit; reads are counted
+      // for the member's own list.
+      if (url.searchParams.get("filter") !== "shared") {
+        listed.push(`${url.pathname}${url.search}`);
+        albumCalls += 1;
+      }
+      // A clone each time: a handler may hand the same response to both lists.
+      const answer = options.albums?.(url, albumCalls) ?? json({ items: [], next_cursor: null });
+      return Promise.resolve(answer).then((response) => response.clone());
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };

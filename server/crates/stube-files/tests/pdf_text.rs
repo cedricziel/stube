@@ -293,8 +293,11 @@ async fn a_text_with_nul_is_stored_without_it() {
 #[tokio::test]
 async fn nothing_of_the_document_reaches_the_log() {
     let w = World::new().await;
-    w.pdf("Kaution-Mietvertrag.pdf", "Kaution 4711 Zaunpfosten")
-        .await;
+    w.pdf(
+        "Kaution-Mietvertrag.pdf",
+        "Kaution Tulpenzwiebel Zaunpfosten",
+    )
+    .await;
     w.pdf("Gesperrt-Steuer.pdf", "PASSWORD").await;
     w.pdf("Bombe-Konto.pdf", "HOSTILE").await;
     let (log, _guard) = capture();
@@ -304,7 +307,7 @@ async fn nothing_of_the_document_reaches_the_log() {
     let text = log.text();
     for secret in [
         "Kaution",
-        "4711",
+        "Tulpenzwiebel",
         "Zaunpfosten",
         "Mietvertrag",
         "Steuer",
