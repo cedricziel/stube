@@ -123,3 +123,14 @@ checks both refresh methods and reimports the exact export into a fresh
 household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
 in both zones. These checks cover HTTP clients and an independent file reader.
 Compatibility with specific phone apps still needs the two-phone check above.
+
+## Find a pickup on the web
+
+Build the web workspace with `make web` before compiling the Calendar feature.
+When Calendar is enabled, choose **Calendar**. The agenda lists ten shared
+series at a time, newest IDs first. Use **Older series** for the next group.
+Use **Later occurrences** and **Earlier occurrences** to page through 40
+pickups at a time. Titles over 120 characters appear shortened. The shared
+calendar keeps the full title.
+Times use the device's time zone. **Refresh** starts over with current access.
+Personal calendars on your device stay separate.
