@@ -74,6 +74,8 @@ pg_restore --list "$set_path/database.dump" >toc
 grep -q 'TABLE DATA core blobs' toc
 grep -q 'TABLE DATA m_files ' toc
 grep -q 'TABLE DATA m_photos ' toc
+# A server with trigram support carries its near-title index in the dump.
+grep -q 'INDEX core search_documents_title_trgm' toc
 mv data/blobs/v1/README.txt readme
 ln -s "$work/reader/db/backup.url" data/blobs/v1/README.txt
 sets=$(ls offsite/manual)
@@ -89,6 +91,8 @@ reject() {
     "$@" || status=$?
     test "$status" = "$expected"
 }
+trigram_index() { psql -Atc "SELECT count(*) FROM pg_indexes WHERE indexname = 'search_documents_title_trgm'"; }
+trigram_extension() { psql -Atc "SELECT count(*) FROM pg_extension WHERE extname = 'pg_trgm'"; }
 # A set from a newer server: its database records a migration this one does not have.
 psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.schema_migrations(source,version,name,checksum)
     VALUES ('core/db',999,'from_a_newer_server',sha256(''::bytea))"
@@ -195,7 +199,28 @@ test -f "data/blobs/v1/$house/af/13/$hash"
 reject 2 restore --key-file offline.key 2>error
 grep -q 'already holds data' error
 cmp offline.key keys/master.key
+# The restore leaves the near-title index out and needs no extension; the next start builds both.
+test "$(trigram_index)" = 0
+test "$(trigram_extension)" = 0
 start
 python3 "$household" "$addr" restored
 test ! -f data/setup-token
+test "$(trigram_index)" = 1
+test "$(trigram_extension)" = 1
+# Where the extension cannot be created, the server still starts and finds titles by their words.
+kill "$pid"; wait "$pid"; pid=
+psql -v ON_ERROR_STOP=1 -c "DROP EXTENSION pg_trgm CASCADE" \
+    -c "CREATE FUNCTION public.deny_extension() RETURNS event_trigger LANGUAGE plpgsql AS \$\$
+        BEGIN RAISE EXCEPTION 'extensions are not allowed here' USING ERRCODE = 'insufficient_privilege'; END \$\$" \
+    -c "CREATE EVENT TRIGGER deny_extension ON ddl_command_start WHEN TAG IN ('CREATE EXTENSION')
+        EXECUTE FUNCTION public.deny_extension()"
+start
+test "$(trigram_index)" = 0
+test "$(trigram_extension)" = 0
+grep -q 'near-title search is off' server.log
+# Once the extension is allowed again the next start brings near titles back by itself.
+kill "$pid"; wait "$pid"; pid=
+psql -v ON_ERROR_STOP=1 -c "DROP EVENT TRIGGER deny_extension"
+start
+test "$(trigram_index)" = 1
 echo 'clean replacement ready'

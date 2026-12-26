@@ -53,3 +53,22 @@ The core SHALL create the trigram extension and the title index only when the da
 
 - **WHEN** die Erweiterung fehlt
 - **THEN** antwortet die Suche aus Wörtern ohne Fehlermeldung
+
+### Requirement: A backup restores with or without trigram support
+
+A restore SHALL leave the trigram title index out of the dump, needing no extension, and the server SHALL build the extension and index at every start where the role may, and SHALL otherwise start without them. A backup from before the index SHALL restore unchanged. `backup verify --deep` SHALL pass for both.
+
+#### Scenario: Restore onto a clean install
+
+- **WHEN** a backup from a server with trigram support is restored onto an empty install, with or without a role that may create `pg_trgm`
+- **THEN** the restore and `backup verify --deep` succeed, the server starts, and near titles work wherever the extension can be created
+
+#### Scenario: Wiederherstellung ohne Erweiterung
+
+- **WHEN** die Sicherung eines Servers mit Trigramm-Unterstützung auf einem System wiederhergestellt wird, auf dem `pg_trgm` nicht angelegt werden darf
+- **THEN** startet der Server und die Suche antwortet aus Wörtern, und sobald die Erweiterung erlaubt ist, kommen ähnliche Titel beim nächsten Start von selbst zurück
+
+#### Scenario: A backup from before this change
+
+- **WHEN** a backup without the trigram index is restored into this version
+- **THEN** it restores and the next start builds the index

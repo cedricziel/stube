@@ -38,6 +38,34 @@ const MIGRATIONS: [Migration; 6] = [
     },
 ];
 
+/// Makes sure near-title matching has what it needs (the `pg_trgm` extension and the index
+/// on titles), creating them where the database role may. Call it after migrations at every
+/// start: a database restored from a backup, or one where the extension became available
+/// after the migration, gets them here. Never fails: without them search answers from words
+/// alone, and the one warning carries no query.
+pub async fn ensure_trigram(db: &stube_db::Db) {
+    match prepare_trigram(db).await {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(
+            "near-title search is off: the trigram extension is not available to the database role"
+        ),
+        Err(error) => tracing::warn!(%error, "near-title search could not be prepared"),
+    }
+}
+
+async fn prepare_trigram(db: &stube_db::Db) -> Result<bool, sqlx::Error> {
+    // The path the queries use, so the operator class is found wherever the extension is.
+    let mut tx = db.pool().begin().await?;
+    sqlx::query("SELECT set_config('search_path', 'core, public, pg_temp', true)")
+        .execute(&mut *tx)
+        .await?;
+    let ready = sqlx::query_scalar("SELECT core.search_ensure_trigram()")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(ready)
+}
+
 /// The search and activity tables' migrations, tracked as `core/search` in schema `core`.
 #[must_use]
 pub fn migrations() -> MigrationSource {

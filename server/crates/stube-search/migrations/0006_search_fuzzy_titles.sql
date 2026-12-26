@@ -9,8 +9,13 @@
 -- `pg_trgm` is a trusted extension (PostgreSQL 13 and later): the database role needs only
 -- CREATE on the database. If it has not, or the extension is not installed on the server,
 -- `core.search_ensure_trigram()` returns false and the migration still succeeds: search then
--- answers from words alone. An operator who installs the extension later calls
--- `SELECT core.search_ensure_trigram()` once.
+-- answers from words alone. The server calls the function at every start, so an extension
+-- installed later, or a database restored from a backup (a restore leaves the index out, as
+-- a schema-filtered dump cannot carry the extension it needs), gets it at the next start
+-- with no step by hand.
+--
+-- The caller sets `search_path` to `core, public`, where the extension and so its operator
+-- class are found whether this migration created it (in `core`) or an operator did.
 --
 -- Rollback: DROP INDEX core.search_documents_title_trgm;
 --           DROP FUNCTION core.search_ensure_trigram();

@@ -1707,6 +1707,37 @@ mod tests {
         .unwrap();
     }
 
+    /// A restore leaves the trigram index out; the server's start brings it back.
+    #[tokio::test]
+    async fn the_trigram_index_comes_back_at_start() {
+        let (fx, ids) = names_in(None, &["Mietvertrag.pdf"]).await;
+        let mut admin = <sqlx::PgConnection as sqlx::Connection>::connect(fx.test_db.admin_url())
+            .await
+            .unwrap();
+        // What a restore from a backup leaves: no index (the extension stays in a database
+        // that has it).
+        sqlx::query("DROP INDEX core.search_documents_title_trgm")
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        let indexes = || async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM pg_indexes WHERE indexname = 'search_documents_title_trgm'",
+            )
+            .fetch_one(fx.test_db.db().pool())
+            .await
+            .unwrap()
+        };
+        assert_eq!(indexes().await, 0);
+
+        crate::ensure_trigram(fx.test_db.db()).await;
+        // And again, as at the next start.
+        crate::ensure_trigram(fx.test_db.db()).await;
+
+        assert_eq!(indexes().await, 1);
+        assert_eq!(near(&fx, "Mietvertag").await, [ids[0]]);
+    }
+
     #[tokio::test]
     async fn ensure_trigram_returns_false_without_privilege() {
         let (fx, _) = names_in(None, &["Mietvertrag.pdf"]).await;

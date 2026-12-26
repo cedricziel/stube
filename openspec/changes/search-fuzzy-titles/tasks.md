@@ -12,3 +12,9 @@ One group, one PR, commit scope `core`. Each task names the failing test that pr
 
 - [x] 2.1 `core.search_ensure_trigram()` returns false and does not fail for a role that may not create the extension; prove with `query::tests::ensure_trigram_returns_false_without_privilege`.
 - [x] 2.2 With the extension absent, search answers from words alone and reports no error; prove with `query::tests::search_works_without_trigram_support`.
+
+## 3. Backup and restore
+
+- [x] 3.1 The restore leaves the trigram index out of the table of contents and an older dump is unchanged; prove with `pg::tests::the_trigram_index_is_left_out_of_a_restore_and_nothing_else` and `pg::tests::a_list_from_before_the_trigram_index_is_unchanged`.
+- [x] 3.2 Every start builds the extension and index where the role may; prove with `query::tests::the_trigram_index_comes_back_at_start`.
+- [x] 3.3 The deploy recovery drill proves the restore without the index or extension, the start that builds both, a start where creating the extension is refused, and the next start after it is allowed again; `deploy/tests/recovery.sh`.
