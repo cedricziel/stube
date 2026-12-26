@@ -199,6 +199,10 @@ pub(crate) const NEAR_LIMIT: usize = 50;
 /// The fewest letters (and digits) of a query that is checked against titles for a near match.
 const NEAR_MIN_LETTERS: usize = 4;
 
+/// The fewest letters of a query that is checked for a misspelling. Two titles sharing only
+/// the start of a word (`März`, `Marienplatz`) reach the similarity threshold below this.
+const MISSPELLED_MIN_LETTERS: usize = 6;
+
 /// How much of the query must lie inside a title (`pg_trgm.word_similarity_threshold`) for a
 /// misspelling: one slipped key or two swapped letters in a seven-letter word stay above it.
 const NEAR_THRESHOLD: &str = "0.5";
@@ -257,14 +261,21 @@ const MISSPELLED_SQL: &str = near_sql!(concat!(
 /// Set once the first near-title statement failed and was reported.
 static NEAR_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The query as a near-title match sees it, or `None` when it asks for exactly what it says:
-/// a quoted phrase, an excluded word, query syntax (`miet:*`), or fewer than four letters.
-fn near_text(query: &str) -> Option<&str> {
+/// The query as a near-title match of kind `near` sees it, or `None` when it asks for exactly
+/// what it says: a quoted phrase, an excluded word, query syntax (`miet:*`, `a OR b`), fewer
+/// than four letters, or fewer than six for a misspelling.
+fn near_text(query: &str, near: Near) -> Option<&str> {
     let query = query.trim();
     let exact_intent = query.contains(['"', ':', '*', '&', '|', '!', '(', ')', '<', '>', '\\'])
-        || query.split_whitespace().any(|term| term.starts_with('-'));
+        || query
+            .split_whitespace()
+            .any(|term| term.starts_with('-') || term.eq_ignore_ascii_case("or"));
     let letters = query.chars().filter(|c| c.is_alphanumeric()).count();
-    (!exact_intent && letters >= NEAR_MIN_LETTERS).then_some(query)
+    let fewest = match near {
+        Near::Contained => NEAR_MIN_LETTERS,
+        Near::Misspelled => MISSPELLED_MIN_LETTERS,
+    };
+    (!exact_intent && letters >= fewest).then_some(query)
 }
 
 /// Documents whose title nearly matches `query` in the way `near` says, best first, leaving out
@@ -285,7 +296,7 @@ pub(crate) async fn fuzzy_titles(
     exclude: &[Uuid],
     limit: usize,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    let Some(text) = near_text(query) else {
+    let Some(text) = near_text(query, near) else {
         return Ok(Vec::new());
     };
     if limit == 0 || visible.is_some_and(<[Uuid]>::is_empty) {
@@ -1621,6 +1632,29 @@ mod tests {
         ] {
             assert_eq!(near(&fx, query).await, Vec::<Uuid>::new(), "{query}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_or_between_words_is_query_syntax_and_gets_no_near_titles() {
+        let (fx, _) = names_in(None, &["Seafood or Barbecue.pdf", "Urlaub.jpg"]).await;
+
+        for query in ["food OR bar", "food or bar", "Food Or Bar"] {
+            assert_eq!(near(&fx, query).await, Vec::<Uuid>::new(), "{query}");
+        }
+        // A word that only contains the letters is an ordinary query.
+        assert_eq!(near(&fx, "food").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_short_word_is_no_misspelling_of_a_title_that_starts_alike() {
+        let (fx, ids) = names_in(None, &["Marienplatz.jpg", "Märzbericht.pdf"]).await;
+
+        // Four letters reach a title only when it contains them.
+        assert_eq!(
+            near_of(&fx, Near::Misspelled, "März", &[]).await,
+            Vec::<Uuid>::new()
+        );
+        assert_eq!(near_of(&fx, Near::Contained, "März", &[]).await, [ids[1]]);
     }
 
     #[tokio::test]
