@@ -2287,7 +2287,7 @@ void main() {
       await idle(tester);
       expect(find.text('Hillside'), findsOneWidget);
       expect(find.text('Winter'), findsOneWidget);
-      expect(find.byTooltip('Clear album filter'), findsNothing);
+      expect(find.byTooltip('Clear search'), findsNothing);
       expect(
         tester
             .widget<EditableText>(find.byType(EditableText))
@@ -2496,7 +2496,7 @@ void main() {
     server.secondAlbum = true;
     await pickAlbum(tester);
     final requests = server.requests.length;
-    await tester.tap(find.byTooltip('Sort loaded albums by name'));
+    await tester.tap(find.byTooltip('Sort albums by name'));
     await idle(tester);
     expect(server.requests, hasLength(requests));
     expect(
@@ -2537,7 +2537,7 @@ void main() {
       await tester.pump();
       // The picker keeps its sort button.
       if (openList == pickAlbum) {
-        await tester.tap(find.byTooltip('Sort loaded albums by name'));
+        await tester.tap(find.byTooltip('Sort albums by name'));
       } else {
         await sortAlbums(tester, 'Name');
       }

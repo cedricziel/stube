@@ -36,6 +36,7 @@ void main() {
     List<String> titles, {
     Size size = const Size(390, 844),
     double textScale = 1,
+    String? more,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -60,7 +61,7 @@ void main() {
                   'updated_at': '2026-01-01T00:00:00Z',
                 },
           ],
-          'next_cursor': null,
+          'next_cursor': more,
         }),
         200,
         headers: {'content-type': 'application/json'},
@@ -174,5 +175,31 @@ void main() {
     }
     final sort = tester.getSize(find.byType(PopupMenuButton<bool>));
     expect(sort.height, greaterThanOrEqualTo(48));
+  });
+
+  testWidgets('finding_says_how_far_it_looked_while_albums_remain', (
+    tester,
+  ) async {
+    await open(tester, many(3), more: 'next');
+    expect(find.text('Find an album'), findsOneWidget);
+    expect(find.textContaining('Showing matches'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), '11');
+    await tester.pump();
+    expect(
+      find.text('Showing matches from the first 3 albums'),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Clear search'), findsOneWidget);
+  });
+
+  testWidgets('finding_in_the_whole_list_says_nothing_about_it', (
+    tester,
+  ) async {
+    await open(tester, many(12));
+    await tester.enterText(find.byType(TextField), 'nothing');
+    await tester.pump();
+    expect(find.text('No matching albums'), findsOneWidget);
+    expect(find.textContaining('Showing matches'), findsNothing);
   });
 }
