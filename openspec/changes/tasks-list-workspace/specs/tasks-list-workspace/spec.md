@@ -2,7 +2,7 @@
 
 ### Requirement: Choose a household list
 
-The Tasks web client SHALL let a household member create, rename and select shared lists and add simple and weekly tasks to the same list. Shopping and Chores links SHALL continue to open the corresponding list.
+The Tasks web client SHALL show list navigation alongside tasks in a new desktop window when space allows and use a compact picker on narrow screens. It SHALL let a household member create, rename and select shared lists and add simple and weekly tasks to the same list. Shopping and Chores links SHALL continue to open the corresponding list.
 
 #### Scenario: Organize a trip
 
