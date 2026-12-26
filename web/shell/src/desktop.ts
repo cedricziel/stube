@@ -12,6 +12,7 @@ import { createShell } from "./context/shell.ts";
 import { COMPACT_AREA, COMPACT_MEDIA } from "./desktop/compact.ts";
 import { ManifestWatch } from "./desktop/updates.ts";
 import { uuidv7 } from "./context/uuid.ts";
+import { initialArea } from "./wm/index.ts";
 import { importModule } from "./system.ts";
 
 export async function startDesktop(
@@ -23,6 +24,7 @@ export async function startDesktop(
     origin: location.origin,
     fetch: (input, init) => fetch(input, init),
     windowStorage: sessionStorage,
+    deviceStorage: localStorage,
     compact: window.matchMedia(COMPACT_MEDIA).matches,
     theme,
     openPopup: (url) => window.open(url, "stube-sign-in", "popup"),
@@ -44,7 +46,7 @@ export async function startDesktop(
     newKey: () => `"${crypto.randomUUID()}"`,
     area: window.matchMedia(COMPACT_MEDIA).matches
       ? COMPACT_AREA
-      : { width: innerWidth, height: innerHeight },
+      : initialArea({ width: innerWidth, height: innerHeight }),
     locale: navigator.language,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     document,

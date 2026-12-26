@@ -27,7 +27,12 @@ The server SHALL serve the shell document for `GET /` and for every `GET /app/{p
 
 ### Requirement: Windows open, focus and stack
 
-Opening an app SHALL create a window with the app's default size placed in a cascade inside the desktop area. Focusing a window SHALL raise it above all others and move keyboard focus into it. The shell SHALL keep a most-recently-used order of windows.
+Opening an app SHALL create a window inside the desktop area: large and centred for an app that asks for 800 px or more, or for nothing, and at the app's size in a cascade for a narrower one. Focusing a window SHALL raise it above all others and move keyboard focus into it. The shell SHALL keep a most-recently-used order of windows.
+
+#### Scenario: Large by default
+
+- **WHEN** a member opens Files for the first time on a 1440×900 screen
+- **THEN** its window is about 1050×790 and centred
 
 #### Scenario: Open two apps
 
@@ -38,6 +43,20 @@ Opening an app SHALL create a window with the app's default size placed in a cas
 
 - **WHEN** the member clicks inside the Files window behind Photos
 - **THEN** Files is raised to the top and focused, and the click reaches the clicked control
+
+### Requirement: An app's window comes back where it was
+
+An app with no window open SHALL get back the size and position the person last gave it on this device, kept inside the screen: by a move or resize that ended, or as it was on close.
+
+#### Scenario: The place comes back
+
+- **WHEN** a member moves and resizes Files, closes it and opens it again, also after a reload
+- **THEN** it opens where and as large as it was, or as much of that as the screen holds
+
+#### Scenario: The tab is closed
+
+- **WHEN** a member resizes Files, closes the browser tab and opens Stube in a new one
+- **THEN** Files opens at that size and position
 
 ### Requirement: Windows move and resize within the desktop
 
