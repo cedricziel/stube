@@ -16,3 +16,7 @@ One group, one PR, commit scope `core`. Each task names the failing test that pr
 ## 3. Photos
 
 - [x] 3.1 Photos declares version 2; an old photo document is found by `März` with nobody acting, once; prove with `photos_search::an_old_photo_document_is_found_by_the_german_month_without_anyone_acting`.
+
+## 4. Files
+
+- [x] 4.1 Files declares version 2 for `files/file` and `files/folder`; an indexed Mac helper file is gone with nobody acting, the real file stays; prove with `http::tests::indexed_helper_files_go_when_files_raises_its_version_without_anyone_acting` (stube `--test search`).

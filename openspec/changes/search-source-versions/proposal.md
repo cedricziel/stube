@@ -13,6 +13,7 @@ When an upgrade changes what a search document holds (new words in a photo's bod
 - A household without documents of the type (new, or the module just turned on) gets no run: it records the version and its first documents are written by the current code. A household with documents and no record is taken to hold version `1`.
 - A run for the type that is still queued or running delays the rebuild to the next poll.
 - Photos declares version `2`, the one that brings in the German month names (`photos-search-month-names`).
+- Files declares version `2` for files and folders, the one without Mac helper files (`files-search-skip-helper-files`): documents indexed for `._*` and `.DS_Store` go with that one reindex, so the rule needs no job or column of its own.
 - The refold job's once-only reindex now looks only at whole-household runs, so a run for one type does not use it up.
 - Test households: the parity fixture records the versions of types above `1` so rows a test writes by hand are not swept; the end-to-end test removes that record to play an upgrade.
 

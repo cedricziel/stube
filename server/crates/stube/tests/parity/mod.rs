@@ -43,7 +43,7 @@ pub const CLIENT: &str = "parity";
 /// The search types whose source declares a document version above 1. Add a type here when
 /// its source raises its version, so the `core.search-versions` job leaves test households
 /// alone ([`Fixture::mark_search_sources_current`]).
-const SEARCH_KINDS: [&str; 1] = ["photos/asset"];
+const SEARCH_KINDS: [&str; 3] = ["photos/asset", "files/file", "files/folder"];
 
 /// A running server with one household, one account and the demo module.
 pub struct Fixture {
