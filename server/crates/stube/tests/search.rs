@@ -472,6 +472,29 @@ mod http {
             job
         }
 
+        /// Enqueues the job that starts the reindexes of source versions that rose, as the
+        /// scheduler would.
+        #[cfg(feature = "files")]
+        async fn enqueue_versions_job(f: &Fixture) -> uuid::Uuid {
+            let job = uuid::Uuid::now_v7();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+                 VALUES ($2, $1, 'default', 'core.search-versions', 'core', '{}', 'pending')",
+            )
+            .bind(f.home)
+            .bind(job)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query("SELECT pg_notify('core_jobs', 'default')")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            job
+        }
+
         #[cfg(feature = "files")]
         async fn wait_for_job_succeeded(f: &Fixture, job: uuid::Uuid) {
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -708,6 +731,43 @@ mod http {
             wait_for_document(&f, "files/file", companion, false, "reindexed").await;
 
             assert!(document_exists(&f, "files/file", contract).await);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn indexed_helper_files_go_when_files_raises_its_version_without_anyone_acting() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let contract = create_markdown(&f, &token, &root, "Mietvertrag.txt", "");
+            let companion = create_markdown(&f, &token, &root, "._Mietvertrag.txt", "");
+            wait_for_document(&f, "files/file", contract, true, "created").await;
+            wait_until_files_index_is_idle(&f).await;
+            // The household as it was before the upgrade: the companion indexed, and no
+            // version recorded for Files.
+            index_helper_document(&f, companion, "._Mietvertrag.txt").await;
+            let mut core = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            sqlx::query("DELETE FROM core.search_source_versions WHERE kind LIKE 'files/%'")
+                .execute(core.conn())
+                .await
+                .unwrap();
+            core.commit().await.unwrap();
+            assert!(document_exists(&f, "files/file", companion).await);
+
+            // The job comes due; nobody starts a reindex.
+            let job = enqueue_versions_job(&f).await;
+            wait_for_job_succeeded(&f, job).await;
+            wait_for_document(&f, "files/file", companion, false, "version raised").await;
+            assert!(document_exists(&f, "files/file", contract).await);
+            assert_eq!(
+                hit_ids(&f, &token, "Mietvertrag"),
+                [format!("stube:files:file:{contract}")]
+            );
             f.stop().await;
         }
 

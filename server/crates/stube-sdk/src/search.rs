@@ -672,6 +672,9 @@ pub struct SearchSource {
     pub documents: Arc<dyn DocumentSource>,
     /// Renders this type's hits when present, in search only (see [`SearchSummaries`]).
     pub summaries: Option<Arc<dyn SearchSummaries>>,
+    /// Which words the type's documents carry, `1` unless raised. See
+    /// [`SearchSource::version`].
+    pub version: u32,
 }
 
 impl SearchSource {
@@ -685,6 +688,7 @@ impl SearchSource {
             spaces: Vec::new(),
             documents,
             summaries: None,
+            version: 1,
         }
     }
 
@@ -702,6 +706,18 @@ impl SearchSource {
         self
     }
 
+    /// Declares the version of the type's documents. Raise it (it starts at `1`) when an
+    /// upgrade changes what a document holds, such as new words in its body: the core then
+    /// rebuilds the type's documents in every household that already has some, once and
+    /// without anyone starting a reindex, while search keeps answering from the old
+    /// documents. A household without documents of the type, or created later, gets no run.
+    /// Never lower it.
+    #[must_use]
+    pub const fn version(mut self, version: u32) -> Self {
+        self.version = version;
+        self
+    }
+
     /// Renders the type's search hits through `summaries`, which serve no other surface.
     #[must_use]
     pub fn summaries(mut self, summaries: Arc<dyn SearchSummaries>) -> Self {
@@ -716,6 +732,7 @@ impl std::fmt::Debug for SearchSource {
             .field("type_name", &self.type_name)
             .field("permission", &self.permission)
             .field("spaces", &self.spaces)
+            .field("version", &self.version)
             .field("summaries", &self.summaries.is_some())
             .finish_non_exhaustive()
     }
@@ -749,6 +766,13 @@ impl ContributionValidator for SearchSourceValidator {
                     reason: format!(
                         "the type must be `{module}/<type>` with a segment matching `[a-z][a-z0-9-]*`"
                     ),
+                });
+            } else if source.version == 0 {
+                errors.push(ContributionError {
+                    modules: vec![module],
+                    kind: SearchSource::KIND,
+                    item: source.type_name.clone(),
+                    reason: "its document version starts at 1".to_owned(),
                 });
             } else if let Some(summaries) = &source.summaries
                 && summaries.object_type() != source.type_name
@@ -982,6 +1006,38 @@ mod tests {
         assert!(format!("{with:?}").contains("summaries: true"));
         assert!(with.clone().summaries.is_some());
         assert!(collect(Summarizing("photos/asset")).is_ok());
+    }
+
+    #[test]
+    fn a_source_declares_its_document_version() {
+        let plain = SearchSource::new("photos/asset", Arc::new(NoDocuments));
+        assert_eq!(plain.version, 1);
+        assert_eq!(plain.version(3).version, 3);
+    }
+
+    #[test]
+    fn a_document_version_of_zero_is_refused() {
+        struct Zero;
+        impl crate::Module for Zero {
+            fn manifest(&self) -> crate::Manifest {
+                crate::Manifest::new("photos", "0.1.0").contract("^1")
+            }
+            fn contribute(&self, c: &mut crate::Contributions) -> Result<(), crate::ModuleError> {
+                c.add(SearchSource::new("photos/asset", Arc::new(NoDocuments)).version(0));
+                Ok(())
+            }
+        }
+        let mut registry = crate::Registry::default();
+        registry.register(Box::new(Zero)).unwrap();
+        let order = registry.resolve(&crate::ModulesConfig::default()).unwrap();
+
+        let errors =
+            crate::contributions::collect(&order, &crate::contributions::Validators::new())
+                .map(|_| ())
+                .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].reason.contains("starts at 1"), "{errors:?}");
     }
 
     #[test]

@@ -332,6 +332,8 @@ pub struct SearchService {
     pub(crate) sources: BTreeMap<String, Vec<EmbeddingSpace>>,
     /// The providers that reindex each declared `<module>/<type>`.
     pub(crate) document_sources: BTreeMap<String, Arc<dyn DocumentSource>>,
+    /// The document version each declared `<module>/<type>` is at.
+    pub(crate) source_versions: BTreeMap<String, u32>,
     /// The permission each indexed object type requires for search visibility.
     source_permissions: BTreeMap<String, String>,
     pub(crate) household_modules: Arc<dyn HouseholdModules>,
@@ -378,6 +380,10 @@ impl SearchService {
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), Arc::clone(&source.documents)))
             .collect();
+        let source_versions = contributions
+            .get::<SearchSource>()
+            .map(|(_, source)| (source.type_name.clone(), source.version))
+            .collect();
         let source_permissions = contributions
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), source.permission.clone()))
@@ -395,6 +401,7 @@ impl SearchService {
             registry,
             sources,
             document_sources,
+            source_versions,
             source_permissions,
             household_modules,
             failures,
@@ -2085,6 +2092,7 @@ pub fn contribute(
         crate::lifecycle::contribute(&handle, contributions);
         crate::delete::contribute(&handle, contributions);
         crate::refold::contribute(&handle, contributions);
+        crate::versions::contribute(&handle, contributions);
         crate::purge::contribute(&handle, contributions);
         crate::reindex::contribute(&handle, contributions);
         Ok(())

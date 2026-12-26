@@ -29,13 +29,14 @@ pub(crate) const SEARCH_MODULE_PURGE_JOB: &str = "core.search-module-purge";
 const BATCH: i64 = 1_000;
 
 /// Every table of this change, for the household purge.
-const HOUSEHOLD_TABLES: [&str; 7] = [
+const HOUSEHOLD_TABLES: [&str; 8] = [
     "core.search_settings",
     "core.search_pending",
     "core.search_documents",
     "core.search_tombstones",
     "core.search_embeddings",
     "core.search_reindex_runs",
+    "core.search_source_versions",
     "core.activities",
 ];
 
@@ -44,10 +45,11 @@ const HOUSEHOLD_TABLES: [&str; 7] = [
 ///
 /// The queue comes first: deleting a row a drain has claimed waits for that drain, and the
 /// later statements then see what it indexed.
-const MODULE_TABLES: [(&str, &str); 4] = [
+const MODULE_TABLES: [(&str, &str); 5] = [
     ("core.search_pending", "kind"),
     ("core.search_tombstones", "kind"),
     ("core.search_documents", "kind"),
+    ("core.search_source_versions", "kind"),
     ("core.activities", "object_kind"),
 ];
 

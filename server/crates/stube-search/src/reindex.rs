@@ -547,7 +547,7 @@ struct RunPayload {
 pub(crate) const SYSTEM_REQUESTER: Uuid = Uuid::nil();
 
 /// Moves the household's index generation on, creating its settings row on first use.
-async fn next_generation(tx: &mut stube_sdk::HouseholdTx) -> Result<i64, Problem> {
+pub(crate) async fn next_generation(tx: &mut stube_sdk::HouseholdTx) -> Result<i64, Problem> {
     sqlx::query_scalar(
         "INSERT INTO core.search_settings (household_id, generation) VALUES ($1, 2) \
          ON CONFLICT (household_id) DO UPDATE \

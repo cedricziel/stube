@@ -7,7 +7,7 @@ A German family searches `Juli` or `März` for the photos of that month and find
 ## What Changes
 
 - A photo document names its capture month in German and in English (`July Juli 2026`, `March März 2026`; once where they are the same: `April`). Spellings such as `Maerz` find `März` once the letter fold of the search language change (`search-language-letters`) is in; this change does not need it.
-- Photos indexed before this change get the German name when they are next indexed (any edit of the photo) or when a manager rebuilds the search index; the English name keeps working throughout.
+- Photos indexed before this change get the German name without anyone acting: Photos declares document version 2 and the core rebuilds the household's photo documents once (`search-source-versions`). The English name keeps working throughout.
 
 ## Capabilities
 
@@ -26,4 +26,3 @@ A German family searches `Juli` or `März` for the photos of that month and find
 
 - Seasons (`Sommer`, `Herbst`): they depend on the hemisphere and are not decided by the month alone. A household in the south would find the wrong photos.
 - Day of month, weekday, abbreviations (`Jan`, `Mär`), other languages.
-- Re-indexing existing photos automatically: the core has no per-source document version yet. A change of that kind is proposed separately because place names and PDF text need the same thing.

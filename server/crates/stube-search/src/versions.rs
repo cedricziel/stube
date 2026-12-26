@@ -1,0 +1,570 @@
+//! The recurring `core.search-versions` job: rebuilds the documents of a type whose source
+//! declared a higher document version (`SearchSource::version`), once per household and
+//! without anyone starting a reindex (search-source-versions).
+//!
+//! A household records, per type, the version its documents were built to. After an
+//! upgrade a source that declares more than the record gets one reindex of that type, and
+//! the record moves up in the transaction that starts it: a restart, a failed run or the
+//! next poll never starts it again, and a manager can still start a run by hand. Search
+//! keeps answering from the old documents while the run rewrites them.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
+use stube_sdk::problem::Problem;
+use stube_sdk::{BoxFuture, Contributions, HouseholdTx, TxSource};
+
+use crate::index::{ApiHandle, SearchService};
+use crate::reindex::SYSTEM_REQUESTER;
+
+/// The recurring job kind that starts the reindexes a version bump asks for.
+pub(crate) const SEARCH_VERSIONS_JOB: &str = "core.search-versions";
+
+#[derive(Debug)]
+struct SourceVersions(ApiHandle);
+
+impl JobHandler for SourceVersions {
+    fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
+        let handle = self.0.clone();
+        Box::pin(async move {
+            let Some(service) = handle.get() else {
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_millis(500)),
+                    code: code("not-ready"),
+                };
+            };
+            service.apply_source_versions(&ctx).await
+        })
+    }
+}
+
+/// Adds the job kind and its schedule. A household whose sources are all at their
+/// recorded version pays one indexed lookup every five minutes.
+pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
+    contributions.add(
+        JobKind::new(
+            SEARCH_VERSIONS_JOB,
+            Arc::new(SourceVersions(handle.clone())),
+        )
+        .lease(Duration::from_secs(120)),
+    );
+    contributions.add(
+        RecurringJob::new(SEARCH_VERSIONS_JOB, SEARCH_VERSIONS_JOB, "*/5 * * * *").per_household(),
+    );
+}
+
+impl SearchService {
+    /// One transaction: for every type of an enabled module whose declared version is
+    /// above the household's record, starts one reindex of that type and records the new
+    /// version; completes the job. A type with no documents yet, or one the household
+    /// never recorded and that has none, is only recorded: whatever it indexes later is
+    /// written by the current code.
+    pub(crate) async fn apply_source_versions(&self, ctx: &JobCtx) -> JobOutcome {
+        let Some(scope) = ctx.scope() else {
+            return JobOutcome::Permanent {
+                code: code("payload-invalid"),
+            };
+        };
+        match self.source_versions_step(ctx, &scope).await {
+            Ok(()) => JobOutcome::Done,
+            Err(error) => {
+                tracing::warn!(%error, "applying search source versions failed");
+                JobOutcome::Retry {
+                    after: None,
+                    code: code("database-error"),
+                }
+            }
+        }
+    }
+
+    async fn source_versions_step(
+        &self,
+        ctx: &JobCtx,
+        scope: &stube_sdk::TxScope,
+    ) -> Result<(), String> {
+        let enabled = self
+            .household_modules
+            .enabled_set(scope.household())
+            .await
+            .map_err(|problem| format!("{problem:?}"))?;
+        let mut tx = self
+            .tx_source
+            .begin(scope)
+            .await
+            .map_err(|problem| format!("{problem:?}"))?;
+        let recorded: BTreeMap<String, i32> =
+            sqlx::query_as("SELECT kind, version FROM core.search_source_versions")
+                .fetch_all(tx.conn())
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .collect();
+        for (kind, declared) in &self.source_versions {
+            let module = kind
+                .split_once('/')
+                .map_or(kind.as_str(), |(module, _)| module);
+            if !enabled.contains(module) {
+                continue;
+            }
+            let declared = i32::try_from(*declared).unwrap_or(i32::MAX);
+            let held = match recorded.get(kind) {
+                Some(held) => *held,
+                // Never recorded: a household with documents of the type predates the
+                // record and holds the first version; one without has nothing to rebuild.
+                None if has_documents(&mut tx, kind).await? => 1,
+                None => declared,
+            };
+            if held >= declared {
+                if recorded.get(kind).is_none_or(|row| *row < declared) {
+                    record(&mut tx, kind, declared).await?;
+                }
+                continue;
+            }
+            if has_documents(&mut tx, kind).await? {
+                if self.kind_run_active(&mut tx, kind).await? {
+                    // Its run is not over; the next poll starts the rebuild.
+                    continue;
+                }
+                self.start_kind_reindex(&mut tx, kind)
+                    .await
+                    .map_err(|problem| format!("{problem:?}"))?;
+            }
+            record(&mut tx, kind, declared).await?;
+        }
+        ctx.complete_in(&mut tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        tx.commit().await.map_err(|problem| format!("{problem:?}"))
+    }
+
+    async fn kind_run_active(&self, tx: &mut HouseholdTx, kind: &str) -> Result<bool, String> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.search_reindex_runs \
+                            WHERE household_id = core.current_household() AND kind = $1 \
+                              AND state IN ('queued', 'running'))",
+        )
+        .bind(kind)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    /// Starts a run over one type, requested by nobody.
+    async fn start_kind_reindex(&self, tx: &mut HouseholdTx, kind: &str) -> Result<(), Problem> {
+        let generation = crate::reindex::next_generation(tx).await?;
+        self.enqueue_reindex(tx, SYSTEM_REQUESTER, generation, Some(kind))
+            .await
+            .map(|_| ())
+    }
+}
+
+async fn has_documents(tx: &mut HouseholdTx, kind: &str) -> Result<bool, String> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.search_documents \
+                        WHERE household_id = core.current_household() AND kind = $1)",
+    )
+    .bind(kind)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| error.to_string())
+}
+
+async fn record(tx: &mut HouseholdTx, kind: &str, version: i32) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO core.search_source_versions (household_id, kind, version) \
+         VALUES (core.current_household(), $1, $2) \
+         ON CONFLICT (household_id, kind) DO UPDATE SET version = GREATEST(excluded.version, \
+             core.search_source_versions.version)",
+    )
+    .bind(kind)
+    .bind(version)
+    .execute(tx.conn())
+    .await
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+fn code(name: &'static str) -> ErrorCode {
+    crate::index::error_code(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_db::ModuleTxSource;
+    use stube_db::households::Households;
+    use stube_db::migrate::migrate;
+    use stube_db::testing::TestDb;
+    use stube_jobs::KindRegistry;
+    use stube_sdk::contributions::{self, Validators};
+    use stube_sdk::jobs::{JobControl, JobError, JobId};
+    use stube_sdk::search::{DocumentPage, DocumentSource, SearchSource};
+    use stube_sdk::{
+        Capability, HouseholdId, Manifest, Module, ModuleError, ModulesConfig, SharedMetrics,
+        TxScope,
+    };
+
+    use super::*;
+    use crate::SearchConfig;
+    use crate::index::SEARCH_INDEX_JOB;
+    use crate::refold::SEARCH_REFOLD_JOB;
+
+    struct NoDocuments;
+
+    impl DocumentSource for NoDocuments {
+        fn page<'a>(
+            &'a self,
+            _scope: &'a TxScope,
+            _cursor: Option<String>,
+        ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
+            Box::pin(async { Ok(DocumentPage::new(Vec::new(), None)) })
+        }
+    }
+
+    /// A module `notes` with three types: `note` at version 2, `memo` at 3, `plain` at 1.
+    struct Notes;
+
+    impl Module for Notes {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("notes", "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Search])
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            for (kind, version) in [("notes/note", 2), ("notes/memo", 3), ("notes/plain", 1)] {
+                c.add(SearchSource::new(kind, Arc::new(NoDocuments)).version(version));
+            }
+            Ok(())
+        }
+    }
+
+    #[derive(Debug)]
+    struct Noop;
+
+    impl JobHandler for Noop {
+        fn run(&self, _ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
+            Box::pin(async { JobOutcome::Done })
+        }
+    }
+
+    #[derive(Debug)]
+    struct Control;
+
+    impl JobControl for Control {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct Fixture {
+        db: TestDb,
+        service: Arc<SearchService>,
+        household: HouseholdId,
+        other: HouseholdId,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let db = TestDb::with_max_connections(5).await.unwrap();
+            migrate(
+                db.db(),
+                &[
+                    stube_db::core_migrations(),
+                    stube_jobs::migrations(),
+                    crate::migrations(),
+                ],
+            )
+            .await
+            .unwrap();
+            let households = Households::new(db.db().clone());
+            let household = households.create("home").await.unwrap().id;
+            let other = households.create("other").await.unwrap().id;
+            let mut registry = stube_sdk::Registry::default();
+            registry.register(Box::new(Notes)).unwrap();
+            registry.provide(Capability::Search);
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+            let contributions = contributions::collect(&order, &Validators::new())
+                .unwrap()
+                .contributions;
+            let mut kinds = KindRegistry::from_contributions(&contributions, |_| true);
+            for job in [SEARCH_INDEX_JOB, crate::reindex::REINDEX_JOB] {
+                kinds.register(stube_sdk::CORE_ID, JobKind::new(job, Arc::new(Noop)));
+            }
+            let service = Arc::new(SearchService::new(
+                db.db().clone(),
+                Arc::new(kinds),
+                &contributions,
+                &SharedMetrics::default(),
+                &SearchConfig::default(),
+                Arc::new(crate::testing::Grants::default()),
+                Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
+            ));
+            Self {
+                db,
+                service,
+                household,
+                other,
+            }
+        }
+
+        async fn begin(&self, household: HouseholdId) -> HouseholdTx {
+            ModuleTxSource::core(self.db.db().clone())
+                .begin(&TxScope::for_job(household, SEARCH_VERSIONS_JOB))
+                .await
+                .unwrap()
+        }
+
+        async fn exec(&self, household: HouseholdId, sql: &'static str, bind: &str) {
+            let mut tx = self.begin(household).await;
+            sqlx::query(sql)
+                .bind(household)
+                .bind(bind)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// A document of `kind`, indexed by whatever version.
+        async fn document(&self, household: HouseholdId, kind: &str) {
+            self.exec(
+                household,
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv) \
+                 VALUES ($1, gen_random_uuid(), $2, 1, 't', 'b', 'simple', '{}', now(), now(), \
+                         1, ''::tsvector)",
+                kind,
+            )
+            .await;
+        }
+
+        async fn record(&self, household: HouseholdId, kind: &str, version: i32) {
+            let mut tx = self.begin(household).await;
+            sqlx::query(
+                "INSERT INTO core.search_source_versions (household_id, kind, version) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(household)
+            .bind(kind)
+            .bind(version)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn run(&self, household: HouseholdId) -> JobOutcome {
+            let ctx = JobCtx::new(
+                JobId::new(),
+                SEARCH_VERSIONS_JOB,
+                Some(household),
+                1,
+                Arc::new(Control),
+            );
+            self.service.apply_source_versions(&ctx).await
+        }
+
+        /// The household's runs as `(kind, requested by nobody, state)`, oldest first.
+        async fn runs(&self, household: HouseholdId) -> Vec<(Option<String>, bool, String)> {
+            let mut tx = self.begin(household).await;
+            let runs = sqlx::query_as(
+                "SELECT kind, requested_by = $1, state FROM core.search_reindex_runs \
+                 ORDER BY created_at, kind",
+            )
+            .bind(SYSTEM_REQUESTER)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            runs
+        }
+
+        async fn recorded(&self, household: HouseholdId) -> Vec<(String, i32)> {
+            let mut tx = self.begin(household).await;
+            let rows = sqlx::query_as(
+                "SELECT kind, version FROM core.search_source_versions ORDER BY kind",
+            )
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            rows
+        }
+    }
+
+    fn run_of(kind: &str, state: &str) -> (Option<String>, bool, String) {
+        (Some(kind.to_owned()), true, state.to_owned())
+    }
+
+    #[tokio::test]
+    async fn a_raised_version_starts_one_reindex_of_its_kind() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.document(f.household, "notes/plain").await;
+
+        assert_eq!(f.run(f.household).await, JobOutcome::Done);
+
+        // `plain` is at version 1, which every household that has documents holds.
+        assert_eq!(f.runs(f.household).await, [run_of("notes/note", "queued")]);
+        assert_eq!(
+            f.recorded(f.household).await,
+            [
+                ("notes/memo".to_owned(), 3),
+                ("notes/note".to_owned(), 2),
+                ("notes/plain".to_owned(), 1)
+            ]
+        );
+        assert_eq!(f.runs(f.other).await, []);
+    }
+
+    #[tokio::test]
+    async fn the_run_is_never_repeated_after_a_poll_a_restart_or_a_failed_run() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+
+        f.run(f.household).await;
+        f.run(f.household).await;
+        // A failed run stays failed; a manager starts the next one.
+        f.exec(
+            f.household,
+            "UPDATE core.search_reindex_runs SET state = 'failed' WHERE household_id = $1 AND kind = $2",
+            "notes/note",
+        )
+        .await;
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await, [run_of("notes/note", "failed")]);
+    }
+
+    #[tokio::test]
+    async fn a_household_without_documents_gets_no_run_now_or_later() {
+        let f = Fixture::new().await;
+
+        f.run(f.household).await;
+        // New documents are written by the current code.
+        f.document(f.household, "notes/note").await;
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await, []);
+        assert_eq!(f.recorded(f.household).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn several_raised_versions_give_one_run_per_kind() {
+        let f = Fixture::new().await;
+        for kind in ["notes/note", "notes/memo", "notes/plain"] {
+            f.document(f.household, kind).await;
+        }
+
+        f.run(f.household).await;
+        f.run(f.household).await;
+
+        let mut kinds: Vec<_> = f
+            .runs(f.household)
+            .await
+            .into_iter()
+            .map(|(kind, _, _)| kind.unwrap())
+            .collect();
+        kinds.sort();
+        assert_eq!(kinds, ["notes/memo", "notes/note"]);
+    }
+
+    #[tokio::test]
+    async fn a_kind_at_its_recorded_version_is_left_alone() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.record(f.household, "notes/note", 2).await;
+
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_lower_record_with_documents_starts_a_run() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/memo").await;
+        f.record(f.household, "notes/memo", 2).await;
+
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await, [run_of("notes/memo", "queued")]);
+        assert!(
+            f.recorded(f.household)
+                .await
+                .contains(&("notes/memo".to_owned(), 3))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_still_active_for_the_kind_delays_the_rebuild_instead_of_failing_the_poll() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.run(f.household).await;
+        // The version is recorded, so a later bump can be told apart from this one.
+        f.exec(
+            f.household,
+            "UPDATE core.search_source_versions SET version = 1 WHERE household_id = $1 AND kind = $2",
+            "notes/note",
+        )
+        .await;
+
+        // The first run is still queued.
+        assert_eq!(f.run(f.household).await, JobOutcome::Done);
+
+        assert_eq!(f.runs(f.household).await, [run_of("notes/note", "queued")]);
+        f.exec(
+            f.household,
+            "UPDATE core.search_reindex_runs SET state = 'completed' WHERE household_id = $1 AND kind = $2",
+            "notes/note",
+        )
+        .await;
+        f.run(f.household).await;
+        assert_eq!(
+            f.runs(f.household).await,
+            [
+                run_of("notes/note", "completed"),
+                run_of("notes/note", "queued")
+            ]
+        );
+    }
+
+    /// The refold job starts one whole-household run, and the runs a version bump started
+    /// do not count as that one.
+    #[tokio::test]
+    async fn a_run_for_a_kind_does_not_use_up_the_refold_runs_reindex() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.run(f.household).await;
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_REFOLD_JOB,
+            Some(f.household),
+            1,
+            Arc::new(Control),
+        );
+
+        // A document of fold 1 makes the refold job start its run.
+        f.exec(
+            f.household,
+            "UPDATE core.search_documents SET fold = 1 WHERE household_id = $1 AND kind = $2",
+            "notes/note",
+        )
+        .await;
+        assert_eq!(f.service.refold(&ctx).await, JobOutcome::Done);
+
+        let runs = f.runs(f.household).await;
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert!(runs.iter().any(|(kind, _, _)| kind.is_none()), "{runs:?}");
+    }
+}

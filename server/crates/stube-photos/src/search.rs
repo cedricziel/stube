@@ -38,11 +38,17 @@ pub(crate) const INDEX_FAILED: &str = "search-index-failed";
 /// The most documents one reindex page carries.
 const PAGE: i64 = 200;
 
+/// The version of an asset document. 1: file name, description, camera and the month in
+/// English; 2: the month in German too. Raise it when a document gets words it lacked: the
+/// core then rebuilds the household's photo documents once, by itself.
+const DOCUMENT_VERSION: u32 = 2;
+
 /// Adds the asset source, paged by `context` once the module has started.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(
         SearchSource::new(ASSET_TYPE, Arc::new(AssetDocuments(context)))
             .permission(PERMISSION)
+            .version(DOCUMENT_VERSION)
             .summaries(Arc::new(AssetSummaries)),
     );
 }
