@@ -77,6 +77,10 @@ final class ReviewedEdit {
     if (!_stopped.isCompleted) _stopped.complete();
   }
 
+  // The transport can take time to close, especially while connecting.
+  Future<T?> _untilStopped<T>(Future<T> request) =>
+      Future.any<T?>([request, _stopped.future.then((_) => null)]);
+
   Future<LocalEdit?> _snapshot() async {
     if (!_active()) return null;
     final item = await _read();
@@ -109,8 +113,10 @@ final class ReviewedEdit {
       final local = await _snapshot();
       if (local == null) return EditOutcome.review;
       final files = FilesBackupClient(_client);
-      final node = await files.getNode(_document.id);
-      if (!_active()) return EditOutcome.retained;
+      final node = await _untilStopped(
+        files.getNode(_document.id, abortTrigger: _stopped.future),
+      );
+      if (node == null || !_active()) return EditOutcome.retained;
       if (!sameDocument(
         node,
         id: _document.id,
@@ -147,6 +153,7 @@ final class ReviewedEdit {
       final allowed = await draft.withApproval(
         _client,
         active: _active,
+        abortTrigger: _stopped.future,
         send: (bytes) async {
           if (!await _unchanged(review) ||
               !_active() ||
@@ -175,20 +182,27 @@ final class ReviewedEdit {
       if (!allowed || !sent || !_active()) return EditOutcome.retained;
       if (!await _unchanged(review) || !_active()) return EditOutcome.review;
       final body = utf8.encode(draft.body);
-      final response = await _client.send(
-        'PUT',
-        draft.path,
-        headers: {
-          'content-type': 'application/json',
-          'if-match': draft.match,
-          'idempotency-key': jsonEncode(draft.key),
-        },
-        body: Stream.value(body),
-        contentLength: body.length,
-        abortTrigger: _stopped.future,
+      final response = await _untilStopped(
+        _client.send(
+          'PUT',
+          draft.path,
+          headers: {
+            'content-type': 'application/json',
+            'if-match': draft.match,
+            'idempotency-key': jsonEncode(draft.key),
+          },
+          body: Stream.value(body),
+          contentLength: body.length,
+          abortTrigger: _stopped.future,
+        ),
       );
-      if (!_active() || response.statusCode != 200) return EditOutcome.retained;
-      final fresh = await files.getNode(_document.id);
+      if (!_active() || response?.statusCode != 200) {
+        return EditOutcome.retained;
+      }
+      final fresh = await _untilStopped(
+        files.getNode(_document.id, abortTrigger: _stopped.future),
+      );
+      if (fresh == null || !_active()) return EditOutcome.retained;
       return await _observed(draft, fresh, review.identity) ??
           EditOutcome.review;
     } on Exception {

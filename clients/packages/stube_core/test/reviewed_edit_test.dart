@@ -16,7 +16,8 @@ import 'package:test/test.dart';
 import 'support/fake_upload_server.dart';
 
 final class _Transport extends http.BaseClient {
-  _Transport(this.uploads, this.files);
+  _Transport(this.uploads, this.files, this.hold);
+  final Future<void> Function(http.BaseRequest) hold;
   final FakeUploadServer uploads;
   final http.Client files;
 
@@ -34,7 +35,10 @@ final class _Transport extends http.BaseClient {
         ),
       ]);
     }
-    return files.send(request);
+    return files.send(request).then((response) async {
+      await hold(request);
+      return response;
+    });
   }
 }
 
@@ -53,6 +57,7 @@ void main() {
   late FakeUploadServer uploads;
   late UploadStateStore store;
   late ReviewedEdit edit;
+  late Future<void> Function(http.BaseRequest) hold;
   final progress = <int>[];
   late int status, finalStatus, live, server;
   late bool active, allow, loseReply, hidden;
@@ -62,6 +67,7 @@ void main() {
   setUp(() async {
     base = await Directory.systemTemp.createTemp();
     progress.clear();
+    hold = (_) async {};
     uploads = FakeUploadServer();
     store = InMemoryUploadStateStore();
     uploads.intercept = (request) {
@@ -139,6 +145,7 @@ void main() {
           if (loseReply) throw http.ClientException('lost reply');
           return http.Response('{}', finalStatus);
         }),
+        hold,
       ),
     );
     edit = ReviewedEdit(
@@ -238,6 +245,44 @@ void main() {
     expect(keys, isEmpty);
     expect((await OfflineDraft.restore(base))!.matches([2, 3]), isTrue);
   });
+
+  for (final stage in ['initial', 'check', 'guard', 'verification']) {
+    test('stop_during_${stage}_returns_before_late_response', () async {
+      final draft = await OfflineDraft.stage(base, folder, doc, [2]);
+      final stalled = Completer<http.BaseRequest>();
+      final release = Completer<void>();
+      hold = (request) async {
+        final phase = request.method == 'GET'
+            ? (keys.isEmpty ? 'initial' : 'verification')
+            : events.last;
+        if (phase != stage) return;
+        stalled.complete(request);
+        await release.future;
+      };
+      final outcome = run();
+      final request = await stalled.future.timeout(const Duration(seconds: 2));
+      edit.stop();
+      try {
+        expect(
+          await outcome.timeout(const Duration(seconds: 1)),
+          EditOutcome.retained,
+        );
+        await (request as http.Abortable).abortTrigger!.timeout(
+          const Duration(seconds: 1),
+        );
+      } finally {
+        release.complete();
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect((await OfflineDraft.restore(base))!.key, draft.key);
+      if (stage == 'verification' || stage == 'guard') {
+        expect(keys, [jsonEncode(draft.key)]);
+      } else {
+        expect(keys, isEmpty);
+        expect(uploads.seen, isEmpty);
+      }
+    });
+  }
 
   test('stop_aborts_stalled_append_and_retains_snapshot', () async {
     final stalled = Completer<http.StreamedResponse>();
