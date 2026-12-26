@@ -93,6 +93,61 @@ void main() {
   Finder row(String name) =>
       find.descendant(of: find.byType(StubeSheet), matching: find.text(name));
 
+  Future<void> openSessions(WidgetTester tester) async {
+    await open(tester);
+    await openSettings(tester);
+    final tile = find.text('Sessions and devices');
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('review_and_end_another_session', (tester) async {
+    await openSessions(tester);
+    expect(find.textContaining('This device'), findsOneWidget);
+    expect(find.text('Sign out'), findsOneWidget);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out Stube web?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(server.sessionDeletes, 0);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm sign out'));
+    await tester.pumpAndSettle();
+    expect(server.sessionDeletes, 1);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/sessions')),
+      hasLength(2),
+    );
+    expect(find.text('Stube web'), findsNothing);
+    expect(find.textContaining('This device'), findsOneWidget);
+    expect(signedOut, isEmpty);
+    expect(server.handoffs, isEmpty);
+  });
+
+  testWidgets('session_denials_require_reload', (tester) async {
+    server.listSessionsStatus = 403;
+    await openSessions(tester);
+    expect(find.textContaining('Access denied'), findsOneWidget);
+    server.listSessionsStatus = null;
+    await tester.tap(find.text('Reload'));
+    await tester.pumpAndSettle();
+    server.endSessionStatus = 403;
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm sign out'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Access denied'), findsOneWidget);
+    expect(find.text('Stube web'), findsNothing);
+    await tester.tap(find.text('Reload'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stube web'), findsOneWidget);
+    expect(find.text('Confirm sign out'), findsNothing);
+    expect(server.sessionDeletes, 1);
+  });
+
   testWidgets('switch_household_rebuilds_destinations_without_old_cache', (
     tester,
   ) async {

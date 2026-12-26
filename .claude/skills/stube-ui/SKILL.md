@@ -180,3 +180,7 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 The Tasks web window uses the shell session. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
 
 The Tasks Chores view reads eligible names from the authorized household roster. Keep full dates as calendar dates on the client and send the displayed date on completion. Use the same refresh and denial handling as Shopping.
+
+## Hub account sessions
+
+Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the current phone on the existing local sign-out and cleanup path. Confirm another sign-in by client and time, then reload because ending a grant can also end its linked web sessions.

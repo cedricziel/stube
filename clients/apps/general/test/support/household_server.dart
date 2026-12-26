@@ -81,6 +81,18 @@ class HouseholdServer {
   /// A problem status for `GET /me/households`, or null to list them.
   int? householdsStatus;
 
+  /// Optional refusal of the session list.
+  int? listSessionsStatus;
+
+  /// Optional refusal of another session’s deletion.
+  int? endSessionStatus;
+
+  /// Authenticated attempts to end the web session.
+  int sessionDeletes = 0;
+
+  /// Whether the web session is still active.
+  bool otherSignedIn = true;
+
   /// A problem status for `GET /household/modules`, or null to list them.
   int? modulesStatus;
 
@@ -212,6 +224,36 @@ class HouseholdServer {
         );
       case '/oauth/token':
         return _exchange(request);
+      case '/api/v1/me/sessions':
+        if (household != homeId || request.method != 'GET') {
+          return _problem(403);
+        }
+        if (listSessionsStatus case final status?) return _problem(status);
+        return _json({
+          'items': [
+            for (final current in [true, if (otherSignedIn) false])
+              {
+                'id': current
+                    ? '00000000-0000-7000-8000-000000000001'
+                    : '00000000-0000-7000-8000-000000000002',
+                'client': current ? 'Stube Hub' : 'Stube web',
+                'household': 'Flat',
+                'current': current,
+                'created_at': '2026-03-10T10:00:00Z',
+                'last_used_at': null,
+                'ip': null,
+              },
+          ],
+          'next_cursor': null,
+        });
+      case '/api/v1/me/sessions/00000000-0000-7000-8000-000000000002':
+        if (household != homeId || request.method != 'DELETE') {
+          return _problem(403);
+        }
+        sessionDeletes++;
+        if (endSessionStatus case final status?) return _problem(status);
+        otherSignedIn = false;
+        return http.Response('', 204);
       case '/api/v1/me/households':
         final status = householdsStatus;
         if (status != null) return _problem(status);

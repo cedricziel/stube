@@ -23,6 +23,7 @@ import '../incoming_links.dart';
 import '../modules_index.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
+import '../sessions_page.dart';
 import '../shared_link.dart';
 import '../sharing/hosted_uploads_host.dart';
 import '../sharing/share_review.dart';
@@ -140,6 +141,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
+  Route<void>? _sessionsRoute;
   Route<void>? _modulesRoute;
   Route<void>? _linkRoute;
   NavigatorState? _navigator;
@@ -225,7 +227,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _dropShares();
     _generation++;
     final navigator = _navigator;
-    for (final route in [_modulesRoute, _linkRoute, _shareRoute]) {
+    for (final route in [
+      _modulesRoute,
+      _sessionsRoute,
+      _linkRoute,
+      _shareRoute,
+    ]) {
       if (route == null || navigator == null) continue;
       // The tree is locked while this runs; take the screen off right after.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -430,6 +437,35 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
+  void _openSessions() {
+    if (_sessionsRoute != null) return;
+    final session = widget.session;
+    final navigator = _navigator = Navigator.of(context);
+    late final MaterialPageRoute<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (context) => SessionsPage(
+        client: MySessionsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () =>
+              mounted &&
+              identical(widget.session, session) &&
+              _sessionsRoute == route &&
+              route.isCurrent &&
+              !_signingOut &&
+              _switching == null,
+          onAuthenticationFailure: _endSession,
+        ),
+      ),
+    );
+    _sessionsRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_sessionsRoute == route) _sessionsRoute = null;
+      }),
+    );
+  }
+
   void _openModules() {
     final household = widget.session.tokens.household;
     final navigator = _navigator = Navigator.of(context);
@@ -498,6 +534,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _closeModules() {
+    final sessions = _sessionsRoute;
+    if (sessions != null && sessions.isActive) {
+      _navigator?.removeRoute(sessions);
+    }
     final route = _modulesRoute;
     if (route != null && route.isActive) _navigator?.removeRoute(route);
     final link = _linkRoute;
@@ -1211,6 +1251,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             title: 'Modules',
             value: enabled == 1 ? '1 turned on' : '$enabled turned on',
             onTap: _openModules,
+          ),
+          StubeValueTile(
+            title: 'Sessions and devices',
+            value: 'Review sign-ins or sign out another device',
+            onTap: _openSessions,
           ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(
