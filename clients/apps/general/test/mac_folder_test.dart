@@ -39,6 +39,8 @@ void main() {
   late List<String> reports;
   late String local;
   late FakeUploadServer uploads;
+  late http.Client transport;
+  late int downloads;
   late bool refuseWrite, loseReply;
   late String remote;
   String? recovered;
@@ -52,7 +54,7 @@ void main() {
     remote = 'Train';
     recovered = null;
     race = opened = false;
-    writes = checks = 0;
+    downloads = writes = checks = 0;
     denied = false;
     download = null;
     binding = null;
@@ -166,6 +168,7 @@ void main() {
         return http.Response('', 204);
       }
       if (path.endsWith('/content')) {
+        downloads++;
         await download?.future;
         return http.Response(remote, 200);
       }
@@ -205,6 +208,7 @@ void main() {
         headers: {'content-type': 'application/json'},
       );
     });
+    transport = AbortAwareClient(_HubWire(client, uploads));
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
@@ -213,7 +217,7 @@ void main() {
           storage: phone.sessions().durableFor(session),
           session: session,
           household: session.tokens.household!,
-          httpClient: AbortAwareClient(_HubWire(client, uploads)),
+          httpClient: transport,
           isCurrent: () => true,
           onAuthenticationFailure: (_) async {},
         ),
@@ -618,6 +622,53 @@ void main() {
         expect(writes, before);
         expect(reports.last, 'conflict');
       }
+    });
+  }
+
+  for (final scenario in [
+    'foreground_and_reconnect_coalesce',
+    'stop_cancels_queued_pass',
+    'former_member_cannot_resume',
+    'stop_during_reconnect',
+  ]) {
+    testWidgets(scenario, (t) async {
+      await open(t);
+      await tap(t, 'Trip');
+      await tap(t, 'Create private copy');
+      await t.pumpWidget(const SizedBox());
+      remote = 'Plane';
+      writes = 1;
+      final pass = MacReconnect(
+        session: session,
+        household: session.tokens.household!,
+        storage: phone.sessions().durableFor(session),
+        httpClient: transport,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      );
+      denied = scenario.startsWith('former');
+      download = Completer<void>();
+      final first = pass.check();
+      final second = pass.check();
+      if (scenario == 'stop_cancels_queued_pass') pass.stop();
+      if (!denied && scenario != 'stop_cancels_queued_pass') {
+        await settleOrFail(
+          t,
+          done: () => downloads == 2,
+          what: 'one automatic download',
+        );
+        if (scenario == 'stop_during_reconnect') pass.stop();
+      }
+      download!.complete();
+      var done = false;
+      unawaited(Future.wait([first, second]).then((_) => done = true));
+      await settleOrFail(t, done: () => done, what: 'pass completion');
+      final success = scenario.startsWith('foreground');
+      expect(reports, success ? ['checked', 'checked'] : ['checked']);
+      expect(local, success ? 'Plane' : 'Train');
+      expect(downloads, success || scenario == 'stop_during_reconnect' ? 2 : 1);
+      expect(uploads.seen, isEmpty);
+      expect(checks, 0);
     });
   }
 }
