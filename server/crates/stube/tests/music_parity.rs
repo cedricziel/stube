@@ -49,14 +49,14 @@ async fn seed(f: &Fixture) -> (Engine, Principal, TupleKey, [Uuid; 3]) {
     let [artist, album, track, file] = std::array::from_fn(|_| Uuid::now_v7());
     sqlx::query(
         "INSERT INTO m_music.artists (household_id,id,name,sort_name,name_key)
-       VALUES (core.current_household(),$1,'Orchid Relay 1836','orchid relay 1836','orchid relay 1836')",
+       VALUES (core.current_household(),$1,'Orchid Relay 1836','orchid relay 1836',$1::uuid::text)",
     )
     .bind(artist)
     .execute(tx.conn())
     .await
     .unwrap();
     sqlx::query("INSERT INTO m_music.albums (household_id,id,album_key,title,sort_title,title_key,folder_path)
-       VALUES (core.current_household(),$1,'arc','Copper Arc','copper arc','copper arc','Music')")
+       VALUES (core.current_household(),$1,$1::uuid::text,'Copper Arc','copper arc','copper arc','Music')")
        .bind(album).execute(tx.conn()).await.unwrap();
     sqlx::query(
         "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id)
@@ -166,5 +166,49 @@ async fn browse_library_before_and_after_revocation() {
     engine.write(&mut tx, &actor, &[], &[view]).await.unwrap();
     tx.commit().await.unwrap();
     check_reads(&f, f.account, ids, false);
+    let user = f.token_for(f.account, "user", "core:read", "/api");
+    let agent = f.token_for(f.account, "agent", "core:read", "/mcp");
+    for denied in [
+        f.rest(&user, "GET", "/api/music/v1/tracks", None),
+        f.mcp_call(&agent, "music_list_tracks", &json!({})),
+    ] {
+        assert_eq!(denied.status, 403);
+        assert_eq!(denied.problem(), "urn:stube:problem:forbidden");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_title_search_in_another_client() {
+    let f = Fixture::with_modules(vec![
+        Box::new(stube_files::Files::default()),
+        Box::new(stube_music::Music::default()),
+    ])
+    .await;
+    seed(&f).await;
+    seed(&f).await;
+    let user = f.token_for(f.account, "user", "core:read music:read", "/api");
+    let agent = f.token_for(f.account, "agent", "core:read music:read", "/mcp");
+    let page = f.rest(&user, "GET", "/api/music/v1/tracks?q=Moss&limit=1", None);
+    let cursor = page.body["next_cursor"].as_str().unwrap();
+    let next = f.mcp_call(
+        &agent,
+        "music_list_tracks",
+        &json!({"q":"Moss","cursor":cursor}),
+    );
+    assert_eq!(next.structured()["items"].as_array().unwrap().len(), 1);
+    assert_ne!(
+        next.structured()["items"][0]["id"],
+        page.body["items"][0]["id"]
+    );
+    let changed = f.mcp_call(
+        &agent,
+        "music_list_tracks",
+        &json!({"q":"Arc","cursor":cursor}),
+    );
+    assert_eq!(
+        changed.tool_problem()["type"],
+        "urn:stube:problem:validation"
+    );
     f.stop().await;
 }
