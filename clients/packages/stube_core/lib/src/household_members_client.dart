@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart';
 
@@ -44,15 +46,64 @@ final class HouseholdMembersClient {
   Future<List<FormerHouseholdMember>> listFormerMembers() =>
       _api.listFormerHouseholdMembersAll().toList();
 
-  CoreApi get _api => CoreApi(
-    StubeClient(
-      baseUrl: session.server.origin,
-      httpClient: httpClient,
-      auth: AccountSessionAuthHandler(
-        session,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
+  /// Starts one single-use member invitation. Reuse it for retries.
+  MemberInvitation inviteMember() => MemberInvitation._(this);
+
+  CoreApi get _api => CoreApi(_client);
+
+  StubeClient get _client => StubeClient(
+    baseUrl: session.server.origin,
+    httpClient: httpClient,
+    auth: AccountSessionAuthHandler(
+      session,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
     ),
   );
+}
+
+/// A confirmed member invitation bound to its original household and retry key.
+final class MemberInvitation {
+  MemberInvitation._(this._members)
+    : _household = _members.session.tokens.household;
+
+  final HouseholdMembersClient _members;
+  final String? _household;
+  final String _key = _newKey();
+
+  static String _newKey() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  bool get _active =>
+      _members.isCurrent() &&
+      _household != null &&
+      _members.session.tokens.household == _household;
+
+  /// Creates or recovers the same private link. Never log the result.
+  Future<String> create() async {
+    if (!_active) throw StateError('Household changed');
+    final response = await _members._client.post<Object?>(
+      '/api/v1/household/invitations',
+      body: {'role': 'member', 'max_uses': 1, 'expires_in_days': 7},
+      idempotencyKey: _key,
+    );
+    if (!_active) throw StateError('Household changed');
+    if (response case {
+      'url': final String link,
+      'role': 'member',
+      'max_uses': 1,
+    }) {
+      final prefix = '${_members.session.server.origin.origin}/invite/';
+      if (link.startsWith(prefix) &&
+          RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(link.substring(prefix.length))) {
+        return link;
+      }
+    }
+    throw const FormatException('Unexpected invitation');
+  }
 }
