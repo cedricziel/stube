@@ -9,6 +9,8 @@
   let offset = $state(0);
   let count = $state(0);
   const batch = 10;
+  const pageSize = 40;
+  let first = $state(0);
   let zone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
   const format = $derived(
     new Intl.DateTimeFormat(undefined, {
@@ -41,6 +43,7 @@
       }
       if (current === generation) {
         count = ids.length;
+        if (from !== offset || first >= result.length) first = 0;
         offset = from;
         rows = result.sort((a, b) => a.start.getTime() - b.start.getTime());
       }
@@ -107,8 +110,21 @@
     {/if}
     {#if rows.length}
       <p>Local time · {zone}</p>
-      <ol>
-        {#each rows as row (row)}
+      {#if rows.length > pageSize}
+        <nav aria-label="Occurrences">
+          <Button disabled={!first} onclick={() => (first -= pageSize)}>
+            Earlier occurrences
+          </Button>
+          <Button
+            disabled={first + pageSize >= rows.length}
+            onclick={() => (first += pageSize)}
+          >
+            Later occurrences
+          </Button>
+        </nav>
+      {/if}
+      <ol start={first + 1}>
+        {#each rows.slice(first, first + pageSize) as row (row)}
           <li>
             <strong>{row.title}</strong>
             <time datetime={row.start.toISOString()}>

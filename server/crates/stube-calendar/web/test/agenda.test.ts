@@ -8,7 +8,7 @@ import Root from "../src/Root.svelte";
 afterEach(cleanup);
 const id = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 const path = "/api/calendar/v1/events";
-function open() {
+function open(ical = moved) {
   const ctx = createTestContext();
   let denied = false;
   function reply(url: string) {
@@ -23,7 +23,7 @@ function open() {
     if (url === path)
       return Response.json({ ids: ["stube:calendar:event:" + id] });
     expect(url).toBe(path + "/" + id);
-    return Response.json({ ical: moved, etag: '"tag"' });
+    return Response.json({ ical, etag: '"tag"' });
   }
   const view = render(Root, {
     ctx: {
@@ -38,6 +38,44 @@ function open() {
     },
   };
 }
+
+test("bounds imported titles and visible occurrences", async () => {
+  const title = "A".repeat(4096);
+  const { view } = open(
+    moved.replaceAll("Practice pickup", title).replace("COUNT=3", "COUNT=520"),
+  );
+  await view.findByText("Moved");
+  const titles = () =>
+    Array.from(
+      view.container.querySelectorAll("strong"),
+      (el) => el.textContent,
+    );
+  expect(titles()).toHaveLength(40);
+  expect(new Set(titles())).toEqual(new Set(["A".repeat(119) + "…"]));
+  await fireEvent.click(view.getByText("Later occurrences"));
+  expect(view.queryByText("Moved")).toBeNull();
+  await fireEvent.click(view.getByText("Earlier occurrences"));
+  expect(view.getByText("Moved")).toBeTruthy();
+});
+
+test("keeps embedded offsets independent for the same TZID", async () => {
+  const shifted = moved
+    .replaceAll("+0100", "+0400")
+    .replaceAll("+0200", "+0500");
+  for (const ical of [shifted, moved, shifted]) {
+    const { view } = open(ical);
+    await view.findByText("Moved");
+    const times = Array.from(view.container.querySelectorAll("time"), (el) =>
+      el.dateTime.slice(11, 16),
+    );
+    expect(times).toEqual(
+      ical === shifted
+        ? ["05:00", "06:00", "04:00"]
+        : ["08:00", "09:00", "07:00"],
+    );
+    view.unmount();
+  }
+});
 
 test("shows the moved pickup once", async () => {
   const { view } = open();
