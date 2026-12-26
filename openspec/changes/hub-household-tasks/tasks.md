@@ -4,4 +4,4 @@
 
 ## 2. Assign and complete chores beside purchases
 
-- [ ] 2.1 Extend `native household tasks` and `denied retry clears tasks` with the eligible picker, next date and revoked roster. Update guidance, run focused Flutter checks and verify, and require green CI.
+- [x] 2.1 Extend `native household tasks`, `denied retry clears tasks`, `roster denial clears draft` and `returning assignee ends takeover retry` with the eligible picker, next date and revoked roster. Update guidance, run focused Flutter checks and verify, and require green CI.
