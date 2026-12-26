@@ -96,9 +96,12 @@ async fn fill(
     let photos = pending(&mut tx, page)
         .await
         .map_err(|_| retry("database"))?;
-    store(&mut tx, &photos)
+    let searchable = store(&mut tx, &photos)
         .await
         .map_err(|_| retry("database"))?;
+    crate::search::settle(ctx, &mut tx, &searchable)
+        .await
+        .map_err(|_| retry(crate::search::INDEX_FAILED))?;
     if photos.len() == page {
         let next = EnqueueRequest::typed(&Payload {})
             .map_err(|_| permanent("payload"))?
@@ -134,23 +137,29 @@ async fn pending(tx: &mut HouseholdTx, page: usize) -> Result<Vec<(Uuid, f64, f6
 
 /// Stores the place of each of `photos` with the version it was found with, and raises its
 /// revision, as any change of what the detail shows does. A photo whose place was found with
-/// this version meanwhile (a new extraction) is left as it is.
-async fn store(tx: &mut HouseholdTx, photos: &[(Uuid, f64, f64)]) -> Result<(), sqlx::Error> {
+/// this version meanwhile (a new extraction) is left as it is. Returns the photos filled that
+/// search holds a document of, which the caller settles so they are found by their place.
+async fn store(
+    tx: &mut HouseholdTx,
+    photos: &[(Uuid, f64, f64)],
+) -> Result<Vec<Uuid>, sqlx::Error> {
     if photos.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let found: Vec<place::Stored> = photos
         .iter()
         .map(|&(_, latitude, longitude)| place::find(latitude, longitude))
         .collect();
-    sqlx::query(
+    let filled: Vec<(Uuid, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE m_photos.assets a SET place_city = p.city, place_region = p.region, \
                 place_country = p.country, place_geoname = p.geoname, place_version = $2, \
                 revision = a.revision + 1 \
          FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[]) \
               AS p(id, city, region, country, geoname) \
-         WHERE a.household_id = $1 AND a.id = p.id AND a.place_version < $2",
-    )
+         WHERE a.household_id = $1 AND a.id = p.id AND a.place_version < $2 \
+         RETURNING a.id, ({}) AS searchable",
+        crate::search::ELIGIBLE
+    )))
     .bind(tx.household())
     .bind(place::VERSION)
     .bind(photos.iter().map(|photo| photo.0).collect::<Vec<_>>())
@@ -158,9 +167,12 @@ async fn store(tx: &mut HouseholdTx, photos: &[(Uuid, f64, f64)]) -> Result<(), 
     .bind(found.iter().map(|p| p.region.clone()).collect::<Vec<_>>())
     .bind(found.iter().map(|p| p.country.clone()).collect::<Vec<_>>())
     .bind(found.iter().map(|p| p.geoname).collect::<Vec<_>>())
-    .execute(tx.conn())
-    .await
-    .map(|_| ())
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(filled
+        .into_iter()
+        .filter_map(|(id, searchable)| searchable.then_some(id))
+        .collect())
 }
 
 #[cfg(test)]
@@ -321,6 +333,54 @@ mod tests {
             row(db, home, current).await,
             (Some("Kept".to_owned()), None, None, place::VERSION, 1)
         );
+    }
+
+    #[tokio::test]
+    async fn a_filled_photo_is_queued_for_search_with_its_place_words() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let ready = photo(&mut tx, Some(MUNICH), 0, None).await;
+        let pending = photo(&mut tx, Some(ROME), 0, None).await;
+        sqlx::query("UPDATE m_photos.assets SET state = 'pending' WHERE id = $1")
+            .bind(pending)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let queue = Arc::new(crate::search::tests::Queue::default());
+        let handler = Backfill {
+            context: crate::pairing_job::tests::context_with_search(
+                db,
+                json!({}),
+                Arc::new(JobsRecorder::default()),
+                queue.clone(),
+            ),
+            page: 10,
+            pause: Duration::from_secs(30),
+        };
+        let job = JobCtx::new(JobId::new(), KIND, Some(home), 1, Arc::new(JobControl));
+
+        assert!(matches!(
+            handler.run(job, "{}".to_owned()).await,
+            JobOutcome::Done
+        ));
+
+        // Only the ready photo has a document, with the revision the fill raised.
+        {
+            let documents = queue.documents.lock().unwrap();
+            assert_eq!(documents.len(), 1);
+            assert_eq!(documents[0].id.uuid(), ready);
+            assert_eq!(documents[0].revision, 2);
+            assert!(
+                documents[0].body.contains("München"),
+                "{}",
+                documents[0].body
+            );
+            assert!(queue.removals.lock().unwrap().is_empty());
+        }
+        assert_eq!(row(db, home, pending).await.3, place::VERSION);
     }
 
     #[tokio::test]

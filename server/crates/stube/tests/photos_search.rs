@@ -86,11 +86,11 @@ async fn insert_asset(tx: &mut HouseholdTx, id: Uuid, file: Uuid) {
     sqlx::query(
         "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
          kind, media_type, size, file_name, folder_path, state, width, height, taken_local, \
-         taken_at, taken_source, place_city, place_region, place_country, latitude, \
-         longitude, camera_make, camera_model, lens, description, \
+         taken_at, taken_source, place_city, place_region, place_country, place_geoname, \
+         place_version, latitude, longitude, camera_make, camera_model, lens, description, \
          thumbhash) VALUES (core.current_household(), $1, $2, 1, 'managed', 'photo', \
          'image/jpeg', 4, 'IMG_4021.jpg', 'Trips', 'ready', 320, 240, '2026-07-12 10:00:00', \
-         '2026-07-12 10:00:00', 'exif', 'Munich', 'Oberbayern', 'Germany', 48.1374, \
+         '2026-07-12 10:00:00', 'exif', 'Munich', 'Bavaria', 'DE', 2867714, 1, 48.1374, \
          11.5755, 'Pixel', 'Tensorcam', 'Tele50', \
          'Marienplatz', decode('010203', 'hex'))",
     )
@@ -380,14 +380,14 @@ async fn an_old_photo_document_is_found_by_the_german_month_without_anyone_actin
     assert!(search(&f, &token, "March").contains(&global(id)));
     assert_eq!(
         automatic_runs(&f).await,
-        (vec!["photos/asset".to_owned()], Some(2))
+        (vec!["photos/asset".to_owned()], Some(3))
     );
 
     // Coming due again, as after a restart, starts nothing.
     wait_for_job(&f, enqueue_versions_job(&f).await).await;
     assert_eq!(
         automatic_runs(&f).await,
-        (vec!["photos/asset".to_owned()], Some(2))
+        (vec!["photos/asset".to_owned()], Some(3))
     );
     f.stop().await;
 }
@@ -657,7 +657,7 @@ async fn hidden_photo_is_omitted_only_for_its_hider() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn person_place_folder_and_coordinates_are_not_searchable() {
+async fn folder_and_coordinates_are_not_searchable() {
     let f = fixture().await;
     promote_admin(&f).await;
     let owner = f.new_member().await;
@@ -666,16 +666,116 @@ async fn person_place_folder_and_coordinates_are_not_searchable() {
     reindex(&f);
     wait_for_hit(&f, &token, FIELDS[0], id).await;
 
-    // The asset's city, region, country, folder and coordinates are stored but never indexed.
-    for word in [
-        "Munich",
-        "Oberbayern",
-        "Germany",
-        "Trips",
-        "48.1374",
-        "11.5755",
-    ] {
+    // The asset's folder and coordinates are stored but never indexed.
+    for word in ["Trips", "48.1374", "11.5755"] {
         assert_eq!(search(&f, &token, word), Vec::<String>::new(), "{word}");
+    }
+    f.stop().await;
+}
+
+/// The words of the place of the seeded photo, which the asset detail shows its owner.
+const PLACE_WORDS: [&str; 6] = [
+    "München",
+    "Munich",
+    "Bayern",
+    "Bavaria",
+    "Deutschland",
+    "Germany",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_finds_a_photo_by_its_place_in_german_and_english() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let (id, _) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &token, FIELDS[0], id).await;
+
+    let missing: Vec<_> = PLACE_WORDS
+        .into_iter()
+        .filter(|word| !search(&f, &token, word).contains(&global(id)))
+        .collect();
+    assert!(missing.is_empty(), "not found by: {missing:?}");
+    for word in ["Rom", "Rome", "Italien", "Italy"] {
+        assert_eq!(search(&f, &token, word), Vec::<String>::new(), "{word}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_does_not_find_what_the_member_may_not_see() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let (owner, friend, sharee) = (
+        f.new_member().await,
+        f.new_member().await,
+        f.new_member().await,
+    );
+    let (id, file) = seed_photo(&f, owner).await;
+    reindex(&f);
+    wait_for_hit(&f, &user_token(&f, owner), "München", id).await;
+    let none = Vec::<String>::new();
+
+    // Another member, and one who reaches the photo only through an album, find nothing.
+    assert_eq!(search(&f, &user_token(&f, friend), "München"), none);
+    assert!(album_only_view(&f, owner, id, sharee).await);
+    assert_eq!(search(&f, &user_token(&f, sharee), "München"), none);
+
+    // The library permission, from a Files grant and back, decides.
+    share_file(&f, owner, file, friend, true).await;
+    assert!(search(&f, &user_token(&f, friend), "München").contains(&global(id)));
+    share_file(&f, owner, file, friend, false).await;
+    assert_eq!(search(&f, &user_token(&f, friend), "München"), none);
+    f.stop().await;
+}
+
+async fn enqueue_photos_job(f: &Fixture, kind: &str) -> Uuid {
+    let job = Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+         VALUES ($2, $1, 'photos', $3, 'photos', '{}', 'pending')",
+    )
+    .bind(f.home)
+    .bind(job)
+    .bind(kind)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs', 'photos')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    job
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_filled_after_the_raise_is_found_by_its_place_without_anyone_acting() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let (id, _) = seed_photo(&f, owner).await;
+    // A photo with coordinates whose place is not found yet, as after an upgrade.
+    update_asset(
+        &f,
+        id,
+        "place_city = NULL, place_region = NULL, place_country = NULL, \
+         place_geoname = NULL, place_version = 0",
+    )
+    .await;
+    reindex(&f);
+    wait_for_hit(&f, &token, FIELDS[0], id).await;
+    assert_eq!(search(&f, &token, "München"), Vec::<String>::new());
+
+    // The backfill comes due; nobody starts a reindex.
+    wait_for_job(&f, enqueue_photos_job(&f, "photos.geocode-backfill").await).await;
+    wait_for_hit(&f, &token, "München", id).await;
+    for word in PLACE_WORDS {
+        assert!(search(&f, &token, word).contains(&global(id)), "{word}");
     }
     f.stop().await;
 }
