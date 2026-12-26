@@ -9,7 +9,7 @@
 
 ## 3. Share a weekly pickup
 
-- [ ] 3.1 Start with “retries the same shared series”. Create a timed weekly series with explicit audience, safe retry and denial.
+- [x] 3.1 Start with “retries the same shared series”. Create a timed weekly series with explicit audience, safe retry and denial.
 
 ## 4. Move one occurrence
 
