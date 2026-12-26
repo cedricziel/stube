@@ -50,8 +50,8 @@ import 'web_module_mount.dart';
 /// returns to the foreground and when the person retries, feeds the bar, each module's page and
 /// Settings → Modules, so they cannot disagree. Every refresh replaces it whole, so a module that
 /// is turned off, a denied list or another account leaves no page, row or link behind. Live
-/// module-state events are task 25.3. Files, Calendar and Music use the embedded web host when
-/// [loadHostPage] is given. Native modules use their registered pages.
+/// module-state events are task 25.3. Files, Calendar, Music and Contacts use the embedded web host
+/// when [loadHostPage] is given. Native modules use their registered pages.
 class ModuleShell extends StatefulWidget {
   /// Creates the shell for [session].
   const ModuleShell({
@@ -137,7 +137,7 @@ const _settingsId = 'settings';
 const _filesId = 'files';
 
 /// Modules that can run in the embedded web host.
-const _webModules = {'files', 'calendar', 'music'};
+const _webModules = {'files', 'calendar', 'music', 'contacts'};
 
 class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
