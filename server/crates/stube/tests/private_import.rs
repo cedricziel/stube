@@ -382,3 +382,49 @@ async fn sync_report_parity() {
     assert_eq!(inspect(&agent).tool_problem()["status"], 404);
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_report_rejects_former_member() {
+    let (f, _, _, _) = setup().await;
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let user = f.token_for(member, "user", SCOPES, "/api");
+    let agent = f.token_for(member, "agent", SCOPES, "/mcp");
+    let spaces = f.rest(&user, "GET", "/api/files/v1/spaces", None);
+    let home = spaces.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["kind"] == "home")
+        .unwrap();
+    let root = home["root"].as_str().unwrap();
+    let id = root.rsplit(':').next().unwrap();
+    let path = format!("/api/files/v1/folders/{id}/sync-report");
+    let post =
+        |key| f.rest_with_idempotency(&user, "POST", &path, Some(json!({"state":"pending"})), key);
+    assert_eq!(post("before").status, 204);
+    let mut tx = f.db().instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2",
+    )
+    .bind(f.home)
+    .bind(member)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for reply in [
+        f.rest(&user, "GET", &path, None),
+        post("before"),
+        post("after"),
+    ] {
+        assert_eq!(reply.status, 401, "{}", reply.text);
+        assert_eq!(reply.body["type"], "urn:stube:problem:unauthenticated");
+    }
+    assert_eq!(
+        f.mcp_call(&agent, "files_sync_report", &json!({"id":root}))
+            .status,
+        401
+    );
+    Arc::into_inner(f).unwrap().stop().await;
+}

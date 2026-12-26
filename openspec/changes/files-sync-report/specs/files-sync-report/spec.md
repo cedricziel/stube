@@ -12,11 +12,16 @@ Files SHALL expose the last client report for an owned live Home folder to its m
 
 #### Scenario: Access denied
 
-- **WHEN** another account or a former member inspects or submits a report
+- **WHEN** another authenticated account inspects or submits a report
 - **THEN** REST and MCP reads and REST writes hide the folder with HTTP 404 problem type `urn:stube:problem:not-found` and both views withhold any prior report
+
+#### Scenario: Membership removed
+
+- **WHEN** a former member uses credentials for the household they left to read, submit or replay a report
+- **THEN** authentication rejects the request with HTTP 401 problem type `urn:stube:problem:unauthenticated` before Files can disclose a report
 
 #### Scenario: Retry a report
 
 - **WHEN** a user repeats the same submission with the same Idempotency-Key
 - **THEN** the receipt time stays unchanged and a newer report is not replaced
-- **AND** a retry after loss of access fails with HTTP 404 problem type `urn:stube:problem:not-found`
+- **AND** a retry after folder removal with a valid session fails with HTTP 404 problem type `urn:stube:problem:not-found`
