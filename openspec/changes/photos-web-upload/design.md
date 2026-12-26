@@ -39,6 +39,8 @@ The check runs at the start of every batch, before any byte is sent:
 
 A later batch walks the same names, so it reuses the newer folder and makes no folder per upload.
 
+A retry of a file that was not created yet runs the check again, because the folder or the root may have been shared since. A create that goes to another folder than before takes a new `Idempotency-Key`: the body differs. The lookup runs before it, so a create that did succeed is found and not repeated. A retry of only the album step needs no check.
+
 | Result                      | What happens                                                                                    |
 | --------------------------- | ----------------------------------------------------------------------------------------------- |
 | Root and folder are private | Upload starts.                                                                                  |
@@ -60,12 +62,14 @@ The list is the one in `media_kind` and `extension_kind` (`stube-photos/src/inge
 | ---------------------------------------------- | ---------------------------------------------------------------------------------- |
 | 413 `urn:stube:problem:payload-too-large`      | That file fails, named as too large. Others continue.                              |
 | 507 `urn:stube:problem:insufficient-storage`   | That file and all still queued fail with this reason. Each can be retried.         |
+| Create 404                                     | The server may no longer hold the blob. A retry sends the bytes again.            |
+| Cancel while only the album step is left       | The row says "In your library, not in the album".                                  |
 | Album add 403 or 404, or a skipped asset       | The file stays in the library. The row says so, and retry repeats only the add.    |
 | No asset after 2 minutes                       | "Uploaded, not yet in the album". Retry repeats only step 6.                       |
 
 ### D6: Where it runs
 
-The queue lives in module scope, so it goes on when the Photos window closes, and reports through `ctx.progress`. A `beforeunload` warning is set only while something is queued or running.
+The queue lives in module scope, so it goes on when the Photos window closes, and reports through `ctx.progress`. A `beforeunload` warning is set only while something is queued or running. The wait for the album step is running: leaving loses that step.
 
 In an album, upload is part of the **Add photos** dialog, so the existing audience note is on screen first. Files dropped on the album open that dialog with the files staged. The control follows `offersAdding`, and so does the drop.
 
