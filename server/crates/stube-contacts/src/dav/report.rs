@@ -76,6 +76,10 @@ pub(super) async fn multiget(book: &mut Book, body: &[u8]) -> Result<Response, R
     let include = selection.names.contains(&data);
     let mode = PropFindMode::Prop(selection.names);
     let mut result = Multistatus::new();
+    // The answer is built in memory. A card that no longer fits gets its own 507, so the
+    // phone keeps what it got and asks again for the rest; refusing the whole request
+    // would have it repeat the same batch for ever.
+    let mut remaining = 16_usize << 20;
     for path in selection.hrefs {
         let href = resource(&path).ok_or_else(|| Status::BAD_REQUEST.into_response())?;
         if let Some((id, source)) = book
@@ -85,6 +89,11 @@ pub(super) async fn multiget(book: &mut Book, body: &[u8]) -> Result<Response, R
         {
             let mut props = card_props(id);
             if include {
+                let Some(left) = remaining.checked_sub(source.len()) else {
+                    result.push(Entry::status(path, Status::INSUFFICIENT_STORAGE));
+                    continue;
+                };
+                remaining = left;
                 props.push(Property::text(data.clone(), source));
             }
             result.push(entry(&path, props, &mode));
