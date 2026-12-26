@@ -135,7 +135,10 @@ final class MacJournal {
   }
 
   /// Exclude missing, linked or unstable files from the pending count.
-  Future<DraftCounts> inspect(Future<Uint8List?> Function(String) read) async {
+  Future<DraftCounts> inspect(
+    Future<Uint8List?> Function(String) read, {
+    void Function(VerifiedDocument)? onPending,
+  }) async {
     var pending = 0, attention = review;
     for (final item in entries) {
       if (_unverified.contains(item.id)) continue;
@@ -144,6 +147,7 @@ final class MacJournal {
         attention++;
       } else if (digest(bytes) != item.hash) {
         pending++;
+        onPending?.call(item);
       }
     }
     return (pending: pending, review: attention);

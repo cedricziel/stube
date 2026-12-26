@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/reviewed_edit.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// One account-scoped review. The harness supplies a synthetic transfer only.
+/// One account-scoped review.
 /// The sender must compare the approved review with the controller's fresh
 /// review, including the folder ID, before accepting consent.
 class MacEditPage extends StatefulWidget {

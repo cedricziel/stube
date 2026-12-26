@@ -199,7 +199,7 @@ final class DesktopFolder {
     required Future<void> Function() prepare,
     required Future<bool> Function(String, List<int>) install,
     required void Function(int, int) progress,
-    void Function(FilesNode, bool)? observed,
+    Future<void> Function(FilesNode, bool)? observed,
   }) async {
     if (!(await folders()).any((node) => node.id == folder)) {
       throw const StubeProblem(
@@ -225,7 +225,8 @@ final class DesktopFolder {
         _check();
         final matched = await install(item.name, bytes);
         _check();
-        observed?.call(item, matched);
+        await observed?.call(item, matched);
+        _check();
         if (matched) {
           verified++;
         } else {
