@@ -95,6 +95,24 @@ describe("Upload on the timeline", () => {
     });
   });
 
+  // The web shell sends no events, so nothing else would show the upload.
+  it("timeline_is_read_again_after_a_batch", async () => {
+    const { server, element } = open();
+    const reads = (): number =>
+      server.routes("GET /api/photos/v1/timeline/buckets").length;
+    await found(element, "Upload");
+    await choose(element, [photo()]);
+    await uploads.idle();
+    const before = reads();
+    // More than once: the asset is made after the upload is done.
+    await waitFor(
+      () => {
+        expect(reads()).toBeGreaterThanOrEqual(before + 2);
+      },
+      { timeout: 6000 },
+    );
+  }, 10_000);
+
   it("drop_uploads_files", async () => {
     const { server, element } = open();
     await found(element, "Upload");

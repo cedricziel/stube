@@ -1128,7 +1128,40 @@
   }
   let redirected: Route | null = null;
 
+  /**
+   * The web shell sends no events yet, and a photo is in the library a little after its upload is
+   * done: once a batch has settled, the timeline reads itself again a few times.
+   */
+  const REREADS = [1000, 3000, 10_000, 30_000];
+  function rereadAfterUploads(): () => void {
+    const done = () => uploads.items.filter((item) => item.state === "done");
+    const seen = new SvelteSet(done().map((item) => item.id));
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    const clear = () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+    const stop = uploads.subscribe(() => {
+      const busy = uploads.items.some((item) =>
+        ["queued", "uploading", "adding"].includes(item.state),
+      );
+      const fresh = done().filter((item) => !seen.has(item.id));
+      if (busy || fresh.length === 0) return;
+      for (const item of fresh) seen.add(item.id);
+      clear();
+      timers = REREADS.map((ms) =>
+        setTimeout(() => {
+          if (timelineStarted) void revalidate();
+        }, ms),
+      );
+    });
+    return () => {
+      stop();
+      clear();
+    };
+  }
+
   onMount(() => {
+    const stopUploads = rereadAfterUploads();
     const focus = () => {
       void checkHome();
       if (timelineStarted) void revalidate();
@@ -1203,6 +1236,7 @@
       window.removeEventListener("focus", focus);
       stopEvents();
       stopRoute();
+      stopUploads();
     };
   });
 </script>
