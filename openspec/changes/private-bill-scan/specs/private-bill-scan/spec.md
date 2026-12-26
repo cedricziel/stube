@@ -125,3 +125,18 @@ Files SHALL offer explicit local key generation in a browser and label native ci
 
 - **WHEN** the host rejects access after a match
 - **THEN** Files clears results and offers no decrypted fallback
+
+### Requirement: Export a decrypted original inside Hub
+
+On a Hub mount with system file sharing, Files SHALL offer an explicit decrypted export alongside encrypted save. It SHALL warn about location metadata and the destination, authorize a fresh read on each attempt and keep the key and plaintext off the network and the host bridge.
+
+#### Scenario: Choose a destination
+
+- **WHEN** a member requests a decrypted original after finding a bill
+- **THEN** the system sheet receives only the locally decrypted original image with its exact bytes and the member chooses a destination without leaving Hub for a browser
+
+#### Scenario: Cancel or lose access
+
+- **WHEN** the person cancels, access is revoked, or the mount ends before handoff
+- **THEN** Files reports no success, retains no prepared image for retry and never falls back to another export
+- **AND** a refused read clears the matches without opening a sheet

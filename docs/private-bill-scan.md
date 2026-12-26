@@ -57,9 +57,11 @@ In a trusted browser, open **Files → Upload → Private bills → Create a bil
 
 ## Check the workflow on a phone
 
-In Hub, open **Files → Upload → Private bills** and select the dedicated key through the system picker. Import a synthetic scan, recognize it on this device, correct the supplier, save and find a printed phrase. Choose **Save encrypted original** and a private location. Hub saves the encrypted file through the native dialog. Use the web flow for a decrypted photo. Never upload an unencrypted copy to make a download work.
+In Hub, open **Files → Upload → Private bills** and select the dedicated key through the system picker. Import a synthetic scan, recognize it on this device, correct the supplier, save and find a printed phrase. Choose **Save encrypted original** and a private location. Hub saves the encrypted file through the native dialog.
 
-The Chromium touch-host test runs the built Files module, local recognition, supplier review and cancellation with a synthetic session. Reproduce with `make web` and `pnpm exec vitest run private-bills.test.ts`. Check the system picker and save dialog separately on Android and iOS, including cancellation, revoked access, an account switch and a byte comparison after decryption. Real-device verification and native decrypted export remain open in [#1831](https://github.com/cedricziel/stube/issues/1831).
+For a readable photo, choose **Export decrypted original** where available. In the Apple share sheet choose **Save to Files**, select a private folder under **On My iPhone** or **On My iPad**, then save. The photo includes its original metadata, which may reveal your location. Other destinations may send it to an app or cloud service. Cancel to leave without saving. If the share sheet cannot open, retry. Hub reads the encrypted original again on each attempt. Devices without file sharing still offer encrypted save.
+
+The Chromium touch-host test runs the built Files module, local recognition, supplier review and cancellation with a synthetic session. Reproduce with `make web` and `pnpm exec vitest run private-bills.test.ts`. Check the system picker and save dialog separately on Android and iOS, including cancellation, revoked access, an account switch and a byte comparison after decryption. Real-device verification of the decrypted share sheet remains open in [#1831](https://github.com/cedricziel/stube/issues/1831).
 
 ## API and MCP boundaries
 
