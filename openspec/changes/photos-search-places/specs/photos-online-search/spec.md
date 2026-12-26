@@ -82,3 +82,17 @@ Photos SHALL fill the place of a photo with stored coordinates when it has none 
 
 - **WHEN** der Server während der Auffüllung neu startet
 - **THEN** setzt der Job bei den noch nicht bearbeiteten Fotos fort, und bearbeitete werden nicht erneut geprüft
+
+### Requirement: The asset detail names the country
+
+The asset detail SHALL give a place's country as its ISO code and, as `country_name`, its English name from the shipped data, and the clients SHALL show the name and the code only where the server sent no name. A photo without a country has no country name.
+
+#### Scenario: Germany, not DE
+
+- **WHEN** a member opens a photo taken in Munich
+- **THEN** the detail shows "Munich, Bavaria, Germany" in the web and the Flutter clients, and "Munich, Bavaria, DE" when the server sent no name
+
+#### Scenario: Ein Foto an der Grenze
+
+- **WHEN** ein Foto an der Grenze nur eine Stadt und kein Land hat
+- **THEN** zeigt die Detailansicht nur die Stadt

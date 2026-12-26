@@ -19,6 +19,7 @@ export 'package:stube_api/stube_api.dart'
         PhotosAlbumPage,
         PhotosAlbumSummary,
         PhotosLeftBehindAlbum,
+        PhotosPhoneBackup,
         PhotosTimelineBucketContents,
         PhotosTimelineBucket,
         PhotosTimelineBucketList,
@@ -46,6 +47,7 @@ export 'src/household_search.dart';
 export 'src/left_behind_albums_client.dart';
 export 'src/lock_file.dart';
 export 'src/my_households_client.dart';
+export 'src/my_sessions_client.dart';
 export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';
 export 'src/owner_album_contents_client.dart';

@@ -85,6 +85,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "place-version",
         sql: include_str!("../migrations/0016_place_version.sql"),
     },
+    Migration {
+        version: 17,
+        name: "phone-backups",
+        sql: include_str!("../migrations/0017_phone_backups.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -95,7 +100,7 @@ mod tests {
     use crate::test_support::{begin, household, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 15] = [
+    const TABLES: [&str; 16] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -111,6 +116,7 @@ mod tests {
         "m_photos.left_albums",
         "m_photos.left_album_photos",
         "m_photos.album_visits",
+        "m_photos.phone_backups",
     ];
 
     /// Inserts an asset for `file_id`; returns its id or the database error.
@@ -161,6 +167,9 @@ mod tests {
              VALUES (core.current_household(), $1)",
             "INSERT INTO m_photos.left_album_photos (household_id, album_id, asset_id) \
              VALUES (core.current_household(), $1, $1)",
+            "INSERT INTO m_photos.phone_backups (household_id, account_id, device_id, \
+             observed_ms, completed, done, failed, queued, skipped, unread_shared) \
+             VALUES (core.current_household(), $1, $1, 1, false, 1, 2, 3, 4, 5)",
             "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, looked_at) \
              VALUES (core.current_household(), $1, $1, now())",
         ] {

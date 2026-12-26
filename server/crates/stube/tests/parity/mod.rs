@@ -534,6 +534,7 @@ impl Fixture {
                     "photos_remove_from_album".to_owned(),
                     "photos_get_asset".to_owned(),
                     "photos_lookup".to_owned(),
+                    "photos_list_phone_backups".to_owned(),
                     "photos_set_state".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
@@ -693,18 +694,27 @@ impl Fixture {
         arguments: &Value,
         capabilities: &Value,
     ) -> Reply {
+        self.mcp_call_params(token, tool, json!({"arguments":arguments}), capabilities)
+    }
+
+    /// Send call parameters including a response to a server confirmation.
+    pub fn mcp_call_params(
+        &self,
+        token: &str,
+        tool: &str,
+        mut params: Value,
+        capabilities: &Value,
+    ) -> Reply {
+        params["name"] = json!(tool);
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
+        });
         let body = json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {
-                "name": tool,
-                "arguments": arguments,
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": capabilities,
-                },
-            },
+            "params": params,
         })
         .to_string();
         let headers = vec![

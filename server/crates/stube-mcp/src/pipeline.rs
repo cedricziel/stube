@@ -137,7 +137,8 @@ impl Pipeline {
         if let Some(validator) = entry.input() {
             let errors: Vec<FieldError> = validator
                 .iter_errors(&args)
-                .map(|error| FieldError::new(pointer(&error), error.to_string()))
+                // Invalid input may itself be a bearer URL pasted instead of an ID.
+                .map(|error| FieldError::new(pointer(&error), error.masked().to_string()))
                 .collect();
             if !errors.is_empty() {
                 return Err(PipelineError::Problem(Problem::validation(errors)));

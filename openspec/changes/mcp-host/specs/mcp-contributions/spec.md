@@ -179,7 +179,7 @@ Every contributed tool SHALL have a parity case or an explicit exemption with a 
 
 ### Requirement: Confirmation of destructive tools
 
-A call to a tool with `destructiveHint` true SHALL NOT run until the user confirms. Exception: the token holds the module's `:write` scope, the approval has unattended writes, and the tool does not expose data outside the household. On `2026-07-28` the server SHALL ask with an `InputRequiredResult` (form `elicitation/create`, protected `requestState`); in legacy sessions with `elicitation/create`. This protects honest clients from model mistakes, not against a malicious client.
+Tools with `destructiveHint` true SHALL require confirmation. Unattended approval with the module’s `:write` scope exempts only tools that neither expose household data externally nor revoke share links. On `2026-07-28` the server SHALL ask with an `InputRequiredResult` (form `elicitation/create`, protected `requestState`); in legacy sessions with `elicitation/create`. This protects honest clients from model mistakes, not against a malicious client.
 
 #### Scenario: Destructive call asks first
 
