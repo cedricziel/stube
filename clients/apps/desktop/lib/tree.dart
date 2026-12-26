@@ -170,7 +170,7 @@ extension Tree on Pair {
         _entries[path] = <String, dynamic>{'id': node.id};
         _save();
       }
-      final result = await _sync(_entries[path] as _Json, node, dir);
+      final result = await _sync(_entries[path] as _Json, node, dir, path);
       if (result != null) complete = false;
       _report('${result ?? "Verified"} ${jsonEncode(path)}');
     }

@@ -1,5 +1,11 @@
 part of 'stube.dart';
 
+/// Files moved ahead of the version the member compared.
+final class ReviewChanged extends StateError {
+  /// Ask the member to compare again.
+  ReviewChanged() : super('Compare the current Files draft before publishing');
+}
+
 /// Review and resolve a draft outside automatic reconciliation.
 extension Resolution on Pair {
   Future<(_Json, FilesNode)> _review(String name) async {
@@ -24,7 +30,8 @@ extension Resolution on Pair {
     return (entry, node);
   }
 
-  String _conflict(_Json entry) {
+  String _conflict(_Json entry, String path) {
+    _conflicts.add(path);
     if (entry['conflict'] != true) {
       entry['conflict'] = true;
       _save();
@@ -55,13 +62,14 @@ extension Resolution on Pair {
     final (entry, node) = await _review(name);
     if (entry['reviewed'] != node.contentVersion ||
         entry['reviewedHash'] != node.blake3) {
-      throw StateError('Compare the current Files draft before publishing');
+      throw ReviewChanged();
     }
     final chosen = _read(_parent(name), node.name, pairing: this);
     if (chosen == null) throw StateError('Local draft unavailable');
     entry.remove('reviewed');
     entry.remove('reviewedHash');
     entry.remove('conflict');
+    _conflicts.remove(name);
     if (digest(chosen) == node.blake3) {
       entry['hash'] = node.blake3;
       _save();

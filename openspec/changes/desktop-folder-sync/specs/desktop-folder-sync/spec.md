@@ -102,3 +102,15 @@ A member SHALL be able to name a new folder directly inside their Linux home bef
 #### Scenario: Access denied before creation
 - **WHEN** Files refuses the listing with HTTP 404 and RFC 9457 type `urn:stube:problem:not-found`
 - **THEN** neither the requested directory nor a pairing journal is created
+
+### Requirement: Review both drafts without the terminal
+
+The Linux window SHALL let the member save the current Files draft separately and publish the chosen local contents only after explicit confirmation against the reviewed version.
+
+#### Scenario: Another edit during review
+- **WHEN** a member saves a comparison copy and Files changes before confirmation
+- **THEN** the window requires a new comparison and preserves the local file and earlier comparison
+
+#### Scenario: Access revoked during review
+- **WHEN** comparison returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden`
+- **THEN** the window clears the comparison action and stops checks without downloading another copy

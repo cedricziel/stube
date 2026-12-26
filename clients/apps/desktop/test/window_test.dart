@@ -18,6 +18,9 @@ void main() {
   var calls = 0;
   var current = 'household';
   var cancelled = false;
+  var body = 'train';
+  var version = 1;
+  var writes = 0;
 
   setUp(() {
     final laptop = Directory.systemTemp.createTempSync();
@@ -27,13 +30,18 @@ void main() {
     current = 'household';
     cancelled = false;
     calls = 0;
+    body = 'train';
+    version = 1;
+    writes = 0;
     transport = MockClient((request) async {
       calls++;
       expect(request.followRedirects, isFalse);
       expect(request.headers['Authorization'], 'Bearer synthetic');
       if (denied) return http.Response('{}', 403);
+      if (request.method != 'GET') writes++;
       final path = request.url.path;
-      if (path.endsWith('/content')) return http.Response('train', 200);
+      if (path.endsWith('/blobs/check')) return http.Response('{}', 429);
+      if (path.endsWith('/content')) return http.Response(body, 200);
       final listingHome = path.contains(root.split(':').last);
       return http.Response(
         jsonEncode({
@@ -55,7 +63,8 @@ void main() {
                 'kind': 'file',
                 'name': 'Trip.txt',
                 'origin': 'managed',
-                'blake3': digest(utf8.encode('train')),
+                'blake3': digest(utf8.encode(body)),
+                'content_version': version,
               },
           ],
           'next_cursor': null,
@@ -114,6 +123,67 @@ void main() {
       isNot(contains('synthetic')),
     );
   }
+
+  Future<File> conflict(WidgetTester tester) async {
+    await pair(tester);
+    final draft = File('${home.parent.path}/Itinerary/Trip.txt')
+      ..writeAsStringSync('bus');
+    body = 'bike';
+    version++;
+    await tester.tap(find.text('Check now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save Files copy of Trip.txt'), findsOneWidget);
+    return draft;
+  }
+
+  testWidgets('save_other_copy_and_review_again_after_race', (tester) async {
+    final draft = await conflict(tester);
+    await tester.tap(find.text('Save Files copy of Trip.txt'));
+    await tester.pumpAndSettle();
+    final other = home
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((f) => f.path.endsWith('/Trip.txt'));
+    expect(other.readAsStringSync(), 'bike');
+    expect(draft.readAsStringSync(), 'bus');
+    body = 'ship';
+    version++;
+    await tester.tap(find.text('Publish my local copy'));
+    await tester.pumpAndSettle();
+    expect(writes, 0);
+    expect(find.text('Save Files copy of Trip.txt'), findsOneWidget);
+    expect(other.readAsStringSync(), 'bike');
+    expect(draft.readAsStringSync(), 'bus');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('pending_publication_hides_compare', (tester) async {
+    await conflict(tester);
+    await tester.tap(find.text('Save Files copy of Trip.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Publish my local copy'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Upload pending'), findsOneWidget);
+    expect(find.text('Save Files copy of Trip.txt'), findsNothing);
+    final before = calls;
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(calls, greaterThan(before));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('denied_comparison_stops_checks', (tester) async {
+    final draft = await conflict(tester);
+    denied = true;
+    await tester.tap(find.text('Save Files copy of Trip.txt'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Stopped'), findsOneWidget);
+    expect(find.textContaining('Trip.txt'), findsNothing);
+    final stopped = calls;
+    await tester.pump(const Duration(minutes: 1));
+    expect(calls, stopped);
+    expect(draft.readAsStringSync(), 'bus');
+  });
 
   testWidgets('pair_in_window_and_stop_on_denial', (tester) async {
     await pair(tester);
