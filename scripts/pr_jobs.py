@@ -28,7 +28,7 @@ def jobs_for(path: str) -> set[str]:
         return {"specs"}
     if path == "docs/design/tokens.json":
         return {"web"}
-    if path == "docs/design/stube-mark.svg":
+    if path in {"docs/design/stube-mark.svg", "docs/design/stube-mark-candidate.svg"}:
         return {"web", "image"}
     if path.startswith("design/"):
         return {"web", "dart"}
