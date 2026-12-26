@@ -1658,9 +1658,6 @@
 {#if note}
   <NoteEditor bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
 {/if}
-{#if bills}
-  <Bills {ctx} onclose={() => { bills = false; }} />
-{/if}
 {#if requests}
   <Requests
     {ctx}
@@ -1695,6 +1692,17 @@
   </section>
 {/if}
 </div>
+
+<!-- Keep private inputs outside the folder's upload, paste and shortcut handlers. -->
+{#if bills}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <Bills {ctx} onclose={() => { bills = false; }} />
+  </div>
+{/if}
 
 <style>
   /* The window's width, not the screen's, decides the layout. */

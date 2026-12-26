@@ -76,6 +76,19 @@ async function search({
   cleanup.push(() => app.unmount());
   (await screen.findByRole("button", { name: "Upload" })).click();
   (await screen.findByText("Private bills")).click();
+  const input = await screen.findByLabelText("Bill key");
+  const transfer = new DataTransfer();
+  transfer.items.add(new File(["private"], "key.age"));
+  const ordinaryDrop = vi.fn();
+  el.querySelector(".files")?.addEventListener("drop", ordinaryDrop);
+  const drop = new DragEvent("drop", {
+    bubbles: true,
+    cancelable: true,
+    dataTransfer: transfer,
+  });
+  input.dispatchEvent(drop);
+  expect(drop.defaultPrevented).toBe(true);
+  expect(ordinaryDrop).not.toHaveBeenCalled();
   const key = wrongKey ? await generateIdentity() : identity;
   await userEvent.upload(
     await screen.findByLabelText("Bill key"),
