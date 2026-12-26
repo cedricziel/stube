@@ -23,3 +23,7 @@ Native backup-exclusion errors return a short path-free method-channel error. A 
 ## Scope boundary
 
 The macOS Hub shell is the first platform slice. Files folder pairing, reconciliation, Finder integration and background work remain in the existing desktop folder-sync change and require a separate stacked task group after this runner is buildable.
+
+## Internal Mac builds
+
+Use the existing signing workflow with a distinct manual Mac selection on main. Read the team's distribution and installer identities from match without changing them. Fetch the existing Mac App Store profile for Hub. Build the macOS Runner, check the signed app and sandbox, package it with the installer identity, and wait for Apple processing. Number builds against the Mac platform. A failed check stops the upload. Stop dispatching this option to roll back. Never replace the iOS lane or opt in external testers.

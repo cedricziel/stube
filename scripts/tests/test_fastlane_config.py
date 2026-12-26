@@ -223,6 +223,22 @@ class FastlaneConfigTest(unittest.TestCase):
             with self.subTest(rejected=value):
                 self.assertFalse(accepts(value))
 
+    def test_mac_testflight_dispatch(self):
+        step = signing_step("Build and upload the selected internal TestFlight build")
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        for app, command in [
+            ("mac", "mac hub_beta version:0.1.0"),
+            ("photos", "ios testflight version:0.1.0 app:photos"),
+            ("general", "ios testflight version:0.1.0 app:general"),
+        ]:
+            with self.subTest(app=app):
+                result = subprocess.run(
+                    ["bash", "-c", 'bundle() { echo "$@"; }\n' + script],
+                    env={"APP": app, "RELEASE_VERSION": "0.1.0", "PATH": "/usr/bin:/bin"},
+                    check=True, text=True, capture_output=True,
+                )
+                self.assertEqual(result.stdout.strip(), "exec fastlane " + command)
+
     def test_signing_workflow_testflight_request_check(self):
         script = textwrap.dedent(
             signing_step("Check the TestFlight request").split("run: |\n", 1)[1]
@@ -258,7 +274,10 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertEqual(0, check(**upload).returncode)
         self.assertEqual(0, check(**{**upload, "APP": "general"}).returncode)
 
+        self.assertEqual(0, check(**{**upload, "APP": "mac"}).returncode)
         failing = {
+            "mac without upload": {**manual_archive, "APP": "mac"},
+            "mac outside main": {**upload, "APP": "mac", "REF": "refs/heads/topic"},
             "version without opt-in": {**archive_only, "RELEASE_VERSION": "0.1.0"},
             "opt-in off main": {**upload, "REF": "refs/heads/ci/fastlane-apps"},
             "opt-in on push": {**upload, "EVENT": "push"},

@@ -1,0 +1,46 @@
+"""Inspect the actual signed Mac installer before uploading it to TestFlight."""
+
+import plistlib
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def verify_metadata(info, rights, bundle, team, version, number):
+    expected = {
+        "CFBundleIdentifier": bundle,
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": number,
+        "DTPlatformName": "macosx",
+        "CFBundleSupportedPlatforms": ["MacOSX"],
+    }
+    for key, value in expected.items():
+        if info.get(key) != value:
+            raise ValueError(f"Unexpected Mac app {key}")
+    if (
+        rights.get("com.apple.application-identifier") != f"{team}.{bundle}"
+        or rights.get("com.apple.developer.team-identifier") != team
+        or rights.get("com.apple.security.app-sandbox") is not True
+        or rights.get("com.apple.security.network.client") is not True
+        or rights.get("com.apple.security.get-task-allow")
+    ):
+        raise ValueError("Unexpected Mac signing entitlements")
+
+
+def verify_package(package, bundle, team, version, number):
+    subprocess.run(["pkgutil", "--check-signature", package], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "expanded"
+        subprocess.run(["pkgutil", "--expand-full", package, root], check=True)
+        app, = root.rglob("Payload/Stube Hub.app")
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        rights = plistlib.loads(subprocess.check_output(
+            ["codesign", "--display", "--entitlements", "-", "--xml", app]
+        ))
+        verify_metadata(info, rights, bundle, team, version, number)
+
+
+if __name__ == "__main__":
+    verify_package(*sys.argv[1:])

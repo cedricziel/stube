@@ -256,3 +256,77 @@ platform :ios do
     end
   end
 end
+
+platform :mac do
+  desc "Send native Stube Hub to internal Mac testers"
+  lane :hub_beta do |options|
+    require "xcodeproj"
+    version = options.fetch(:version)
+    UI.user_error!("Expected MAJOR.MINOR.PATCH") unless version.match?(RELEASE_VERSION_PATTERN)
+
+    bundle = APPS.fetch(:general).fetch(:bundle_id)
+    key = ENV.fetch("ASC_API_KEY_PATH")
+    setup_ci if ENV["CI"]
+    match(
+      type: "appstore",
+      readonly: true,
+      platform: "macos",
+      app_identifier: bundle,
+      certificate_id: MATCH_CERTIFICATE_ID,
+      additional_cert_types: ["mac_installer_distribution"],
+    )
+    profile = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING].fetch(bundle)
+    UI.user_error!("Missing Hub Mac App Store profile") if profile.to_s.empty?
+    number = latest_testflight_build_number(
+      api_key_path: key, app_identifier: bundle, platform: "osx",
+      version: version, initial_build_number: 0,
+    ) + 1
+
+    directory = File.join(CLIENTS_DIR, "apps/general")
+    Dir.chdir(directory) do
+      sh(FLUTTER_BIN, "pub", "get", "--enforce-lockfile")
+      sh(FLUTTER_BIN, "build", "macos", "--release", "--config-only",
+         "--build-name", version, "--build-number", number.to_s)
+    end
+
+    # Limit signing to the app target. Plugins and local development builds
+    # must never inherit the App Store provisioning profile.
+    mac = File.join(directory, "macos")
+    project_path = File.join(mac, "Runner.xcodeproj")
+    pbx = File.join(project_path, "project.pbxproj")
+    original = File.binread(pbx)
+    begin
+      project = Xcodeproj::Project.open(project_path)
+      runner = project.targets.find { |target| target.name == "Runner" }
+      release = runner.build_configurations.find { |config| config.name == "Release" }
+      release.build_settings.merge!(
+        "CODE_SIGN_STYLE" => "Manual",
+        "CODE_SIGN_IDENTITY" => "Apple Distribution",
+        "DEVELOPMENT_TEAM" => TEAM_ID,
+        "PROVISIONING_PROFILE_SPECIFIER" => profile,
+      )
+      project.save
+      pkg = build_mac_app(
+        workspace: File.join(mac, "Runner.xcworkspace"), scheme: "Runner",
+        configuration: "Release", export_method: "app-store",
+        output_directory: File.join(CLIENTS_DIR, "build/mac"),
+        export_options: {
+          signingStyle: "manual", teamID: TEAM_ID,
+          manageAppVersionAndBuildNumber: false,
+          provisioningProfiles: { bundle => profile },
+        },
+      )
+    ensure
+      File.binwrite(pbx, original)
+    end
+
+    sh("python3", File.join(CLIENTS_DIR, "fastlane/verify_mac.py"), pkg,
+       bundle, TEAM_ID, version, number.to_s)
+    upload_to_testflight(
+      api_key_path: key, app_identifier: bundle, app_platform: "osx",
+      pkg: pkg, app_version: version, build_number: number.to_s,
+      distribute_external: false, submit_beta_review: false,
+      skip_waiting_for_build_processing: false,
+    )
+  end
+end

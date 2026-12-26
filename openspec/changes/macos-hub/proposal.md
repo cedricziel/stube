@@ -31,3 +31,7 @@ Authentication continues to use OIDC with PKCE and the existing system browser c
 - Changes to the Linux desktop app or Linux sync branches #1845–1852.
 - New brand artwork; the Mac icon catalog uses the approved Stube house mark through the shared brand exporter.
 - New account, module, server, or MCP capabilities.
+
+## Internal distribution
+
+A member installing the iOS build on a Mac cannot use the Mac folder picker and offline copy. Let a maintainer deliver the existing macOS target through internal TestFlight for the same Hub app. Verify the signed package targets macOS before upload. This does not publish to the App Store or change the iOS builds.
