@@ -25,8 +25,31 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "is not read again until it changes",
         "They are not counted in your household's storage figure.",
         "the server's log never holds a document's text or name",
+        "An older version of Stube does not read the words of a PDF, and it refuses to start on a database that a newer version has already changed.",
+        "restored with the older image",
     ] {
         assert!(text.contains(sentence), "the guide lost: {sentence}");
     }
+    Ok(())
+}
+
+#[test]
+fn the_backup_guide_says_the_way_back_is_the_copy_from_before_the_update() -> std::io::Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/operations/backup.md");
+    let text = std::fs::read_to_string(path)?;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for sentence in [
+        "## Going back to an older version",
+        "An older server refuses to start on a database that a newer one has already changed.",
+        "Do not edit the database to make it start.",
+        "Starting the new image does not make that copy for you, so take it first.",
+        "Everything added after the copy is gone with it",
+    ] {
+        assert!(text.contains(sentence), "the backup guide lost: {sentence}");
+    }
+    assert!(
+        !text.contains("schema_migrations"),
+        "the guide must not tell anyone to edit the migration ledger by hand"
+    );
     Ok(())
 }
