@@ -564,6 +564,21 @@ class _MacFolderState extends State<MacFolderPage> {
             const Text(
               'Hub receives documents up to 16 MiB and updates unchanged copies. Subfolders are skipped. New files stay local. Only Send replaces a document in Files.',
             ),
+          if (_choice != null)
+            const Text(
+              'Copies stay on this Mac even if you lose access to the folder. '
+              'If you share or lose this Mac, someone else could read them.\n\n'
+              'Create a new private folder in Hub’s Documents on this Mac?',
+            ),
+          if (!_busy && _binding?['source']?.isNotEmpty == true)
+            for (final doc in [..._conflicts.keys, if (_canSend) ..._pending])
+              StubeValueTile(
+                title: doc.name,
+                value: _conflicts.containsKey(doc)
+                    ? 'Review both copies'
+                    : 'Review edit',
+                onTap: () => _review(doc),
+              ),
           if (_binding?['recovery'] != null)
             StubeValueTile(
               title: 'Open recovery copies',
@@ -580,21 +595,6 @@ class _MacFolderState extends State<MacFolderPage> {
                       }),
                     ),
             ),
-          if (_choice != null)
-            const Text(
-              'Copies stay on this Mac even if you lose access to the folder. '
-              'If you share or lose this Mac, someone else could read them.\n\n'
-              'Create a new private folder in Hub’s Documents on this Mac?',
-            ),
-          if (!_busy && _binding?['source']?.isNotEmpty == true)
-            for (final doc in [..._conflicts.keys, if (_canSend) ..._pending])
-              StubeValueTile(
-                title: doc.name,
-                value: _conflicts.containsKey(doc)
-                    ? 'Review both copies'
-                    : 'Review edit',
-                onTap: () => _review(doc),
-              ),
           if (_message.isNotEmpty)
             Semantics(liveRegion: true, child: Text(_message)),
           if (!_busy && _binding == null && _choice == null)
