@@ -92,6 +92,33 @@ async fn pages_send_csp() {
 }
 
 #[tokio::test]
+async fn the_pages_bring_their_typeface() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let get = |uri: &str| {
+        pages
+            .clone()
+            .oneshot(request(Method::GET, uri).body(Body::empty()).unwrap())
+    };
+    let css = body(get("/static/stube.css").await.unwrap()).await;
+    let mut declared = 0;
+    for file in css.split("url(\"").skip(1) {
+        let file = file.split('"').next().unwrap();
+        let response = get(&format!("/static/{file}")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{file}");
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "font/woff2",
+            "{file}"
+        );
+        declared += 1;
+    }
+    assert_eq!(declared, 3, "next latin, next latin-ext and mono");
+    let unknown = get("/static/fonts/other.woff2").await.unwrap();
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn foreign_origin_post_is_403() {
     let fx = Fixture::new().await;
     let pages = fx.pages();

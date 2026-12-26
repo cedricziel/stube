@@ -197,6 +197,9 @@ curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
 grep -qi '^location: /login' "$work/h"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/identity-providers" | grep -q '^401$'
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/me/federated-identities" | grep -q '^401$'
+# The sign-in pages serve their own typeface.
+curl -sf -D "$work/font-headers" -o /dev/null "http://127.0.0.1:$port/static/fonts/atkinson-hyperlegible-next-latin.woff2"
+grep -qi '^content-type: font/woff2' "$work/font-headers"
 # The webview handoff needs the app's bearer token: without one it is a 401 problem,
 # stored nowhere, and never a page.
 curl -s -X POST -D "$work/handoff-headers" -o "$work/handoff" "http://127.0.0.1:$port/bff/handoff"

@@ -1,4 +1,5 @@
 import "@stube/tokens/tokens.css";
+import "@stube/tokens/fonts.css";
 import "./shell.css";
 import { mount } from "svelte";
 import BootFailed from "./BootFailed.svelte";
