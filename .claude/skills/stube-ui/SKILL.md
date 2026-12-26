@@ -197,6 +197,8 @@ Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the curre
 
 Use the active membership in `HouseholdSwitcher` for Hub's Household members page. The roster comes from `HouseholdMembersClient`. Clear it during reload and on denial. A household role never implies instance administration.
 
+Keep one `MemberInvitation` through retries in Hub. Share the link only on a separate tap with a non-secret widget key. Do not put an invitation token in a route, clipboard, log or model response.
+
 ### Photos phone reports
 
 In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.

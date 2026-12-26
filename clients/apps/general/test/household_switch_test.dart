@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
@@ -135,6 +135,96 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Alex Lake'), findsNothing);
     expect(find.textContaining('Access denied'), findsOneWidget);
+  });
+
+  Future<void> createInvite(WidgetTester tester) async {
+    await tester.tap(find.text('Invite a member'));
+    await tester.pumpAndSettle();
+    expect(find.text('Invite a member to Flat?'), findsOneWidget);
+    await tester.tap(find.text('Create invitation'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('invite_member_retries_and_shares', (tester) async {
+    server.householdRole = 'admin';
+    server.lostInvites = 2;
+    final shares = <Object?>[];
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      shares.add((call.arguments as Map<Object?, Object?>)['text']);
+      return '';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await openRoster(tester);
+    await tester.tap(find.text('Invite a member'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(server.inviteKeys, isEmpty);
+    await createInvite(tester);
+    await tester.tap(find.text('Retry invitation'));
+    await tester.pumpAndSettle();
+    expect(server.inviteKeys, hasLength(3));
+    expect(server.inviteKeys.first, isNotNull);
+    expect(server.inviteKeys.toSet(), hasLength(1));
+    expect(shares, isEmpty);
+    expect(find.textContaining('test-link'), findsNothing);
+    await tester.tap(find.byTooltip('Share invitation address'));
+    await tester.pumpAndSettle();
+    expect(shares, [server.inviteUrl]);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Share invitation address'), findsNothing);
+  });
+
+  test('invite_expired_during_post_stops_automatic_retry', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    final client = HouseholdMembersClient(
+      session: session,
+      httpClient: server.client,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+    );
+    final attempt = client.inviteMember(now: () => now);
+    server.lostInvites = 1;
+    server.onInvite = () => now = now.add(const Duration(hours: 24));
+    await expectLater(attempt.create(), throwsA(isA<TimeoutException>()));
+    expect(server.inviteKeys, hasLength(1));
+  });
+
+  test('invite_expired_attempt_cannot_post_again', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    final client = HouseholdMembersClient(
+      session: session,
+      httpClient: server.client,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+    );
+    final attempt = client.inviteMember(now: () => now);
+    server.lostInvites = 2;
+    await expectLater(attempt.create(), throwsException);
+    now = now.add(const Duration(hours: 24));
+    await expectLater(attempt.create(), throwsA(isA<TimeoutException>()));
+    expect(server.inviteKeys, hasLength(2));
+  });
+
+  testWidgets('invite_denied', (tester) async {
+    server.householdRole = 'owner';
+    server.inviteStatus = 403;
+    await openRoster(tester);
+    await createInvite(tester);
+    expect(find.textContaining('Access denied'), findsOneWidget);
+    expect(find.byTooltip('Share invitation address'), findsNothing);
+  });
+
+  testWidgets('invite_wrong_origin', (tester) async {
+    server.householdRole = 'admin';
+    server.inviteUrl = 'https://other.example.org/invite/test-link';
+    await openRoster(tester);
+    await createInvite(tester);
+    expect(find.textContaining('Could not verify'), findsOneWidget);
+    expect(find.byTooltip('Share invitation address'), findsNothing);
   });
 
   Future<void> openSessions(WidgetTester tester) async {
