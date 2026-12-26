@@ -102,6 +102,17 @@ async function claim(
   }
 }
 
+/** The root of the person's home space; a guest may have none. */
+export async function homeRoot(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const spaces = (await (
+    await send(api, "/api/files/v1/spaces", { signal })
+  ).json()) as { items: readonly { kind: string; root: string }[] };
+  return spaces.items.find((space) => space.kind === "home")?.root;
+}
+
 /**
  * Asked at the start of every batch. `acknowledged` is the person's "Upload anyway" for a shared
  * home space. A check that cannot be completed throws.
@@ -110,10 +121,7 @@ export async function findDestination(
   api: ApiAccess,
   { acknowledged, signal }: { acknowledged: boolean; signal: AbortSignal },
 ): Promise<Destination> {
-  const spaces = (await (
-    await send(api, "/api/files/v1/spaces", { signal })
-  ).json()) as { items: readonly { kind: string; root: string }[] };
-  const root = spaces.items.find((space) => space.kind === "home")?.root;
+  const root = await homeRoot(api, signal);
   if (!root) return "no_home";
   // A grant on the root reaches every folder below it, so no other name helps.
   const sharedHome = await granted(api, root, signal);

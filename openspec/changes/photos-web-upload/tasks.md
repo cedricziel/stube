@@ -24,10 +24,10 @@ Unblocks groups 3 and 4. Tests in `server/crates/stube-photos/web/tests/`: `uplo
 A member uploads from the timeline page. Tests in `server/crates/stube-photos/web/tests/upload-timeline.test.ts` unless named.
 
 - [x] 3.1 Promote `UploadPanel` to `@stube/ui` and use it in Files; prove with `web/packages/ui/test/upload-panel.test.ts` (`rows_show_progress_and_failures`, `pause_is_optional`) and the existing Files tests. Add it to `stube-ui` (the `lists_every_component` test requires it) and `ui-components`.
-- [ ] 3.2 Add the button, drop and panel; prove with `button_uploads_chosen_files`, `drop_uploads_files`, `no_home_space_no_upload`, `shared_home_asks_first`.
-- [ ] 3.3 Report to the tray and warn on leaving; prove with `closed_window_keeps_uploading`, `leaving_warns_only_while_uploading`.
-- [ ] 3.4 Check keyboard use and phone width in headless Chromium; prove with `tests/browser/upload.browser.test.ts`.
-- [ ] 3.5 Add "Upload from your computer" to `docs/photos-getting-started.md`.
+- [x] 3.2 Add the button, drop and panel; prove with `button_uploads_chosen_files`, `drop_uploads_files`, `no_home_space_no_upload`, `shared_home_asks_first`.
+- [x] 3.3 Report to the tray and warn on leaving; prove with `closed_window_keeps_uploading`, `leaving_warns_only_while_uploading`.
+- [x] 3.4 Check keyboard use and phone width in headless Chromium; prove with `tests/browser/upload.browser.test.ts`.
+- [x] 3.5 Add "Upload from your computer" to `docs/photos-getting-started.md`.
 
 ## 4. Upload into an album (scope `photos`)
 

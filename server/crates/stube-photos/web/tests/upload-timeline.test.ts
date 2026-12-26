@@ -1,0 +1,167 @@
+import { fireEvent, waitFor } from "@testing-library/svelte";
+import type { ModuleContext } from "@stube/sdk";
+import { createTestContext } from "@stube/sdk/testing";
+import { tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import { mount } from "../src/index.ts";
+import { uploads } from "../src/uploads.ts";
+import { ROOT } from "./upload-fake.ts";
+import { fakeServer } from "./upload-server.ts";
+
+const mounted: (() => void)[] = [];
+
+afterEach(async () => {
+  uploads.cancelHeld();
+  await uploads.idle();
+  for (const cleanup of mounted.splice(0)) cleanup();
+  document.body.replaceChildren();
+});
+
+const photo = (name = "a.jpg"): File =>
+  new File(["abc"], name, { type: "image/jpeg", lastModified: 0 });
+
+function open(state: Parameters<typeof fakeServer>[0] = {}) {
+  const server = fakeServer(state);
+  server.answer.on = (call) =>
+    call.route === "GET /api/photos/v1/timeline/buckets"
+      ? Response.json({ buckets: [] })
+      : null;
+  const base = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route: "/",
+  });
+  const context: ModuleContext = {
+    ...base,
+    api: {
+      ...base.api,
+      fetch: (path: string, init?: RequestInit) => server.api.fetch(path, init),
+    },
+  };
+  const element = document.createElement("div");
+  document.body.append(element);
+  const handle = mount(element, context);
+  let closed = false;
+  const close = (): void => {
+    if (!closed) void handle.unmount();
+    closed = true;
+  };
+  mounted.push(close);
+  return { server, element, base, close };
+}
+
+const button = (element: Element, name: string): HTMLButtonElement | null =>
+  [...element.querySelectorAll("button")].find(
+    (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name,
+  ) ?? null;
+
+const found = (element: Element, name: string): Promise<HTMLButtonElement> =>
+  waitFor(() => {
+    const at = button(element, name);
+    if (!at) throw new Error(`no ${name} button`);
+    return at;
+  });
+
+const choose = async (element: Element, files: File[]): Promise<void> => {
+  const input = element.querySelector<HTMLInputElement>("input[type=file]");
+  if (!input) throw new Error("no file input");
+  await fireEvent.change(input, { target: { files } });
+};
+
+const drop = (element: Element, files: File[]): Promise<boolean> => {
+  const main = element.querySelector("main");
+  if (!main) throw new Error("no page");
+  return fireEvent.drop(main, {
+    dataTransfer: { files, types: ["Files"] },
+  });
+};
+
+const FILES = "POST /api/files/v1/files";
+
+const leaving = (): boolean => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+describe("Upload on the timeline", () => {
+  it("button_uploads_chosen_files", async () => {
+    const { server, element } = open();
+    await found(element, "Upload");
+    await choose(element, [photo("a.jpg"), photo("b.jpg")]);
+    await uploads.idle();
+    expect(server.routes(FILES)).toHaveLength(2);
+    await waitFor(() => {
+      expect(element.textContent).toContain("2 of 2 uploaded");
+    });
+  });
+
+  it("drop_uploads_files", async () => {
+    const { server, element } = open();
+    await found(element, "Upload");
+    // False: the browser's own handling, which would open the file, is prevented.
+    expect(await drop(element, [photo()])).toBe(false);
+    await uploads.idle();
+    expect(server.routes(FILES)).toHaveLength(1);
+  });
+
+  it("no_home_space_no_upload", async () => {
+    const { server, element } = open({ home: false });
+    await waitFor(() => {
+      expect(server.routes("GET /api/files/v1/spaces")).toHaveLength(1);
+    });
+    await tick();
+    expect(button(element, "Upload")).toBeNull();
+    expect(await drop(element, [photo()])).toBe(false);
+    await uploads.idle();
+    expect(server.routes("POST ")).toEqual([]);
+  });
+
+  it("shared_home_asks_first", async () => {
+    const { server, element } = open({ shared: [ROOT] });
+    await found(element, "Upload");
+    await choose(element, [photo()]);
+    const anyway = await found(element, "Upload anyway");
+    expect(element.textContent).toContain("Other people can see");
+    expect(server.routes("POST ")).toEqual([]);
+    await fireEvent.click(anyway);
+    await uploads.idle();
+    expect(server.routes(FILES)).toHaveLength(1);
+  });
+
+  it("closed_window_keeps_uploading", async () => {
+    const { server, element, base, close } = open();
+    let release: () => void = () => undefined;
+    const held = new Promise<null>((resolve) => {
+      release = () => {
+        resolve(null);
+      };
+    });
+    const rest = server.answer.on.bind(server.answer);
+    server.answer.on = (call) =>
+      call.route.startsWith("PATCH ") ? held : rest(call);
+    await found(element, "Upload");
+    await choose(element, [photo()]);
+    await waitFor(() => {
+      expect(server.routes("PATCH ")).toHaveLength(1);
+    });
+    close();
+    release();
+    await uploads.idle();
+    expect(server.routes(FILES)).toHaveLength(1);
+    expect(base.calls.progress.at(-1)).toEqual({
+      taskId: "photos-upload",
+      state: null,
+    });
+    expect(base.calls.progress.some((p) => p.state !== null)).toBe(true);
+  });
+
+  it("leaving_warns_only_while_uploading", async () => {
+    const { element } = open();
+    await found(element, "Upload");
+    expect(leaving()).toBe(false);
+    await choose(element, [photo()]);
+    expect(leaving()).toBe(true);
+    await uploads.idle();
+    expect(leaving()).toBe(false);
+  });
+});
