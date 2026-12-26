@@ -1,0 +1,288 @@
+import { describe, expect, it, vi } from "vitest";
+import { UploadQueue } from "../src/upload-queue.ts";
+import { ROOT } from "./upload-fake.ts";
+import { fakeServer, HASH } from "./upload-server.ts";
+
+const ALBUM = "stube:photos:album:1";
+const LIBRARY = "Already in your library";
+const photo = (name = "a.jpg", size = 3): File =>
+  new File([new Uint8Array(size)], name, {
+    type: "image/jpeg",
+    lastModified: 0,
+  });
+
+function setup(
+  server = fakeServer(),
+  hash: (file: File) => Promise<string | null> = () => Promise.resolve(HASH),
+) {
+  const progress = vi.fn();
+  let clock = 0;
+  const queue = new UploadQueue({
+    hash,
+    now: () => clock,
+    pause: (ms) => {
+      clock += ms;
+      return Promise.resolve();
+    },
+    retryDelay: () => 0,
+  });
+  queue.attach({ api: server.api, progress });
+  const states = () => queue.items.map((item) => item.state);
+  return { server, queue, progress, states };
+}
+
+const FILES = "POST /api/files/v1/files";
+const UPLOADS = "POST /api/v1/uploads";
+const ADDS = "POST /api/photos/v1/albums/";
+
+describe("UploadQueue", () => {
+  it("uploads_a_file_with_its_own_time", async () => {
+    const { server, queue, states, progress } = setup();
+    queue.add([photo()]);
+    await queue.idle();
+    expect(states()).toEqual(["done"]);
+    expect(server.routes(FILES)[0]?.body).toMatchObject({
+      name: "a.jpg",
+      on_conflict: "rename",
+      modified_at: "1970-01-01T00:00:00.000Z",
+    });
+    expect(progress).toHaveBeenLastCalledWith("photos-upload", null);
+  });
+
+  it("unsupported_file_is_named_and_not_sent", async () => {
+    const { server, queue } = setup();
+    queue.add([new File(["x"], "a.pdf", { type: "application/pdf" })]);
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({
+      name: "a.pdf",
+      state: "failed",
+      retryable: false,
+      note: "Not a photo or video that Photos can show",
+    });
+    expect(server.calls).toEqual([]);
+  });
+
+  it("check_runs_for_every_batch", async () => {
+    const { server, queue } = setup();
+    queue.add([photo()]);
+    await queue.idle();
+    queue.add([photo("b.jpg")]);
+    await queue.idle();
+    expect(server.routes("GET /api/files/v1/spaces")).toHaveLength(2);
+  });
+
+  it("cancelled_batch_creates_nothing", async () => {
+    const server = fakeServer({ shared: [ROOT] });
+    const { queue, states } = setup(server);
+    queue.add([photo()]);
+    await queue.idle();
+    expect(states()).toEqual(["held"]);
+    queue.cancelHeld();
+    await queue.idle();
+    expect(server.routes("POST /api/files/")).toEqual([]);
+    expect(states()).toEqual(["cancelled"]);
+  });
+
+  it("shared_home_is_checked_once_for_the_batch", async () => {
+    const { server, queue, states } = setup(fakeServer({ shared: [ROOT] }));
+    queue.add(["a", "b", "c", "d", "e"].map((n) => photo(`${n}.jpg`)));
+    await queue.idle();
+    expect(states()).toEqual(Array(5).fill("held"));
+    expect(server.routes("GET /api/files/v1/spaces")).toHaveLength(1);
+  });
+
+  it("upload_anyway_sends_what_was_held", async () => {
+    const { queue, states } = setup(fakeServer({ shared: [ROOT] }));
+    queue.add([photo()]);
+    await queue.idle();
+    queue.uploadAnyway();
+    await queue.idle();
+    expect(states()).toEqual(["done"]);
+  });
+
+  it("known_content_is_not_sent", async () => {
+    const server = fakeServer();
+    server.found[HASH] = "stube:photos:asset:old";
+    const { queue } = setup(server);
+    queue.add([photo()]);
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({ state: "done", note: LIBRARY });
+    expect(server.routes(UPLOADS)).toEqual([]);
+  });
+
+  it("identical_files_upload_once", async () => {
+    const { server, queue, states } = setup();
+    queue.add([photo("a.jpg"), photo("copy.jpg")]);
+    await queue.idle();
+    expect(states()).toEqual(["done", "done"]);
+    expect(server.routes(FILES)).toHaveLength(1);
+  });
+
+  it("unseen_copy_uploads_as_new", async () => {
+    // The lookup names nothing the person cannot see, so another member's copy is unknown.
+    const { server, queue } = setup();
+    queue.add([photo()]);
+    await queue.idle();
+    expect(queue.items[0]?.note).toBeNull();
+    expect(server.routes(FILES)).toHaveLength(1);
+  });
+
+  it("taken_name_is_renamed", async () => {
+    let n = 0;
+    const { server, queue, states } = setup(fakeServer(), () =>
+      Promise.resolve((n += 1).toString().repeat(64)),
+    );
+    queue.add([photo("a.jpg", 3), photo("a.jpg", 4)]);
+    await queue.idle();
+    expect(states()).toEqual(["done", "done"]);
+    expect(server.routes(FILES).map((call) => call.body)).toMatchObject([
+      { name: "a.jpg", on_conflict: "rename" },
+      { name: "a.jpg", on_conflict: "rename" },
+    ]);
+  });
+
+  it("lost_create_keeps_its_key", async () => {
+    const server = fakeServer();
+    let lost = true;
+    server.answer.on = (call) => {
+      if (call.route !== FILES || !lost) return null;
+      lost = false;
+      return server.problem(502);
+    };
+    const { queue, states } = setup(server);
+    queue.add([photo()]);
+    await queue.idle();
+    expect(states()).toEqual(["failed"]);
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    const [first, second] = server.routes(FILES);
+    expect(second?.key).toBe(first?.key);
+    // The bytes are with the server already.
+    expect(server.routes(UPLOADS)).toHaveLength(1);
+    expect(states()).toEqual(["done"]);
+  });
+
+  it("cancel_leaves_the_others", async () => {
+    const { queue, states } = setup();
+    queue.add([photo("a.jpg"), photo("b.jpg")]);
+    queue.cancel(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(states()).toEqual(["cancelled", "done"]);
+  });
+
+  it("too_large_fails_one_file", async () => {
+    const server = fakeServer();
+    server.answer.on = (call) =>
+      call.route === UPLOADS && server.routes(UPLOADS).length === 1
+        ? server.problem(413, {
+            type: "urn:stube:problem:payload-too-large",
+          })
+        : null;
+    const { queue, states } = setup(server, (file) =>
+      Promise.resolve(file.name === "a.jpg" ? HASH : "b".repeat(64)),
+    );
+    queue.add([photo("a.jpg"), photo("b.jpg")]);
+    await queue.idle();
+    expect(states()).toEqual(["failed", "done"]);
+    expect(queue.items[0]?.note).toBe("Too large");
+  });
+
+  it("full_storage_fails_the_queued_files", async () => {
+    const server = fakeServer();
+    server.answer.on = (call) =>
+      call.route === UPLOADS
+        ? server.problem(507, {
+            type: "urn:stube:problem:insufficient-storage",
+          })
+        : null;
+    const { queue, states } = setup(server, (file) =>
+      Promise.resolve(file.name.repeat(13).slice(0, 64)),
+    );
+    const names = ["a", "b", "c", "d", "e"].map((n) => `${n}.jpg`);
+    queue.add(names.map((name) => photo(name)));
+    await queue.idle();
+    expect(states()).toEqual(names.map(() => "failed"));
+    expect(queue.items.every((item) => item.retryable)).toBe(true);
+    expect(server.routes(UPLOADS).length).toBeLessThan(names.length);
+  });
+
+  it("known_content_joins_the_album", async () => {
+    const server = fakeServer();
+    server.found[HASH] = "stube:photos:asset:old";
+    const { queue } = setup(server);
+    queue.add([photo()], { album: ALBUM });
+    await queue.idle();
+    expect(server.routes(ADDS)[0]?.body).toEqual({
+      assets: ["stube:photos:asset:old"],
+    });
+    expect(queue.items[0]).toMatchObject({ state: "done", note: LIBRARY });
+  });
+
+  it("late_asset_retries_only_the_album_step", async () => {
+    const server = fakeServer();
+    server.answer.indexes = false;
+    const { queue } = setup(server);
+    queue.add([photo()], { album: ALBUM });
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({
+      state: "failed",
+      note: "Uploaded, not yet in the album",
+      retryable: true,
+    });
+    server.found[HASH] = "stube:photos:asset:new";
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(server.routes(FILES)).toHaveLength(1);
+    expect(server.routes(ADDS)).toHaveLength(1);
+  });
+
+  it.each([403, 404])(
+    "denied_add_keeps_the_photo (%i)",
+    async (status) => {
+      const server = fakeServer();
+      server.answer.on = (call) =>
+        call.route.startsWith(ADDS) ? server.problem(status) : null;
+      const { queue } = setup(server);
+      queue.add([photo()], { album: ALBUM });
+      await queue.idle();
+      expect(queue.items[0]).toMatchObject({
+        state: "failed",
+        note: "Uploaded, but you can’t add to this album",
+      });
+      expect(server.routes("DELETE ")).toEqual([]);
+    },
+  );
+
+  it("skipped_asset_is_a_failed_add", async () => {
+    const server = fakeServer();
+    server.answer.on = (call) =>
+      call.route.startsWith(ADDS)
+        ? Response.json({
+            added: [],
+            skipped: [{ id: "stube:photos:asset:new", reason: "forbidden" }],
+          })
+        : null;
+    const { queue } = setup(server);
+    queue.add([photo()], { album: ALBUM });
+    await queue.idle();
+    expect(queue.items[0]?.state).toBe("failed");
+  });
+
+  it("lost_add_keeps_its_key", async () => {
+    const server = fakeServer();
+    let lost = true;
+    server.answer.on = (call) => {
+      if (!call.route.startsWith(ADDS) || !lost) return null;
+      lost = false;
+      return server.problem(502);
+    };
+    const { queue, states } = setup(server);
+    queue.add([photo()], { album: ALBUM });
+    await queue.idle();
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    const [first, second] = server.routes(ADDS);
+    expect(second?.key).toBe(first?.key);
+    expect(states()).toEqual(["done"]);
+  });
+});
