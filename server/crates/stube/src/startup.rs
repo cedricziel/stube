@@ -273,11 +273,7 @@ async fn open_services(
     let data_dir = &core.server.data_dir;
     std::fs::create_dir_all(data_dir)
         .map_err(|e| StartupError::DataDir(data_dir.display().to_string(), e.kind()))?;
-    let key_file = core
-        .server
-        .master_key_file
-        .clone()
-        .unwrap_or_else(|| data_dir.join("master.key"));
+    let key_file = core.server.key_file();
     let ring = master_key::open_key_ring(&db, &key_file).await?;
     let backend = stube_blobs::Backend::open(blobs, data_dir).await?;
     Ok(Started {

@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::schedule::{complete, destination};
-use super::{Error, FULL, KnownMigrations, Result, root, snapshot};
+use super::{Error, FULL, KnownMigrations, Result, root, setting, snapshot};
 
 /// The states of the schema whose newest `pre-upgrade` set is kept.
 const KEEP: usize = 2;
@@ -101,14 +101,20 @@ enum Outcome {
     WithoutCopy(String),
 }
 
-/// Leaves the outcome where the server reads it (`STUBE_SERVER__UPDATE_RECORD_FILE`), replacing
-/// the record of the update before. It is a courtesy: a failure to write it never stops an update.
+/// `update.json` next to the master key file, where the server looks. It is no setting of its
+/// own: an older server refuses one it does not know, and both already know the key file.
+fn record_file(master_key_file: &Path) -> PathBuf {
+    master_key_file.with_file_name("update.json")
+}
+
+/// Leaves the outcome where the server reads it, replacing the record of the update before. It
+/// is a courtesy: a failure to write it never stops an update.
 fn leave_record(outcome: &Outcome) {
-    let Some(file) = std::env::var_os("STUBE_SERVER__UPDATE_RECORD_FILE").filter(|f| !f.is_empty())
-    else {
-        return;
-    };
-    if let Err(error) = write_record(Path::new(&file), outcome, OffsetDateTime::now_utc()) {
+    let file = record_file(&setting(
+        "STUBE_SERVER__MASTER_KEY_FILE",
+        "/keys/master.key",
+    ));
+    if let Err(error) = write_record(&file, outcome, OffsetDateTime::now_utc()) {
         say(&format!(
             "could not leave the record of this update for the server: {error}"
         ));
@@ -413,6 +419,14 @@ mod tests {
         fs::write(&path, text)?;
         assert!(super::super::verify::inventory(&dir.path().join("a")).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn the_record_lies_next_to_the_master_key() {
+        assert_eq!(
+            record_file(Path::new("/keys/master.key")),
+            Path::new("/keys/update.json")
+        );
     }
 
     #[test]

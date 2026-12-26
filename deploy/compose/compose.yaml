@@ -51,8 +51,6 @@ services:
       STUBE_OPS__ADMIN_USER: stube_admin
       STUBE_OPS__ADMIN_PASSWORD_FILE: /run/secrets/db_admin_password
       STUBE_UPGRADE__WITHOUT_COPY: ${STUBE_UPGRADE__WITHOUT_COPY:-}
-      # Where the step leaves what became of the update; the server shows it in the backup overview.
-      STUBE_SERVER__UPDATE_RECORD_FILE: /keys/update.json
     configs:
       - { source: provision, target: /etc/stube/provision.sh }
     secrets: [db_admin_password]
@@ -69,7 +67,6 @@ services:
       STUBE_SERVER__PUBLIC_URL: ${STUBE_SERVER__PUBLIC_URL:?set STUBE_SERVER__PUBLIC_URL in .env (see .env.example)}
       STUBE_SERVER__TRUSTED_PROXIES: ${STUBE_SERVER__TRUSTED_PROXIES:-[]}
       STUBE_DATABASE__URL_FILE: /keys/db/app.url
-      STUBE_SERVER__UPDATE_RECORD_FILE: /keys/update.json
     volumes:
       - data:/data
       - keys:/keys

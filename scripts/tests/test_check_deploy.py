@@ -267,11 +267,13 @@ class ComposeTest(unittest.TestCase):
         self.assertNotIn("STUBE_BACKUP__DIR", upgrade["environment"])
         self.assertNotIn("/destination", {v["target"] for v in upgrade["volumes"]})
         self.assertIn("STUBE_UPGRADE__WITHOUT_COPY", upgrade["environment"])
-        # What it decides reaches the server through the shared keys volume.
-        self.assertEqual(upgrade["environment"]["STUBE_SERVER__UPDATE_RECORD_FILE"], "/keys/update.json")
-        self.assertEqual(
-            self.config["services"]["stube"]["environment"]["STUBE_SERVER__UPDATE_RECORD_FILE"], "/keys/update.json"
-        )
+        # What it decides reaches the server as `update.json` next to the master key, on the keys
+        # volume both mount writable. It is no setting: an older server refuses one it does not know.
+        for name in ("upgrade", "stube"):
+            keys = next(v for v in self.config["services"][name]["volumes"] if v["target"] == "/keys")
+            self.assertEqual(keys["source"], "keys")
+            self.assertFalse(keys.get("read_only", False), name)
+            self.assertNotIn("STUBE_SERVER__UPDATE_RECORD_FILE", self.config["services"][name]["environment"])
         # The step needs the backup login and nothing of the server's.
         sources = {v["source"] for v in upgrade["volumes"]}
         self.assertIn("backup_keys", sources)
