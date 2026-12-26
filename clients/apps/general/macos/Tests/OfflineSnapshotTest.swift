@@ -46,6 +46,17 @@ struct OfflineSnapshotTest {
       .map { try Data(contentsOf: $0.appendingPathComponent(name)) }
     precondition(saved.contains(edit) && saved.contains(bytes))
 
+    let beforeLink = try OfflineSnapshot.read(directory, name)!
+    let refused = try OfflineSnapshot.update(directory, archive, name, beforeLink.identity, bytes, incoming) {
+      try FileManager.default.removeItem(at: path)
+      precondition(symlinkat("other", directory, name) == 0)
+    }
+    precondition(!refused)
+    let target = try FileManager.default.destinationOfSymbolicLink(atPath: path.path)
+    precondition(target == "other")
+    try FileManager.default.removeItem(at: path)
+    try bytes.write(to: path)
+
     let composed = "Caf\u{e9}.txt"
     let decomposed = "Cafe\u{301}.txt"
     let fd = openat(directory, composed, O_WRONLY | O_CREAT | O_EXCL, 0o600)

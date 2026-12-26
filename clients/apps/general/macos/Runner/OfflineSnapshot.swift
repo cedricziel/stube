@@ -35,7 +35,7 @@ struct OfflineSnapshot {
     return OfflineSnapshot(name: actual, identity: identity, data: data)
   }
 
-  // Exchange with a complete file in its own recovery directory. Never unlink
+  // Move the previous entry aside before exclusive installation. Never unlink
   // the displaced inode: an editor can still have it open after the exchange.
   static func update(
     _ directory: Int32, _ archive: Int32, _ file: String, _ entry: String,
@@ -49,21 +49,28 @@ struct OfflineSnapshot {
     let recovery = openat(archive, slot, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
     guard recovery >= 0 else { return false }
     defer { Darwin.close(recovery) }
-    let output = openat(recovery, file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    let temporary = "Incoming-" + UUID().uuidString
+    let output = openat(recovery, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
     guard output >= 0 else { return false }
     defer { Darwin.close(output) }
     try FileHandle(fileDescriptor: output, closeOnDealloc: false).write(contentsOf: incoming)
     guard fsync(output) == 0,
-      let staged = try read(recovery, file), staged.data == incoming,
+      let staged = try read(recovery, temporary), staged.data == incoming,
       let current = try read(directory, file), current.identity == entry, current.data == original
     else { return false }
     try beforeExchange()
-    guard renameatx_np(recovery, file, directory, file, UInt32(RENAME_SWAP)) == 0,
-      let displaced = try read(recovery, file), displaced.identity == entry, displaced.data == original,
+    guard renameatx_np(directory, file, recovery, file, UInt32(RENAME_EXCL)) == 0
+    else { return false }
+    // Never follow a late alias or overwrite a second save at the original name.
+    guard let displaced = try read(recovery, file) else {
+      _ = renameatx_np(recovery, file, directory, file, UInt32(RENAME_EXCL))
+      return false
+    }
+    guard renameatx_np(recovery, temporary, directory, file, UInt32(RENAME_EXCL)) == 0,
       let installed = try read(directory, file), installed.identity == staged.identity,
       installed.data == incoming
     else { return false }
-    return true
+    return displaced.identity == entry && displaced.data == original
   }
 
   // Swift String equality accepts canonical equivalents. Consent requires exact bytes.

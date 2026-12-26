@@ -216,14 +216,35 @@ final class DesktopFolder {
     _check();
     await prepare();
     var verified = 0, different = 0, skipped = 0;
-    for (final item in items) {
-      _check();
-      if (!eligibleDocument(item, items)) {
-        skipped++;
-      } else {
-        final bytes = await verifiedDownload(_client, item, active: _active);
+    // A later hidden document must stop the pass before any replacement.
+    // Spill earlier downloads to private temporary storage, one file at a time.
+    final eligible = items
+        .where((item) => eligibleDocument(item, items))
+        .toList();
+    skipped = items.length - eligible.length;
+    final staging = eligible.length > 1
+        ? Directory.systemTemp.createTempSync('stube-check-')
+        : null;
+    try {
+      List<int> bytes = [];
+      for (final (index, item) in eligible.indexed) {
         _check();
-        final matched = await install(item, bytes);
+        bytes = await verifiedDownload(_client, item, active: _active);
+        _check();
+        if (index + 1 < eligible.length) {
+          File('${staging!.path}/$index').writeAsBytesSync(bytes);
+        }
+      }
+      final last = bytes;
+      for (final (index, item) in eligible.indexed) {
+        _check();
+        final data = index + 1 == eligible.length
+            ? last
+            : File('${staging!.path}/$index').readAsBytesSync();
+        if (digest(data) != item.blake3) {
+          throw StateError('Staged content changed');
+        }
+        final matched = await install(item, data);
         _check();
         await observed?.call(item, matched);
         _check();
@@ -232,9 +253,10 @@ final class DesktopFolder {
         } else {
           different++;
         }
+        progress(verified + different + skipped, items.length);
       }
-      _check();
-      progress(verified + different + skipped, items.length);
+    } finally {
+      staging?.deleteSync(recursive: true);
     }
     _check();
     final reported = await _report(

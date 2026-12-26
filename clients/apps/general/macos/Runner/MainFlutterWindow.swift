@@ -91,7 +91,9 @@ private enum OfflineCopy {
     guard parent >= 0 else { throw Failure.unavailable }
     defer { Darwin.close(parent) }
     if creating && mkdirat(parent, name, 0o700) != 0 { throw Failure.unavailable }
-    let directory = openat(parent, name, flags)
+    let recovery = "Recovery-" + String(name.dropFirst(6))
+    let revealing = call.method == "openRecovery"
+    let directory = openat(parent, revealing ? recovery : name, flags)
     guard directory >= 0 else { throw Failure.unavailable }
     defer { Darwin.close(directory) }
     var info = stat()
@@ -104,17 +106,21 @@ private enum OfflineCopy {
       defaults.set(binding, forKey: key)
       return binding
     }
+    if revealing {
+      guard saved?["recovery"] == identity else { throw Failure.unavailable }
+      NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(recovery)])
+      return nil
+    }
     guard saved?["identity"] == identity else { throw Failure.unavailable }
     switch call.method {
     case "verify": return nil
     case "open":
       NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(name)])
       return nil
-    case "openRecovery", "update":
-      let recovery = "Recovery-" + String(name.dropFirst(6))
+    case "update":
       let creatingRecovery = saved?["recovery"] == nil
       if creatingRecovery {
-        guard call.method == "update", mkdirat(parent, recovery, 0o700) == 0
+        guard mkdirat(parent, recovery, 0o700) == 0
         else { throw Failure.unavailable }
       }
       let archive = openat(parent, recovery, flags)
@@ -129,10 +135,6 @@ private enum OfflineCopy {
         binding["recovery"] = archiveID
         defaults.set(binding, forKey: key)
       } else if saved?["recovery"] != archiveID { throw Failure.unavailable }
-      if call.method == "openRecovery" {
-        NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(recovery)])
-        return nil
-      }
       guard args["identity"] as? String == identity, let file = args["name"] as? String,
         let entry = args["entry"] as? String,
         let original = args["original"] as? FlutterStandardTypedData,

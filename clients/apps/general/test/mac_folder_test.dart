@@ -42,7 +42,7 @@ void main() {
   late bool refuseWrite, loseReply;
   late String remote;
   String? recovered;
-  bool race = false, opened = false;
+  late bool race, opened;
   late int writes, checks;
   setUp(() async {
     phone = await Phone.create();
