@@ -1,7 +1,40 @@
 # Take directions offline
 
-Use a phone browser without a directory picker that can download a ZIP, a file manager that extracts it
-and a text editor that can save UTF-8 Markdown. Try this before leaving coverage.
+## Edit inside Files
+
+In a web browser or the General app, open the shared **Trip** folder while
+online. Open `directions.md` and choose **Download**, then do the same for
+`map.png`. Save both on the device where you can find them without network
+access. Keep the originals together so relative links still work.
+
+1. Leave **Trip** open and turn on airplane mode. Choose **Upload → Edit
+   offline note**. Choose the local Markdown file (UTF-8, up to 1 MiB).
+2. Choose **Map or photo** to see a local image up to 16 MiB. Edit the
+   Markdown directly. Links are plain text. The map stays on the device.
+3. **Close** hides the draft. **Upload → Resume note** brings it back.
+   Keep the Files window open. Reloading, leaving the module or the phone
+   stopping the app can lose the draft. The downloaded originals stay intact.
+4. Reconnect. Check the destination shown in the editor and choose
+   **Upload copy** once. Check **Uploads** for completion. If the name
+   exists, Files tells you the new name. Compare both notes before discarding
+   the draft. Use **Retry** on a failed upload.
+5. To test with another traveler, have them edit the original on another
+   device during step 2. Verify both texts and the map after step 4.
+   Repeat with access revoked before reconnecting. Check that the upload
+   fails and the owner sees no new file. If the folder becomes unavailable,
+   choose **Resume note** above the error to copy your draft. Delete device
+   copies when finished.
+
+The hosted Chromium test exercises the General host page with a simulated
+device picker and API. Run `make web` then
+`pnpm exec vitest run clients/packages/stube_module/web/e2e/files.test.ts`.
+Physical phone picker and app suspension checks remain outstanding.
+
+## Take a ZIP for use with another editor
+
+Use Hub on Android or iOS, or a phone browser without a directory picker
+that can download a ZIP. Have a file manager that extracts ZIPs and a
+text editor that can save UTF-8 Markdown. Try this before leaving coverage.
 
 1. In Files, create a small folder called **Trip**. Give the other traveler
    edit access. Everyone who can read the folder can take a copy.
@@ -15,8 +48,12 @@ and a text editor that can save UTF-8 Markdown. Try this before leaving coverage
    ```
 
 3. Open **Trip** in Files. With no file selected, open **Details**, check
-   the folder name and choose **Download ZIP**. The ZIP can include
+   the folder name and choose **Download ZIP**. In Hub, choose a local
+   destination for `Trip.zip` in the system save dialog. Cancel to leave
+   Files open without saving. The ZIP can include
    other readable files in this folder and its subfolders, even hidden files.
+   Check `_stube-skipped.txt` if present for unreadable external files.
+   Files you lack permission to read are omitted without a list.
 4. Extract the ZIP into a new folder on your own device. Turn on airplane
    mode. Open `directions.md` in your text editor and `map.png` in your
    image viewer. Check both before leaving. Keep them together so the

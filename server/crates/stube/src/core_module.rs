@@ -31,6 +31,7 @@ pub(crate) struct CoreTools {
     identity: stube_identity::api::ApiHandle,
     objects: crate::objects::ApiHandle,
     search: stube_search::ApiHandle,
+    instance: crate::household_jobs::InstanceApiHandle,
     activity_public_url: String,
 }
 
@@ -47,6 +48,7 @@ impl CoreTools {
         identity: stube_identity::api::ApiHandle,
         objects: crate::objects::ApiHandle,
         search: stube_search::ApiHandle,
+        instance: crate::household_jobs::InstanceApiHandle,
         activity_public_url: String,
     ) -> Self {
         Self {
@@ -55,6 +57,7 @@ impl CoreTools {
             identity,
             objects,
             search,
+            instance,
             activity_public_url,
         }
     }
@@ -94,6 +97,15 @@ impl CoreTools {
         Box::pin(async move {
             let principal = ctx.principal();
             match action {
+                stube_mcp::core_tools::BACKUP_STATUS => {
+                    let report = crate::system::report(
+                        &self.instance,
+                        principal,
+                        stube_sdk::PrincipalKind::Agent,
+                    )
+                    .await?;
+                    serde_json::to_value(report).map_err(|error| Problem::internal(&error))
+                }
                 stube_mcp::core_tools::WHOAMI => self.identity.session(principal),
                 stube_mcp::core_tools::LIST_HOUSEHOLDS => self.identity.households(principal).await,
                 stube_mcp::core_tools::LIST_HOUSEHOLD_MEMBERS => {

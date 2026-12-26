@@ -88,6 +88,11 @@ impl SubjectSet {
         self.truncated
     }
 
+    /// The earliest expiry of the group memberships the set rests on.
+    pub(crate) const fn expires(&self) -> Option<OffsetDateTime> {
+        self.expires
+    }
+
     /// The set as parallel arrays `(types, ids, relations)` for SQL, with `''` for a
     /// direct subject.
     pub(crate) fn columns(&self) -> (Vec<String>, Vec<Uuid>, Vec<String>) {
@@ -247,7 +252,7 @@ pub struct Engine {
     schema: Arc<CompiledSchema>,
     depth_exceeded: Counter,
     /// `None` disables the shared caches (the perf test's cold runs).
-    cache: Option<CheckCache>,
+    pub(crate) cache: Option<CheckCache>,
     /// Listed object sets per type revision (D7); `None` with `cache`.
     pub(crate) sets: Option<SetCache>,
     /// Seals listing cursors (R30); without it a listing that needs a second page
@@ -719,6 +724,30 @@ struct Walked {
     expires: Option<OffsetDateTime>,
 }
 
+/// Tuple queries per household, for the regression guard on a listing's queries.
+#[cfg(test)]
+static TUPLE_READS: std::sync::LazyLock<std::sync::Mutex<HashMap<Uuid, usize>>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[cfg(test)]
+pub(crate) fn record_tuple_read(household: HouseholdId) {
+    *TUPLE_READS
+        .lock()
+        .unwrap()
+        .entry(household.uuid())
+        .or_default() += 1;
+}
+
+#[cfg(test)]
+pub(crate) fn tuple_reads(household: Uuid) -> usize {
+    TUPLE_READS
+        .lock()
+        .unwrap()
+        .get(&household)
+        .copied()
+        .unwrap_or_default()
+}
+
 /// Which tuples a walk reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tuples {
@@ -975,6 +1004,8 @@ impl Walk<'_> {
             Tuples::Live => DIRECT_LIVE,
             Tuples::WithRemoved => DIRECT_WITH_REMOVED,
         };
+        #[cfg(test)]
+        record_tuple_read(self.household);
         let row: Option<(bool, Option<OffsetDateTime>)> = sqlx::query_as(sql)
             .bind(self.household)
             .bind(&object.type_name)
@@ -1005,6 +1036,8 @@ impl Walk<'_> {
             Tuples::Live => TUPLESET_LIVE,
             Tuples::WithRemoved => TUPLESET_WITH_REMOVED,
         };
+        #[cfg(test)]
+        record_tuple_read(self.household);
         let rows: Vec<(String, Uuid, Option<OffsetDateTime>)> = sqlx::query_as(sql)
             .bind(self.household)
             .bind(&object.type_name)

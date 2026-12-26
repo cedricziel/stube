@@ -20,8 +20,9 @@ use serde_json::json;
 use stube_sdk::time::OffsetDateTime;
 
 /// Every tool the parity cases drive.
-const CASES: [&str; 8] = [
+const CASES: &[&str] = &[
     "demo_get",
+    "core_backup_status", // system_backup::backup_health_matches_across_first_party_sessions
     "core_whoami",
     "core_list_households",
     "core_list_household_members",

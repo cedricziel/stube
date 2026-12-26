@@ -2,6 +2,9 @@
 
 use stube_sdk::mcp::{OutputTrust, ToolAnnotations, ToolSpec};
 
+/// Reads the last recorded backup attempt for an instance administrator.
+pub const BACKUP_STATUS: &str = "backup_status";
+
 /// The tool that reports the caller's session.
 pub const WHOAMI: &str = "whoami";
 
@@ -152,6 +155,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
         members_tool(annotations)?,
+        backup_tool(annotations)?,
         links_tool(annotations)?,
         search_tool(annotations)?,
         activity_tool(annotations)?,
@@ -295,4 +299,35 @@ fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET", "/share-links")
         .build()
+}
+
+fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        BACKUP_STATUS,
+        "Backup status",
+        "Reports the last backup attempt and success for instance admins in Stube clients. A recorded success cannot confirm a copy still exists.",
+    )
+    .input_schema(no_arguments())
+    .output_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "backup": {
+                "type": ["object", "null"],
+                "properties": {
+                    "last_attempt_at": {"type": "string", "format": "date-time"},
+                    "last_success_at": {"type": ["string", "null"], "format": "date-time"},
+                    "last_outcome": {"enum": ["ok", "failed", "full"]}
+                },
+                "required": ["last_attempt_at", "last_success_at", "last_outcome"],
+                "additionalProperties": false
+            },
+            "alert": {"enum": ["full", "failing", "stopped", null]}
+        },
+        "required": ["backup", "alert"],
+        "additionalProperties": false
+    }))
+    .annotations(annotations)
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("GET", "/system/backup")
+    .build()
 }

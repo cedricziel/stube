@@ -9,3 +9,13 @@
 - [x] 2.1 Start with `test_private_pair`, `test_shared_home_viewer_cannot_read_either_file` and `test_failed_write_stops`. Encrypt locally and save only to a new Home folder over authenticated WebDAV and report partial writes.
 - [x] 2.2 Start with `test_find_in_own_home`, `test_short_read` and `test_unreadable_transcript_preserves_matches`. Match across lines without fetching images, document scan through download and demonstrate with two synthetic members.
 - [x] 2.3 Run focused tests, make spec-check and the verify skill. Require applicable CI and independent review before merging.
+
+## 3. Find and export from Files
+
+- [x] 3.1 Start with `finds a printed phrase locally and exports the original` and `clears matches when export is denied`. Reuse Home and the Linux pair format in a consent-based dialog.
+- [x] 3.2 Run focused Files checks, spec validation and verify before PR. Require CI and isolated review.
+
+## 4. File a reviewed scan from Files
+
+- [x] 4.1 Start with `files only the encrypted photo and confirmed transcript` and `does not upload when Home is shared`. Require an explicit action after local review.
+- [x] 4.2 Run focused browser checks, spec validation and verify. Require CI and isolated review.
