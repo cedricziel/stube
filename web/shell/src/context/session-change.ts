@@ -25,6 +25,13 @@ export function sessionChanged() {
 }
 
 export function watchSession(page: Window, restart: () => void) {
+  if (marker(page) === null) {
+    try {
+      page.localStorage.setItem(key, "initial");
+    } catch {
+      // A read-only store cannot record a baseline for history restoration.
+    }
+  }
   const initial = marker(page);
   let channel: BroadcastChannel | undefined;
   function stop() {
@@ -55,4 +62,14 @@ export function watchSession(page: Window, restart: () => void) {
     // Storage events still work without BroadcastChannel.
   }
   return stop;
+}
+
+export function guardDesktop(page: Window, restart: () => void) {
+  const session = new AbortController();
+  watchSession(page, () => {
+    page.document.documentElement.hidden = true;
+    session.abort();
+    restart();
+  });
+  return session.signal;
 }

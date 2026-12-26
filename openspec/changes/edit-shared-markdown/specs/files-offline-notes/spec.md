@@ -45,7 +45,7 @@ Files SHALL support the same explicit rename policy on REST create and MCP write
 
 ### Requirement: End stale web access to notes
 
-After a successful account-menu sign-out or household switch the web shell
+The account menu SHALL warn that other tabs lose unsaved work and let the member cancel before a change. After a successful account-menu sign-out or household switch the web shell
 SHALL dismiss the previous session's desktop in other tabs sharing the
 same browser storage before letting the member use it again.
 

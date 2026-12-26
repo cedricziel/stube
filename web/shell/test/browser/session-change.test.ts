@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { createAccount } from "../../src/context/account.ts";
 import {
   sessionChanged,
+  guardDesktop,
   watchSession,
 } from "../../src/context/session-change.ts";
 
@@ -46,7 +47,7 @@ it.each(["signOut", "switchTo"] as const)(
 );
 
 it("rechecks a restored desktop after a missed storage event", () => {
-  sessionChanged();
+  localStorage.removeItem("stube.session-change");
   const restart = vi.fn();
   const off = watchSession(window, restart);
   try {
@@ -61,5 +62,30 @@ it("rechecks a restored desktop after a missed storage event", () => {
     expect(restart).toHaveBeenCalledOnce();
   } finally {
     off();
+  }
+});
+
+it("hides the old desktop when storage writes fail and navigation stalls", async () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const peer = frame.contentWindow;
+  if (!peer) throw new Error("Missing browser frame");
+  const restart = vi.fn();
+  const signal = guardDesktop(peer, restart);
+  const blocked = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Full");
+    });
+  try {
+    sessionChanged();
+    await vi.waitFor(() => {
+      expect(restart).toHaveBeenCalledOnce();
+    });
+    expect(signal.aborted).toBe(true);
+    expect(peer.document.documentElement.hidden).toBe(true);
+  } finally {
+    blocked.mockRestore();
+    frame.remove();
   }
 });

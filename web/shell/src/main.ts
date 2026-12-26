@@ -5,7 +5,7 @@ import { mount } from "svelte";
 import BootFailed from "./BootFailed.svelte";
 import { reflectTheme, shellTheme } from "./context/services.ts";
 import { browserSupported } from "./unsupported.ts";
-import { watchSession } from "./context/session-change.ts";
+import { guardDesktop } from "./context/session-change.ts";
 
 async function start(target: HTMLElement): Promise<void> {
   // Before boot, so the boot error page follows the system settings too.
@@ -18,10 +18,7 @@ async function start(target: HTMLElement): Promise<void> {
     mount(GuestPage, { target, props: { initial: secret } });
     return;
   }
-  const session = new AbortController();
-  watchSession(window, () => {
-    document.documentElement.hidden = true;
-    session.abort();
+  const signal = guardDesktop(window, () => {
     location.replace("/");
   });
   try {
@@ -37,8 +34,8 @@ async function start(target: HTMLElement): Promise<void> {
       ),
       import("./desktop.ts"),
     ]);
-    if (booted && !session.signal.aborted)
-      await startDesktop(target, booted, theme, session.signal);
+    if (booted && !signal.aborted)
+      await startDesktop(target, booted, theme, signal);
   } catch (error) {
     console.error(error);
     mount(BootFailed, { target });

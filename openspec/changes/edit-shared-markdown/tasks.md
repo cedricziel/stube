@@ -22,3 +22,4 @@
 ## 4. End stale web access to open notes
 
 - [x] 4.1 Fail `ends_other_tab` for account-menu sign-out and household switch in Chromium. Keep the second page on failed requests. Test restored pages. Run shell checks, spec checks and verify.
+- [x] 4.2 Fail `warns_before_restart`, fresh history restore and blocked-storage tests. Keep work on cancel or unchanged history. Hide the previous desktop even if navigation stalls.
