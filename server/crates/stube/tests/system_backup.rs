@@ -64,10 +64,10 @@ async fn an_instance_admin_reads_how_the_backups_went_in_an_ordinary_web_session
     let read = || {
         let reply = f.rest(&token, "GET", PATH, None);
         assert_eq!(reply.status, 200, "{}", reply.text);
-        serde_json::from_str::<Value>(&reply.text).unwrap()["backup"].clone()
+        serde_json::from_str::<Value>(&reply.text).unwrap()
     };
-
-    assert_eq!(read(), Value::Null);
+    assert_eq!(read(), serde_json::json!({"backup": null, "alert": null}));
+    let read = || read()["backup"].clone();
 
     // A failure before any success has no good backup to date.
     record(&f, "full").await;
@@ -79,8 +79,13 @@ async fn an_instance_admin_reads_how_the_backups_went_in_an_ordinary_web_session
     assert_eq!(good["last_outcome"], "ok");
     assert_eq!(good["last_success_at"], good["last_attempt_at"]);
 
-    // A later failure keeps the time of the last good one.
+    // A later failure keeps the time of the last good one, and is not yet worth telling.
     record(&f, "failed").await;
+    let reply = f.rest(&token, "GET", PATH, None);
+    assert_eq!(
+        serde_json::from_str::<Value>(&reply.text).unwrap()["alert"],
+        Value::Null
+    );
     let after = read();
     assert_eq!(after["last_outcome"], "failed");
     assert_eq!(after["last_success_at"], good["last_success_at"]);

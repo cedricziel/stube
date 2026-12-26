@@ -3,6 +3,7 @@
   import { call } from "../api.ts";
   import { age } from "../format.ts";
   import Loaded from "../Loaded.svelte";
+  import { isInstanceAdmin } from "./instance.ts";
 
   interface Backup {
     readonly last_success_at: string | null;
@@ -12,21 +13,6 @@
   let { ctx }: { ctx: ModuleContext } = $props();
 
   let backup: Backup | null = $state(null);
-
-  /** Only an instance admin may read how the backups went; anyone else sees nothing. */
-  async function isInstanceAdmin(): Promise<boolean> {
-    try {
-      const { data } = await call<{ readonly instance_admin: boolean }>(
-        ctx.api,
-        "GET",
-        "/me",
-        { signal: ctx.signal },
-      );
-      return data.instance_admin;
-    } catch {
-      return false;
-    }
-  }
 
   async function load(): Promise<void> {
     const { data } = await call<{ readonly backup: Backup | null }>(
@@ -39,7 +25,7 @@
   }
 </script>
 
-{#await isInstanceAdmin() then admin}
+{#await isInstanceAdmin(ctx) then admin}
   {#if admin}
     <section>
       <h3 class="type-heading">Backups</h3>

@@ -818,6 +818,27 @@ class AuditPage {
   };
 }
 
+/// Why an instance admin should hear about the backups without looking.
+enum BackupAlert {
+  full('full'),
+  failing('failing'),
+  stopped('stopped');
+
+  const BackupAlert(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static BackupAlert fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown BackupAlert: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// How a backup attempt ended.
 enum BackupOutcome {
   ok('ok'),
@@ -841,16 +862,21 @@ enum BackupOutcome {
 
 /// What `GET /api/v1/system/backup` returns.
 class BackupReport {
-  const BackupReport({this.backup});
+  const BackupReport({this.alert, this.backup});
 
   factory BackupReport.fromJson(Map<String, dynamic> json) => BackupReport(
+    alert: json['alert'] == null
+        ? null
+        : BackupAlert.fromJson(json['alert'] as String),
     backup: json['backup'] == null
         ? null
         : BackupStatus.fromJson(json['backup'] as Map<String, dynamic>),
   );
 
+  final BackupAlert? alert;
   final BackupStatus? backup;
   Map<String, dynamic> toJson() => {
+    if (alert != null) 'alert': alert!.toJson(),
     if (backup != null) 'backup': backup!.toJson(),
   };
 }

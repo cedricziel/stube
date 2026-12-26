@@ -1,0 +1,89 @@
+<script lang="ts">
+  import type { ApiAccess } from "@stube/sdk";
+  import { Button, Icon, IconButton } from "@stube/ui";
+  import { untrack } from "svelte";
+  import { close, type NoticeStorage, readNotice } from "./backup.ts";
+
+  let {
+    api,
+    account,
+    onopen,
+    storage = localStorage,
+  }: {
+    api: Pick<ApiAccess, "fetch">;
+    /** Whose closing is remembered. */
+    account: string;
+    onopen: () => void;
+    storage?: NoticeStorage;
+  } = $props();
+
+  const EVERY = 15 * 60_000;
+  const key = $derived(`stube.backup-notice.${account}`);
+  let text: string | null = $state(null);
+
+  async function check(): Promise<void> {
+    try {
+      const next = await readNotice(api, storage, key, Date.now());
+      if (next !== undefined) text = next;
+    } catch {
+      // Offline: the next check asks again.
+    }
+  }
+
+  $effect(() =>
+    untrack(() => {
+      void check();
+      const timer = setInterval(() => void check(), EVERY);
+      const shown = (): void => {
+        if (document.visibilityState === "visible") void check();
+      };
+      document.addEventListener("visibilitychange", shown);
+      return () => {
+        clearInterval(timer);
+        document.removeEventListener("visibilitychange", shown);
+      };
+    }),
+  );
+</script>
+
+<div role="status">
+  {#if text}
+    <div class="notice">
+      <span class="mark"><Icon name="warning" /></span>
+      <p class="type-body">{text}</p>
+      <Button onclick={onopen}>Open Backups</Button>
+      <IconButton
+        label="Close backup notice"
+        icon="close"
+        onclick={() => {
+          close(storage, key, Date.now());
+          text = null;
+        }}
+      />
+    </div>
+  {/if}
+</div>
+
+<style>
+  .notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    border-block-end: 1px solid var(--line);
+    background: var(--warning-soft);
+    color: var(--ink);
+  }
+
+  .mark {
+    display: flex;
+    color: var(--warning);
+  }
+
+  p {
+    flex: 1;
+    min-inline-size: 16rem;
+    margin: 0;
+  }
+</style>
