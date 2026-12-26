@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import Button from "./Button.svelte";
   import IconButton from "./IconButton.svelte";
   import Menu from "./Menu.svelte";
@@ -10,6 +11,7 @@
     variant = "secondary",
     size = "md",
     icon,
+    face,
   }: {
     label: string;
     items: readonly MenuItem[];
@@ -17,6 +19,8 @@
     size?: ControlSize;
     /** Shows only this icon, with `label` as the accessible name. */
     icon?: IconName | undefined;
+    /** Drawn in place of the icon of an icon-only button. */
+    face?: Snippet | undefined;
   } = $props();
 
   const id = $props.id();
@@ -44,7 +48,7 @@
     },
   }}
   {#if icon}
-    <IconButton {...attributes} {label} {icon} />
+    <IconButton {...attributes} {label} {icon} {face} />
   {:else}
     <Button {...attributes} {variant}>{label}</Button>
   {/if}

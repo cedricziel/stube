@@ -106,12 +106,27 @@ The shell SHALL keep at most 24 windows open. Opening another SHALL show a messa
 
 ### Requirement: The dock lists apps and windows
 
-The dock SHALL show the launcher, the pinned apps, apps with open windows that are not pinned, the notification tray, the mini-player host and the account menu. Its apps SHALL come from the household's UI manifest; badges set by windows SHALL show on their app's item.
+The dock SHALL show the launcher, the pinned apps, apps with open windows that are not pinned, the notification tray, the mini-player host and the account menu. Its apps SHALL come from the household's UI manifest; badges set by windows SHALL show on their app's item. The launcher button SHALL be the Stube mark and each app a tile in its own colour. The dock SHALL offer search with its shortcut, and show the time and date as the person's language and region write them. However many apps are shown, search SHALL stay reachable, as an icon where there is no room for the field. Compact mode SHALL keep the mark, search, the open windows and the account.
 
 #### Scenario: Running app not pinned
 
 - **WHEN** a member opens Search from the launcher while Search is not pinned
 - **THEN** a Search item with a running indicator appears in the dock until its last window closes
+
+#### Scenario: Many apps
+
+- **WHEN** more apps are shown than the dock has room for
+- **THEN** the apps scroll and search stays in view
+
+#### Scenario: Phone
+
+- **WHEN** a member uses Stube at 390 px
+- **THEN** the bar at the bottom has the Stube mark, search and the account, and the open windows once there are any
+
+#### Scenario: German
+
+- **WHEN** the person's browser is set to German
+- **THEN** the clock shows a 24-hour time and a German date
 
 #### Scenario: Badge
 

@@ -10,6 +10,7 @@ final class StubeColors {
     required this.appPhotos,
     required this.appMusic,
     required this.appSearch,
+    required this.appTasks,
     required this.appSettings,
     required this.snapPreview,
     required this.dropTarget,
@@ -63,6 +64,9 @@ final class StubeColors {
 
   /// Search app tile. White glyph.
   final int appSearch;
+
+  /// Tasks app tile. White glyph.
+  final int appTasks;
 
   /// Settings and Admin app tiles. White glyph.
   final int appSettings;
@@ -182,6 +186,7 @@ final class StubeColors {
     appPhotos: 0xFFB25A14,
     appMusic: 0xFF6B4A8E,
     appSearch: 0xFF2F5B86,
+    appTasks: 0xFF9A3D54,
     appSettings: 0xFF5E564C,
     snapPreview: 0xFFD8EAE5,
     dropTarget: 0xFFD8EAE5,
@@ -228,6 +233,7 @@ final class StubeColors {
     appPhotos: 0xFFB25A14,
     appMusic: 0xFF6B4A8E,
     appSearch: 0xFF2F5B86,
+    appTasks: 0xFF9A3D54,
     appSettings: 0xFF5E564C,
     snapPreview: 0xFF1D3632,
     dropTarget: 0xFF1D3632,

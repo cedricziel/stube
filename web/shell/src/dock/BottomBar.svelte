@@ -1,6 +1,7 @@
 <script lang="ts">
   import { IconButton, MenuButton, Toolbar } from "@stube/ui";
   import type { Snippet } from "svelte";
+  import Mark from "../apps/Mark.svelte";
   import type { Windows } from "../context/windows.ts";
 
   let {
@@ -46,11 +47,22 @@
   });
 </script>
 
+{#snippet mark()}<Mark />{/snippet}
+
 <!-- Named like the dock, so F6 and focus restore find it in either mode. -->
 <nav class="bottom-bar" aria-label="Dock">
   <Toolbar label="Apps">
     <IconButton
-      label="Home"
+      label="Launcher"
+      icon="household"
+      face={mark}
+      size="lg"
+      aria-haspopup="dialog"
+      onclick={onhome}
+    />
+    <!-- The launcher opens with the cursor in its field. -->
+    <IconButton
+      label="Search"
       icon="search"
       size="lg"
       aria-haspopup="dialog"
