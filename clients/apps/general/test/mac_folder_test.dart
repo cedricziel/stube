@@ -216,7 +216,7 @@ void main() {
     expect(reports, ['checked']);
     local = 'Edit';
     await tap(t, 'Check now');
-    expect(reports.last, 'conflict');
+    expect(reports.last, 'pending');
     await tap(t, 'Stop and keep files');
     expect(binding, isNull);
     expect(local, 'Edit');
@@ -454,6 +454,7 @@ void main() {
       if (denied || scenario.startsWith('local')) {
         expect(local, denied ? 'Train' : 'My edit');
         expect(recovered, isNull);
+        expect(reports, denied ? ['checked'] : ['checked', 'conflict']);
         return;
       }
       expect(local, 'Plane');

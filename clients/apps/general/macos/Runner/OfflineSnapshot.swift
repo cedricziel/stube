@@ -59,7 +59,10 @@ struct OfflineSnapshot {
       let current = try read(directory, file), current.identity == entry, current.data == original
     else { return false }
     try beforeExchange()
-    guard renameatx_np(directory, file, recovery, file, UInt32(RENAME_EXCL)) == 0
+    // Check spelling again before moving: a case-insensitive lookup alone can
+    // silently give a renamed entry its previous spelling in recovery.
+    guard try read(directory, file) != nil,
+      renameatx_np(directory, file, recovery, file, UInt32(RENAME_EXCL)) == 0
     else { return false }
     // Never follow a late alias or overwrite a second save at the original name.
     guard let displaced = try read(recovery, file) else {

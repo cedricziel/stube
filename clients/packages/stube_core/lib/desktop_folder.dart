@@ -200,6 +200,7 @@ final class DesktopFolder {
     required Future<bool> Function(FilesNode, List<int>) install,
     required void Function(int, int) progress,
     Future<void> Function(FilesNode, bool)? observed,
+    Future<({int pending, int review})> Function()? inspectLocal,
   }) async {
     if (!(await folders()).any((node) => node.id == folder)) {
       throw const StubeProblem(
@@ -259,11 +260,13 @@ final class DesktopFolder {
       staging?.deleteSync(recursive: true);
     }
     _check();
+    final counts = await inspectLocal?.call();
+    _check();
     final reported = await _report(
       folder,
-      different > 0
+      (counts?.review ?? different) > 0
           ? 'conflict'
-          : skipped > 0
+          : skipped > 0 || (counts?.pending ?? 0) > 0
           ? 'pending'
           : 'checked',
     );

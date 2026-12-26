@@ -198,10 +198,10 @@ class _MacFolderState extends State<MacFolderPage> {
     _binding!['name']!,
     _binding!['identity']!,
   );
-  Future<void> _inspect(MacJournal journal, int run) async {
+  Future<DraftCounts> _inspect(MacJournal journal, int run) async {
     final checked = journal.checked;
     if (checked == null && journal.entries.isEmpty && journal.review == 0) {
-      return;
+      return (pending: 0, review: 0);
     }
     final edits = <VerifiedDocument>[];
     final counts = await journal.inspect((name) {
@@ -211,17 +211,18 @@ class _MacFolderState extends State<MacFolderPage> {
         'name': name,
       });
     }, onPending: edits.add);
-    if (!_active(run)) return;
+    if (!_active(run)) throw StateError('Stopped');
     _pending = edits;
     if (checked == null) {
       _summary =
           '${counts.pending} pending · ${counts.review} need review\nNo completed check yet.';
-      return;
+      return counts;
     }
     final local = checked.toLocal();
     final dates = MaterialLocalizations.of(context);
     _summary =
-        '${counts.pending} pending · ${counts.review} need review\nLast check ${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+        '${counts.pending} pending · ${counts.review} need review\nLast check completed ${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+    return counts;
   }
 
   bool _visible = false;
@@ -327,6 +328,10 @@ class _MacFolderState extends State<MacFolderPage> {
           if (!_active(run)) throw StateError('Stopped');
           journal = _journal();
         },
+        inspectLocal: () {
+          journal.save();
+          return _inspect(journal, run);
+        },
         observed: (node, matched) async {
           final base = _base(node.id);
           if (base.existsSync()) {
@@ -381,8 +386,7 @@ class _MacFolderState extends State<MacFolderPage> {
             setState(() => _message = 'Checked $done of $total items.'),
       );
       if (!_active(run)) return '';
-      journal.save();
-      await _inspect(journal, run);
+
       return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
           '${result.different > 0 ? "Local and server copies kept. " : ""}'
           '${result.reported ? "" : "Status could not be shared."}';

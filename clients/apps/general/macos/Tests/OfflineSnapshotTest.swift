@@ -46,6 +46,14 @@ struct OfflineSnapshotTest {
       .map { try Data(contentsOf: $0.appendingPathComponent(name)) }
     precondition(saved.contains(edit) && saved.contains(bytes))
 
+    let beforeCase = try OfflineSnapshot.read(directory, name)!
+    let changedCase = try OfflineSnapshot.update(directory, archive, name, beforeCase.identity, bytes, incoming) {
+      precondition(renameat(directory, name, directory, "trip.txt") == 0)
+    }
+    let lower = try OfflineSnapshot.read(directory, "trip.txt")
+    precondition(!changedCase && lower?.identity == beforeCase.identity)
+    precondition(renameat(directory, "trip.txt", directory, name) == 0)
+
     let beforeLink = try OfflineSnapshot.read(directory, name)!
     let refused = try OfflineSnapshot.update(directory, archive, name, beforeLink.identity, bytes, incoming) {
       try FileManager.default.removeItem(at: path)
