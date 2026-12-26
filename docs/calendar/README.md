@@ -151,3 +151,16 @@ the other client. If a newer revision wins, refresh and check it before
 editing again. The supported profile allows one exception per series. Once
 moved, only that occurrence can move again. Imported overnight events or
 times with seconds remain view-only in this editor.
+
+### Check the same pickup in Hub
+
+Open **Calendar** in Hub. If you signed in before Calendar became available,
+sign out and sign back in to authorize it. The agenda stays in the app.
+
+On web, create three weekly Berlin pickups starting March 21, 2027 at 09:00.
+Open Hub in New York. Move the middle pickup to 11:00 Berlin time in Hub,
+refresh on web and compare both displays with the drill above. Revoke the
+second account's access and refresh. No pickup should remain. Record the
+client versions and results with synthetic data only. The Chromium test
+uses Hub's host page with a simulated platform bridge. The physical phone
+trial remains outstanding.
