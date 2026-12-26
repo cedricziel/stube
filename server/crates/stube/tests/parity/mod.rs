@@ -508,6 +508,7 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "calendar_list_events".to_owned(),
+                    "files_read".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_list_lists".to_owned(),
                     "tasks_create_list".to_owned(),
@@ -1110,6 +1111,8 @@ pub struct Reply {
     pub status: u16,
     /// The body, parsed as JSON (`Null` when empty).
     pub body: Value,
+    /// Original response bytes, including non-UTF-8 downloads.
+    pub bytes: Vec<u8>,
     /// The body as text.
     pub text: String,
     /// Response headers, lowercased by name.
@@ -1221,10 +1224,31 @@ pub fn request_bytes(
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
-    stream.write_all(body).unwrap();
+    let sent = stream.write_all(body);
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).unwrap();
-    split_response(&raw)
+    let received = stream.read_to_end(&mut raw);
+    // A server can reject an oversized upload and close while the client is
+    // still writing. Only a complete 413 can explain that early disconnect.
+    let reply = split_response(&raw);
+    for error in sent.err().into_iter().chain(received.err()) {
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ),
+            "HTTP exchange failed: {error}"
+        );
+        assert_eq!(reply.status, 413, "HTTP exchange failed: {error}");
+        assert_eq!(
+            reply
+                .headers
+                .get("content-length")
+                .and_then(|length| length.parse::<usize>().ok()),
+            Some(reply.bytes.len()),
+            "incomplete rejection: {error}"
+        );
+    }
+    reply
 }
 
 /// Splits a raw HTTP response into status, headers and body.
@@ -1244,8 +1268,8 @@ fn split_response(raw: &[u8]) -> Reply {
         .filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
         .collect();
-    let body = raw[end + 4..].to_vec();
-    let text = String::from_utf8_lossy(&body).into_owned();
+    let bytes = raw[end + 4..].to_vec();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let body = if text.is_empty() {
         Value::Null
     } else {
@@ -1254,6 +1278,7 @@ fn split_response(raw: &[u8]) -> Reply {
     Reply {
         status,
         body,
+        bytes,
         text,
         headers,
     }
