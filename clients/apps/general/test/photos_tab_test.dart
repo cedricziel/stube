@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, bridgeChannelName;
+import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart'
@@ -1110,10 +1111,16 @@ void main() {
     await idle(tester);
   }
 
-  Future<void> openAlbums(WidgetTester tester) async {
+  Future<void> openAlbums(
+    WidgetTester tester, {
+    PlatformSaveDialog? picker,
+  }) async {
     server.preview = preview;
     server.manyAlbums = server.secondAlbum;
-    await open(tester, nativeModules: hubModulesFor(registry));
+    await open(
+      tester,
+      nativeModules: hubModulesFor(registry, saveDialog: picker),
+    );
     await openPhotos(tester);
     expect(server.albumFilter, isNull);
     await tester.tap(find.text('Albums'));
@@ -1124,6 +1131,76 @@ void main() {
     expect(server.albumFilter, server.emptyAlbums ? 'shared' : 'owned');
     expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
   }
+
+  for (final (name, result) in [
+    ('hub_zip_no_browser', 'ZIP saved'),
+    ('hub_zip_ipad', 'ZIP saved'),
+    ('hub_zip_cancel', 'Save cancelled'),
+    ('hub_zip_revoked', 'Could not save'),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.revokeDownload = name == 'hub_zip_revoked';
+      final offered = <List<int>>[];
+      final picker = PlatformSaveDialog(
+        cacheDirectory: () async => phone.root,
+        showDialog: (params) async {
+          offered.add(File(params.sourceFilePath!).readAsBytesSync());
+          return name == 'hub_zip_cancel' ? null : 'saved';
+        },
+      );
+      await openAlbums(tester, picker: picker);
+      if (name == 'hub_zip_ipad') {
+        tester.view.physicalSize = const Size(1024, 768);
+        await idle(tester);
+      }
+      for (final action in [
+        find.text('Hillside'),
+        find.byTooltip('More actions'),
+        find.text('Save ZIP to Files'),
+      ]) {
+        await tester.tap(action);
+        await idle(tester);
+      }
+      expect(find.textContaining('location'), findsOneWidget);
+      expect(server.downloadRequest, isNull);
+      await tester.tap(find.text('Prepare ZIP'));
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(server.downloadRequest, {
+        'album': 'stube:photos:album:$albumUuid',
+      });
+      expect(
+        server.requests
+            .where((r) => r.path.contains('/downloads'))
+            .map((r) => r.household),
+        [homeId, homeId],
+      );
+      expect(
+        offered,
+        server.revokeDownload ? isEmpty : equals([NativeServer.zip]),
+      );
+      expect(
+        phone.root.listSync().where((f) => f.path.contains('stube-save-')),
+        isEmpty,
+      );
+      expect(launched, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
+  testWidgets('android_copy_unchanged', (tester) async {
+    await openAlbums(tester, picker: const PlatformSaveDialog());
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    if (find.byTooltip('More actions').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('More actions'));
+      await idle(tester);
+    }
+    expect(find.text('Save ZIP to Files'), findsNothing);
+    expect(server.downloadRequest, isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('hub_browses_owned_album_and_previews_still', (tester) async {
     await openAlbums(tester);

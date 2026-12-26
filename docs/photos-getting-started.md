@@ -193,7 +193,7 @@ Current `main`, unreleased: Photos on the web can download photos you can see.
 - **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
 - **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
 
-On iPhone or iPad in Stube Photos, choose what to save.
+On iPhone or iPad in Stube Photos or **Hub → Photos**, choose what to save.
 
 - **Selected items.** In Library, tap **Select**, choose 2–500 photos or videos, then tap **Save ZIP to Files**. You can select across months. For a single item, open it and use its copy actions.
 - **An album.** Open a nonempty album and choose **More actions → Save ZIP to Files**. This saves the whole album, even when you are looking at favourites.
