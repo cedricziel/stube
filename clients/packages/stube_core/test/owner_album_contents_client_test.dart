@@ -139,6 +139,47 @@ void main() {
       }
     });
 
+    test('selection_limit_and_denial', () async {
+      String asset(int i) =>
+          'stube:photos:asset:00000000-0000-7000-8000-${i.toString().padLeft(12, '0')}';
+      var posts = 0;
+      final contents = client(
+        MockClient((request) async {
+          expect(request.method, 'POST');
+          posts++;
+          if (posts == 1) return http.Response('{}', 403);
+          return plan(items: 1);
+        }),
+      );
+      for (final ids in [
+        <String>[],
+        [asset(1)],
+        [asset(1), asset(1)],
+        List.generate(501, asset),
+      ]) {
+        await expectLater(
+          contents.selectionArchive(ids, transfer: ThumbnailTransfer()),
+          throwsArgumentError,
+        );
+      }
+      expect(posts, 0);
+      await expectLater(
+        contents.selectionArchive(
+          List.generate(500, asset),
+          transfer: ThumbnailTransfer(),
+        ),
+        throwsA(isA<StubeProblem>().having((p) => p.status, 'status', 403)),
+      );
+      await expectLater(
+        contents.selectionArchive([
+          asset(1),
+          asset(2),
+        ], transfer: ThumbnailTransfer()),
+        throwsStateError,
+      );
+      expect(posts, 2);
+    });
+
     test('album_zip_stops_on_denial', () async {
       for (final status in [403, 404]) {
         final contents = client(
