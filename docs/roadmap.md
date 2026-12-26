@@ -4,7 +4,7 @@ Start with households using Nextcloud for files and photos. After a month, would
 
 ## Finish core tasks on all four surfaces
 
-[Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Existing safety checks and trial prerequisites still apply.
+[Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Start with a verified backup and a clean restore. Verify file history before rolling out two-way sync. Phone checks and import previews can proceed independently. Require evidence for every other P0 outcome before recruiting households for the [trial](switching-trial.md).
 
 | Priority | What a household can do | Work |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ Start with households using Nextcloud for files and photos. After a month, would
 
 For each task, record the API operation, MCP tool or resource, web entry point and in-app entry point in its issue. Show that the same authorized person can finish on each surface and see the result from another. For example, complete a chore in Hub, see the next occurrence on the web and read the same due date through the API and MCP. Repeat with access revoked. Check failures and safe retries for changes.
 
-A screen that sends someone to a terminal, an external editor or a separate browser session leaves the task open. Keep local permissions and sensitive confirmations with the person who controls the device or server. For example, a phone grants camera access. All clients should explain a blocked backup and show when it resumes. Keep passwords and recovery secrets out of assistant inputs.
+A screen that sends someone to a terminal, an external editor or a separate browser session leaves the task open. System sign-in and step-up may use the platform browser and return to the same task in Stube. Keep local permissions and sensitive confirmations with the person who controls the device or server. For example, a phone grants camera access. All clients should explain a blocked backup and show when it resumes. Keep passwords and recovery secrets out of assistant inputs.
 
 Merge small steps independently. A completed server change, an older closed issue or a documented exception alone cannot establish four-surface coverage. Keep the work open until each path has evidence. Physical device checks and the household trial still require real participants and devices.
 
@@ -31,7 +31,7 @@ Recruit ten consenting households whose devices and daily workflows are supporte
 
 Expand the trial only if at least eight of the original ten households complete import, recovery, private sharing, independent second-person use and verified exit, and both people in each of those households independently choose Stube, with no unresolved data loss or unauthorized access. Either safety failure pauses rollout immediately. If fewer would switch, address the most common blocker and repeat before expanding scope. Never ask anyone to delete the original.
 
-## Original household outcomes
+## Delivery order
 
 The first three new proposals cover one previous save for the owner of a Home file, offline edits to existing documents in one Linux folder and a verified copy of one Nextcloud folder. New files and nested folders must also sync before recruitment. The trial tests a limited move, so a successful month alone cannot establish that a household can retire its whole Nextcloud installation.
 
