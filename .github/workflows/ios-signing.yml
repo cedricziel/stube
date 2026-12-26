@@ -1,4 +1,4 @@
-name: iOS signed archives
+name: Apple signed archives
 
 on:
   push:
@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: App to build (general is Hub)
+        description: App to build (general is iOS Hub, mac is native Mac Hub for TestFlight only)
         required: true
         type: choice
-        options: [photos, general, both]
+        options: [photos, general, both, mac]
       testflight:
         description: Upload Photos or Hub to internal TestFlight testers (main only, choose one app and supply a version)
         required: false
@@ -64,6 +64,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$TESTFLIGHT" != "true" ]]; then
+            if [[ "$APP" == "mac" ]]; then
+              echo "Mac Hub requires an explicit TestFlight request" >&2
+              exit 1
+            fi
             if [[ -n "$RELEASE_VERSION" ]]; then
               echo "A release version is only used with the TestFlight option" >&2
               exit 1
@@ -74,8 +78,8 @@ jobs:
             echo "The TestFlight upload runs only from a manual dispatch on main" >&2
             exit 1
           fi
-          if [[ "$APP" != "photos" && "$APP" != "general" ]]; then
-            echo "Choose photos or general for a TestFlight upload" >&2
+          if [[ "$APP" != "photos" && "$APP" != "general" && "$APP" != "mac" ]]; then
+            echo "Choose photos, general or mac for a TestFlight upload" >&2
             exit 1
           fi
           version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
@@ -128,4 +132,10 @@ jobs:
         working-directory: clients
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        run: bundle exec fastlane ios testflight version:"$RELEASE_VERSION" app:"$APP"
+        run: |
+          set -euo pipefail
+          if [[ "$APP" == "mac" ]]; then
+            bundle exec fastlane mac hub_beta version:"$RELEASE_VERSION"
+          else
+            bundle exec fastlane ios testflight version:"$RELEASE_VERSION" app:"$APP"
+          fi

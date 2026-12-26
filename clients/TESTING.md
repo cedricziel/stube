@@ -595,13 +595,19 @@ The widget tests cover the shell with a fake server (`scheme_link_test.dart`, gr
 
 ## Getting an internal Hub or Photos build
 
-Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app
-to `general` for Stube Hub or `photos` for Stube Photos. Choose one app, tick the TestFlight input and enter a version as
-`MAJOR.MINOR.PATCH`. For Hub, run this from a terminal. For Photos, use `app=photos` instead.
+Open Actions, choose "Apple signed archives" and Run workflow on `main`. Set app
+to `general` for iOS Hub, `mac` for native macOS Hub or `photos` for Stube Photos. Choose one app, tick the TestFlight input and enter a version as
+`MAJOR.MINOR.PATCH`. For iOS Hub, run this from a terminal. For Photos, use `app=photos` instead.
 
 ```sh
 gh workflow run ios-signing.yml --ref main -f app=general -f testflight=true -f version=0.1.0
 ```
+
+For Mac Hub on Apple silicon use the same command with `-f app=mac`. This requires TestFlight
+and a Mac App Store profile for `dev.stube.general` in match, along with the
+distribution and installer identities. Check the processed build under macOS
+in App Store Connect. Install it through TestFlight on Mac and look for
+Settings → Offline folder in Hub.
 
 The build goes to internal testers only. It is never sent to external groups or
 to review. With the TestFlight box unticked the workflow only archives and

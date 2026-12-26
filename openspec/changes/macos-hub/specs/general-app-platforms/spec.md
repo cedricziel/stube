@@ -40,3 +40,17 @@ Hub on macOS SHALL use its existing OIDC authorization flow with PKCE and the co
 - **WHEN** the server denies the person's sign-in or household access
 - **THEN** Hub shows the existing authorization result
 - **AND** does not expose another account's saved household or module state
+
+### Requirement: Internal testers can install native Hub on a Mac
+
+The signing workflow SHALL distribute the arm64-only macOS Runner as a signed installer to internal TestFlight testers only after an explicit selection on main.
+
+#### Scenario: The maintainer selects Mac Hub
+
+- **WHEN** a maintainer requests a Mac TestFlight build with a valid release version
+- **THEN** the workflow uses the next Mac build number for dev.stube.general and waits for processing of the signed macOS package
+
+#### Scenario: Refuse the wrong platform or missing signature
+
+- **WHEN** the app targets iOS, includes an Intel executable slice, lacks its Mac sandbox or fails signature verification
+- **THEN** the workflow stops before upload and leaves the existing builds available
