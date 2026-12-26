@@ -1,3 +1,4 @@
+mod write;
 use crate::{Book, Card};
 use axum::{
     extract::{Query, State, rejection::QueryRejection},
@@ -115,7 +116,7 @@ pub(super) async fn call(
     args: Value,
 ) -> Result<Value, Problem> {
     if action != "list_cards" {
-        return Err(Problem::core(CoreProblem::NotFound));
+        return write::tool(ctx, call, action, args).await;
     }
     let request = serde_json::from_value(args).map_err(|e| invalid(&e))?;
     Ok(json!(directory(ctx, call.principal(), &request).await?))
@@ -124,6 +125,7 @@ pub(super) async fn call(
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     let item = json!({"type":"object","required":["href","revision","name","phone"],"properties":{
         "href":{"type":"string"},"revision":{"type":"string","format":"uuid"},"name":{"type":"string"},"phone":{"type":["string","null"]}}});
+    write::contribute(out, &item)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"}}});
     let op=serde_json::from_value(json!({"operationId":"listSharedContacts","tags":["contacts"],"parameters":[

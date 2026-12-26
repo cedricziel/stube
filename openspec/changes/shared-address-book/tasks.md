@@ -41,7 +41,7 @@
 
 ## 10. Maintain a number
 
-- [ ] 10.1 Start with `shared_number_parity` for creation, conditional correction, retries, export and denial via REST and MCP.
+- [x] 10.1 Start with `shared_number_parity` for creation, conditional correction, retries, export and denial via REST and MCP.
 
 ## 11. Save a shared contact
 
