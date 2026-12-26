@@ -29,4 +29,8 @@
 
 ## 6. Pair and check from a Linux window
 
-- [ ] 6.1 Fail `pair_in_window_and_stop_on_denial`, `different_home_cannot_resume` and `cancelled_login_returns_to_setup` first. Offer graphical setup, automatic checks, progress and safe disconnect. Run Flutter tests, analysis, visual and spec checks and verify before PR. Require all applicable CI checks.
+- [x] 6.1 Fail `pair_in_window_and_stop_on_denial`, `different_home_cannot_resume` and `cancelled_login_returns_to_setup` first. Offer graphical setup, automatic checks, progress and safe disconnect. Run Flutter tests, analysis, visual and spec checks and verify before PR. Require all applicable CI checks.
+
+## 7. Launch the window from a Linux bundle
+
+- [ ] 7.1 Start with `flutter build linux --debug` failing without a Linux target. Add the Flutter Linux runner for the tested window, document the bundle and check the build, focused tests and verify before PR. Require all applicable CI.

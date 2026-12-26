@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DART_ALLOWED = {
-    "stube_desktop": {"stube_core", "stube_api"},
+    "stube_desktop": {"stube_core", "stube_api", "stube_ui"},
     "general": {"stube_core", "stube_ui", "stube_module", "stube_photos"},
     "photos": {"stube_core", "stube_ui", "stube_module", "stube_photos"},
     "stube_core": {"stube_api"},
