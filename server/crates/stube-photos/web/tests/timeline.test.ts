@@ -81,7 +81,7 @@ describe("Photos timeline", () => {
     const app = open();
 
     await screen.findByRole("listbox", { name: "Photo timeline" });
-    expect(app.requests[0]?.path).toBe("/api/photos/v1/timeline/buckets");
+    expect(app.requests.map((request) => request.path)).toContain("/api/photos/v1/timeline/buckets");
 
     for (const row of monthRows) {
       expect(app.element.querySelector(`[data-month-key="${row.key}"]`)).not.toBeNull();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { screen, waitFor } from "@testing-library/svelte";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import { pageStatus } from "../status.ts";
@@ -102,16 +102,18 @@ async function tabTo(target: HTMLElement) {
 
 describe("Photos Archive view in a real browser", () => {
   it("archive_view_by_keyboard_and_last_item_focus", async () => {
+    // A wide window: the views are in the sidebar.
+    await page.viewport(1280, 800);
     start([tile(1, false), tile(2, true), tile(3, false)]);
     await waitFor(() => {
       expect(options()).toHaveLength(2);
     });
-    await tabTo(screen.getByRole("radio", { name: "All photos" }));
+    await tabTo(screen.getByRole("button", { name: "Archive" }));
 
-    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {
-      expect(screen.getByRole<HTMLInputElement>("radio", { name: "Archive" }).checked).toBe(true);
+      expect(screen.getByRole("button", { name: "Archive" }).getAttribute("aria-current")).toBe("page");
     });
     await waitFor(() => {
       expect(options()).toHaveLength(1);
@@ -135,7 +137,7 @@ describe("Photos Archive view in a real browser", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Archive" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
     });
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("Unarchived");

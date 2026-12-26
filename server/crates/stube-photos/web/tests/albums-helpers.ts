@@ -66,6 +66,8 @@ afterEach(() => {
 export interface Options {
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers the sidebar's reads of the lists, which are empty otherwise. */
+  readonly sidebar?: ((url: URL) => Response | Promise<Response>) | undefined;
   /** Answers any other request first; `undefined` leaves it to the defaults. */
   readonly other?: ((url: URL, init?: RequestInit) => Response | Promise<Response> | undefined) | undefined;
   /** Answers `GET /albums/{id}/assets`; `count` is the number of such reads so far, this one included. */
@@ -138,6 +140,11 @@ export function open(path: string, options: Options = {}) {
       details.push(url.pathname);
       return Promise.resolve(options.detail?.(url, details.length) ?? new Response(null, { status: 404 }));
     }
+    // The sidebar asks in the largest pages; its reads are not the ones a test scripts.
+    if (url.pathname === "/api/photos/v1/albums" && url.searchParams.has("limit"))
+      return Promise.resolve(options.sidebar?.(url) ?? json({ items: [], next_cursor: null })).then(
+        (response) => response.clone(),
+      );
     if (url.pathname === "/api/photos/v1/albums") {
       // The count on the switch reads the shared list beside every visit; reads are counted
       // for the member's own list.

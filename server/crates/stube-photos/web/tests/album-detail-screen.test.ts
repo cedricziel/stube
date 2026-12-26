@@ -96,7 +96,7 @@ describe("Album detail screen", () => {
     open(albumPath(A), { detail: found });
     await heading("Album 1");
 
-    expect(within(nav()).getByRole("button", { name: "Albums" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav()).getByRole("button", { name: "All albums" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBeNull();
   });
 
