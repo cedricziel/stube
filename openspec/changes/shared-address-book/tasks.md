@@ -30,3 +30,23 @@
 ## 7. Photos
 
 - [x] 7.1 Accept cards of up to 1 MiB (migration 2 relaxes the size check) and bound multiget card data to 16 MiB; prove with `stube` `tests/contacts.rs::a_card_with_an_embedded_photo_is_kept` and `stube-contacts` `a_large_multiget_answers_what_fits_and_the_rest_on_asking_again`
+
+## 8. Browse household contacts
+
+- [x] 8.1 Start with `shared_directory_parity` for two members, denied refresh and a bounded REST and MCP projection of imported vCards.
+
+## 9. Find a number on web
+
+- [ ] 9.1 Start with `finds shared numbers and clears on denial` in the mounted module. Declare navigation, search and refresh.
+
+## 10. Maintain a number
+
+- [ ] 10.1 Start with `shared_number_parity` for creation, conditional correction, retries, export and denial via REST and MCP.
+
+## 11. Save a shared contact
+
+- [ ] 11.1 Start with `creates and corrects a shared number` for in-place forms, conflicts and denied saves. Document cross-client verification.
+
+## 12. Host Contacts inside Hub
+
+- [ ] 12.1 Start with `contacts_open_inside_hub` to verify the authenticated in-app view. Request Contacts scopes only on servers advertising the module.
