@@ -68,6 +68,8 @@ Choose **Shared with me** above the list to see the albums other people in your 
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 
+Videos work the same way: open one and choose **Save to device**, or **Send copy** to hand the original to another app or person. A video goes unchanged, so it can include where and when it was taken. Videos over 2 GB cannot be saved or sent from the app; open Stube in a browser to download them.
+
 To stop seeing an album, open it, choose **More actions** (⋮), then **Leave album**, and confirm with **Leave**. An album shared with everyone in the household cannot be left; the app says so.
 
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)

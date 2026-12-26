@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
-use stube_db::{Db, DbError};
+use stube_db::{Db, DbError, InstanceTx};
 use stube_sdk::AccountId;
 use stube_sdk::sealer::{SealError, Sealer};
 use subtle::ConstantTimeEq;
@@ -137,6 +137,57 @@ impl std::fmt::Debug for Passwords {
     }
 }
 
+/// A first password, ready to be saved with the account it is for.
+pub struct PreparedPassword {
+    account: AccountId,
+    phc: String,
+    totp_sealed: Vec<u8>,
+    totp_step: i64,
+}
+
+impl std::fmt::Debug for PreparedPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedPassword").finish_non_exhaustive()
+    }
+}
+
+impl PreparedPassword {
+    pub(crate) const fn account(&self) -> AccountId {
+        self.account
+    }
+
+    pub(crate) async fn insert_in(
+        &self,
+        tx: &mut InstanceTx,
+        now: time::OffsetDateTime,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO core.password_credentials \
+               (account_id, phc, totp_secret_sealed, totp_last_step, updated_at) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(self.account)
+        .bind(&self.phc)
+        .bind(&self.totp_sealed)
+        .bind(self.totp_step)
+        .bind(now)
+        .execute(tx.conn())
+        .await?;
+        Ok(())
+    }
+}
+
+fn check_length(password: &str) -> Result<(), PasswordError> {
+    let chars = password.chars().count();
+    if chars < MIN_PASSWORD_CHARS {
+        return Err(PasswordError::TooShort);
+    }
+    if chars > MAX_PASSWORD_CHARS {
+        return Err(PasswordError::TooLong);
+    }
+    Ok(())
+}
+
 impl Passwords {
     /// The service on `db`, sealing with `sealer`.
     #[must_use]
@@ -190,13 +241,7 @@ impl Passwords {
         secret: &TotpSecret,
         code: &str,
     ) -> Result<(), PasswordError> {
-        let chars = password.chars().count();
-        if chars < MIN_PASSWORD_CHARS {
-            return Err(PasswordError::TooShort);
-        }
-        if chars > MAX_PASSWORD_CHARS {
-            return Err(PasswordError::TooLong);
-        }
+        check_length(password)?;
         let phc = hash(Zeroizing::new(password.to_owned())).await?;
         let sealed = self.sealer.seal(
             TOTP_SEAL_PURPOSE,
@@ -250,6 +295,36 @@ impl Passwords {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// The password and authenticator of an account that does not exist yet, checked and
+    /// hashed but not stored: see [`PreparedPassword`].
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordError::TooShort`], [`PasswordError::TooLong`] or
+    /// [`PasswordError::InvalidTotpCode`].
+    pub async fn prepare_first(
+        &self,
+        account: AccountId,
+        password: &str,
+        secret: &TotpSecret,
+        code: &str,
+    ) -> Result<PreparedPassword, PasswordError> {
+        check_length(password)?;
+        let totp_step = secret
+            .verify(code, self.clock.now_unix(), 0)
+            .ok_or(PasswordError::InvalidTotpCode)?;
+        Ok(PreparedPassword {
+            account,
+            phc: hash(Zeroizing::new(password.to_owned())).await?,
+            totp_sealed: self.sealer.seal(
+                TOTP_SEAL_PURPOSE,
+                account.uuid().as_bytes(),
+                secret.as_bytes(),
+            )?,
+            totp_step,
+        })
     }
 
     /// Checks username, password and TOTP code together and returns the

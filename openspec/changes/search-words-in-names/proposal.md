@@ -10,7 +10,7 @@ A person who saves `Mietvertrag.txt` expects `Mietvertrag` to find it, and today
 - Quoted text splits like the index (`"steuer_2026"` is the phrase `steuer 2026`). A `-word` exclusion keeps its meaning, and a negated term that holds separators becomes a negated phrase (`-pdf.txt` excludes `pdf.txt`, it does not require `txt`).
 - A document titled exactly like the query ranks first, ahead of longer names that share its words.
 - Documents indexed before this change are rewritten in the background by the recurring job `core.search-refold` (every five minutes, per household, 500 rows per transaction, from the stored title and body, no module and no blob involved). Until a row is rewritten it is matched the old way, so nothing becomes unfindable while the job runs.
-- After the rewrite the same job starts one reindex per household. A text file whose NUL characters kept it out of the index (`search-storable-text`) was never stored, so only paging the sources brings it back.
+- A household whose job rewrote old documents also gets one reindex; a household with none gets no automatic run. A text file whose NUL characters kept it out of the index (`search-storable-text`) was never stored, so only paging the sources brings it back.
 - Migration `0003_search_fold`: three functions, a `fold` column (1 old, 2 folded) and a partial index over the rows still to rewrite. Schema only; rollback is in the file.
 
 ## Capabilities

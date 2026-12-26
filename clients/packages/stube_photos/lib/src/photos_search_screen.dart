@@ -28,8 +28,9 @@ const photosSearchEmptyHint =
 
 /// The Library's search screen (photos-online-search group 7).
 ///
-/// It sends a query only when a person submits one with Enter, shows the results in the shared
-/// media grid and pages on scroll. Results, queries and decoded images live in memory only and end
+/// It sends a query when a person presses Enter, or 200 ms after they stop typing at least two
+/// characters, shows the results in the shared media grid and pages on scroll. The results of the
+/// previous query stay, marked as updating, while a typed query loads. Results, queries and decoded images live in memory only and end
 /// with this screen.
 class PhotosSearchScreen extends StatefulWidget {
   /// Creates the screen for the account whose thumbnails are keyed by [accountKey].
@@ -503,10 +504,18 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     (tile ?? _resultsHeading).requestFocus();
   }
 
+  /// The generation of the results the images belong to.
+  var _imagesGeneration = 0;
+
   /// Rebuilds, and drops every image of results that are gone.
   void _changed() {
     if (_controller.phase != PhotosSearchPhase.results &&
         _controller.phase != PhotosSearchPhase.loading) {
+      _clearImages();
+    }
+    // Results that were replaced, such as by a typed query's answer, take their images with them.
+    if (_controller.generation != _imagesGeneration) {
+      _imagesGeneration = _controller.generation;
       _clearImages();
     }
     if (!mounted) return;
@@ -635,6 +644,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _fieldFocus.requestFocus();
   }
 
+  /// The field changed: the controller sends the text after the pause, replacing what is in
+  /// flight. Nothing typed on the way is kept.
+  void _typed(String text) {
+    if (_availabilityNow != _Availability.ready) return;
+    _controller.typing(text);
+  }
+
   void _submit(String text) {
     if (_availabilityNow != _Availability.ready) return;
     _dropLoadingFocus();
@@ -685,6 +701,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 autofocus: widget.focusQueryOnOpen && ready,
                 enabled: ready,
                 textInputAction: TextInputAction.search,
+                onChanged: _typed,
                 onSubmitted: _submit,
                 decoration: InputDecoration(
                   labelText: 'Search photos',
@@ -789,7 +806,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       PhotosSearchPhase.idle => const StubeEmptyState(
         icon: 'search',
         title: 'Search your photos',
-        description: 'Type a word and press Enter.',
+        description: 'Type a word to search.',
       ),
       PhotosSearchPhase.loading => _Live(
         child: Focus(
@@ -798,7 +815,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           child: const StubeLoading(label: 'Searching'),
         ),
       ),
-      PhotosSearchPhase.noMatches => const _Live(child: _EmptyStatement()),
+      PhotosSearchPhase.noMatches => _Live(
+        child: _EmptyStatement(
+          // Under three letters the server finds whole words only.
+          shortQuery: controller.query.runes.length < 3,
+        ),
+      ),
       PhotosSearchPhase.disabled => _Live(
         child: Focus(
           focusNode: _disabledHeading,
@@ -874,6 +896,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
             ),
           );
         }
+        final updating = controller.pendingQuery != null;
         return Column(
           children: <Widget>[
             Padding(
@@ -886,8 +909,11 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 child: Focus(
                   focusNode: _resultsHeading,
                   skipTraversal: true,
+                  // A live region: the heading is spoken when the results of a new text settle,
+                  // once, not for every letter and without a number (a page is never a total).
                   child: Semantics(
                     header: true,
+                    liveRegion: true,
                     child: Text(
                       'Results for \u201c${controller.query}\u201d',
                       style: Theme.of(context).textTheme.titleSmall,
@@ -896,6 +922,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 ),
               ),
             ),
+            // The results are those of the previous text while the typed one loads.
+            if (updating)
+              const LinearProgressIndicator(
+                minHeight: 2,
+                semanticsLabel: 'Updating results',
+              ),
             Expanded(
               child: NotificationListener<ScrollMetricsNotification>(
                 onNotification: (notification) {
@@ -1059,13 +1091,18 @@ class _Live extends StatelessWidget {
 }
 
 class _EmptyStatement extends StatelessWidget {
-  const _EmptyStatement();
+  const _EmptyStatement({required this.shortQuery});
+
+  /// Whether the query is too short for the server to match the start of a word.
+  final bool shortQuery;
 
   @override
-  Widget build(BuildContext context) => const StubeEmptyState(
+  Widget build(BuildContext context) => StubeEmptyState(
     icon: 'search',
     title: photosSearchEmptyTitle,
-    description: photosSearchEmptyHint,
+    description: shortQuery
+        ? 'Try a whole word or at least three letters.'
+        : photosSearchEmptyHint,
   );
 }
 
