@@ -15,9 +15,9 @@ Unblocks groups 3 and 4. Tests in `server/crates/stube-photos/web/tests/`: `uplo
 
 - [x] 2.1 Accept or refuse files by type and extension; prove with `extension_decides_without_a_type`, `other_types_are_refused`.
 - [x] 2.2 Find the destination; prove with `private_folder_is_reused`, `a_shared_or_linked_folder_is_passed_over_for_the_next_name`, `a_file_of_that_name_is_passed_over`, `shared_home_waits_for_upload_anyway`, `refused_check_sends_nothing`, `no_home_space_is_said`. The queue runs it for every batch (`check_runs_for_every_batch`, `cancelled_batch_creates_nothing`, in 2.3).
-- [ ] 2.3 Look up, upload and create each file; prove with `known_content_is_not_sent`, `identical_files_upload_once`, `unseen_copy_uploads_as_new`, `taken_name_is_renamed`, `lost_create_keeps_its_key`.
-- [ ] 2.4 Cancel, retry and name failures; prove with `cancel_leaves_the_others`, `too_large_fails_one_file`, `full_storage_fails_the_queued_files`.
-- [ ] 2.5 Wait for the asset and add it to the album; prove with `known_content_joins_the_album`, `late_asset_retries_only_the_album_step`, `denied_add_keeps_the_photo`, `skipped_asset_is_a_failed_add`, `lost_add_keeps_its_key`.
+- [x] 2.3 Look up, upload and create each file; prove with `known_content_is_not_sent`, `identical_files_upload_once`, `unseen_copy_uploads_as_new`, `taken_name_is_renamed`, `lost_create_keeps_its_key`, `retry_after_sharing_does_not_use_the_shared_folder`, `retry_with_a_home_shared_since_waits_for_upload_anyway`, `busy_while_waiting_for_the_album`.
+- [x] 2.4 Cancel, retry and name failures; prove with `cancel_leaves_the_others`, `too_large_fails_one_file`, `full_storage_fails_the_queued_files`, `more_files_keep_the_failed_rows`, `a_blob_the_server_dropped_is_sent_again`, `cancel_after_the_save_says_it_is_in_the_library`, `clear_empties_the_list_of_what_is_over`.
+- [x] 2.5 Wait for the asset and add it to the album; prove with `known_content_joins_the_album`, `late_asset_retries_only_the_album_step`, `denied_add_keeps_the_photo`, `skipped_asset_is_a_failed_add`, `lost_add_keeps_its_key`.
 
 ## 3. Upload on the timeline (scope `photos`)
 

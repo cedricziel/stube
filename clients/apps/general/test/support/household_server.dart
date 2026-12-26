@@ -198,10 +198,11 @@ class HouseholdServer {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
-    final content = RegExp(r'^/api/files/v1/files/([^/]+)/content$')
-        .firstMatch(request.url.path);
+    final content = RegExp(
+      r'^/api/files/v1/(?:files/([^/]+)/content|folders/([^/]+)/archive)$',
+    ).firstMatch(request.url.path);
     if (content != null) {
-      final id = content.group(1)!;
+      final id = content.group(1) ?? content.group(2)!;
       contentReads.add((
         id: id,
         household: household,
