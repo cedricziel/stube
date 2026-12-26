@@ -43,14 +43,24 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
   bool _busy = false;
   bool _opening = false;
   StubeProblem? _problem;
-  String _submitted = '';
+  late String _submitted = widget.initialQuery;
+  bool _visible = false;
+  bool _foreground = true;
   SearchResponse? _page;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.initialQuery.isNotEmpty) unawaited(_search());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = ModalRoute.isCurrentOf(context) == true;
+    if (visible == _visible) return;
+    _visible = visible;
+    _refreshVisibility();
   }
 
   @override
@@ -62,8 +72,13 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _refreshVisibility();
+  }
+
+  void _refreshVisibility() {
     if (_submitted.isEmpty) return;
-    if (state == AppLifecycleState.resumed) {
+    if (_visible && _foreground) {
       unawaited(_search());
     } else {
       setState(_reset);
@@ -86,7 +101,8 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
     });
     if (!_busy) return;
     final run = _run;
-    bool current() => mounted && run == _run;
+    bool current() =>
+        mounted && run == _run && ModalRoute.of(context)!.isCurrent;
     try {
       final page = await widget.search(_submitted, cursor, current);
       if (current()) setState(() => _page = page);
@@ -110,7 +126,8 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
   Future<void> _open(SearchItem item) async {
     if (_opening) return;
     final run = ++_run;
-    bool current() => mounted && run == _run;
+    bool current() =>
+        mounted && run == _run && ModalRoute.of(context)!.isCurrent;
     setState(() => _opening = true);
     if (!await widget.open(item, current) && current()) {
       ScaffoldMessenger.of(

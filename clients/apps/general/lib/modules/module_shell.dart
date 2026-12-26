@@ -519,7 +519,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         '$origin/app/${item.type_}/${Uri.encodeComponent(item.id)}';
     String? source(SearchItem item) {
       final url = address(item);
-      if (item.type_ == 'files/file' &&
+      if ((item.type_ == 'files/file' || item.type_ == 'files/folder') &&
           _hostsFiles &&
           FilesLink.parse(url, origin).$1?.id == item.id) {
         return 'Files';

@@ -492,6 +492,7 @@ void main() {
     final trip = [
       for (final (key, type, title) in [
         (id, 'files/file', 'Itinerary.md'),
+        (id.replaceFirst(':file:', ':folder:'), 'files/folder', 'Maps'),
         (photosAsset, 'photos/asset', 'Garden'),
       ])
         {
@@ -534,7 +535,9 @@ void main() {
       await findTrip(tester);
       final file = find.text('Itinerary.md');
       final photo = find.text('Garden');
-      expect(tester.getTopLeft(file).dy, lessThan(tester.getTopLeft(photo).dy));
+      final folder = tester.getTopLeft(find.text('Maps')).dy;
+      expect(tester.getTopLeft(file).dy, lessThan(folder));
+      expect(folder, lessThan(tester.getTopLeft(photo).dy));
       await tester.tap(file);
       await turnPage(tester);
       expect(households.resolves.single.ids, [id]);
@@ -553,6 +556,30 @@ void main() {
       await searchPage(tester);
       expect(photo, findsNothing);
       expect(find.text('No matches'), findsOneWidget);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('trip_search_refreshes_when_uncovered', (tester) async {
+      await findTrip(tester);
+      final nav = Navigator.of(tester.element(find.byType(TextField)));
+      unawaited(
+        nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+      );
+      await turnPage(tester);
+      server.tripHits = [];
+      nav.pop();
+      await turnPage(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(find.text('No matches'), findsOneWidget);
+    });
+
+    testWidgets('trip_search_photo_revoked_before_tap', (tester) async {
+      await findTrip(tester);
+      server.hidden = true;
+      await tester.tap(find.text('Garden'));
+      await turnPage(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(server.count('$assetPath/thumbnail/preview'), 0);
       expect(launched, isEmpty);
     });
 
