@@ -1,10 +1,11 @@
 import { caseFold } from "unicode-case-folding";
 
-type Entry = Directory | FileSystemFileHandle;
-interface Directory {
+type LocalFile = Pick<FileSystemFileHandle,"name"|"kind"|"getFile">;
+export type Entry = Directory | LocalFile;
+export interface Directory {
   kind: "directory";
   name: string;
-  values(): AsyncIterable<Entry>;
+  values(): AsyncIterable<Entry> | Iterable<Entry>;
 }
 
 export const picker = window as Window & {
@@ -13,7 +14,7 @@ export const picker = window as Window & {
 
 export interface Source {
   path: string;
-  handle?: FileSystemFileHandle;
+  handle?: LocalFile;
   file?: File;
 }
 

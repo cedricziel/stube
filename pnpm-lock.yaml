@@ -256,6 +256,9 @@ importers:
       '@stube/ui':
         specifier: workspace:*
         version: link:../../../../web/packages/ui
+      '@zip.js/zip.js':
+        specifier: 2.28.1
+        version: 2.28.1
       svelte:
         specifier: 'catalog:'
         version: 5.60.2(@typescript-eslint/types@8.74.0)
@@ -957,6 +960,10 @@ packages:
 
   '@vitest/utils@5.1.2':
     resolution: {integrity: sha512-SledZ6XVTrtJlEs3ecDbuFWddjmc4QFCs1biOOaLjZGn6EHRwZuTJxgRN8KjHEb6a79XRIEdH9BtbFFXVelQKQ==}
+
+  '@zip.js/zip.js@2.28.1':
+    resolution: {integrity: sha512-jjCZcxr1v5T+JqNSJM+/YigC41JRMQmXra97eAlSC3O1hVL0Om25Fs8/iBaHu96s2xEibBM+QHQWaIfbbF4cRA==}
+    engines: {bun: '>=0.7.0', deno: '>=1.0.0', node: '>=18.0.0'}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -2233,6 +2240,8 @@ snapshots:
       '@vitest/pretty-format': 5.1.2
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
+
+  '@zip.js/zip.js@2.28.1': {}
 
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:

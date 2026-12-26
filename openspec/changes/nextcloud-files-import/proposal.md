@@ -31,7 +31,7 @@ This trial copies current accessible files and folders only. It excludes ongoing
 
 A member who already syncs Nextcloud can inspect one local folder in Files web without installing the terminal client. First show the size and exclusions before any upload. Follow with guarded copying, recovery and an in-app trial. The local preview changes no REST or MCP operation.
 
-Use Files → Upload → Preview Nextcloud folder on web. For the same Stube account, compare GET /api/files/v1/folders/{id}/children with files_list after the copy. Files in the General app still needs an in-app source picker and device proof under [#1825](https://github.com/cedricziel/stube/issues/1825).
+Use Files → Upload → Preview Nextcloud folder on web. For the same Stube account, compare GET /api/files/v1/folders/{id}/children with files_list after the copy. The General host test covers ZIP selection and recovery in Chromium. Native picker and device storage proof remain open under [#1825](https://github.com/cedricziel/stube/issues/1825).
 
 ## General app
 
