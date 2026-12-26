@@ -15,6 +15,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/library_grid_viewport.dart';
 import 'support/semantics_labels.dart';
+import 'support/vertical_scrollable.dart';
 
 Uint8List _pngWide(int width) {
   final crcTable = List<int>.generate(256, (n) {
@@ -239,7 +240,7 @@ void main() {
   Finder gridScrollable() => find
       .descendant(
         of: find.byType(PhotosLibraryTimelineGrid),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
       )
       .first;
 

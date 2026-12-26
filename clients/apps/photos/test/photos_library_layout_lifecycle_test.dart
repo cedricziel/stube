@@ -13,6 +13,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 void main() {
   late Directory locks;
@@ -57,7 +58,8 @@ void main() {
       final theme = Theme.of(
         tester.element(find.byType(PhotosLibraryTimelineGrid)),
       ).textTheme;
-      expect(_headingStyle(tester), theme.headlineSmall);
+      expect(_headingStyle(tester)!.fontSize, theme.headlineSmall!.fontSize);
+      expect(_headingStyle(tester)!.fontWeight, theme.titleLarge!.fontWeight);
 
       final tiles = find.byType(StubeMediaTile);
       final rects = [for (var i = 0; i < 7; i++) tester.getRect(tiles.at(i))];
@@ -115,7 +117,7 @@ void main() {
 
     final scrollable = find.descendant(
       of: find.byType(PhotosLibraryTimelineGrid),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
     position.jumpTo(position.maxScrollExtent);

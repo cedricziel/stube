@@ -25,7 +25,11 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
     required this.onAction,
     this.actionLabel = 'Select',
     this.actionWaiting = false,
+    this.stacked = false,
   });
+
+  /// Whether the month takes the whole width, above the count and the button.
+  final bool stacked;
 
   final String actionLabel;
   final bool actionWaiting;
@@ -45,7 +49,7 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
       child: Text(
         monthLabel,
         key: const ValueKey('photos-library-month-heading'),
-        style: compact ? text.titleMedium : text.headlineSmall,
+        style: _monthStyle(text, compact: compact),
         softWrap: true,
       ),
     );
@@ -68,14 +72,34 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
             children: [heading, meta],
           );
     if (onAction == null && !actionWaiting) return labels;
+    final button = TextButton(onPressed: onAction, child: Text(actionLabel));
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          heading,
+          Row(
+            children: [
+              Expanded(child: meta),
+              button,
+            ],
+          ),
+        ],
+      );
+    }
     return Row(
       children: [
         Expanded(child: labels),
-        TextButton(onPressed: onAction, child: Text(actionLabel)),
+        button,
       ],
     );
   }
 }
+
+/// The month heading: its own size, at the weight of a title.
+TextStyle? _monthStyle(TextTheme text, {required bool compact}) => compact
+    ? text.titleMedium
+    : text.headlineSmall?.copyWith(fontWeight: text.titleLarge?.fontWeight);
 
 String _countLabel(MaterialLocalizations localizations, int tiles) =>
     '${localizations.formatDecimal(tiles)} ${tiles == 1 ? 'item' : 'items'}';

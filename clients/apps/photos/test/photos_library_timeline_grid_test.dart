@@ -398,6 +398,38 @@ void main() {
     expect(retries, 1);
   });
 
+  testWidgets('month_names_are_measured_once_for_each_list_and_text_size', (
+    tester,
+  ) async {
+    _phone(tester);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final keys = [for (var m = 1; m <= 12; m++) '2019-${'$m'.padLeft(2, '0')}'];
+    Widget grid(List<String> keys) => _app(
+      PhotosLibraryTimelineGrid(
+        months: [for (final key in keys) _month(key, 3)],
+      ),
+    );
+    int measured() => PhotosLibraryTimelineGrid.debugMonthsMeasured;
+
+    await tester.pumpWidget(grid(keys));
+    await tester.pumpAndSettle();
+    final first = measured();
+
+    // A new list of the same months, as every thumbnail's arrival makes.
+    await tester.pumpWidget(grid(keys));
+    await tester.pumpAndSettle();
+    expect(measured(), first);
+
+    await tester.pumpWidget(grid([...keys, '2018-12']));
+    await tester.pumpAndSettle();
+    expect(measured(), greaterThan(first));
+
+    final more = measured();
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await tester.pumpAndSettle();
+    expect(measured(), greaterThan(more));
+  });
+
   testWidgets('a_long_note_stays_inside_its_heading', (tester) async {
     for (final scale in [1.0, 2.0, 3.0]) {
       for (final size in [const Size(320, 400), const Size(320, 700)]) {

@@ -11,6 +11,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 /// The drag handle of the one list, on the real Library screen.
 void main() {
@@ -186,7 +187,7 @@ class _Rig {
         find
             .descendant(
               of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
+              matching: verticalScrollable,
             )
             .first,
       )

@@ -14,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/search_tab.dart';
+import 'support/vertical_scrollable.dart';
 
 const _july = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
 const _june = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
@@ -208,7 +209,7 @@ void main() {
 
     Future<void> toOldest(WidgetTester tester) async {
       final position = tester
-          .state<ScrollableState>(find.byType(Scrollable).first)
+          .state<ScrollableState>(verticalScrollable.first)
           .position;
       position.jumpTo(position.maxScrollExtent);
       await tester.pump();
