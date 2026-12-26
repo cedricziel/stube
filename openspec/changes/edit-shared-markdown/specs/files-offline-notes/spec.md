@@ -35,3 +35,10 @@ Files SHALL support the same explicit rename policy on REST create and MCP write
 - **WHEN** an editor asks either surface to rename on conflict and repeats the same Idempotency-Key
 - **THEN** each operation returns its assigned name without creating another sibling or replacing the original
 - **AND** an unreadable parent returns HTTP 404 `urn:stube:problem:not-found` on either surface
+
+#### Scenario: Preserve the existing write safeguards
+
+- **WHEN** a caller omits `on_conflict` or supplies `fail` to `files_write` for an existing name
+- **THEN** the tool refuses with HTTP 409 `urn:stube:problem:files:name-conflict`
+- **AND** `rename` combined with `private_home_only: true` returns HTTP 403 `urn:stube:problem:forbidden`
+- **AND** `replace` is outside the tool input schema and no existing bytes change
