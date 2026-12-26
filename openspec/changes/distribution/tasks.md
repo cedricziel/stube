@@ -56,7 +56,7 @@ Requires: core-foundation group 7 ("`stube-db`: pool and migration runner"); cor
 ## 9. What the server says about an update
 Requires: distribution group 8 ("Upgrade command and plan")
 
-- [ ] 9.1 The Compose `upgrade` service runs `stube upgrade` with the destination mounted; prove with `scripts/tests/test_check_deploy.py::test_upgrade_service_runs_the_copy_step`
+- [x] 9.1 The Compose `upgrade` service runs `stube upgrade` with the destination mounted; prove with `scripts/tests/test_check_deploy.py::test_upgrade_service_runs_the_copy_step`, `::test_backup_overlay_gives_the_copy_step_the_destination` and `::test_the_switch_reaches_the_copy_step`
 - [ ] 9.2 The server records whether the update it applied had a copy, and the backup overview and an alert show it; prove with `tests/system_backup.rs::an_update_without_a_copy_is_reported`
 
 ## 10. Admin system endpoints
