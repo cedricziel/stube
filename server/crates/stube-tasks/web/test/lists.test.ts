@@ -13,6 +13,13 @@ test("named lists mix tasks and survive rename", async () => {
     revision: number;
   }[] = [{ id: "one", name: "Shopping", legacy: "shopping", revision: 1 }];
   const tasks: unknown[] = [];
+  const weekly: unknown[] = [];
+  const sam = {
+    id: "sam",
+    display_name: "Sam",
+    username: "sam",
+    role: "member",
+  };
   function respond(path: string, init?: RequestInit) {
     const body =
       typeof init?.body === "string"
@@ -36,20 +43,25 @@ test("named lists mix tasks and survive rename", async () => {
       tasks.push({ ...body, id: "a", revision: 1, checked: false });
       return Response.json(tasks[0]);
     }
+    if (path.endsWith("/chores") && init?.method === "POST") {
+      expect(body).toEqual({
+        title: "Water plants",
+        due_on: "2026-12-29",
+        assignee: sam.id,
+        list_id: "two",
+      });
+      weekly.push({ ...body, id: "b" });
+      return Response.json(weekly[0]);
+    }
     const items = path.endsWith("/lists")
       ? lists
-      : path.endsWith("shopping?list_id=two")
-        ? tasks
-        : path.endsWith("chores?list_id=two")
-          ? [
-              {
-                title: "Water plants",
-                due_on: "2026-12-29",
-                assignee: null,
-                id: "b",
-              },
-            ]
-          : [];
+      : path.endsWith("/members")
+        ? [sam]
+        : path.endsWith("shopping?list_id=two")
+          ? tasks
+          : path.endsWith("chores?list_id=two")
+            ? weekly
+            : [];
     return Response.json({ items, next_cursor: null });
   }
   const view = render(Root, {
@@ -70,19 +82,35 @@ test("named lists mix tasks and survive rename", async () => {
   await click("New list");
   await fill("List name", "Trip");
   await click("Create");
-  await view.findByText("Water plants");
+  await view.findByRole("heading", { name: "Trip" });
+  await view.findByText("Your list is empty.");
   await fill("Task", "Pack");
   await click("Add");
   await view.findByText("Pack");
+  await fill("Task", "Water plants");
+  await fireEvent.click(view.getByLabelText("Repeat weekly"));
+  await fill("Due date", "2026-12-29");
+  await fireEvent.click(view.getByRole("combobox", { name: "Assigned to" }));
+  await fireEvent.click(view.getByRole("option", { name: "Sam" }));
+  await click("Add");
+  await view.findByText("Weekly · Sam · 2026-12-29");
   await click("Rename");
   await fill("List name", "Summer");
   await click("Save");
   await view.findByRole("heading", { name: "Summer" });
   expect(view.getByText("Water plants")).toBeTruthy();
   expect(view.getByText("Pack")).toBeTruthy();
-  ctx.navigate("/shopping");
+  const selectList = async (name: string) => {
+    await fireEvent.click(view.getByRole("combobox", { name: "Lists" }));
+    await fireEvent.click(view.getByRole("option", { name }));
+  };
+  await selectList("Shopping");
   await view.findByText("Your list is empty.");
   expect(view.queryByText("Pack")).toBeNull();
+  expect(view.queryByText("Water plants")).toBeNull();
+  await selectList("Summer");
+  await view.findByText("Pack");
+  expect(view.getByText("Water plants")).toBeTruthy();
 });
 
 test("the same list keeps its draft across aliases and rejected writes", async () => {
