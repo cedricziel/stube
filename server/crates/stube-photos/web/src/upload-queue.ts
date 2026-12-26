@@ -72,6 +72,8 @@ interface Item {
   /** The bytes are in the library; only an album step is left. */
   saved: boolean;
   createKey: string;
+  /** The folder `createKey` was sent with. */
+  parent: string | null;
   addKey: string;
 }
 
@@ -184,6 +186,7 @@ export class UploadQueue {
         blob: null,
         saved: false,
         createKey: `"${crypto.randomUUID()}"`,
+        parent: null,
         addKey: crypto.randomUUID(),
       });
     }
@@ -210,6 +213,8 @@ export class UploadQueue {
     if (item?.state !== "failed" || !item.retryable) return;
     item.state = "queued";
     item.note = null;
+    // The folder may have been shared since the batch's check, so a create asks again.
+    if (!item.saved) item.batch.folder = null;
     item.controller = new AbortController();
     this.#pump();
   }
@@ -423,6 +428,10 @@ export class UploadQueue {
       });
     }
     item.hash ??= item.blob;
+    // Another folder is another body, which may not go under the same key.
+    if (item.parent && item.parent !== parent)
+      item.createKey = `"${crypto.randomUUID()}"`;
+    item.parent = parent;
     try {
       await send(api, "/api/files/v1/files", {
         method: "POST",

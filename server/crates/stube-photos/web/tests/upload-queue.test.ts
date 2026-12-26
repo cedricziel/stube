@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { UploadQueue } from "../src/upload-queue.ts";
-import { ROOT } from "./upload-fake.ts";
+import { folder, ROOT } from "./upload-fake.ts";
 import { fakeServer, HASH } from "./upload-server.ts";
 
 const ALBUM = "stube:photos:album:1";
@@ -160,6 +160,67 @@ describe("UploadQueue", () => {
     // The bytes are with the server already.
     expect(server.routes(UPLOADS)).toHaveLength(1);
     expect(states()).toEqual(["done"]);
+  });
+
+  it("retry_after_sharing_does_not_use_the_shared_folder", async () => {
+    const shared: string[] = [];
+    const server = fakeServer({ shared });
+    let lost = true;
+    server.answer.on = (call) =>
+      call.route === FILES && lost ? server.problem(503) : null;
+    const { queue, states } = setup(server);
+    queue.add([photo()]);
+    await queue.idle();
+    expect(states()).toEqual(["failed"]);
+
+    lost = false;
+    shared.push(folder("Uploaded to Photos"));
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(states()).toEqual(["done"]);
+    const [first, second] = server.routes(FILES);
+    expect(second?.body).toMatchObject({
+      parent: folder("Uploaded to Photos (2)"),
+    });
+    // Another body may not go under the key of the first.
+    expect(second?.key).not.toBe(first?.key);
+  });
+
+  it("retry_with_a_home_shared_since_waits_for_upload_anyway", async () => {
+    const shared: string[] = [];
+    const server = fakeServer({ shared });
+    let lost = true;
+    server.answer.on = (call) =>
+      call.route === FILES && lost ? server.problem(503) : null;
+    const { queue, states } = setup(server);
+    queue.add([photo()]);
+    await queue.idle();
+
+    lost = false;
+    shared.push(ROOT);
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(states()).toEqual(["held"]);
+    expect(server.routes(FILES)).toHaveLength(1);
+  });
+
+  it("busy_while_waiting_for_the_album", async () => {
+    const server = fakeServer();
+    server.answer.indexes = false;
+    let busy: boolean | null = null;
+    const queue: UploadQueue = new UploadQueue({
+      hash: () => Promise.resolve(HASH),
+      pause: () => {
+        busy = queue.busy && queue.items[0]?.state === "adding";
+        server.found[HASH] = "stube:photos:asset:new";
+        return Promise.resolve();
+      },
+    });
+    queue.attach({ api: server.api, progress: vi.fn() });
+    queue.add([photo()], { album: ALBUM });
+    await queue.idle();
+    expect(busy).toBe(true);
+    expect(queue.busy).toBe(false);
   });
 
   it("cancel_leaves_the_others", async () => {
