@@ -2,6 +2,9 @@ part of 'stube.dart';
 
 /// Publish new local documents only after explicit confirmation.
 extension Additions on Pair {
+  /// Whether this pairing sends local-only files and folders.
+  bool get sendsAdditions => _data['create'] == true;
+
   /// Remember this choice for the current pairing only.
   void includeAdditions() {
     if (_data['create'] == true) return;
