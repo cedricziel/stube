@@ -344,6 +344,27 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn a_household_with_nothing_old_gets_no_automatic_reindex() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let id = create_markdown(&f, &token, &root, "Notiz.txt", "Hinweis");
+            wait_for_document(&f, "files/file", id, true, "created").await;
+            promote_admin(&f, f.home).await;
+            let manager = f.token("user", "core:write core:admin", "/api", f.home);
+
+            // The refold job comes due while the household is new, as at a five-minute mark.
+            let job = enqueue_refold(&f).await;
+            wait_for_job_succeeded(&f, job).await;
+
+            assert_eq!(search_run_count(&f, f.home).await, 0);
+            let started = f.rest(&manager, "POST", "/api/v1/search/reindex", Some(json!({})));
+            assert_eq!(started.status, 202, "{}", started.text);
+            assert_eq!(search_run_count(&f, f.home).await, 1);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn files_that_never_got_indexed_come_back_without_a_manual_reindex() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let (token, root) = files_session(&f);
@@ -365,8 +386,43 @@ mod http {
                 .unwrap();
             tx.commit().await.unwrap();
             assert_eq!(hit_ids(&f, &token, "kaution"), Vec::<String>::new());
+            // And a document indexed the old way (`fold = 1`), which is what makes the
+            // refold job reindex the household.
+            let mut tx = stube_sdk::scope::TxSource::begin(
+                &stube_db::ModuleTxSource::core(f.db().clone()),
+                &stube_sdk::TxScope::for_job(f.home, "search.test"),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv) \
+                 SELECT $1, gen_random_uuid(), 'files/file', 1, 'Notiz.txt', 'Hinweis', \
+                        'simple', '{}', now(), now(), generation, \
+                        to_tsvector('simple', 'Notiz.txt Hinweis') \
+                 FROM core.search_settings WHERE household_id = core.current_household()",
+            )
+            .bind(f.home)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
 
-            // The recurring refold job, due within five minutes of the upgrade.
+            enqueue_refold(&f).await;
+
+            wait_for_document(&f, "files/file", id, true, "reindexed after the upgrade").await;
+            let expected = vec![format!("stube:files:file:{id}")];
+            assert_eq!(hit_ids(&f, &token, "kaution"), expected);
+            assert_eq!(hit_ids(&f, &token, "entwurf"), expected);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        /// The recurring refold job coming due, as it does within five minutes of an
+        /// upgrade: one is enqueued beside the household's last index job.
+        async fn enqueue_refold(f: &Fixture) -> uuid::Uuid {
+            let job = uuid::Uuid::now_v7();
             let mut tx = f.db().instance_tx().await.unwrap();
             let queue: String = sqlx::query_scalar(
                 "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, \
@@ -378,7 +434,7 @@ mod http {
                  RETURNING queue",
             )
             .bind(f.home)
-            .bind(uuid::Uuid::now_v7())
+            .bind(job)
             .fetch_one(tx.conn())
             .await
             .unwrap();
@@ -388,12 +444,30 @@ mod http {
                 .await
                 .unwrap();
             tx.commit().await.unwrap();
+            job
+        }
 
-            wait_for_document(&f, "files/file", id, true, "reindexed after the upgrade").await;
-            let expected = vec![format!("stube:files:file:{id}")];
-            assert_eq!(hit_ids(&f, &token, "kaution"), expected);
-            assert_eq!(hit_ids(&f, &token, "entwurf"), expected);
-            f.stop().await;
+        #[cfg(feature = "files")]
+        async fn wait_for_job_succeeded(f: &Fixture, job: uuid::Uuid) {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let state: String =
+                    sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = $1")
+                        .bind(job)
+                        .fetch_one(tx.conn())
+                        .await
+                        .unwrap();
+                tx.commit().await.unwrap();
+                if state == "succeeded" {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the refold job is still {state}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
         }
 
         #[cfg(feature = "files")]

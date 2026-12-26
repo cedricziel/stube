@@ -3,7 +3,8 @@
 //!
 //! Such a row has `fold = 1`. A query matches it the old way until this job has rebuilt
 //! its vector from the stored title and body with `core.search_tsv`, so search stays
-//! usable throughout. Nothing is read from a module and no blob is opened.
+//! usable throughout. Nothing is read from a module and no blob is opened. A household
+//! with such rows also gets one reindex; one without them gets none.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -83,8 +84,10 @@ impl SearchService {
         }
     }
 
-    /// One transaction: rewrites a batch, or, when nothing is left, makes sure the
-    /// household is reindexed once and completes the job. Returns the rows rewritten.
+    /// One transaction: rewrites a batch and, when it rewrote old documents, makes sure
+    /// the household is reindexed once; completes the job when nothing is left. Returns
+    /// the rows rewritten. Starting the reindex in the transaction that rewrites rows
+    /// means a run cut short cannot lose it.
     async fn refold_step(&self, ctx: &JobCtx, scope: &TxScope) -> Result<u64, String> {
         let mut tx = self
             .tx_source
@@ -94,10 +97,11 @@ impl SearchService {
         let rewritten = refold_batch(&mut tx)
             .await
             .map_err(|error| error.to_string())?;
-        if rewritten == 0 {
+        if rewritten > 0 {
             self.reindex_once(&mut tx)
                 .await
                 .map_err(|problem| format!("{problem:?}"))?;
+        } else {
             ctx.complete_in(&mut tx)
                 .await
                 .map_err(|error| error.to_string())?;
@@ -108,11 +112,14 @@ impl SearchService {
         Ok(rewritten)
     }
 
-    /// Starts the one reindex a household gets after an upgrade, unless it had one.
-    /// A text file whose NUL characters kept it out of the index before they were
-    /// dropped (search-storable-text) was never stored, so no rewrite of stored rows
-    /// can bring it back; only paging the sources does. A household whose run failed
-    /// is not retried; a manager can start another.
+    /// Starts the one reindex a household gets after an upgrade, unless it had one. Only
+    /// a household with documents indexed the old way gets it: a household that has
+    /// none (new, or never indexed) has nothing to repair, and an automatic run there
+    /// would only compete with the runs people start. A text file whose NUL characters
+    /// kept it out of the index before they were dropped (search-storable-text) was
+    /// never stored, so no rewrite of stored rows can bring it back; only paging the
+    /// sources does. A household whose run failed is not retried; a manager can start
+    /// another.
     async fn reindex_once(&self, tx: &mut HouseholdTx) -> Result<(), Problem> {
         let had_one: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core.search_reindex_runs \
@@ -506,9 +513,55 @@ mod tests {
         assert_eq!(runs(&fixture, fixture.other).await, []);
     }
 
+    /// `count` documents the current code indexed: `fold = 2`.
+    async fn current(fixture: &Fixture, household: HouseholdId, count: i32) {
+        fixture.legacy(household, "current", count).await;
+        let mut tx = fixture.begin(household).await;
+        sqlx::query("UPDATE core.search_documents SET fold = 2")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_new_household_gets_no_automatic_reindex() {
+        let fixture = Fixture::new().await;
+
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+
+        assert_eq!(runs(&fixture, fixture.household).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_household_with_only_current_documents_gets_no_automatic_reindex() {
+        let fixture = Fixture::new().await;
+        current(&fixture, fixture.household, 3).await;
+
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+
+        assert_eq!(runs(&fixture, fixture.household).await, []);
+    }
+
+    #[tokio::test]
+    async fn many_old_documents_start_one_reindex() {
+        let fixture = Fixture::new().await;
+        // Two batches, one run.
+        fixture.legacy(fixture.household, "doc", 501).await;
+
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+
+        assert_eq!(fixture.unfolded(fixture.household).await, 0);
+        assert_eq!(
+            runs(&fixture, fixture.household).await,
+            [(true, "queued".to_owned())]
+        );
+    }
+
     #[tokio::test]
     async fn a_run_someone_started_is_not_doubled_and_the_household_still_gets_its_own() {
         let fixture = Fixture::new().await;
+        fixture.legacy(fixture.household, "first", 2).await;
         let mut tx = fixture.begin(fixture.household).await;
         sqlx::query(
             "INSERT INTO core.search_reindex_runs \
@@ -533,6 +586,7 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
+        fixture.legacy(fixture.household, "second", 2).await;
         assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
         assert_eq!(
             runs(&fixture, fixture.household).await,
