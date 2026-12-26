@@ -190,8 +190,8 @@
     gap: var(--space-1);
     padding: 0 var(--space-1);
     border-radius: var(--radius-sm);
-    background: var(--scrim);
-    color: var(--on-accent);
+    background: var(--media);
+    color: var(--on-media);
     font: var(--type-meta);
     font-variant-numeric: tabular-nums;
     pointer-events: none;
