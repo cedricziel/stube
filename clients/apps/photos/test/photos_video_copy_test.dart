@@ -86,8 +86,10 @@ void main() {
   Future<void> run(WidgetTester tester) async {
     // Ends as soon as a copy arrived; a loaded machine needs the rest.
     for (var i = 0; i < 200; i++) {
-      if (i >= 40 && (saver.saved.isNotEmpty || sharer.shared.isNotEmpty))
+      final arrived = saver.saved.isNotEmpty || sharer.shared.isNotEmpty;
+      if (i >= 40 && arrived) {
         break;
+      }
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
