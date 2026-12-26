@@ -35,6 +35,7 @@ enum _Edit { create, rename }
 class _TasksState extends State<_Tasks> {
   final listName = TextEditingController();
   List<_ListInfo> lists = [];
+  bool originalApi = false;
   String? selected;
   _Edit? editing;
   _ListInfo? original;
@@ -83,6 +84,46 @@ class _TasksState extends State<_Tasks> {
     assignee = null;
   }
 
+  Future<void> discoverLists() async {
+    if (originalApi) return;
+    final available = <_ListInfo>[];
+    try {
+      await widget.api
+          .pages(
+            '/api/tasks/v1/lists',
+            item: (value) {
+              final row = value as Map<String, dynamic>;
+              return (
+                id: row['id'] as String,
+                name: row['name'] as String,
+                revision: row['revision'] as int,
+              );
+            },
+          )
+          .forEach(available.add);
+    } on StubeProblem catch (e) {
+      // Never redirect a selected list or its retry to the original defaults.
+      if (selected != null ||
+          available.isNotEmpty ||
+          e.status != 404 ||
+          e.type != 'urn:stube:problem:not-found') {
+        rethrow;
+      }
+      originalApi = true;
+      return;
+    }
+    if (!mounted) return;
+    final id = selected ?? available.first.id;
+    final current = available.singleWhere((row) => row.id == id);
+    lists = available;
+    selected = id;
+    if (original != null && current.revision != original!.revision) {
+      endEdit();
+      retry = null;
+      notice = 'The list changed. Check it again.';
+    }
+  }
+
   Future<void> refresh({String? message}) async {
     if (denied) return;
     if (busy) {
@@ -96,30 +137,9 @@ class _TasksState extends State<_Tasks> {
       notice = message;
     });
     try {
-      final available = await widget.api
-          .pages(
-            '/api/tasks/v1/lists',
-            item: (value) {
-              final row = value as Map<String, dynamic>;
-              return (
-                id: row['id'] as String,
-                name: row['name'] as String,
-                revision: row['revision'] as int,
-              );
-            },
-          )
-          .toList();
+      await discoverLists();
       if (!mounted) return;
-      final id = selected ?? available.first.id;
-      final current = available.singleWhere((row) => row.id == id);
-      lists = available;
-      selected = id;
-      if (original != null && current.revision != original!.revision) {
-        endEdit();
-        retry = null;
-        notice = 'The list changed. Check it again.';
-      }
-      final query = {'list_id': id};
+      final query = {'list_id': selected};
       final items = await widget.api
           .pages(
             '/api/tasks/v1/shopping',
@@ -327,13 +347,13 @@ class _TasksState extends State<_Tasks> {
     }
     if (weekly) {
       write('chores', {
-        'list_id': selected!,
+        'list_id': ?selected,
         'title': text,
         'due_on': date,
         'assignee': assignee!,
       }, add: true);
     } else {
-      write('shopping', {'label': text, 'list_id': selected!}, add: true);
+      write('shopping', {'label': text, 'list_id': ?selected}, add: true);
     }
   }
 
@@ -354,7 +374,7 @@ class _TasksState extends State<_Tasks> {
     return ListView(
       padding: EdgeInsets.all(tokens.space4),
       children: [
-        if (items != null && editing == null)
+        if (items != null && !originalApi && editing == null)
           DropdownButton<String>(
             icon: const StubeIcon('chevron-down'),
             value: selected,
@@ -376,7 +396,7 @@ class _TasksState extends State<_Tasks> {
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           children: [
-            if (items != null && editing == null) ...[
+            if (items != null && !originalApi && editing == null) ...[
               TextButton(
                 onPressed: enabled ? () => beginEdit(_Edit.create) : null,
                 child: const Text('New list'),

@@ -29,7 +29,8 @@ class _Server extends NativeServer {
     'legacy': id == 'home' ? 'shopping' : null,
   };
   bool denyRoster = false, left = false;
-  int status = 200;
+  int status = 200, discovery = 200;
+  final queries = <String?>[];
   final writes = <(String?, String)>[];
 
   @override
@@ -75,7 +76,7 @@ class _Server extends NativeServer {
         return reply(list('garden', garden!));
       }
       if (path.endsWith('/shopping')) {
-        addedTo = input.remove('list_id') as String;
+        addedTo = input.remove('list_id') as String? ?? 'home';
         expect(input, {'label': 'Rice'});
         added = true;
       } else if (path.endsWith('/milk/checked')) {
@@ -83,7 +84,7 @@ class _Server extends NativeServer {
         expect(jsonDecode(body), {'revision': 3, 'checked': true});
         bought = true;
       } else if (path.endsWith('/chores')) {
-        assignedTo = input.remove('list_id') as String;
+        assignedTo = input.remove('list_id') as String? ?? 'home';
         expect(input, {
           'title': 'Bins',
           'due_on': '2026-12-29',
@@ -97,8 +98,19 @@ class _Server extends NativeServer {
       }
       return reply({});
     }
-    final id = request.url.queryParameters['list_id'];
+    final selection = request.url.queryParameters['list_id'];
+    final id = selection ?? 'home';
     if (path.endsWith('/lists')) {
+      if (discovery != 200) {
+        final problem = discovery == 404 ? 'not-found' : 'forbidden';
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(jsonEncode({'type': 'urn:stube:problem:$problem'})),
+          ),
+          discovery,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
       final next = request.url.queryParameters['cursor'] == 'next';
       return reply({
         'items': [
@@ -110,6 +122,7 @@ class _Server extends NativeServer {
         'next_cursor': next ? null : 'next',
       });
     }
+    if (path.startsWith('/api/tasks/')) queries.add(selection);
     return reply({
       'items': switch (path) {
         '/api/tasks/v1/shopping' => [
@@ -197,7 +210,7 @@ void main() {
     );
     await t.tap(find.text('Tasks').last);
     await t.pumpAndSettle();
-    expect(find.text('Milk'), findsOneWidget);
+    if (server.discovery != 403) expect(find.text('Milk'), findsOneWidget);
   }
 
   Future<void> tap(WidgetTester t, String label) async {
@@ -230,6 +243,34 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('original Tasks server', (t) async {
+    server.discovery = 404;
+    await open(t);
+    expect(find.text('New list'), findsNothing);
+    expect(find.text('Rename'), findsNothing);
+    await assign(t);
+    expect(find.text('Bins'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'Rice');
+    await tap(t, 'Add');
+    expect(find.text('Rice'), findsOneWidget);
+    expect(server.queries, everyElement(isNull));
+    for (final write in server.writes) {
+      expect(jsonDecode(write.$2), isNot(contains('list_id')));
+    }
+  });
+  testWidgets('forbidden discovery', (t) async {
+    server.discovery = 403;
+    await open(t);
+    expect(find.text('Tasks unavailable'), findsOneWidget);
+    expect(server.queries, isEmpty);
+  });
+  testWidgets('missing selected list', (t) async {
+    await open(t);
+    server.discovery = 404;
+    await tap(t, 'Refresh');
+    expect(find.text('Tasks unavailable'), findsOneWidget);
+    expect(server.queries, ['home', 'home']);
+  });
   testWidgets('mixed named lists', (t) async {
     await open(t);
     await tap(t, 'Repeat weekly');

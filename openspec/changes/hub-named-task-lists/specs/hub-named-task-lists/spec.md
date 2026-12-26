@@ -27,3 +27,9 @@ Hub SHALL offer the household’s named lists, including existing defaults, and 
 - **THEN** an uncertain response preserves the weekly draft for retry
 - **AND** after confirmation or creating another list the next task needs only a name
 - **AND** denied access clears the draft and prevents retry
+
+#### Scenario: Server predates named lists
+
+- **WHEN** initial discovery returns 404 urn:stube:problem:not-found before any list is selected
+- **THEN** Hub reads and adds simple and weekly tasks without list_id and hides list management
+- **AND** 403 urn:stube:problem:forbidden or a 404 after selection clears the view without switching to default lists

@@ -22,7 +22,11 @@ The same Chromium command above exercises two simulated sessions. Alex assigned 
 
 ## Use Tasks in Stube Hub
 
-Sign in on a server with Tasks enabled. If you signed in before Hub supported Tasks, sign out and sign back in to request access. Select **Tasks** in Hub. Choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+Sign in on a server with Tasks enabled. If you signed in before Hub supported Tasks, sign out and sign back in to request access. Select **Tasks** in Hub.
+
+Named lists require a server build with [the Tasks list API (#1921)](https://github.com/cedricziel/stube/pull/1921). On older servers, Hub shows the original shopping items and weekly tasks together. You can still add and complete tasks.
+
+On a server with named lists, choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
 
 - Tap **New list**, enter up to 80 characters and tap **Create**. Use **Rename** and **Save** to change the selected list’s name.
 - Enter a task and tap **Add**. Use **Done** or **Undo** beside it.
