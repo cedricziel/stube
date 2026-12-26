@@ -223,6 +223,13 @@ class FastlaneConfigTest(unittest.TestCase):
             with self.subTest(rejected=value):
                 self.assertFalse(accepts(value))
 
+    def test_mac_build_number_continues_across_version_bumps(self):
+        mac = FASTFILE.read_text().split("lane :hub_beta do", 1)[1]
+        lookup = mac.split("latest_testflight_build_number(", 1)[1].split(")", 1)[0]
+        self.assertIn('platform: "osx"', lookup)
+        self.assertNotIn("version:", lookup)
+        self.assertIn('app_version: version', mac)
+
     def test_mac_testflight_dispatch(self):
         step = signing_step("Build and upload the selected internal TestFlight build")
         script = textwrap.dedent(step.split("run: |\n", 1)[1])

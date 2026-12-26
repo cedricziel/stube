@@ -279,7 +279,7 @@ platform :mac do
     UI.user_error!("Missing Hub Mac App Store profile") if profile.to_s.empty?
     number = latest_testflight_build_number(
       api_key_path: key, app_identifier: bundle, platform: "osx",
-      version: version, initial_build_number: 0,
+      initial_build_number: 0,
     ) + 1
 
     directory = File.join(CLIENTS_DIR, "apps/general")
