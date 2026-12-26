@@ -77,6 +77,7 @@ class _TasksState extends State<_Tasks> {
   }
 
   void clearDraft() {
+    weekly = false;
     label.clear();
     due.clear();
     assignee = null;
@@ -319,7 +320,7 @@ class _TasksState extends State<_Tasks> {
     if (text.isEmpty || weekly && (assignee == null || date.isEmpty)) {
       setState(
         () => notice = weekly
-            ? 'Enter a chore, date and assignee.'
+            ? 'Enter a task, date and assignee.'
             : 'Enter a task.',
       );
       return;
@@ -368,7 +369,6 @@ class _TasksState extends State<_Tasks> {
                     if (id == null || id == selected) return;
                     selected = id;
                     clearDraft();
-                    weekly = false;
                     unawaited(refresh());
                   }
                 : null,
@@ -429,7 +429,7 @@ class _TasksState extends State<_Tasks> {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: ChoiceChip(
-              label: const Text('Weekly chore'),
+              label: const Text('Repeat weekly'),
               selected: weekly,
               onSelected: enabled
                   ? (value) => setState(() => weekly = value)
@@ -464,7 +464,7 @@ class _TasksState extends State<_Tasks> {
           SizedBox(height: tokens.space2),
           FilledButton(
             onPressed: enabled ? add : null,
-            child: Text(weekly ? 'Assign weekly' : 'Add'),
+            child: const Text('Add'),
           ),
           for (final item in items)
             ListTile(

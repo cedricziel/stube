@@ -20,3 +20,10 @@ Hub SHALL offer the household’s named lists, including existing defaults, and 
 
 - **WHEN** a read, write or retry returns 403 urn:stube:problem:forbidden
 - **THEN** Hub clears names, rows and drafts, and the same user is denied on REST, MCP and web
+
+#### Scenario: Repeat one task
+
+- **WHEN** an authorized member selects Repeat weekly and adds a task
+- **THEN** an uncertain response preserves the weekly draft for retry
+- **AND** after confirmation or creating another list the next task needs only a name
+- **AND** denied access clears the draft and prevents retry

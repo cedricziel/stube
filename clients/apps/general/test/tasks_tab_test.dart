@@ -207,14 +207,14 @@ void main() {
   }
 
   Future<void> assign(WidgetTester t) async {
-    await tap(t, 'Weekly chore');
+    await tap(t, 'Repeat weekly');
     await t.enterText(find.byType(TextField).first, 'Bins');
     await t.enterText(find.byType(TextField).last, '2026-12-29');
     await t.tap(find.byType(DropdownButton<String>).last);
     await t.pumpAndSettle();
     expect(find.text('Guest'), findsNothing);
     await tap(t, 'Sam');
-    await tap(t, 'Assign weekly');
+    await tap(t, 'Add');
   }
 
   Future<void> newList(WidgetTester t) async {
@@ -232,11 +232,14 @@ void main() {
 
   testWidgets('mixed named lists', (t) async {
     await open(t);
+    await tap(t, 'Repeat weekly');
     await newList(t);
     expect(find.text('Milk'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    await assign(t);
+    expect(find.byType(TextField), findsOneWidget);
     await t.enterText(find.byType(TextField), 'Rice');
     await tap(t, 'Add');
-    await assign(t);
     await tap(t, 'Rename');
     await t.enterText(find.byType(TextField), 'Yard');
     await tap(t, 'Save');
@@ -280,6 +283,19 @@ void main() {
     expect(find.text('Sam · 2027-01-05'), findsOneWidget);
     expect(find.text('Undo'), findsOneWidget);
   });
+  testWidgets('weekly retry keeps the draft until confirmed', (t) async {
+    await open(t);
+    server.status = 503;
+    await assign(t);
+    expect(find.text('Bins'), findsOneWidget);
+    expect(find.text('2026-12-29'), findsOneWidget);
+    expect(find.text('Sam'), findsOneWidget);
+    server.status = 200;
+    await tap(t, 'Retry');
+    expect(server.writes.last, server.writes.first);
+    expect(find.text('Sam · 2026-12-29'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+  });
   testWidgets('in-flight add preserves key', (t) async {
     await open(t);
     await t.enterText(find.byType(TextField), 'Rice');
@@ -319,7 +335,7 @@ void main() {
   testWidgets('roster denial clears draft', (t) async {
     server.due = '2026-12-29';
     await open(t);
-    await tap(t, 'Weekly chore');
+    await tap(t, 'Repeat weekly');
     await t.enterText(find.byType(TextField).first, 'Laundry');
     server.denyRoster = true;
     await tap(t, 'Refresh');
