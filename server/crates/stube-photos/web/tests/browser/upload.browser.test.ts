@@ -86,7 +86,6 @@ describe("Upload in a real browser", () => {
       expect(button("Upload anyway")).toBeDefined();
     });
     fits();
-    await page.screenshot({ path: "./tmp-shot.png" });
     button("Upload anyway")?.click();
     await waitFor(() => {
       expect(document.body.textContent).toContain("1 of 1 uploaded");
