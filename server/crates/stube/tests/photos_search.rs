@@ -266,6 +266,132 @@ async fn a_march_photo_is_found_in_either_language() {
     f.stop().await;
 }
 
+/// The recurring `core.search-versions` job coming due, as it does within five minutes of
+/// an upgrade.
+async fn enqueue_versions_job(f: &Fixture) -> Uuid {
+    let job = Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+         VALUES ($2, $1, 'default', 'core.search-versions', 'core', '{}', 'pending')",
+    )
+    .bind(f.home)
+    .bind(job)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs', 'default')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    job
+}
+
+async fn wait_for_job(f: &Fixture, job: Uuid) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let mut tx = f.db().instance_tx().await.unwrap();
+        let state: String = sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = $1")
+            .bind(job)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        if state == "succeeded" {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the job is {state}");
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
+/// Runs the household's reindexes that nobody asked for, and the version recorded for photos.
+async fn automatic_runs(f: &Fixture) -> (Vec<String>, Option<i32>) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let runs = sqlx::query_scalar(
+        "SELECT coalesce(kind, '*') FROM core.search_reindex_runs \
+         WHERE household_id = $1 AND requested_by = '00000000-0000-0000-0000-000000000000'",
+    )
+    .bind(f.home)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    let version = sqlx::query_scalar(
+        "SELECT version FROM core.search_source_versions \
+         WHERE household_id = $1 AND kind = 'photos/asset'",
+    )
+    .bind(f.home)
+    .fetch_optional(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    (runs, version)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_photo_document_is_found_by_the_german_month_without_anyone_acting() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = f.new_member().await;
+    let token = user_token(&f, owner);
+    let (id, _) = seed_photo(&f, owner).await;
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE m_photos.assets SET taken_local = '2026-03-14 10:00:00' WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    reindex(&f);
+    wait_for_hit(&f, &token, "März", id).await;
+
+    // The household as it was before the upgrade: the document without the German month,
+    // and no version recorded.
+    let mut core = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "search.test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core.search_documents \
+         SET body = replace(body, 'March März', 'March'), \
+             tsv = core.search_tsv3('simple', title, replace(body, 'March März', 'March')) \
+         WHERE kind = 'photos/asset'",
+    )
+    .execute(core.conn())
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM core.search_source_versions WHERE kind = 'photos/asset'")
+        .execute(core.conn())
+        .await
+        .unwrap();
+    core.commit().await.unwrap();
+    assert!(!search(&f, &token, "März").contains(&global(id)));
+    // Search keeps finding it while it waits.
+    assert!(search(&f, &token, "March").contains(&global(id)));
+
+    // The job comes due; nobody starts a reindex.
+    wait_for_job(&f, enqueue_versions_job(&f).await).await;
+    wait_for_hit(&f, &token, "März", id).await;
+    assert!(search(&f, &token, "March").contains(&global(id)));
+    assert_eq!(
+        automatic_runs(&f).await,
+        (vec!["photos/asset".to_owned()], Some(2))
+    );
+
+    // Coming due again, as after a restart, starts nothing.
+    wait_for_job(&f, enqueue_versions_job(&f).await).await;
+    assert_eq!(
+        automatic_runs(&f).await,
+        (vec!["photos/asset".to_owned()], Some(2))
+    );
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn private_photo_of_another_member_is_not_found() {
     let f = fixture().await;

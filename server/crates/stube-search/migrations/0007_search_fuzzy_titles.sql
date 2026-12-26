@@ -1,4 +1,4 @@
--- core/search migration 6: near titles (search-fuzzy-titles).
+-- core/search migration 7: near titles (search-fuzzy-titles).
 --
 -- A query that finds little also looks for titles that nearly match it: a slipped key, or
 -- a word inside a longer one (`vertrag` in `Mietvertrag`). That uses the trigram extension

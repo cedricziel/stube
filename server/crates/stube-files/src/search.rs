@@ -43,6 +43,10 @@ pub const INDEX_JOB: &str = "files.index";
 const MAX_INDEX_BYTES: i64 = 1 << 20;
 /// The text stored in the core search document.
 const INDEX_TEXT_BYTES: u64 = 256 * 1024;
+/// The version of a Files document. 1: every file and folder; 2: no Mac helper file. Raise it
+/// when what the documents hold changes: the core then rebuilds the household's Files
+/// documents once, by itself.
+const DOCUMENT_VERSION: u32 = 2;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
 /// The most core search hits one folder query scans before reporting truncation: the core
@@ -52,20 +56,26 @@ const MAX_FOLDER_SCAN: usize = 200;
 
 /// Adds Files search sources, the index job, and its event subscriber, all bound to `slot`.
 pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Slot) {
-    contributions.add(SearchSource::new(
-        "files/file",
-        Arc::new(FilesDocuments {
-            kind: Kind::File,
-            slot: Arc::clone(slot),
-        }),
-    ));
-    contributions.add(SearchSource::new(
-        "files/folder",
-        Arc::new(FilesDocuments {
-            kind: Kind::Folder,
-            slot: Arc::clone(slot),
-        }),
-    ));
+    contributions.add(
+        SearchSource::new(
+            "files/file",
+            Arc::new(FilesDocuments {
+                kind: Kind::File,
+                slot: Arc::clone(slot),
+            }),
+        )
+        .version(DOCUMENT_VERSION),
+    );
+    contributions.add(
+        SearchSource::new(
+            "files/folder",
+            Arc::new(FilesDocuments {
+                kind: Kind::Folder,
+                slot: Arc::clone(slot),
+            }),
+        )
+        .version(DOCUMENT_VERSION),
+    );
     let job_slot = Arc::clone(slot);
     contributions.add(
         JobKind::new(
@@ -458,6 +468,13 @@ pub(crate) fn index_request(
     Ok(EnqueueRequest::typed(&request)?.dedup_key(format!("node:{}", id.uuid())))
 }
 
+/// Whether `name` is a file the Mac leaves beside the one copied: an `AppleDouble` companion
+/// (`._name`) or `.DS_Store`. Such a file is stored and served but never a search result;
+/// other dotfiles are searchable.
+fn is_mac_helper(name: &str) -> bool {
+    name == ".DS_Store" || name.starts_with("._")
+}
+
 #[derive(Debug)]
 struct IndexEvents(Slot);
 
@@ -527,6 +544,9 @@ impl DocumentSource for FilesDocuments {
                 .flatten();
             let mut live = Vec::with_capacity(rows.len());
             for row in rows {
+                if is_mac_helper(&row.name) {
+                    continue;
+                }
                 if Chain::load(&mut tx, row.id)
                     .await?
                     .is_some_and(|chain| chain.is_live())
@@ -730,7 +750,7 @@ async fn index_node(
     let live = Chain::load(&mut tx, row.id)
         .await?
         .is_some_and(|chain| chain.is_live());
-    if live {
+    if live && !is_mac_helper(&row.name) {
         let document = document(ctx, scope, row).await?;
         ctx.search()
             .map_err(|error| Problem::internal(&error))?
@@ -768,6 +788,25 @@ mod tests {
         assert!(indexable_text("application/json"));
         assert!(!indexable_text("application/pdf"));
         assert!(!indexable_text("application/problem+json"));
+    }
+
+    #[test]
+    fn mac_helper_names_are_exactly_these() {
+        for name in [".DS_Store", "._Mietvertrag.txt", "._", "._.DS_Store"] {
+            assert!(is_mac_helper(name), "{name}");
+        }
+        for name in [
+            "Mietvertrag.txt",
+            ".gitignore",
+            ".env.example",
+            ".DS_Store.txt",
+            ".ds_store",
+            "a._b",
+            "_.txt",
+            ".",
+        ] {
+            assert!(!is_mac_helper(name), "{name}");
+        }
     }
 
     #[test]

@@ -117,7 +117,7 @@ pub(super) async fn migration_records(path: &std::path::Path) -> Result<String> 
     String::from_utf8(output.stdout).map_err(|_| super::damaged(path))
 }
 
-/// The name of the trigram index on search titles (search migration 6). The server builds
+/// The name of the trigram index on search titles (search migration 7). The server builds
 /// it at start, where the extension can be created, so a restore never loads it: the
 /// index needs the `pg_trgm` operator class, which a schema-filtered dump leaves out and a
 /// fresh database, or a role that may not create extensions, does not have.

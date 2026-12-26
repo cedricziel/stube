@@ -10,7 +10,7 @@ A family types `Mietvertag` and finds nothing, or `vertrag` and does not find `M
 - These hits come after every word hit and a title equal to the query; they never replace or reorder them. A search that finds five or more documents shows none of the contained ones.
 - Titles only: a body is never matched this way. A query with a quoted phrase or an excluded word (`-draft`) is exact intent and gets none.
 - The same authorization, filters and facets apply as for any hit; while fuzzy hits are present the facet counts cover the documents shown, not the household (`facets_exact` is false), as in hybrid search.
-- Migration `0006_search_fuzzy_titles` creates `core.search_trigram_text`, and `core.search_ensure_trigram()`, which creates `pg_trgm` and a trigram index on titles and **returns false instead of failing** when the role may not (or the extension is not installed). The server starts and search answers from words alone then; an operator can call the function after installing the extension. A fuzzy query that errors is skipped with a warning that never contains the query.
+- Migration `0007_search_fuzzy_titles` creates `core.search_trigram_text`, and `core.search_ensure_trigram()`, which creates `pg_trgm` and a trigram index on titles and **returns false instead of failing** when the role may not (or the extension is not installed). The server starts and search answers from words alone then; an operator can call the function after installing the extension. A fuzzy query that errors is skipped with a warning that never contains the query.
 - Schema only; rollback is in the file.
 
 ## Capabilities

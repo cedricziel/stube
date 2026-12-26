@@ -40,6 +40,11 @@ use crate::net;
 /// The MCP client id the fixture's approval names.
 pub const CLIENT: &str = "parity";
 
+/// The search types whose source declares a document version above 1. Add a type here when
+/// its source raises its version, so the `core.search-versions` job leaves test households
+/// alone ([`Fixture::mark_search_sources_current`]).
+const SEARCH_KINDS: [&str; 3] = ["photos/asset", "files/file", "files/folder"];
+
 /// A running server with one household, one account and the demo module.
 pub struct Fixture {
     db: TestDb,
@@ -130,7 +135,32 @@ impl Fixture {
             key,
         };
         fixture.approve().await;
+        fixture.mark_search_sources_current().await;
         fixture
+    }
+
+    /// Records every document version a search source declares as already reached in both
+    /// households. Tests write rows by hand (and the scheduler runs); without this the
+    /// `core.search-versions` job would rebuild those kinds from their source, as it does
+    /// after an upgrade, and the sweep would delete rows no source lists.
+    async fn mark_search_sources_current(&self) {
+        for household in [self.home, self.other] {
+            let mut tx = ModuleTxSource::core(self.db.db().clone())
+                .begin(&TxScope::for_job(household, "search.test"))
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.search_source_versions (household_id, kind, version) \
+                 SELECT $1, kind, 1000000 FROM unnest($2::text[]) AS kind \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(household)
+            .bind(SEARCH_KINDS.as_slice())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
     }
 
     /// Inserts one searchable note and grants the fixture account `view` on it.

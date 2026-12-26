@@ -128,7 +128,7 @@ impl SearchService {
         let had_one: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core.search_reindex_runs \
                             WHERE household_id = core.current_household() \
-                              AND requested_by = $1)",
+                              AND kind IS NULL AND requested_by = $1)",
         )
         .bind(SYSTEM_REQUESTER)
         .fetch_one(tx.conn())

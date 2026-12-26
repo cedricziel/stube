@@ -5,7 +5,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/search`, applied after `core/jobs`.
-const MIGRATIONS: [Migration; 6] = [
+const MIGRATIONS: [Migration; 7] = [
     Migration {
         version: 1,
         name: "search_activity",
@@ -33,8 +33,13 @@ const MIGRATIONS: [Migration; 6] = [
     },
     Migration {
         version: 6,
+        name: "search_source_versions",
+        sql: include_str!("../migrations/0006_search_source_versions.sql"),
+    },
+    Migration {
+        version: 7,
         name: "search_fuzzy_titles",
-        sql: include_str!("../migrations/0006_search_fuzzy_titles.sql"),
+        sql: include_str!("../migrations/0007_search_fuzzy_titles.sql"),
     },
 ];
 
@@ -96,6 +101,7 @@ pub mod settings;
 pub mod spaces;
 #[cfg(test)]
 mod testing;
+mod versions;
 
 pub use config::{SearchConfig, SearchConfigError};
 pub use index::{ApiHandle, DrainJob, INDEX_FOLD, SEARCH_INDEX_JOB, SearchService, contribute};
