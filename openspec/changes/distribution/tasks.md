@@ -209,3 +209,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 36. A full backup destination is named
 
 - [x] 36.1 Say that the destination is full, remove nothing and leave `.stube-backup-full` behind; prove with `stube-ops` `a_full_destination_is_named_only_when_certain` and `the_full_mark_follows_the_last_attempt`
+
+## 37. An admin sees how old the last good backup is
+
+- [x] 37.1 Record each backup attempt in the database, return it from `GET /api/v1/system/backup` and show it in web Admin; prove with `stube` `system_backup` (all five), `stube-db` `backups` (all four), `migrate::tests::the_backup_recorder_is_trusted_by_source_version_and_exact_text`, `migrate::tests::a_module_may_still_not_elevate_a_function`, `stube-ops` `finishing_leaves_every_household_at_an_epoch_the_old_server_cannot_reach`, `web/system/test/admin/overview.test.ts` and `deploy/tests/recovery.sh`.

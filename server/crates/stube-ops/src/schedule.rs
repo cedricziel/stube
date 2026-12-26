@@ -57,29 +57,54 @@ fn prune(dir: &Path, keep: usize) -> Result<()> {
     Ok(())
 }
 
-async fn tick(interval: Duration, keep: usize) -> Result<(PathBuf, Duration)> {
+enum Last {
+    /// A recent enough set, and how long until the next one is due.
+    Recent(PathBuf, Duration),
+    /// A backup is due; the newest set, if there is one.
+    Due(Option<PathBuf>),
+}
+
+fn last(interval: Duration) -> Result<Last> {
     destination(&root())?;
-    let dir = root().join("scheduled");
-    let sets = complete(&dir)?;
-    if let Some((created, path)) = sets.last() {
-        let age = OffsetDateTime::now_utc() - *created;
-        if age.is_negative() {
-            let what = format!("{} is dated in the future", path.display());
-            return Err(Error::Integrity(what));
-        }
-        if age < interval {
-            return Ok((path.clone(), interval.saturating_sub(age.unsigned_abs())));
-        }
+    let Some((created, path)) = complete(&root().join("scheduled"))?.pop() else {
+        return Ok(Last::Due(None));
+    };
+    let age = OffsetDateTime::now_utc() - created;
+    if age.is_negative() {
+        let what = format!("{} is dated in the future", path.display());
+        return Err(Error::Integrity(what));
     }
-    let started = Instant::now();
-    let path = snapshot::create("scheduled", sets.last().map(|s| s.1.as_path())).await?;
+    if age < interval {
+        return Ok(Last::Recent(
+            path,
+            interval.saturating_sub(age.unsigned_abs()),
+        ));
+    }
+    Ok(Last::Due(Some(path)))
+}
+
+/// A new set, complete only once it has been read back.
+async fn verified(previous: Option<&Path>) -> Result<PathBuf> {
+    let path = snapshot::create("scheduled", previous).await?;
     if let Err(error) = verify::inspect(&path).await {
         fs::remove_file(path.join("manifest.json"))?;
         return Err(error);
     }
     destination(&root())?;
+    Ok(path)
+}
+
+async fn tick(interval: Duration, keep: usize) -> Result<(PathBuf, Duration)> {
+    let started = Instant::now();
+    let result = match last(interval) {
+        Ok(Last::Recent(path, wait)) => return Ok((path, wait)),
+        Ok(Last::Due(previous)) => verified(previous.as_deref()).await,
+        Err(error) => Err(error),
+    };
+    snapshot::report(&result).await;
+    let path = result?;
     let _ = writeln!(io::stderr(), "verified scheduled backup {}", path.display());
-    prune(&dir, keep)?;
+    prune(&root().join("scheduled"), keep)?;
     Ok((path, interval.saturating_sub(started.elapsed())))
 }
 
@@ -172,6 +197,7 @@ pub(super) async fn run(once: bool) -> Result<PathBuf> {
                         retry = Instant::now() + delay;
                         let why = match error {
                             Error::Full => format!(": {}", super::FULL),
+                            Error::Running => ": another backup is running".to_owned(),
                             error => format!(
                                 " ({error:?}); check PostgreSQL and reconnect the marked destination"
                             ),

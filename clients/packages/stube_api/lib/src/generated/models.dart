@@ -818,6 +818,70 @@ class AuditPage {
   };
 }
 
+/// How a backup attempt ended.
+enum BackupOutcome {
+  ok('ok'),
+  full('full'),
+  failed('failed');
+
+  const BackupOutcome(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static BackupOutcome fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown BackupOutcome: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What `GET /api/v1/system/backup` returns.
+class BackupReport {
+  const BackupReport({this.backup});
+
+  factory BackupReport.fromJson(Map<String, dynamic> json) => BackupReport(
+    backup: json['backup'] == null
+        ? null
+        : BackupStatus.fromJson(json['backup'] as Map<String, dynamic>),
+  );
+
+  final BackupStatus? backup;
+  Map<String, dynamic> toJson() => {
+    if (backup != null) 'backup': backup!.toJson(),
+  };
+}
+
+/// How the backups went.
+class BackupStatus {
+  const BackupStatus({
+    required this.lastAttemptAt,
+    required this.lastOutcome,
+    this.lastSuccessAt,
+  });
+
+  factory BackupStatus.fromJson(Map<String, dynamic> json) => BackupStatus(
+    lastAttemptAt: DateTime.parse(json['last_attempt_at'] as String),
+    lastOutcome: BackupOutcome.fromJson(json['last_outcome'] as String),
+    lastSuccessAt: json['last_success_at'] == null
+        ? null
+        : DateTime.parse(json['last_success_at'] as String),
+  );
+
+  final DateTime lastAttemptAt;
+  final BackupOutcome lastOutcome;
+  final DateTime? lastSuccessAt;
+  Map<String, dynamic> toJson() => {
+    'last_attempt_at': lastAttemptAt.toUtc().toIso8601String(),
+    'last_outcome': lastOutcome.toJson(),
+    if (lastSuccessAt != null)
+      'last_success_at': lastSuccessAt!.toUtc().toIso8601String(),
+  };
+}
+
 /// `{ "hashes": ["<blake3>", …] }`.
 class BlobCheckRequest {
   const BlobCheckRequest({required this.hashes});

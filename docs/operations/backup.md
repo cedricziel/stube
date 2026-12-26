@@ -66,6 +66,11 @@ For an immediate
 additional set run `copies exec -T backup stube backup create --with-blobs`.
 It prints a path under `manual`. Manual sets are never pruned automatically.
 
+## When was the last good backup?
+
+An instance admin who also manages the household sees it under **Admin**, **Overview**, with the cause when the last attempt failed.
+It says when the backup was made, not that the set still exists.
+
 ## When the destination is full
 
 The log and a manual run say that the backup destination is full. No backup was
