@@ -20,6 +20,20 @@ A backup set SHALL be a directory `<backups>/<kind>/<UTC timestamp>-<version>/` 
 - **WHEN** a backup fails, for instance on a full destination
 - **THEN** the run removes the set directory it made and no other
 
+### Requirement: A full destination is named
+
+When a backup fails for lack of room, the command SHALL say that the destination is full and what to do, SHALL remove no earlier set and SHALL leave an empty `.stube-backup-full` file in the destination until an attempt ends otherwise. A failure whose cause is not certain SHALL keep its general message.
+
+#### Scenario: No space left
+
+- **WHEN** a write fails for lack of space, or `pg_dump` fails and under 64 KiB is free
+- **THEN** the message says the destination is full and to free space or choose another
+
+#### Scenario: Another failure
+
+- **WHEN** `pg_dump` fails while the destination has room
+- **THEN** no full mark is made
+
 ### Requirement: A damaged set is named
 
 When a set or a restore does not match what the manifest records, the command SHALL exit 3 and name the file or table that differs.

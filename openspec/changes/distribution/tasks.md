@@ -205,3 +205,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 35. Failed runs and damaged sets
 
 - [x] 35.1 Remove the set a failed `backup create` run made, and only that one; name the file or table in integrity errors. Prove with `deploy/tests/recovery.sh`.
+
+## 36. A full backup destination is named
+
+- [x] 36.1 Say that the destination is full, remove nothing and leave `.stube-backup-full` behind; prove with `stube-ops` `a_full_destination_is_named_only_when_certain` and `the_full_mark_follows_the_last_attempt`
