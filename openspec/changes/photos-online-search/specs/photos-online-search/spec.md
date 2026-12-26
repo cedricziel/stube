@@ -22,11 +22,11 @@ Photos SHALL declare the `search` capability and contribute one `SearchSource` f
 
 ### Requirement: Documents hold only shipped, readable metadata
 
-A document SHALL hold only the title (the first non-empty line of the effective description, else the file name), the description, the file name and its words (split at `_`, `-` and `.`), camera make, model and lens, the capture month in German and English and the year, and `video` for videos. It SHALL carry no facets and SHALL NOT hold person or face data or ids, embeddings, place names, folder or file paths, coordinates, Files identity or `source`, content hashes, ratings or per-account flags.
+A document SHALL hold only the title (first non-empty description line, else file name), the description, the file name and its words (split at `_`, `-` and `.`), camera make, model, lens, the capture month (German and English) and year, the city, region and country the detail shows (German and English), and `video`. It SHALL carry no facets and SHALL NOT hold person or face data, ids, embeddings, folder or file paths, coordinates, Files identity, `source`, hashes, ratings or per-account flags.
 
 #### Scenario: Fields outside the contract are not searchable
 
-- **WHEN** a member searches a folder name, a place name, a person's name or a coordinate that exists only in non-indexed fields of their own photo
+- **WHEN** a member searches a folder name, a person's name or a coordinate that exists only in non-indexed fields of their own photo
 - **THEN** no result matches and no snippet contains that text
 
 ### Requirement: Search authorizes the library permission at query time

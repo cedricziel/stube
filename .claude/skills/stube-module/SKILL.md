@@ -70,6 +70,7 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 
 Build the server with `--features contacts` to register CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
 Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
+Expose /contacts/cards through ClientSurface and the same embedded module on web. Clear names, numbers and search input when access ends.
 
 For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
@@ -137,3 +138,7 @@ guests. Keep the token scope check separate and reauthorize before replay.
 Calendar discovery uses the same member check for GET /events and
 `calendar_list_events`. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP.
+
+### Phone backup reports
+
+Photos reads the caller's latest per-enrollment summaries through GET `/api/photos/v1/phone-backups` and `photos_list_phone_backups`. POST is a device observation restricted to a user session and the ledger's household. Keep it free of names, media identifiers and permission state. An agent can read counts but cannot attest to a scan or start one.

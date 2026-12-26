@@ -19,6 +19,7 @@ export 'package:stube_api/stube_api.dart'
         PhotosAlbumPage,
         PhotosAlbumSummary,
         PhotosLeftBehindAlbum,
+        PhotosPhoneBackup,
         PhotosTimelineBucketContents,
         PhotosTimelineBucket,
         PhotosTimelineBucketList,

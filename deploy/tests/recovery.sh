@@ -99,6 +99,17 @@ reject() {
 }
 trigram_index() { psql -Atc "SELECT count(*) FROM pg_indexes WHERE indexname = 'search_documents_title_trgm'"; }
 trigram_extension() { psql -Atc "SELECT count(*) FROM pg_extension WHERE extname = 'pg_trgm'"; }
+# A successful dump process can still produce an unreadable archive.
+last_good() { psql -Atc "SELECT last_success_at FROM core.backup_status"; }
+good=$(last_good)
+test -n "$good"
+mkdir broken
+printf '#!/bin/sh\nprintf invalid\n' >broken/pg_dump
+chmod 700 broken/pg_dump
+PATH="$work/broken:$PATH" reject 3 "$bin" backup create --with-blobs
+test "$(ls offsite/manual)" = "$sets"
+test "$(last_good)" = "$good"
+test "$(psql -Atc 'SELECT last_outcome FROM core.backup_status')" = failed
 # A set from a newer server: its database records a migration this one does not have.
 psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.schema_migrations(source,version,name,checksum)
     VALUES ('core/db',999,'from_a_newer_server',sha256(''::bytea))"
@@ -114,6 +125,16 @@ printf X >>"$set_path/database.dump"
 reject 3 "$bin" backup verify "$set_path" 2>error
 grep -q 'database.dump' error
 mv good.dump "$set_path/database.dump"
+touch offsite/.stube-backup
+good=$(last_good)
+pg_ctl -D "$work/db" -m fast stop
+reject 1 "$bin" backup schedule --once 2>unrecorded
+grep -q 'could not record' unrecorded
+grep -q 'database operation failed' unrecorded
+pg_ctl -D "$work/db" -o "-h 127.0.0.1 -k $work -p $PGPORT" -l "$work/log" start
+test "$(last_good)" = "$good"
+test "$(psql -Atc 'SELECT last_outcome FROM core.backup_status')" = ok
+rm offsite/.stube-backup
 reject 1 "$bin" backup schedule --once 2>failure
 grep -q 'reconnect' failure
 touch offsite/.stube-backup

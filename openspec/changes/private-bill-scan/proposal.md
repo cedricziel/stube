@@ -30,3 +30,7 @@ Members with scans in Home can find a printed phrase and export the original fro
 ## Import a scan (#1831)
 
 A member who already has a photo and on-device OCR text can correct the supplier and file the pair without WebDAV credentials. Reuse guarded Files REST creation and uploads. The corresponding files_create_folder, files_write and files_list tools operate on ciphertext and opaque names within their existing limits. No new endpoints, tools, remote OCR or camera permissions.
+
+## Local recognition in Files
+
+A member can extract English text directly from a selected scan before review, without using a separate scanner or clipboard. Reuse the same encrypted filing flow. No REST, MCP, permission or core changes.

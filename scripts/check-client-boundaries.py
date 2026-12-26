@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DART_ALLOWED = {
-    "stube_desktop": {"stube_core", "stube_api"},
+    "stube_desktop": {"stube_core", "stube_api", "stube_ui"},
     "general": {"stube_core", "stube_ui", "stube_module", "stube_photos"},
     "photos": {"stube_core", "stube_ui", "stube_module", "stube_photos"},
     "stube_core": {"stube_api"},
@@ -21,6 +21,7 @@ DART_ALLOWED = {
 WEB_ALLOWED = {
     "@stube/shell": {"@stube/sdk", "@stube/ui", "@stube/tokens", "@stube/vite-plugin", "@stube/system"},
     "@stube/system": {"@stube/sdk", "@stube/ui", "@stube/tokens", "@stube/vite-plugin"},
+    "@stube/contacts-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
     "@stube/files-web": {"@stube/sdk", "@stube/ui", "@stube/upload", "@stube/vite-plugin"},
     "@stube/tasks-web": {"@stube/sdk", "@stube/ui", "@stube/vite-plugin"},
     "@stube/photos-web": {"@stube/sdk", "@stube/ui", "@stube/upload", "@stube/vite-plugin"},
