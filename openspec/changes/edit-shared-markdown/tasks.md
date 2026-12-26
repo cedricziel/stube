@@ -1,6 +1,6 @@
 ## 1. Edit exported directions in a loaded Files window
 
-- [ ] 1.1 Fail `edits_local_directions` and `keeps_denied_draft` in upload-window.test.ts. Open a local note and map offline, preserve the draft and upload only the edit on request. Document web and General steps.
+- [x] 1.1 Fail `edits_local_directions` and `keeps_denied_draft` in upload-window.test.ts. Open a local note and map offline, preserve the draft and upload only the edit on request. Document web and General steps.
 
 ## 2. Open a managed note directly
 

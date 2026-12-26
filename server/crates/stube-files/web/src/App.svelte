@@ -95,6 +95,7 @@
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
+  import NoteEditor from "./NoteEditor.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -765,6 +766,8 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
+  let note = $state<{ parent: string; label: string } | null>(null);
+  let editing = $state(false);
   let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
@@ -1394,6 +1397,16 @@
               },
             },
             {
+              id: "note",
+              label: note ? "Resume note" : "Edit offline note",
+              icon: "file-text",
+              disabled: !note && !canCreate,
+              onselect: () => {
+                if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+                editing = true;
+              },
+            },
+            {
               id: "requests",
               label: "File requests",
               icon: "upload",
@@ -1630,6 +1643,9 @@
     </Details>
   {/if}
 </div>
+{#if note}
+  <NoteEditor bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+{/if}
 {#if requests}
   <Requests
     {ctx}

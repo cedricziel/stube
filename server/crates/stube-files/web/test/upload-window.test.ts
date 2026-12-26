@@ -1,7 +1,8 @@
 import type { ApiAccess } from "@stube/sdk";
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
+import { axeViolations } from "./axe.ts";
 import { uploads } from "../src/upload.ts";
 import { pathId } from "../src/api.ts";
 import {
@@ -196,5 +197,45 @@ describe("Files uploads", () => {
     await waitFor(() => {
       expect(server.files.map((f) => f.name)).toEqual(["a.bin"]);
     });
+  });
+});
+
+describe("Offline notes", () => {
+  async function edit() {
+    const win = open();
+    await win.loaded();
+    const ui = within(win.el);
+    fireEvent.click(button(win.el, "Upload"));
+    fireEvent.click(await ui.findByText("Edit offline note"));
+    const note = new File(["# Bridge"], "directions.md");
+    fireEvent.change(await ui.findByLabelText("Markdown file"), {target:{files:[note]}});
+    const editor = await ui.findByDisplayValue("# Bridge");
+    fireEvent.input(editor, {target:{value:"# Café"}});
+    return {...win, ui, editor};
+  }
+
+  it("edits_local_directions", async () => {
+    const {ui, server} = await edit();
+    const map = new File(["map"], "map.png", {type:"image/png"});
+    fireEvent.change(ui.getByLabelText("Map or photo"), {target:{files:[map]}});
+    expect(await ui.findByAltText("map.png")).toBeTruthy();
+    expect(server.log).toEqual([]);
+    expect(await axeViolations(ui.getByRole("dialog"))).toEqual([]);
+    fireEvent.click(ui.getByText("Upload copy"));
+    await uploads.idle();
+    expect(server.files).toMatchObject([{name:"directions.md",parent:DOCS.id,on_conflict:"rename",media_type:"text/markdown"}]);
+    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("# Café");
+  });
+
+  it("keeps_denied_draft", async () => {
+    const {ui, server, el} = await edit();
+    server.onRequest = (_,path) => path === "/api/files/v1/files" ? problem(404,"urn:stube:problem:not-found","Not found") : undefined;
+    fireEvent.click(ui.getByText("Upload copy"));
+    await uploads.idle();
+    expect(server.files).toEqual([]);
+    expect(await ui.findByText("Not found")).toBeTruthy();
+    fireEvent.click(button(el,"Upload"));
+    fireEvent.click(await ui.findByText("Resume note"));
+    expect(await ui.findByDisplayValue("# Café")).toBeTruthy();
   });
 });
