@@ -1,10 +1,11 @@
 //! The recurring `core.search-refold` job: rewrites the documents indexed before words
 //! of a name were found across separators (search-names-findable).
 //!
-//! Such a row has `fold = 1`. A query matches it the old way until this job has rebuilt
-//! its vector from the stored title and body with `core.search_tsv`, so search stays
-//! usable throughout. Nothing is read from a module and no blob is opened. A household
-//! with such rows also gets one reindex; one without them gets none.
+//! Such a row has `fold = 1` (words of a name not found across separators) or `fold = 2`
+//! (letters not folded, one language). A query matches it the way it was indexed until this
+//! job has rebuilt its vector from the stored title and body with `core.search_tsv3`, so
+//! search stays usable throughout. Nothing is read from a module and no blob is opened. A
+//! household with rows of `fold = 1` also gets one reindex; one without them gets none.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,7 +54,7 @@ pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) 
 }
 
 impl SearchService {
-    /// Rewrites the household's `fold = 1` documents in batches until none is left.
+    /// Rewrites the household's `fold < 3` documents in batches until none is left.
     /// Rows a drain holds are skipped and picked up by the next batch; a second run
     /// beside this one takes other rows.
     pub(crate) async fn refold(&self, ctx: &JobCtx) -> JobOutcome {
@@ -94,13 +95,16 @@ impl SearchService {
             .begin(scope)
             .await
             .map_err(|problem| format!("{problem:?}"))?;
-        let rewritten = refold_batch(&mut tx)
+        let batch = refold_batch(&mut tx)
             .await
             .map_err(|error| error.to_string())?;
+        let rewritten = batch.rewritten;
         if rewritten > 0 {
-            self.reindex_once(&mut tx)
-                .await
-                .map_err(|problem| format!("{problem:?}"))?;
+            if batch.first_version > 0 {
+                self.reindex_once(&mut tx)
+                    .await
+                    .map_err(|problem| format!("{problem:?}"))?;
+            }
         } else {
             ctx.complete_in(&mut tx)
                 .await
@@ -137,19 +141,30 @@ impl SearchService {
     }
 }
 
-/// Rewrites up to [`BATCH`] documents and returns how many.
-async fn refold_batch(tx: &mut HouseholdTx) -> Result<u64, sqlx::Error> {
-    let ids: Vec<uuid::Uuid> = sqlx::query_scalar(
-        "SELECT object_id FROM core.search_documents \
-         WHERE household_id = core.current_household() AND fold < 2 \
+/// What one batch did: the rows rewritten, and how many of them were of `fold = 1`.
+struct Batch {
+    rewritten: u64,
+    first_version: u64,
+}
+
+/// Rewrites up to [`BATCH`] documents.
+async fn refold_batch(tx: &mut HouseholdTx) -> Result<Batch, sqlx::Error> {
+    let rows: Vec<(uuid::Uuid, i16)> = sqlx::query_as(
+        "SELECT object_id, fold FROM core.search_documents \
+         WHERE household_id = core.current_household() AND fold < 3 \
          ORDER BY object_id LIMIT $1 FOR UPDATE SKIP LOCKED",
     )
     .bind(BATCH)
     .fetch_all(tx.conn())
     .await?;
-    if ids.is_empty() {
-        return Ok(0);
+    if rows.is_empty() {
+        return Ok(Batch {
+            rewritten: 0,
+            first_version: 0,
+        });
     }
+    let ids: Vec<uuid::Uuid> = rows.iter().map(|(id, _)| *id).collect();
+    let first_version = rows.iter().filter(|(_, fold)| *fold < 2).count();
     sqlx::query("SAVEPOINT stube_search_refold")
         .execute(tx.conn())
         .await?;
@@ -169,7 +184,10 @@ async fn refold_batch(tx: &mut HouseholdTx) -> Result<u64, sqlx::Error> {
         }
         Err(error) => return Err(error),
     }
-    Ok(u64::try_from(ids.len()).unwrap_or(u64::MAX))
+    Ok(Batch {
+        rewritten: u64::try_from(ids.len()).unwrap_or(u64::MAX),
+        first_version: u64::try_from(first_version).unwrap_or(u64::MAX),
+    })
 }
 
 /// One document whose folded text PostgreSQL refuses as a `tsvector`: the drain's
@@ -204,8 +222,8 @@ async fn rewrite(
     body_chars: Option<i32>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE core.search_documents SET fold = 2, \
-           tsv = core.search_tsv(lang, title, CASE WHEN $2::int IS NULL THEN body \
+        "UPDATE core.search_documents SET fold = 3, \
+           tsv = core.search_tsv3(lang, title, CASE WHEN $2::int IS NULL THEN body \
                                               ELSE left(body, $2) END) \
          WHERE household_id = core.current_household() AND object_id = ANY($1)",
     )
@@ -394,7 +412,7 @@ mod tests {
         async fn unfolded(&self, household: HouseholdId) -> i64 {
             let mut tx = self.begin(household).await;
             let count =
-                sqlx::query_scalar("SELECT count(*) FROM core.search_documents WHERE fold < 2")
+                sqlx::query_scalar("SELECT count(*) FROM core.search_documents WHERE fold < 3")
                     .fetch_one(tx.conn())
                     .await
                     .unwrap();
@@ -513,11 +531,11 @@ mod tests {
         assert_eq!(runs(&fixture, fixture.other).await, []);
     }
 
-    /// `count` documents the current code indexed: `fold = 2`.
+    /// `count` documents the current code indexed: `fold = 3`.
     async fn current(fixture: &Fixture, household: HouseholdId, count: i32) {
         fixture.legacy(household, "current", count).await;
         let mut tx = fixture.begin(household).await;
-        sqlx::query("UPDATE core.search_documents SET fold = 2")
+        sqlx::query("UPDATE core.search_documents SET fold = 3")
             .execute(tx.conn())
             .await
             .unwrap();
@@ -540,6 +558,23 @@ mod tests {
 
         assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
 
+        assert_eq!(runs(&fixture, fixture.household).await, []);
+    }
+
+    #[tokio::test]
+    async fn documents_of_fold_two_are_rewritten_without_a_reindex() {
+        let fixture = Fixture::new().await;
+        fixture.legacy(fixture.household, "doc", 3).await;
+        let mut tx = fixture.begin(fixture.household).await;
+        sqlx::query("UPDATE core.search_documents SET fold = 2")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(fixture.run(fixture.household).await, JobOutcome::Done);
+
+        assert_eq!(fixture.unfolded(fixture.household).await, 0);
         assert_eq!(runs(&fixture, fixture.household).await, []);
     }
 

@@ -1162,6 +1162,10 @@ mod tests {
         &["neu", "neue"],
         &["Müller", "Mueller", "Muller"],
         &["Grüße", "gruesse", "grusse"],
+    ];
+
+    /// English forms: matched in the default household, which has the English stemmer.
+    const ENGLISH: &[&[&str]] = &[
         &["house", "houses"],
         &["photo", "photos"],
         &["queue", "queues"],
@@ -1175,6 +1179,7 @@ mod tests {
     async fn spellings_of_a_word_find_each_other() {
         let titles: Vec<String> = SAME_WORD
             .iter()
+            .chain(ENGLISH)
             .flat_map(|group| group.iter())
             .chain(ONLY_ITSELF)
             .map(|word| format!("{word}.txt"))
@@ -1183,8 +1188,16 @@ mod tests {
         // The default household, and one that chose German.
         for language in [None, Some("german")] {
             let (fx, ids) = names_in(language, &titles).await;
-            let id_of = |word: &str| ids[titles.iter().position(|t| *t == format!("{word}.txt")).unwrap()];
-            for group in SAME_WORD {
+            let id_of = |word: &str| {
+                ids[titles
+                    .iter()
+                    .position(|t| *t == format!("{word}.txt"))
+                    .unwrap()]
+            };
+            let groups = SAME_WORD
+                .iter()
+                .chain(if language.is_none() { ENGLISH } else { &[] });
+            for group in groups {
                 for query in *group {
                     let got = found(&fx, query).await;
                     for word in *group {
@@ -1231,7 +1244,10 @@ mod tests {
             ("Kaese", "Kese"),
             ("house", "hose"),
         ] {
-            let wrong = ids[titles.iter().position(|t| *t == format!("{wrong}.txt")).unwrap()];
+            let wrong = ids[titles
+                .iter()
+                .position(|t| *t == format!("{wrong}.txt"))
+                .unwrap()];
             assert!(
                 !found(&fx, query).await.contains(&wrong),
                 "`{query}` must not find `{wrong}`"
@@ -1291,7 +1307,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_query_of_stop_words_finds_the_title_that_is_exactly_that() {
-        let (fx, ids) = names_in(None, &["der.txt", "the", "Der Vertrag.txt", "other.txt"]).await;
+        let (fx, ids) = names_in(None, &["der", "the", "Der Vertrag.txt", "other.txt"]).await;
         assert_eq!(found(&fx, "der").await.first(), Some(&ids[0]));
         assert_eq!(found(&fx, "the").await.first(), Some(&ids[1]));
     }
@@ -1330,15 +1346,12 @@ mod tests {
         let fx = Fixture::new().await;
         let old = Uuid::now_v7();
         // Indexed by the previous version: separators folded (`fold = 2`), letters as written.
-        fx.indexed_with(
-            old,
-            "Müller Rechnung.pdf",
-            "core.search_tsv",
-            2,
-        )
-        .await;
+        fx.indexed_with(old, "Müller Rechnung.pdf", "core.search_tsv", 2)
+            .await;
         assert_eq!(found(&fx, "Müller").await, [old]);
         assert_eq!(found(&fx, "Rechnung").await, [old]);
-        assert_eq!(found(&fx, "Müll").await, Vec::<Uuid>::new());
+        // The other spellings wait for the rewrite.
+        assert_eq!(found(&fx, "Muller").await, Vec::<Uuid>::new());
+        assert_eq!(found(&fx, "Mueller").await, Vec::<Uuid>::new());
     }
 }

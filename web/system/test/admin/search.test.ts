@@ -26,7 +26,11 @@ describe("Admin: search", () => {
     const user = userEvent.setup();
     openAdmin({ route: "/search", api });
     await user.click(await language());
-    expect(optionLabels()).toEqual(["No stemming", "English", "German"]);
+    expect(optionLabels()).toEqual([
+      "Automatic (German, English)",
+      "English",
+      "German",
+    ]);
   });
 
   it("current_language_kept_without_discovery_list", async () => {
@@ -36,7 +40,7 @@ describe("Admin: search", () => {
       api: { ...api, "GET /.well-known/stube": {} },
     });
     await user.click(await language());
-    expect(optionLabels()).toEqual(["No stemming", "English"]);
+    expect(optionLabels()).toEqual(["Automatic (German, English)", "English"]);
   });
 
   it("language_change_puts_language", async () => {
