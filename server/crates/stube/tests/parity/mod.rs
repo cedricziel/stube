@@ -471,6 +471,7 @@ impl Fixture {
                     "files_create_folder".to_owned(),
                     "files_write".to_owned(),
                     "files_versions".to_owned(),
+                    "files_sync_report".to_owned(),
                     "files_restore_version".to_owned(),
                     "photos_create_album".to_owned(),
                     "photos_get_album".to_owned(),
