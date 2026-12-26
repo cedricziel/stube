@@ -450,6 +450,7 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
             "notes:read".to_owned(),
+            "calendar:read".to_owned(),
             "files:read".to_owned(),
             "files:write".to_owned(),
             "tasks:read".to_owned(),
@@ -462,6 +463,7 @@ impl Fixture {
                 .into_iter()
                 .chain([
                     "files_list".to_owned(),
+                    "calendar_list_events".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_list_chores".to_owned(),
                     "tasks_add_chore".to_owned(),

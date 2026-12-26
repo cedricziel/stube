@@ -1,6 +1,6 @@
 ## 1. Find shared series without knowing an ID
 
-- [ ] 1.1 Start with calendar_list_parity. Expose ordered IDs over REST and MCP, test denial and update the module skill and guide. Check generated clients with make api-client (Calendar is outside the default build).
+- [x] 1.1 Start with calendar_list_parity. Expose ordered IDs over REST and MCP, test denial and update the module skill and guide. Check generated clients with make api-client (Calendar is outside the default build).
 
 ## 2. Open Calendar on web
 
