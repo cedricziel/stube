@@ -58,4 +58,4 @@
 
 ## 13. Pair inside Mac Hub
 
-- [ ] 13.1 Fail `mac_confirm_receive_and_stop` and `mac_denial_keeps_edits` first. Add the account entry, private destination, in-app confirmation, progress, Finder and safe local stop. Run General tests, analysis, visuals, OpenSpec, verify, Mac verification and required CI before landing.
+- [x] 13.1 Fail `mac_confirm_receive_and_stop` and `mac_denial_keeps_edits` first. Add the account entry, private destination, in-app confirmation, progress, Finder and safe local stop. Run General tests, analysis, visuals, OpenSpec, verify, Mac verification and required CI before landing.
