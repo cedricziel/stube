@@ -4,6 +4,7 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
+  import DownloadButton from "./DownloadButton.svelte";
   import AddPhotos from "./AddPhotos.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
@@ -311,6 +312,9 @@
           adding = true;
         }}>Add photos</Button
       >
+    {/if}
+    {#if status === "ready" && album && ctx.session.kind !== "link"}
+      <DownloadButton {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
     {/if}
     {#if status === "ready" && album?.role === "owner"}
       <Button

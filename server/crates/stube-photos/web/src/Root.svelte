@@ -5,6 +5,7 @@
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner, Toolbar } from "@stube/ui";
+  import DownloadButton from "./DownloadButton.svelte";
   import Albums from "./Albums.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
@@ -529,7 +530,8 @@
 
   const view = $derived(route.query.get("view") ?? "timeline");
   /** What the selection offers: the assets as the grid shows them decide the labels. */
-  const labels = $derived(bulkLabels(loadedItems.filter((item) => selection.ids.has(item.id)), view));
+  const chosen = $derived(loadedItems.filter((item) => selection.ids.has(item.id)));
+  const labels = $derived(bulkLabels(chosen, view));
   const favourites = $derived(view === "favourites");
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
@@ -1521,6 +1523,9 @@
         {#if albumsAllowed}
           <Button disabled={bulkBusy} onclick={openAdd}>Add to album</Button>
         {/if}
+        {#if members}
+          <DownloadButton api={ctx.api} signal={ctx.signal} target={{ assets: chosen }} locale={ctx.session.locale} />
+        {/if}
       </Toolbar>
     </div>
   {/if}
@@ -1839,6 +1844,10 @@
   }
   .selection-bar {
     padding: var(--space-2) var(--space-6);
+  }
+  /* On a phone the actions and what Download says do not fit in one row. */
+  .selection-bar :global([role="toolbar"]) {
+    flex-wrap: wrap;
   }
   .selection-count {
     color: var(--ink-muted);

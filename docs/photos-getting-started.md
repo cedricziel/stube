@@ -186,6 +186,33 @@ Uploads go to the folder **Uploaded to Photos** in your home space. If you have 
 
 You can close the Photos window in the web desktop while files upload, but keep the browser page open. The browser warns you before you close or reload it. If your storage is full, the files that are left fail. Make room, then choose **Retry** beside each one.
 
+## Download photos or an album
+
+Current `main`, unreleased: Photos on the web can download photos you can see.
+
+- **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
+- **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered when you open Photos through a shared link.
+
+Photos says what is coming, for example "Downloading 223 items, about 1.8 GB." Your browser then saves a file called `Photos 2026-07-12.zip`, or the album's name, and shows its own progress. The size is a guess made when you chose Download. If nothing starts, choose **Didn't start? Try again**. If there is nothing to download, because the photos were removed meanwhile, Photos says so and starts nothing.
+
+![Synthetic photos selected on the web, with what Download says](images/photos-getting-started/download-selection-web.png)
+
+![A synthetic album with Download](images/photos-getting-started/download-album-web.png)
+
+One photo or video you pick is saved as the file itself, not as a ZIP. A Live Photo is saved as its photo and then its video.
+
+The ZIP holds the originals exactly as they are stored, so they keep where and when they were taken. Nothing is converted or shrunk. A Live Photo adds its video next to its photo under the same name. Names follow what you may know about the photo:
+
+- Photos in your own library keep their own file names.
+- Photos you see only through an album someone shared are named by when they were taken, such as `2026-07-12_100000.jpg`. Nothing of the owner's file names is in the ZIP.
+- A name that is already taken gets ` (2)`, ` (3)` before the extension, so nothing is overwritten.
+
+If some photos could not be added, the ZIP ends with a file `_stube-skipped.txt`. It says only how many, for example "2 photos could not be added. They were removed or are no longer available to you." It never names them, because you may not be allowed to know what they were. When every photo was added, the file is not there. If a photo already has that name, the file is called `_stube-skipped-1.txt`.
+
+If the connection breaks while the file is saved, the download ends with an error in your browser instead of looking finished. Start it again.
+
+The pictures are real renders of the web page with synthetic photos. Regenerate them from the repository root with `VITE_CAPTURE=1 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/download.browser.test.ts`.
+
 ## Regenerate the sample renders
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Icons come from the active Flutter SDK's cached Material Icons font; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.

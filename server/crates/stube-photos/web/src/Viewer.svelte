@@ -14,10 +14,7 @@
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
-    motionPath,
     motionUrl,
-    localId,
-    originalPath,
     originalUrl,
     PREVIEW_UNAVAILABLE,
     previewUrl,
@@ -26,7 +23,7 @@
     type TimelineAsset,
   } from "./timeline.ts";
   import { swipeStep, type Point } from "./swipe.ts";
-  import { clipName, filenameFrom, saveBlob } from "./save.ts";
+  import { saveOriginal } from "./download.ts";
   import { knownValue, leavesView, type StateFlag } from "./state.ts";
 
   let {
@@ -652,7 +649,6 @@
   async function download(): Promise<void> {
     if (!asset || downloads.has(asset.id)) return;
     const { id } = asset;
-    const live = asset.kind === "photo" && asset.has_motion === true;
     const controller = new AbortController();
     const stop = AbortSignal.any([controller.signal, signal]);
     // A result counts only while this download is still the one tracked for its asset.
@@ -660,24 +656,9 @@
     downloads.set(id, controller);
     downloadFailed = null;
     try {
-      const response = await api.fetch(originalPath(asset), { signal: stop });
-      if (!response.ok) return await throwProblem(response, "The original could not be downloaded");
-      const blob = await response.blob();
-      const name = filenameFrom(response.headers.get("content-disposition"), localId(id));
-      let clip: { blob: Blob; name: string } | undefined;
-      let clipGone = false;
-      if (live) {
-        const motion = await api.fetch(motionPath(asset), { signal: stop });
-        // A clip this member may not get, or that is gone, never keeps the still from being
-        // downloaded; any other failure ends the download with nothing saved.
-        if (motion.status === 404 || motion.status === 403) clipGone = true;
-        else if (!motion.ok) return await throwProblem(motion, "The motion clip could not be downloaded");
-        else clip = { blob: await motion.blob(), name: clipName(name, motion.headers.get("content-type")) };
-      }
-      if (!current()) return;
-      saveBlob(blob, name);
-      if (clip) saveBlob(clip.blob, clip.name);
-      else if (clipGone && open && assetId === id) note = "Downloaded without the motion clip, which isn't available";
+      const clipGone = await saveOriginal(api, asset, stop);
+      if (clipGone && current() && open && assetId === id)
+        note = "Downloaded without the motion clip, which isn't available";
     } catch {
       if (current() && open && assetId === id) downloadFailed = id;
     } finally {

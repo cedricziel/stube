@@ -171,7 +171,7 @@ Originals SHALL be streamed as stored, with no rewriting. The ZIP SHALL give no 
 
 ### Requirement: Photos web offers the download
 
-Photos web SHALL offer **Download** for a selection and for an album, say what is coming before it starts, say "try again" when the address is gone, and download one selected photo as the file itself, not as a ZIP.
+Photos web SHALL offer **Download** for a selection and for an album, say what is coming before it starts, say "try again" when the download did not start, and download one selected photo as the file itself, not as a ZIP.
 
 #### Scenario: Say what is coming
 
@@ -187,3 +187,13 @@ Photos web SHALL offer **Download** for a selection and for an album, say what i
 
 - **WHEN** B selects only one Live Photo and chooses Download
 - **THEN** it downloads as it does today, the still and then its clip, and no ZIP is requested
+
+#### Scenario: Nothing to download
+
+- **WHEN** B chooses Download and the answer says 0 items
+- **THEN** the page says there is nothing to download and opens no address
+
+#### Scenario: It did not start
+
+- **WHEN** the address is gone or the download could not be made
+- **THEN** the page says so and offers "Try again", which asks for a new address; a browser does not tell the page that a download it was handed failed, so the note of a started download offers "Didn't start? Try again"
