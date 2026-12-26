@@ -227,6 +227,21 @@ describe("Offline notes", () => {
     expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("# Café");
   });
 
+  it("allows_the_same_draft_after_cancelling", async () => {
+    const {ui, el} = await edit();
+    uploads.pause();
+    try {
+      fireEvent.click(ui.getByText("Upload copy"));
+      fireEvent.click(await ui.findByLabelText("Cancel directions.md"));
+      fireEvent.click(button(el, "Upload"));
+      fireEvent.click(await ui.findByText("Resume note"));
+      const send = await ui.findByRole("button", {name: "Upload copy"});
+      expect(send.hasAttribute("disabled")).toBe(false);
+    } finally {
+      uploads.resume();
+    }
+  });
+
   it("keeps_denied_draft", async () => {
     const {ui, server, el} = await edit();
     server.onRequest = (_,path) => path === "/api/files/v1/files" ? problem(404,"urn:stube:problem:not-found","Not found") : undefined;

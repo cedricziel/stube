@@ -19,7 +19,19 @@
 
   let name = $state("");
   let text = $state("");
-  let queued = $state<string>();
+  let pending = $state<string>();
+  $effect(() =>
+    uploads.subscribe(() => {
+      if (
+        pending &&
+        !uploads.items.some(
+          (item) => item.id === pending && item.state !== "cancelled",
+        )
+      ) {
+        pending = undefined;
+      }
+    }),
+  );
   let error = $state("");
   let confirming = $state(false);
   let reading = $state(false);
@@ -66,8 +78,7 @@
 
   function upload(): void {
     const file = new File([text], name, { type: "text/markdown" });
-    uploads.add([{ parent, file }], uploadSource);
-    queued = text;
+    [pending] = uploads.add([{ parent, file }], uploadSource);
     open = false;
   }
 </script>
@@ -111,7 +122,7 @@
       Only the note will upload to {label} as a separate copy. Drafts last until you
       close this Files window.
     </p>
-    {#if queued === text}<p role="status">
+    {#if pending !== undefined}<p role="status">
         Copy queued. Check Uploads for progress or retry.
       </p>{/if}
     {#if name}
@@ -155,7 +166,7 @@
     </Button>
     <Button
       variant="primary"
-      disabled={!name || !text || queued === text}
+      disabled={!name || !text || pending !== undefined}
       onclick={upload}
     >
       Upload copy

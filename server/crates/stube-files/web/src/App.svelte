@@ -1315,7 +1315,7 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details inert={previewing !== null}>
+<div class="layout" class:details={details && focus !== null} inert={previewing !== null}>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1426,6 +1426,9 @@
         {/if}
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
+      {/if}
+      {#if note && view.kind !== "folder"}
+        <Button onclick={() => { editing = true; }}>Resume note</Button>
       {/if}
       {#if focus?.kind === "file" && openWith.length > 0}
         {@const file = focus}

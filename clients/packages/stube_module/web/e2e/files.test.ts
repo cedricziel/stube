@@ -469,10 +469,11 @@ describe("the real Files bundle in the host page", () => {
     } finally {
       await page.context().setOffline(false);
     }
+    const bytes = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith("/api/v1/uploads/u1"));
     const saved = page.waitForResponse((response) => response.url().endsWith("/api/files/v1/files") && response.status() === 201);
     await page.getByRole("button", { name: "Upload copy" }).click();
     expect((await saved).request().postDataJSON()).toMatchObject({ name: "directions.md", on_conflict: "rename" });
-    expect(uploaded).toEqual([8]);
+    expect((await bytes).postDataBuffer()?.toString()).toBe("# Detour");
     expect(errors).toEqual([]);
   });
 

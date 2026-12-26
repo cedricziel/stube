@@ -21,7 +21,9 @@ access. Keep the originals together so relative links still work.
 5. To test with another traveler, have them edit the original on another
    device during step 2. Verify both texts and the map after step 4.
    Repeat with access revoked before reconnecting. Check that the upload
-   fails and the owner sees no new file. Delete device copies when finished.
+   fails and the owner sees no new file. If the folder becomes unavailable,
+   choose **Resume note** above the error to copy your draft. Delete device
+   copies when finished.
 
 The hosted Chromium test exercises the General host page with a simulated
 device picker and API. Run `make web` then

@@ -2,6 +2,8 @@
 
 - [x] 1.1 Fail `edits_local_directions` and `keeps_denied_draft` in upload-window.test.ts. Open a local note and map offline, preserve the draft and upload only the edit on request. Document web and General steps.
 
+- [x] 1.2 Fail `allows_the_same_draft_after_cancelling` and `resumes_local_note_after_revocation`. Recover the draft after cancellation and loss of folder access.
+
 ## 2. Open a managed note directly
 
 - [ ] 2.1 Fail `opens_managed_note` including denied reads. Load the selected note into the editor without leaving Files.
