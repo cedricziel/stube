@@ -28,7 +28,7 @@ fn reject_ambiguous_import() {
         CARD.replace("3.0", "4.0"),
         CARD.replace("shop", "x\rprivate"),
         CARD.replace("shop", "x\0"),
-        CARD.replace("unchanged", &"x".repeat(65536)),
+        CARD.replace("unchanged", &"x".repeat(1 << 20)),
     ] {
         assert!(Card::parse(&invalid).is_none());
     }
@@ -497,4 +497,30 @@ async fn revoked_member_multiget() {
     )
     .await;
     assert_eq!(response.status(), 403);
+}
+
+#[tokio::test]
+async fn multiget_refuses_more_than_it_can_hold() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let phone = app(&ctx, user(h, Role::Member));
+    let large = CARD.replace("unchanged", &"x".repeat(1_000_000));
+    let mut hrefs = Vec::new();
+    for n in 0..9 {
+        let path = format!("/dav/contacts/household/{n}.vcf");
+        let card = large.replace("UID:shop", &format!("UID:{n}"));
+        let put = send(&phone, "PUT", &path, Some((IF_NONE_MATCH, "*")), &card).await;
+        assert_eq!(put.status(), 201);
+        hrefs.push(format!("<D:href>{path}</D:href>"));
+    }
+    let hrefs = hrefs.concat();
+    let query = format!(
+        r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><C:address-data/></D:prop>{hrefs}</C:addressbook-multiget>"#
+    );
+    let response = send(&phone, "REPORT", "/dav/contacts/household/", None, &query).await;
+    assert_eq!(response.status(), 507);
 }

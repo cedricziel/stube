@@ -76,6 +76,8 @@ pub(super) async fn multiget(book: &mut Book, body: &[u8]) -> Result<Response, R
     let include = selection.names.contains(&data);
     let mode = PropFindMode::Prop(selection.names);
     let mut result = Multistatus::new();
+    // The answer is built in memory, and a card can carry a photo.
+    let mut remaining = 8_usize << 20;
     for path in selection.hrefs {
         let href = resource(&path).ok_or_else(|| Status::BAD_REQUEST.into_response())?;
         if let Some((id, source)) = book
@@ -85,6 +87,9 @@ pub(super) async fn multiget(book: &mut Book, body: &[u8]) -> Result<Response, R
         {
             let mut props = card_props(id);
             if include {
+                remaining = remaining
+                    .checked_sub(source.len())
+                    .ok_or_else(|| Status::INSUFFICIENT_STORAGE.into_response())?;
                 props.push(Property::text(data.clone(), source));
             }
             result.push(entry(&path, props, &mode));

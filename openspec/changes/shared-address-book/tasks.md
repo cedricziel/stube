@@ -26,3 +26,7 @@
 
 - [x] 6.1 Start with `two_accounts_share_one_number`. Exercise authenticated import, edit, refresh, export and denied access through the gateway. Document setup and the synthetic two-phone drill, including a private sentinel and independent export inspection.
 - [ ] 6.2 Record the two-phone result before closing #1610. Run focused checks, verify and applicable required CI on every PR.
+
+## 7. Photos
+
+- [x] 7.1 Accept cards of up to 1 MiB (migration 2 relaxes the size check) and bound multiget card data to 8 MiB; prove with `stube` `tests/contacts.rs::a_card_with_an_embedded_photo_is_kept` and `stube-contacts` `multiget_refuses_more_than_it_can_hold`
