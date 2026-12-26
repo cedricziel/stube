@@ -131,6 +131,7 @@ Requires: core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"),
 - [x] 16.1 Contribute `ObjectResolver`s for file, folder and mount; prove with `resolve_pdf_returns_title_mime_and_deep_link`, `resolve_trashed_node_is_not_found` and `resolve_invisible_file_is_not_found`
 - [ ] 16.2 Contribute `ClientSurface` and `SettingsSchema`; prove with `household_modules_listing_contains_files_surface` and `retention_zero_is_validation_error`
 - [ ] 16.3 On hold, do not build: see `photos-family-albums` design, "Decisions of 2026-12-23". Implement the `files.member-removed` subscriber (home hand-over, WebDAV locks); prove with `departed_members_home_goes_to_household_owner`, `departed_member_cannot_reach_former_home` and `other_members_do_not_see_handed_over_home`
+- [x] 16.4 Put the visible folder path in the resolver subtitle, as D17 says, with one ancestor query and one permission check for all IDs; prove with `an_own_file_three_folders_deep_shows_its_whole_path`, `in_a_shared_folder_no_name_above_the_share_shows`, `a_single_shared_file_has_no_subtitle`, `a_group_space_is_named_only_to_who_may_view_its_root`, `a_mount_and_its_files_show_no_name_above_a_share`, `hits_resolved_together_keep_their_own_paths` and `a_file_below_a_trashed_folder_does_not_resolve`
 
 ## 17. Export and purge
 
