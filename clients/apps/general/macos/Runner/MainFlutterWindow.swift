@@ -158,6 +158,12 @@ private enum OfflineCopy {
     guard fstat(existing, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
       info.st_nlink == 1, info.st_size >= 0, info.st_size <= 16 * 1024 * 1024
     else { return nil }
+    // APFS can open a different spelling of the requested entry.
+    var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    guard fcntl(existing, F_GETPATH, &path) == 0,
+      let actual = String(validatingUTF8: path)?.split(separator: "/").last,
+      actual.utf8.elementsEqual(file.utf8)
+    else { return nil }
     let handle = FileHandle(fileDescriptor: existing, closeOnDealloc: false)
     let data = try handle.read(upToCount: Int(info.st_size) + 1) ?? Data()
     var after = stat()

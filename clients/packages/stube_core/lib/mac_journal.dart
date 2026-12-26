@@ -48,7 +48,9 @@ final class MacJournal {
     final journal = MacJournal._(file, folder);
     if (!file.existsSync()) return journal;
     final data = jsonDecode(file.readAsStringSync()) as Map;
-    journal._checked = DateTime.parse(data['checked'] as String);
+    if (data['checked'] case final String value) {
+      journal._checked = DateTime.parse(value);
+    }
     journal._unverified.addAll((data['review'] as List).cast<String>());
     for (final row in (data['files'] as List).cast<Map<String, Object?>>()) {
       final name = row['name'] as String;
@@ -86,6 +88,7 @@ final class MacJournal {
       } else {
         _unverified.remove(node.id);
       }
+      _persist();
       return;
     }
     _unverified.remove(node.id);
@@ -95,18 +98,23 @@ final class MacJournal {
       hash: node.blake3!,
       version: node.contentVersion!,
     );
+    if (old != _entries[node.id] || _checked == null) _persist();
   }
 
   /// Commit a completed pass without exposing partially written metadata.
   void save() {
     _unverified.addAll(_entries.keys.where((id) => !_seen.contains(id)));
+    _checked = DateTime.now().toUtc();
+    _persist();
+  }
+
+  void _persist() {
     _file.parent.createSync(recursive: true);
-    final now = DateTime.now().toUtc();
     final temp = File('${_file.path}.tmp');
     try {
       temp.writeAsStringSync(
         jsonEncode({
-          'checked': now.toIso8601String(),
+          'checked': _checked?.toIso8601String(),
           'review': _unverified.toList(),
           'files': [
             for (final e in entries)
@@ -121,7 +129,6 @@ final class MacJournal {
         flush: true,
       );
       temp.renameSync(_file.path);
-      _checked = now;
     } finally {
       if (temp.existsSync()) temp.deleteSync();
     }

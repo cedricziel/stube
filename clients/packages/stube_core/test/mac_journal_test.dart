@@ -58,6 +58,22 @@ void main() {
     expect(status.pending, 1);
     expect(status.review, 0);
   });
+  test(
+    'interrupted_pass_keeps_verified_document_without_advancing_time',
+    () async {
+      reopen().record(file, true);
+      final partial = reopen();
+      expect(partial.checked, isNull);
+      final status = await partial.inspect(
+        (_) async => Uint8List.fromList([42]),
+      );
+      expect(status.pending, 1);
+      save();
+      final timestamp = reopen().checked;
+      reopen().record(file, true);
+      expect(reopen().checked, timestamp);
+    },
+  );
   test('absent_remote_needs_review', () async {
     save();
     reopen().save();

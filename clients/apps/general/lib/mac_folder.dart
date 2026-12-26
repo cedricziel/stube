@@ -78,7 +78,9 @@ class _MacFolderState extends State<MacFolderPage> {
   );
   Future<void> _inspect(MacJournal journal, int run) async {
     final checked = journal.checked;
-    if (checked == null) return;
+    if (checked == null && journal.entries.isEmpty && journal.review == 0) {
+      return;
+    }
     final counts = await journal.inspect((name) {
       if (!_active(run)) throw StateError('Stopped');
       return _channel.invokeMethod<Uint8List>('inspect', {
@@ -87,6 +89,11 @@ class _MacFolderState extends State<MacFolderPage> {
       });
     });
     if (!_active(run)) return;
+    if (checked == null) {
+      _summary =
+          '${counts.pending} pending · ${counts.review} need review\nNo completed check yet.';
+      return;
+    }
     final local = checked.toLocal();
     final dates = MaterialLocalizations.of(context);
     _summary =
