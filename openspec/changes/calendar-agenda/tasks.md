@@ -17,5 +17,5 @@
 
 ## 5. Finish inside Hub
 
-- [ ] 5.1 Start with “calendar opens inside Hub without launching a browser” and “Hub mounts Calendar and drops revoked pickups”. Enable only Calendar with the existing sign-in scopes after the shared session regression clears.
+- [x] 5.1 Start with “calendar opens inside Hub without launching a browser” and “Hub mounts Calendar and drops revoked pickups”. Enable only Calendar with the existing sign-in scopes after the shared session regression clears.
 - [ ] 5.2 Run focused checks, make check across areas and verify before PRs. Require independent review and applicable CI.
