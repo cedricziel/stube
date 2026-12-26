@@ -143,3 +143,25 @@ async fn two_accounts_share_one_number() {
     assert_eq!(a.send("GET", SHOP, &[], "").text, updated);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_with_an_embedded_photo_is_kept() {
+    let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts)]).await;
+    let phone = Phone::new(&f, f.account).await;
+    let card_of = |bytes: usize| {
+        let photo = format!(
+            "PHOTO;ENCODING=b;TYPE=JPEG:{}\r\nEND:VCARD",
+            "A".repeat(bytes)
+        );
+        CARD.replace("END:VCARD", &photo)
+    };
+    let create = [("If-None-Match", "*"), ("Content-Type", "text/vcard")];
+    let card = card_of(900 * 1024);
+
+    assert_eq!(phone.send("PUT", SHOP, &create, &card).status, 201);
+
+    assert_eq!(phone.send("GET", SHOP, &[], "").text, card);
+    let large = card_of(1024 * 1024);
+    let refused = phone.send("PUT", "/dav/contacts/household/large.vcf", &create, &large);
+    assert_eq!(refused.status, 413);
+}

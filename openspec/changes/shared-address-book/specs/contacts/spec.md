@@ -69,3 +69,24 @@ ETags, depth-one enumeration and addressbook-multiget.
 #### Scenario: Preserve export at capacity
 - **WHEN** a member imports a new card into a book with 2,000 cards
 - **THEN** HTTP 507 refuses the addition while all existing cards remain listable, editable and exportable
+
+### Requirement: Keep cards with an inline photo
+
+Contacts SHALL accept a card of up to 1 MiB, advertise that size and bound
+the card data of one addressbook-multiget to 16 MiB.
+
+#### Scenario: Card with a photo
+- **WHEN** a phone uploads a card of 900 KiB with an embedded photo
+- **THEN** downloading it yields the same bytes
+
+#### Scenario: Card too large
+- **WHEN** a phone uploads a card over 1 MiB
+- **THEN** HTTP 413 stores nothing
+
+#### Scenario: Batch above the bound
+- **WHEN** a multiget asks for more than 16 MiB of card data
+- **THEN** HTTP 207 returns the cards that fit and status 507 for each of the rest
+
+#### Scenario: Asking again
+- **WHEN** the client keeps asking for the cards answered with 507
+- **THEN** each request returns at least one of them until none is left
