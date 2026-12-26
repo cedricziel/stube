@@ -523,6 +523,20 @@ void main() {
       expect(find.text('Send to'), findsOneWidget);
       expect(find.text('Files'), findsOneWidget);
       expect(find.text('Notes'), findsOneWidget);
+      for (final (label, icon) in [
+        ('Files', 'folder'),
+        ('Notes', 'file-text'),
+      ]) {
+        final row = find.widgetWithText(ListTile, label);
+        expect(
+          tester
+              .widget<StubeIcon>(
+                find.descendant(of: row, matching: find.byType(StubeIcon)),
+              )
+              .name,
+          icon,
+        );
+      }
       expect(
         tester.widget<FilledButton>(button('Send')).onPressed,
         isNull,

@@ -48,10 +48,10 @@ void main() {
     households = HouseholdServer();
     households.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
-      navModule('photos', 'Photos', icon: 'image'),
+      navModule('photos', 'Photos', icon: 'photos'),
     ];
     households.modules[cabinId] = [
-      navModule('photos', 'Photos', icon: 'image'),
+      navModule('photos', 'Photos', icon: 'photos'),
       navModule('notes', 'Notes', icon: 'file-text'),
     ];
     server = NativeServer(households);
@@ -349,7 +349,7 @@ void main() {
       inbox = SharedLinkInbox();
       households.modules[homeId] = [
         navModule('notes', 'Notes', icon: 'file-text'),
-        navModule('photos', 'Photos', icon: 'image'),
+        navModule('photos', 'Photos', icon: 'photos'),
       ];
     });
 

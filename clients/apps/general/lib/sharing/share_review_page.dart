@@ -104,6 +104,9 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                           selected: review.selected == target,
                           child: ListTile(
                             contentPadding: EdgeInsets.zero,
+                            leading: StubeIcon(
+                              target.icon ?? StubeIcon.fallback,
+                            ),
                             title: Text(target.name),
                             trailing: review.selected == target
                                 ? const StubeIcon(

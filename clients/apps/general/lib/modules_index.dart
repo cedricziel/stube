@@ -229,7 +229,13 @@ class ModuleBrowserRow extends StatelessWidget {
       color: theme.colorScheme.onSurfaceVariant,
     );
     final destination = moduleDestination(module);
-    final icon = destination?.icon ?? StubeIcon.fallback;
+    final icon =
+        destination?.icon ??
+        switch (module.protocols) {
+          ['caldav'] => 'calendar',
+          ['carddav'] => 'contacts',
+          _ => StubeIcon.fallback,
+        };
     final url = moduleAppUrl(serverOrigin, module.id);
     final shortcut =
         (theme.platform == TargetPlatform.iOS ||

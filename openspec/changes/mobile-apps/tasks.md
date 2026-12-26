@@ -571,3 +571,11 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 - [x] 47.3 Phone albums made after the backup are made again, and re-sent photos are added again; failing tests `what_is_sent_again_is_added_again`, `an_album_made_after_the_backup_and_lost_is_made_again`, `an_album_the_server_still_has_is_kept`, `an_album_from_before_the_backup_is_not_asked_about`, `the_phone_albums_hear_what_is_sent_again`, `a_check_waits_until_the_albums_could_be_asked_about`, `phone_albums_are_not_judged_from_another_household`, `a phone album the restore lost is made again`, `what_is_covered_again_later_returns_to_its_album`.
 - [x] 47.3a Say on the Library, with a way to Backup, that items are gone for good or that a shared album holds the check up; failing tests `what_a_restore_lost_and_an_overdue_backup_are_both_said`, `a_held_up_check_is_said`, `a_held_up_check_alone_says_why_it_checks`, `what a restore lost for good shows on the Library`.
 - [x] 47.4 Run the focused checks and the `verify` skill; all required CI checks pass.
+
+## 48. Hub destination icons (scope `ui`)
+
+- [x] 48.1 Generate the shared icons, distinguish Open a link from Modules and Files, keep All apps reachable at large text sizes and dismiss it when access changes. Failing tests `settings_is_the_account_page_with_sign_out`, `module_icons_follow_navigation_across_widths` and `refresh_closes_stale_app_choices`.
+- [x] 48.2 Show the same module icons when choosing where to send a share. Failing test `several_targets_ask_the_person`.
+- [x] 48.2a Refresh the Photos guard for the reviewed Hub icon field, retaining the manifest and share-target checks. Failing test `general_app_manifest_and_share_targets_are_unchanged`.
+- [x] 48.3 Recognize CalDAV and CardDAV rows without tabs. Failing test `protocol_modules_have_distinct_icons`.
+- [x] 48.4 Run focused checks and the verify skill. Require passing CI before merge.
