@@ -43,3 +43,7 @@
 
 - [x] 9.1 Fail `pair_in_window_and_stop_on_denial`, `never_adopt_a_destination`, `replaced_destination_stops_before_transfer` and `hidden_folder_creates_no_pairing` first. Offer a private new folder directly inside the member's Linux home and a local file manager action. Verify Flutter tests, Linux build, analysis, visuals, spec checks, verify and required CI.
 - [x] 9.2 Fail `replacement_before_install_cannot_receive_bytes` and `missing_upload_stops_the_pass` first. Validate the paired root on the same descriptor traversal as each read and install. Stop if upload presence is hidden. Run focused tests, verify and required CI.
+
+## 10. Compare conflicting drafts in the window
+
+- [x] 10.1 Fail `save_other_copy_and_review_again_after_race` and `denied_comparison_stops_checks` first. Offer a separate Files copy and explicit publication after review. Run Linux build, Flutter tests, analysis, visual and spec checks, verify and required CI.

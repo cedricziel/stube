@@ -30,6 +30,11 @@ final class Pair {
   final bool _terminal;
   final void Function(String) _report;
 
+  final _conflicts = <String>{};
+
+  /// Conflicts observed in the last authorized listing.
+  Iterable<String> get conflicts => _conflicts;
+
   /// Last pass where every paired file was verified.
   String? get lastCheck => _data['checked'] as String?;
 
@@ -155,6 +160,7 @@ final class Pair {
 
   /// Reauthorize before examining any local edit.
   Future<void> check({void Function(String)? report}) async {
+    _conflicts.clear();
     if (_data['folders'] != null) return _treeCheck(report ?? _report);
     final items = await children(FilesBackupClient(client), folder!);
     await _receive(items, report ?? _report);
@@ -173,7 +179,7 @@ final class Pair {
           .singleOrNull;
       final result = node == null || !node.managed || node.blake3 == null
           ? 'Missing or moved in Files'
-          : await _sync(entry, node, local);
+          : await _sync(entry, node, local, name);
       if (result != null) complete = false;
       report('${result ?? "Verified"} ${jsonEncode(name)}');
     }
@@ -191,7 +197,12 @@ final class Pair {
     }
   }
 
-  Future<String?> _sync(_Json entry, FilesNode node, Directory dir) async {
+  Future<String?> _sync(
+    _Json entry,
+    FilesNode node,
+    Directory dir,
+    String path,
+  ) async {
     final name = node.name;
     if ((node.size ?? 0) > 16 * 1024 * 1024) return 'Over 16 MiB in Files';
     final baseline = entry['hash'] as String?;
@@ -199,7 +210,7 @@ final class Pair {
     if (entry['recovery'] != null) {
       return 'Review displaced draft in ${entry["recovery"]}';
     }
-    if (entry['conflict'] == true) return _conflict(entry);
+    if (entry['conflict'] == true) return _conflict(entry, path);
     if (entry['pending'] != null && bytes != null) {
       return _publish(entry, node, bytes, dir);
     }
@@ -217,7 +228,7 @@ final class Pair {
       if (digest(bytes) != baseline) {
         return node.blake3 == baseline
             ? await _publish(entry, node, bytes, dir)
-            : _conflict(entry);
+            : _conflict(entry, path);
       }
       final updated = await _download(node);
       _directory(local);

@@ -29,7 +29,9 @@ By default, only existing regular documents up to 16 MiB in that folder particip
 
 ## Keep both drafts
 
-If you see **Conflict**, press Ctrl+C. From the same directory run the following command with the document name exactly as displayed.
+In the window, choose **Save Files copy** beside the conflicted name. Checks pause while you compare the separate Files copy with your local draft. Use the displayed path to find the comparison file. Choose **Keep both and resume checks** to leave the conflict unresolved. To publish, edit the document in your local folder, then choose **Publish my local copy**. If Files changed again, save a fresh comparison before publishing.
+
+In the terminal, if you see **Conflict**, press Ctrl+C. From the same directory run the following command with the document name exactly as displayed.
 
 ```sh
 dart run bin/stube.dart https://home.example compare 'Trip.txt'

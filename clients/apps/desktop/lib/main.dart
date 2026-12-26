@@ -74,6 +74,7 @@ class _SyncAppState extends State<SyncApp> {
   bool busy = false;
   bool stopped = false;
   bool disconnecting = false;
+  (String, File)? review;
   String message = '';
 
   @override
@@ -116,6 +117,7 @@ class _SyncAppState extends State<SyncApp> {
     try {
       await work();
     } catch (error) {
+      review = null;
       results.clear();
       final temporary =
           error is http.ClientException ||
@@ -138,7 +140,10 @@ class _SyncAppState extends State<SyncApp> {
     } finally {
       if (mounted) {
         setState(() => busy = false);
-        if (!stopped && pair?.folder != null && !disconnecting) {
+        if (!stopped &&
+            pair?.folder != null &&
+            !disconnecting &&
+            review == null) {
           timer = Timer(const Duration(seconds: 30), () => run(pair!.check));
         }
       }
@@ -156,6 +161,7 @@ class _SyncAppState extends State<SyncApp> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final session = pair;
     final chosen = selected;
+    final comparison = review;
     final paired = session?.folder != null;
     final checked = DateTime.tryParse(session?.lastCheck ?? '')?.toLocal();
     final dates = MaterialLocalizations.of(context);
@@ -212,7 +218,12 @@ class _SyncAppState extends State<SyncApp> {
               const Text(
                 'Both copies stay. Queued drafts are saved in Unsent- folders under ~/.stube-linux and will no longer be sent.',
               )
-            else ...[
+            else if (comparison != null) ...[
+              SelectableText('Files copy saved at\n${comparison.$2.path}'),
+              Text(
+                'Checks paused. Compare both drafts of ${comparison.$1}. Save your choice in the local folder before publishing. Publishing replaces the version in Files.',
+              ),
+            ] else ...[
               if (!stopped && message.isEmpty)
                 const Text(
                   'Checks every 30 seconds while this window is open.',
@@ -222,6 +233,14 @@ class _SyncAppState extends State<SyncApp> {
                     ? 'No complete check yet'
                     : 'Last verified ${dates.formatMediumDate(checked)} at ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(checked))}',
               ),
+              if (!busy && !stopped && message.isEmpty)
+                for (final name in session.conflicts)
+                  OutlinedButton(
+                    onPressed: () => run(() async {
+                      review = (name, await session.compare(name));
+                    }),
+                    child: Text('Save Files copy of $name'),
+                  ),
               for (final line in results) SelectableText(line),
             ],
           ] else if (chosen == null) ...[
@@ -280,6 +299,36 @@ class _SyncAppState extends State<SyncApp> {
               if (!stopped) unawaited(run(session.check));
             },
             child: const Text('Cancel'),
+          ),
+        ] else if (paired && comparison != null) ...[
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () => run(() async {
+                    review = null;
+                    try {
+                      final result = await session.confirm(comparison.$1);
+                      if (result != null) {
+                        results.add(result);
+                        return;
+                      }
+                    } on ReviewChanged {
+                      results.add(
+                        'Files changed again. Save another copy before publishing.',
+                      );
+                    }
+                    await session.check();
+                  }),
+            child: const Text('Publish my local copy'),
+          ),
+          TextButton(
+            onPressed: busy
+                ? null
+                : () {
+                    review = null;
+                    unawaited(run(session.check));
+                  },
+            child: const Text('Keep both and resume checks'),
           ),
         ] else if (paired) ...[
           if (!stopped)
