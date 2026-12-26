@@ -288,12 +288,15 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
       ),
     };
     final style = theme.textTheme.bodySmall!.copyWith(color: ink);
-    final spoken = _fits(context, label, style);
+    final words = [
+      label,
+      _inTwoLines(context, summary, label),
+    ].where((text) => _fits(context, text, style)).firstOrNull;
     return Semantics(
       button: true,
-      label: spoken ? null : label,
+      label: label,
       child: Tooltip(
-        message: spoken ? '' : label,
+        message: words == null ? label : '',
         excludeFromSemantics: true,
         child: InkWell(
           onTap: widget.onOpen,
@@ -319,9 +322,9 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       StubeIcon(icon, size: tokens.space5, color: ink),
-                      if (spoken) ...<Widget>[
+                      if (words != null) ...<Widget>[
                         SizedBox(width: tokens.space2),
-                        Text(label, style: style),
+                        ExcludeSemantics(child: Text(words, style: style)),
                       ],
                     ],
                   ),
@@ -332,6 +335,23 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  /// [label] broken once: the time under "Backed up", else at the space nearest its middle.
+  String _inTwoLines(
+    BuildContext context,
+    BackupSummary summary,
+    String label,
+  ) {
+    if (summary.kind == BackupPillKind.backedUp) {
+      return label.replaceFirst('Backed up ', 'Backed up\n');
+    }
+    final spaces = ' '.allMatches(label).map((match) => match.start).toList()
+      ..sort(
+        (a, b) => (2 * a - label.length).abs() - (2 * b - label.length).abs(),
+      );
+    if (spaces.isEmpty) return label;
+    return label.replaceRange(spaces.first, spaces.first + 1, '\n');
   }
 
   /// Whether the words fit beside the large title, the account and Go to month.
@@ -352,6 +372,7 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
     final others =
         widthOf('Library', theme.textTheme.displaySmall) +
         2 * kMinInteractiveDimension +
+        tokens.space2 +
         2 * tokens.space4;
     final pill =
         widthOf(label, style) +

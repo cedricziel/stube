@@ -162,6 +162,14 @@ void main() {
       expect(find.text('Backed up 4 min ago'), findsOneWidget);
     });
 
+    testWidgets('takes two lines where one does not fit', (tester) async {
+      answer = BackupSummary(BackupPillKind.backedUp, at: ran);
+      await show(tester, width: 560);
+
+      expect(find.text('Backed up\n4 min ago'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('is a named icon where the words do not fit', (tester) async {
       final semantics = tester.ensureSemantics();
       tester.platformDispatcher.textScaleFactorTestValue = 2;
