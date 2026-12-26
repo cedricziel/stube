@@ -5,7 +5,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/search`, applied after `core/jobs`.
-const MIGRATIONS: [Migration; 6] = [
+const MIGRATIONS: [Migration; 7] = [
     Migration {
         version: 1,
         name: "search_activity",
@@ -36,7 +36,40 @@ const MIGRATIONS: [Migration; 6] = [
         name: "search_source_versions",
         sql: include_str!("../migrations/0006_search_source_versions.sql"),
     },
+    Migration {
+        version: 7,
+        name: "search_fuzzy_titles",
+        sql: include_str!("../migrations/0007_search_fuzzy_titles.sql"),
+    },
 ];
+
+/// Makes sure near-title matching has what it needs (the `pg_trgm` extension and the index
+/// on titles), creating them where the database role may. Call it after migrations at every
+/// start: a database restored from a backup, or one where the extension became available
+/// after the migration, gets them here. Never fails: without them search answers from words
+/// alone, and the one warning carries no query.
+pub async fn ensure_trigram(db: &stube_db::Db) {
+    match prepare_trigram(db).await {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(
+            "near-title search is off: the pg_trgm extension is not available; allow the database role to create it (CREATE EXTENSION pg_trgm) or install it, then restart"
+        ),
+        Err(error) => tracing::warn!(%error, "near-title search could not be prepared (pg_trgm)"),
+    }
+}
+
+async fn prepare_trigram(db: &stube_db::Db) -> Result<bool, sqlx::Error> {
+    // The path the queries use, so the operator class is found wherever the extension is.
+    let mut tx = db.pool().begin().await?;
+    sqlx::query("SELECT set_config('search_path', 'core, public, pg_temp', true)")
+        .execute(&mut *tx)
+        .await?;
+    let ready = sqlx::query_scalar("SELECT core.search_ensure_trigram()")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(ready)
+}
 
 /// The search and activity tables' migrations, tracked as `core/search` in schema `core`.
 #[must_use]
@@ -55,6 +88,7 @@ mod facets;
 mod feed;
 pub mod index;
 pub mod language;
+mod misspelling;
 mod prefix;
 mod purge;
 pub mod query;

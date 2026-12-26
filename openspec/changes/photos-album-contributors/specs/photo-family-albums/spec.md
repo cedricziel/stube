@@ -276,6 +276,11 @@ A viewer SHALL read the album, list its photos and read their thumbnails, previe
 - **WHEN** B reads the album and its photos over REST and over MCP
 - **THEN** both return the same album, photos and counts, and a member without a share gets `not-found` from both
 
+#### Scenario: A photo the viewer hid
+
+- **WHEN** a viewer who added nothing has hidden a photo of the album
+- **THEN** the album does not list it for them, and its card neither counts it nor uses it as the cover
+
 ### Requirement: A shared album is left behind without an owner
 
 When the owner of a shared album leaves, the album SHALL keep its audience and have no owner. Of the owner's photos it SHALL keep only those whose files are in the leaver's home; other people's photos SHALL follow the rule for added photos. Nobody SHALL add a person or a photo to it. An unshared album SHALL NOT become visible to anyone.
