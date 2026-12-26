@@ -6,7 +6,8 @@
 //! upgrade a source that declares more than the record gets one reindex of that type, and
 //! the record moves up in the transaction that starts it: a restart, a failed run or the
 //! next poll never starts it again, and a manager can still start a run by hand. Search
-//! keeps answering from the old documents while the run rewrites them.
+//! keeps answering from the old documents while the run rewrites them. A type an upgrade
+//! added, whose objects exist but none is indexed, is rebuilt the same way.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -68,9 +69,9 @@ pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) 
 impl SearchService {
     /// One transaction: for every type of an enabled module whose declared version is
     /// above the household's record, starts one reindex of that type and records the new
-    /// version; completes the job. A type with no documents yet, or one the household
-    /// never recorded and that has none, is only recorded: whatever it indexes later is
-    /// written by the current code.
+    /// version; completes the job. A type the household has no documents of, whose
+    /// source pages none either, is only recorded: whatever it indexes later is written by the
+    /// current code. One whose source pages objects is rebuilt once.
     pub(crate) async fn apply_source_versions(&self, ctx: &JobCtx) -> JobOutcome {
         let Some(scope) = ctx.scope() else {
             return JobOutcome::Permanent {
@@ -120,11 +121,28 @@ impl SearchService {
                 continue;
             }
             let declared = i32::try_from(*declared).unwrap_or(i32::MAX);
+            let indexed = has_documents(&mut tx, kind).await?;
+            // A type an upgrade added has objects and no document: the source pages them. A
+            // source that fails leaves its type unrecorded for the next poll and holds back
+            // no other type.
+            let unindexed = if recorded.contains_key(kind) || indexed {
+                false
+            } else {
+                match self.source_pages_a_document(scope, kind).await {
+                    Ok(pages) => pages,
+                    Err(error) => {
+                        tracing::warn!(%error, "a search source failed; its version waits");
+                        continue;
+                    }
+                }
+            };
             let held = match recorded.get(kind) {
                 Some(held) => *held,
                 // Never recorded: a household with documents of the type predates the
-                // record and holds the first version; one without has nothing to rebuild.
-                None if has_documents(&mut tx, kind).await? => 1,
+                // record and holds the first version; one whose source pages nothing has
+                // nothing to rebuild.
+                None if indexed => 1,
+                None if unindexed => 0,
                 None => declared,
             };
             if held >= declared {
@@ -133,16 +151,14 @@ impl SearchService {
                 }
                 // The record only says the rebuild was started: one that gave up leaves
                 // old documents, so it starts again, later each time.
-                if self.rebuild_gave_up_and_is_due(&mut tx, kind).await?
-                    && has_documents(&mut tx, kind).await?
-                {
+                if self.rebuild_gave_up_and_is_due(&mut tx, kind).await? {
                     self.start_kind_reindex(&mut tx, kind)
                         .await
                         .map_err(|problem| format!("{problem:?}"))?;
                 }
                 continue;
             }
-            if has_documents(&mut tx, kind).await? {
+            if indexed || unindexed {
                 if self.kind_run_active(&mut tx, kind).await? {
                     // Its run is not over; the next poll starts the rebuild.
                     continue;
@@ -218,6 +234,23 @@ impl SearchService {
             * 2_u32.saturating_pow(u32::try_from(failures - 1).unwrap_or(u32::MAX)))
         .min(LAST_RETRY_WAIT);
         Ok(*age >= wait.as_secs_f64())
+    }
+
+    /// Whether the source of `kind` pages at least one document for the household, which
+    /// is what an upgrade that added the type leaves unindexed.
+    async fn source_pages_a_document(
+        &self,
+        scope: &stube_sdk::TxScope,
+        kind: &str,
+    ) -> Result<bool, String> {
+        let Some(source) = self.document_sources.get(kind) else {
+            return Ok(false);
+        };
+        source
+            .page(scope, None)
+            .await
+            .map(|page| !page.documents.is_empty())
+            .map_err(|problem| format!("source {kind} failed: {problem:?}"))
     }
 
     async fn kind_run_active(&self, tx: &mut HouseholdTx, kind: &str) -> Result<bool, String> {
@@ -305,6 +338,97 @@ mod tests {
         }
     }
 
+    /// The households whose `archive/item` objects exist, though none is indexed yet.
+    static HAS_OBJECTS: std::sync::Mutex<Vec<HouseholdId>> = std::sync::Mutex::new(Vec::new());
+
+    /// The households whose `broken/item` source fails when asked for its documents.
+    static FAILS: std::sync::Mutex<Vec<HouseholdId>> = std::sync::Mutex::new(Vec::new());
+
+    /// A module whose source fails for the households in [`FAILS`].
+    struct Broken;
+
+    impl Module for Broken {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("broken", "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Search])
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(SearchSource::new("broken/item", Arc::new(Failing)));
+            Ok(())
+        }
+    }
+
+    struct Failing;
+
+    impl DocumentSource for Failing {
+        fn page<'a>(
+            &'a self,
+            scope: &'a TxScope,
+            _cursor: Option<String>,
+        ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
+            let fails = FAILS.lock().unwrap().contains(&scope.household());
+            Box::pin(async move {
+                if fails {
+                    Err(Problem::core(stube_sdk::CoreProblem::Internal))
+                } else {
+                    Ok(DocumentPage::new(Vec::new(), None))
+                }
+            })
+        }
+    }
+
+    /// A module whose type was added by an upgrade.
+    struct Archive;
+
+    impl Module for Archive {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("archive", "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Search])
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(SearchSource::new(
+                "archive/item",
+                Arc::new(OneDocument("archive/item")),
+            ));
+            Ok(())
+        }
+    }
+
+    /// A source that pages one document of its type, as an upgraded module's source does for
+    /// the objects its households created before the type was indexed.
+    struct OneDocument(&'static str);
+
+    impl DocumentSource for OneDocument {
+        fn page<'a>(
+            &'a self,
+            scope: &'a TxScope,
+            cursor: Option<String>,
+        ) -> BoxFuture<'a, Result<DocumentPage, Problem>> {
+            let kind = self.0;
+            let present =
+                cursor.is_none() && HAS_OBJECTS.lock().unwrap().contains(&scope.household());
+            Box::pin(async move {
+                let documents = if present {
+                    let (module, type_name) = kind.split_once('/').unwrap();
+                    let id =
+                        stube_sdk::GlobalId::from_parts(module, type_name, uuid::Uuid::now_v7())
+                            .unwrap();
+                    let now = time::OffsetDateTime::now_utc();
+                    vec![stube_sdk::search::IndexDocument::new(
+                        id, 1, "t", "b", now, now,
+                    )]
+                } else {
+                    Vec::new()
+                };
+                Ok(DocumentPage::new(documents, None))
+            })
+        }
+    }
+
     /// A module `notes` with three types: `note` at version 2, `memo` at 3, `plain` at 1.
     struct Notes;
 
@@ -373,6 +497,8 @@ mod tests {
             let other = households.create("other").await.unwrap().id;
             let mut registry = stube_sdk::Registry::default();
             registry.register(Box::new(Notes)).unwrap();
+            registry.register(Box::new(Archive)).unwrap();
+            registry.register(Box::new(Broken)).unwrap();
             registry.provide(Capability::Search);
             let order = registry.resolve(&ModulesConfig::default()).unwrap();
             let contributions = contributions::collect(&order, &Validators::new())
@@ -462,7 +588,7 @@ mod tests {
             let mut tx = self.begin(household).await;
             let runs = sqlx::query_as(
                 "SELECT kind, requested_by = $1, state FROM core.search_reindex_runs \
-                 ORDER BY created_at, kind",
+                 WHERE kind IS NULL OR kind LIKE 'notes/%' ORDER BY created_at, kind",
             )
             .bind(SYSTEM_REQUESTER)
             .fetch_all(tx.conn())
@@ -475,13 +601,45 @@ mod tests {
         async fn recorded(&self, household: HouseholdId) -> Vec<(String, i32)> {
             let mut tx = self.begin(household).await;
             let rows = sqlx::query_as(
-                "SELECT kind, version FROM core.search_source_versions ORDER BY kind",
+                "SELECT kind, version FROM core.search_source_versions \
+                 WHERE kind LIKE 'notes/%' ORDER BY kind",
             )
             .fetch_all(tx.conn())
             .await
             .unwrap();
             tx.commit().await.unwrap();
             rows
+        }
+
+        async fn broken(&self, household: HouseholdId) -> Option<i32> {
+            let mut tx = self.begin(household).await;
+            let version = sqlx::query_scalar(
+                "SELECT version FROM core.search_source_versions WHERE kind = 'broken/item'",
+            )
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            version
+        }
+
+        /// What was recorded and started for `archive/item`.
+        async fn archive(&self, household: HouseholdId) -> (Option<i32>, Vec<String>) {
+            let mut tx = self.begin(household).await;
+            let version = sqlx::query_scalar(
+                "SELECT version FROM core.search_source_versions WHERE kind = 'archive/item'",
+            )
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            let runs = sqlx::query_scalar(
+                "SELECT state FROM core.search_reindex_runs WHERE kind = 'archive/item'",
+            )
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            (version, runs)
         }
     }
 
@@ -661,6 +819,19 @@ mod tests {
         assert_eq!(f.runs(f.household).await.len(), 9, "25 hours after it");
     }
 
+    /// A type an upgrade added has no document until its first run finishes.
+    #[tokio::test]
+    async fn a_failed_run_of_a_type_without_documents_starts_again_too() {
+        let f = Fixture::new().await;
+        f.record(f.household, "notes/note", 2).await;
+        f.failed_run(f.household, "notes/note", 2, SYSTEM_REQUESTER)
+            .await;
+
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await.len(), 2);
+    }
+
     #[tokio::test]
     async fn a_run_a_manager_started_and_that_failed_is_left_to_the_manager() {
         let f = Fixture::new().await;
@@ -719,6 +890,38 @@ mod tests {
 
         assert_eq!(f.runs(f.household).await, []);
         assert_eq!(f.recorded(f.household).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_type_added_by_an_upgrade_is_indexed_once_for_a_household_that_has_its_objects() {
+        let f = Fixture::new().await;
+        HAS_OBJECTS.lock().unwrap().push(f.household);
+
+        f.run(f.household).await;
+        f.run(f.household).await;
+        f.run(f.other).await;
+
+        // The household whose source pages objects gets one run and a record, with no document
+        // in the index; the one whose source pages none is only recorded.
+        assert_eq!(
+            f.archive(f.household).await,
+            (Some(1), vec!["queued".to_owned()])
+        );
+        assert_eq!(f.archive(f.other).await, (Some(1), Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn a_source_that_fails_does_not_hold_back_the_other_types() {
+        let f = Fixture::new().await;
+        FAILS.lock().unwrap().push(f.household);
+        f.document(f.household, "notes/note").await;
+
+        assert_eq!(f.run(f.household).await, JobOutcome::Done);
+
+        // `notes/note` is rebuilt although `broken/item` sorts before it and failed; the
+        // failing type stays unrecorded so the next poll asks its source again.
+        assert_eq!(f.runs(f.household).await, [run_of("notes/note", "queued")]);
+        assert_eq!(f.broken(f.household).await, None);
     }
 
     #[tokio::test]

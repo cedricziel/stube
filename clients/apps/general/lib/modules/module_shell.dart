@@ -19,6 +19,7 @@ import 'package:stube_ui/stube_ui.dart';
 import '../backup_health.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
+import '../household_members_page.dart';
 import '../household_search_page.dart';
 import '../household_switcher.dart';
 import '../incoming_links.dart';
@@ -143,7 +144,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
-  Route<void>? _sessionsRoute;
+  Route<void>? _accountRoute;
   Route<void>? _modulesRoute;
   Route<void>? _linkRoute;
   NavigatorState? _navigator;
@@ -231,7 +232,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final navigator = _navigator;
     for (final route in [
       _modulesRoute,
-      _sessionsRoute,
+      _accountRoute,
       _linkRoute,
       _shareRoute,
     ]) {
@@ -439,31 +440,44 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
-  void _openSessions() {
-    if (_sessionsRoute != null) return;
+  void _openAccountPage({MyHousehold? household}) {
+    if (_accountRoute != null) return;
+    if (household != null && !_isCurrentHousehold(household.id)) return;
     final session = widget.session;
     final navigator = _navigator = Navigator.of(context);
     late final MaterialPageRoute<void> route;
+    bool current() =>
+        mounted &&
+        identical(widget.session, session) &&
+        _accountRoute == route &&
+        route.isCurrent &&
+        !_signingOut &&
+        _switching == null &&
+        (household == null || _isCurrentHousehold(household.id));
     route = MaterialPageRoute<void>(
-      builder: (context) => SessionsPage(
-        client: MySessionsClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: () =>
-              mounted &&
-              identical(widget.session, session) &&
-              _sessionsRoute == route &&
-              route.isCurrent &&
-              !_signingOut &&
-              _switching == null,
-          onAuthenticationFailure: _endSession,
-        ),
-      ),
+      builder: (context) => household == null
+          ? SessionsPage(
+              client: MySessionsClient(
+                session: session,
+                httpClient: widget.httpClient,
+                isCurrent: current,
+                onAuthenticationFailure: _endSession,
+              ),
+            )
+          : HouseholdMembersPage(
+              household: household,
+              client: HouseholdMembersClient(
+                session: session,
+                httpClient: widget.httpClient,
+                isCurrent: current,
+                onAuthenticationFailure: _endSession,
+              ),
+            ),
     );
-    _sessionsRoute = route;
+    _accountRoute = route;
     unawaited(
       navigator.push(route).whenComplete(() {
-        if (_sessionsRoute == route) _sessionsRoute = null;
+        if (_accountRoute == route) _accountRoute = null;
       }),
     );
   }
@@ -536,9 +550,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _closeModules() {
-    final sessions = _sessionsRoute;
-    if (sessions != null && sessions.isActive) {
-      _navigator?.removeRoute(sessions);
+    final account = _accountRoute;
+    if (account != null && account.isActive) {
+      _navigator?.removeRoute(account);
     }
     final route = _modulesRoute;
     if (route != null && route.isActive) _navigator?.removeRoute(route);
@@ -1311,6 +1325,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         session: widget.session,
         httpClient: widget.httpClient,
         switchTo: _switchHousehold,
+        openMembers: (household) => _openAccountPage(household: household),
         onSignInAgain: widget.onSignInAgain,
         onAuthenticationFailure: _endSession,
       ),
@@ -1340,7 +1355,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           StubeValueTile(
             title: 'Sessions and devices',
             value: 'Review sign-ins or sign out another device',
-            onTap: _openSessions,
+            onTap: _openAccountPage,
           ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(

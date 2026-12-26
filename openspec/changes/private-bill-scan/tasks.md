@@ -24,3 +24,8 @@
 
 - [x] 5.1 Start with `recognizes a printed charge only on request`. Bundle English OCR locally, with no network service.
 - [x] 5.2 Verify the bundle, browser tests and specs. Require verify, CI and isolated review.
+
+## 6. Start in the browser and export ciphertext in Hub
+
+- [x] 6.1 Start with `requires confirmation and reselection of a generated key` and `passes only the encrypted original ID to Hub`. Keep device-local keys out of the bridge.
+- [x] 6.2 Check the built bundle in the touch host, run focused checks and verify. Require CI and isolated review.

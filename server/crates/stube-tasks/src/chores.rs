@@ -88,6 +88,16 @@ impl Chores {
         due_on: &str,
         assignee: Uuid,
     ) -> Result<Chore, Problem> {
+        self.add_to(ctx, title, due_on, assignee, None).await
+    }
+    pub(super) async fn add_to(
+        &mut self,
+        ctx: &ModuleCtx,
+        title: &str,
+        due_on: &str,
+        assignee: Uuid,
+        list_id: Option<Uuid>,
+    ) -> Result<Chore, Problem> {
         let title = title.trim();
         if title.is_empty() || title.contains('\0') || title.chars().count() > 200 {
             return Err(invalid("/title"));
@@ -96,16 +106,17 @@ impl Chores {
         if !editors(ctx, &mut self.0).await?.contains(&assignee) {
             return Err(invalid("/assignee"));
         }
+        let list_id = crate::lists::membership(&mut self.0, list_id, "chores").await?;
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO chores(household_id,id,title,due_on,assignee) VALUES($1,$2,$3,$4,$5)",
+            "INSERT INTO chores(household_id,id,title,due_on,assignee,list_id) VALUES($1,$2,$3,$4,$5,$6)",
         )
         .bind(self.0.household())
         .bind(id)
         .bind(title)
         .bind(due)
         .bind(assignee)
-        .execute(self.0.conn())
+        .bind(list_id).execute(self.0.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         Ok(Chore {
@@ -184,9 +195,26 @@ pub async fn list(
     p: &Principal,
     request: &PageRequest,
 ) -> Result<Page<Chore>, Problem> {
+    selected(
+        ctx,
+        p,
+        &crate::lists::Selection {
+            page: request.clone(),
+            list_id: None,
+        },
+    )
+    .await
+}
+pub(super) async fn selected(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    selection: &crate::lists::Selection,
+) -> Result<Page<Chore>, Problem> {
     const OP: &str = "tasks_list_chores";
     let mut tx = Chores::open(ctx, p).await?.into_transaction();
-    let fp = query_fingerprint(request)?;
+    let request = &selection.page;
+    let list_id = crate::lists::membership(&mut tx, selection.list_id, "chores").await?;
+    let fp = query_fingerprint(selection)?;
     let after = match &request.cursor {
         None => Uuid::nil(),
         Some(cursor) => serde_json::from_value(ctx.cursors().open(p, OP, fp, cursor)?)
@@ -194,10 +222,10 @@ pub async fn list(
     };
     let limit = request.limit();
     let mut rows: Vec<(Uuid, String, Date, Uuid)> = sqlx::query_as(
-        "SELECT id,title,due_on,assignee FROM chores WHERE id>$1 ORDER BY id LIMIT $2",
+        "SELECT id,title,due_on,assignee FROM chores WHERE id>$1 AND list_id IS NOT DISTINCT FROM $3 ORDER BY id LIMIT $2",
     )
     .bind(after)
-    .bind(i64::from(limit) + 1)
+    .bind(i64::from(limit) + 1).bind(list_id)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -243,15 +271,15 @@ impl ObjectResolver for Resolver {
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime)> =
-                sqlx::query_as("SELECT id,title,updated_at FROM chores WHERE id=ANY($1)")
+            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> =
+                sqlx::query_as("SELECT id,title,updated_at,list_id FROM chores WHERE id=ANY($1)")
                     .bind(ids)
                     .fetch_all(tx.conn())
                     .await
                     .map_err(|e| Problem::internal(&e))?;
             tx.commit().await?;
             rows.into_iter()
-                .map(|(id, title, updated)| {
+                .map(|(id, title, updated, list_id)| {
                     let id = GlobalId::from_parts("tasks", "chore", id)
                         .map_err(|e| Problem::internal(&e))?;
                     Ok(ObjectSummary::new(
@@ -260,7 +288,10 @@ impl ObjectResolver for Resolver {
                         title,
                         "list",
                         updated,
-                        "/tasks/chores",
+                        list_id.map_or_else(
+                            || "/tasks/chores".to_owned(),
+                            |id| format!("/tasks/lists/stube:tasks:list:{id}"),
+                        ),
                     ))
                 })
                 .collect()

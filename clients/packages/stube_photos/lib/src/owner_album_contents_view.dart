@@ -49,6 +49,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.innerBack,
+    this.backLabel = 'Back to Albums',
     this.now,
     super.key,
   });
@@ -105,6 +106,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// Whether the view has the height of a page to itself and scrolls on its own. Otherwise it
   /// lies in a page that scrolls.
   final bool fillsPage;
+
+  /// What the page's Back says it returns to; the album list unless a search opened the album.
+  final String backLabel;
 
   /// Lets the host close what is open inside the album before the album itself.
   final AlbumInnerBack? innerBack;
@@ -1222,7 +1226,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       primary: widget.fillsPage,
       title: widget.album.title,
       subtitle: _subtitle,
-      backLabel: 'Back to Albums',
+      backLabel: widget.backLabel,
       backFocus: _albumsBack,
       onBack: widget.onBack,
       actions: [

@@ -10,5 +10,5 @@
 
 ## 3. Web recovery and evidence
 
-- [ ] 3.1 Show reports from Photos and document recovery. Prove with stale_phone_shows_recovery and phone_reports_clear_on_denial.
+- [x] 3.1 Show reports from Photos and document recovery. Prove with stale_phone_shows_recovery and phone_reports_clear_on_denial.
 - [ ] 3.2 Check the same account across clients, including contributor removal, private controls and revocation. Record remaining physical trials under #1599. Run verify and required CI for each group.

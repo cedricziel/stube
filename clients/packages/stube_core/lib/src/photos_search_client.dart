@@ -46,6 +46,18 @@ final class PhotosSearchHit {
   final String? mime;
 }
 
+/// One album found by a Photos search: its identity and name, nothing of its photos or people.
+final class PhotosAlbumHit {
+  /// Creates a hit for the module-local [albumId].
+  const PhotosAlbumHit({required this.albumId, required this.title});
+
+  /// The album's module-local UUID, as the album routes take it.
+  final String albumId;
+
+  /// The album's title.
+  final String title;
+}
+
 /// One page of a Photos search.
 final class PhotosSearchPage {
   /// Creates a page; a null [nextCursor] ends paging.
@@ -189,6 +201,20 @@ PhotosSearchFailure? classifyPhotosSearchFailure(Object error) {
 bool photosSearchSupported(
   DiscoverySnapshot snapshot,
   DiscoveryIdentity identity,
+) => _sourceListed(snapshot, identity, 'photos/asset');
+
+/// Whether [snapshot] lets [identity] search for albums: the same confirmation as
+/// [photosSearchSupported], and `search.source_types` lists `photos/album`. A server that predates
+/// the album source lists only `photos/asset`, and is never asked for albums.
+bool photosAlbumSearchSupported(
+  DiscoverySnapshot snapshot,
+  DiscoveryIdentity identity,
+) => _sourceListed(snapshot, identity, 'photos/album');
+
+bool _sourceListed(
+  DiscoverySnapshot snapshot,
+  DiscoveryIdentity identity,
+  String type,
 ) {
   final confirmation = snapshot.confirmation;
   if (snapshot.identity != identity ||
@@ -199,7 +225,7 @@ bool photosSearchSupported(
   final search = snapshot.capability('search');
   if (!search.confirmed) return false;
   final types = search.member?['source_types'];
-  return types is List<Object?> && types.contains('photos/asset');
+  return types is List<Object?> && types.contains(type);
 }
 
 /// Account-bound Photos search for one session.
@@ -259,6 +285,56 @@ class PhotosSearchClient {
     return photosSearchSupported(snapshot(), _identityOf(session));
   }
 
+  /// Whether an album search would be sent now.
+  bool get canSearchAlbums {
+    final session = _session;
+    if (session == null) return false;
+    return photosAlbumSearchSupported(snapshot(), _identityOf(session));
+  }
+
+  /// Reads the first page (up to [albumSearchLimit]) of `photos/album` results for [query],
+  /// trimmed. Like [search], it throws [ArgumentError] for a blank query, a
+  /// [PhotosSearchUnavailable] without a request when [canSearchAlbums] is false, a
+  /// [PhotosSearchStale] for a stale call, a [FormatException] for an id that is not an album's and
+  /// a classified [PhotosSearchFailure] for a failed request. The album part never probes the
+  /// household: an empty answer is an empty list.
+  Future<List<PhotosAlbumHit>> searchAlbums({
+    required String query,
+    Future<void>? abortTrigger,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(query, 'query', 'Search needs a query');
+    }
+    final session = _session;
+    if (session == null || !canSearchAlbums) {
+      throw const PhotosSearchUnavailable();
+    }
+    final generation = searchGeneration();
+    bool isFresh() => searchGeneration() == generation;
+    _checkCurrent(isFresh);
+    final api = _api(session, isFresh, () => canSearchAlbums);
+    final SearchResponse response;
+    try {
+      response = await api.search(
+        query: trimmed,
+        type: 'photos/album',
+        limit: albumSearchLimit,
+        abortTrigger: abortTrigger,
+      );
+    } on Object catch (error) {
+      throw _failure(error, isFresh);
+    }
+    _checkCurrent(isFresh);
+    return [
+      for (final item in response.items)
+        PhotosAlbumHit(albumId: _localAlbumId(item.id), title: item.title),
+    ];
+  }
+
+  /// How many albums one search asks for; the first page only.
+  static const albumSearchLimit = 50;
+
   /// Reads one page of `photos/asset` results for [query], trimmed, from [cursor] or the start.
   ///
   /// An empty or blank query is never sent. Throws [PhotosSearchUnavailable] without a request
@@ -295,11 +371,12 @@ class PhotosSearchClient {
     final generation = searchGeneration();
     bool isFresh() => searchGeneration() == generation;
     _checkCurrent(isFresh);
-    final api = _api(session, isFresh);
+    final api = _api(session, isFresh, () => canSearch);
     final SearchResponse response;
     try {
       response = await api.search(
         query: trimmed,
+        type: 'photos/asset',
         cursor: cursor,
         abortTrigger: abortTrigger,
       );
@@ -380,19 +457,22 @@ class PhotosSearchClient {
         : PhotosSearchEmptiness.disabled;
   }
 
-  _PhotosApi _api(AccountSession session, bool Function() isFresh) =>
-      _PhotosApi(
-        StubeClient(
-          baseUrl: session.server.origin,
-          httpClient: _SupportGuardedClient(_httpClient, () => canSearch),
-          auth: AccountSessionAuthHandler(
-            session,
-            isCurrent: _isCurrent,
-            isFresh: isFresh,
-            onAuthenticationFailure: _reauthenticate,
-          ),
-        ),
-      );
+  _PhotosApi _api(
+    AccountSession session,
+    bool Function() isFresh,
+    bool Function() supported,
+  ) => _PhotosApi(
+    StubeClient(
+      baseUrl: session.server.origin,
+      httpClient: _SupportGuardedClient(_httpClient, supported),
+      auth: AccountSessionAuthHandler(
+        session,
+        isCurrent: _isCurrent,
+        isFresh: isFresh,
+        onAuthenticationFailure: _reauthenticate,
+      ),
+    ),
+  );
 
   /// A stale session or generation wins over any failure; otherwise the classified failure, or
   /// the error itself when it is not a request failure.
@@ -466,6 +546,18 @@ class PhotosSearchClient {
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
 
+  static const _albumPrefix = 'stube:photos:album:';
+
+  static String _localAlbumId(String id) {
+    final local = id.startsWith(_albumPrefix)
+        ? id.substring(_albumPrefix.length)
+        : '';
+    if (!_uuid.hasMatch(local)) {
+      throw FormatException('Not a Photos album id', id);
+    }
+    return local;
+  }
+
   static String _localAssetId(String id) {
     final local = id.startsWith(_prefix) ? id.substring(_prefix.length) : '';
     if (!_uuid.hasMatch(local)) {
@@ -489,15 +581,18 @@ final class _PhotosApi {
 
   Future<SearchResponse> search({
     required String query,
+    required String type,
     String? cursor,
+    int? limit,
     Future<void>? abortTrigger,
   }) => _client.get<SearchResponse>(
     '/api/v1/search',
     query: {
       'query': query,
-      'type': 'photos/asset',
+      'type': type,
       'mode': 'lexical',
       'cursor': cursor,
+      'limit': limit?.toString(),
     },
     decode: (json) => _decoded(json, (map) => SearchResponse.fromJson(map)),
     abortTrigger: abortTrigger,

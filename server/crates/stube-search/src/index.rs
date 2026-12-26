@@ -2916,6 +2916,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refresh_never_lowers_a_revision() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+
+        fixture.submit(object, 5, "five", false).await.unwrap();
+        fixture.drain().await;
+        fixture.submit(object, 4, "four", true).await.unwrap();
+        fixture.drain().await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "five"));
+    }
+
+    #[tokio::test]
     async fn oversized_tsvector_falls_back_to_truncated_body() {
         let fixture = Fixture::new().await;
         let object = Uuid::now_v7();

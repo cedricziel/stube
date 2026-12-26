@@ -449,7 +449,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn source_requires_library_permission_and_declares_no_space() {
+    fn the_sources_are_assets_by_library_and_albums_by_view_with_no_space_and_summaries() {
         let manifest = crate::manifest::manifest();
         let mut registry = stube_sdk::Registry::default();
         for capability in manifest.capabilities {
@@ -467,12 +467,31 @@ pub(crate) mod tests {
                 .unwrap();
         let sources: Vec<_> = collected.contributions.get::<SearchSource>().collect();
 
-        assert_eq!(sources.len(), 1);
-        let (module, source) = sources[0];
-        assert_eq!(module, "photos");
-        assert_eq!(source.type_name, "photos/asset");
-        assert_eq!(source.permission, "library");
-        assert_eq!(source.spaces.len(), 0);
+        assert_eq!(sources.len(), 2, "photos/asset and photos/album, no more");
+        for (module, _) in &sources {
+            assert_eq!(*module, "photos");
+        }
+        let source = |type_name: &str| {
+            let found: Vec<_> = sources
+                .iter()
+                .filter(|(_, source)| source.type_name == type_name)
+                .collect();
+            assert_eq!(found.len(), 1, "one source for {type_name}");
+            found[0].1
+        };
+        for (type_name, permission) in [("photos/asset", "library"), ("photos/album", "view")] {
+            let source = source(type_name);
+            assert_eq!(source.permission, permission, "{type_name}");
+            assert_eq!(source.spaces.len(), 0, "{type_name} declares no space");
+            assert_eq!(
+                source
+                    .summaries
+                    .as_ref()
+                    .map(|summaries| summaries.object_type()),
+                Some(type_name),
+                "{type_name} renders its own hits"
+            );
+        }
     }
 
     #[test]
