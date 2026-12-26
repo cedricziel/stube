@@ -48,6 +48,7 @@ pub(crate) async fn documents(
     }
     let (prefix_word, prefix_rest) = query::prefix_binds(query);
     let rows: Vec<(Uuid, String, serde_json::Value)> = sqlx::query_as(FACET_DOCUMENTS_SQL)
+        .persistent(false)
         .bind(visible)
         .bind(&filters.types)
         .bind(query::facets(filters))

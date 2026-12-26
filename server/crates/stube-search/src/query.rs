@@ -64,12 +64,15 @@ pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
 /// typing one (`core.search_match_query`). Ranked by a title equal to the query, then a
 /// whole-word match before a prefix-only one, then `ts_rank_cd` of the whole query (a
 /// prefix-only row ranks 0, so the many rows a short prefix matches are not ranked), then
-/// `updated_at DESC, object_id DESC`. The queries come from a subquery that cannot be
-/// pulled up (`OFFSET 0`): built per row they cost ten times as much. A row the refold job has not rewritten (`fold < 2`) is matched with
-/// the query as typed, the way it was indexed, and takes no prefix. `$1` visible ids,
-/// `$2` the language, `$3` the query, `$4` types, `$5` facets, `$6`/`$7` the `updated_at`
-/// window, `$8` the limit, `$9` the prefix word and `$10` the query before it (both empty
-/// without a prefix).
+/// `updated_at DESC, object_id DESC`.
+///
+/// The queries come from a subquery that cannot be pulled up (`OFFSET 0`): built per row
+/// they cost ten times as much. A row the refold job has not rewritten (`fold < 2`) is
+/// matched with the query as typed, the way it was indexed, and takes no prefix.
+///
+/// `$1` visible ids, `$2` the language, `$3` the query, `$4` types, `$5` facets,
+/// `$6`/`$7` the `updated_at` window, `$8` the limit, `$9` the prefix word and `$10` the
+/// query before it (both empty without a prefix).
 const LEXICAL_SQL: &str = "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d, \
     (SELECT core.search_whole_query($2::regconfig, $3) AS tsq, \
@@ -161,7 +164,10 @@ pub(crate) async fn lexical_candidates(
         return Ok(Vec::new());
     }
     let (prefix_word, prefix_rest) = prefix_binds(query);
+    // Not persistent: a named statement gets a generic plan after five runs, which costs
+    // ten times as much here (the planner cannot see the size of `$1`).
     let rows: Vec<Row> = sqlx::query_as(LEXICAL_SQL)
+        .persistent(false)
         .bind(visible)
         .bind(lang)
         .bind(query)
@@ -973,6 +979,44 @@ mod tests {
             expected.sort();
             assert_eq!(got, expected, "{query}");
         }
+    }
+
+    /// A named, cached statement is planned for its parameters five times and then
+    /// generically; for these two the generic plan is up to a hundred times slower. So
+    /// neither may be prepared by name.
+    #[tokio::test]
+    async fn the_match_statements_are_never_cached_by_name() {
+        let (fx, _) = names(&["Mietvertrag.txt", "Rechnung.txt"]).await;
+        let mut tx = fx.begin().await;
+        let lang = household_language(&mut tx).await.unwrap();
+        let visible = fx.visible().await;
+        for query in [
+            "mietver",
+            "rechnung",
+            "txt",
+            "miet",
+            "rech",
+            "vertrag",
+            "mietvertrag",
+            "txt",
+        ] {
+            lexical(&mut tx, &lang, query, &Filters::default(), &visible, 10)
+                .await
+                .unwrap();
+            crate::facets::documents(&mut tx, &Filters::default(), Some(&visible), &lang, query)
+                .await
+                .unwrap();
+        }
+        let named: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_prepared_statements \
+             WHERE statement LIKE '%core.search_match_query%' \
+               AND statement NOT LIKE '%pg_prepared_statements%'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(named, 0);
     }
 
     #[tokio::test]

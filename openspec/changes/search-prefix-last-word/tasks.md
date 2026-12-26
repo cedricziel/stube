@@ -13,3 +13,4 @@ Stacked on `search-words-in-names`. One group, one PR, commit scope `core`. Each
 ## 2. Cost
 
 - [x] 2.1 Build the queries once per statement (`OFFSET 0`) and rank only whole-word matches. No test can fail on speed; the evidence is the measurement in the proposal (statement text and data set in the PR).
+- [x] 2.2 Neither statement is cached by name: Postgres plans a named statement generically after five runs, and the generic plan is up to a hundred times slower here; prove with `query::tests::the_match_statements_are_never_cached_by_name` (red: two named statements).
