@@ -259,33 +259,44 @@ class AddChore {
   const AddChore({
     required this.assignee,
     required this.dueOn,
+    this.listId,
     required this.title,
   });
 
   factory AddChore.fromJson(Map<String, dynamic> json) => AddChore(
     assignee: json['assignee'] as String,
     dueOn: json['due_on'] as String,
+    listId: json['list_id'] == null ? null : json['list_id'] as String,
     title: json['title'] as String,
   );
 
   final String assignee;
   final String dueOn;
+  final String? listId;
   final String title;
   Map<String, dynamic> toJson() => {
     'assignee': assignee,
     'due_on': dueOn,
+    if (listId != null) 'list_id': listId!,
     'title': title,
   };
 }
 
 class AddShoppingItem {
-  const AddShoppingItem({required this.label});
+  const AddShoppingItem({required this.label, this.listId});
 
   factory AddShoppingItem.fromJson(Map<String, dynamic> json) =>
-      AddShoppingItem(label: json['label'] as String);
+      AddShoppingItem(
+        label: json['label'] as String,
+        listId: json['list_id'] == null ? null : json['list_id'] as String,
+      );
 
   final String label;
-  Map<String, dynamic> toJson() => {'label': label};
+  final String? listId;
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    if (listId != null) 'list_id': listId!,
+  };
 }
 
 /// A safe instance-admin summary. It includes the owning household, never the payload.
@@ -1094,6 +1105,16 @@ class CreateExport {
 
   final ExportScope scope;
   Map<String, dynamic> toJson() => {'scope': scope.toJson()};
+}
+
+class CreateTaskList {
+  const CreateTaskList({required this.name});
+
+  factory CreateTaskList.fromJson(Map<String, dynamic> json) =>
+      CreateTaskList(name: json['name'] as String);
+
+  final String name;
+  Map<String, dynamic> toJson() => {'name': name};
 }
 
 /// A link as its creation returns it: the only time the token appears.
@@ -3689,6 +3710,19 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+class RenameTaskList {
+  const RenameTaskList({required this.name, required this.revision});
+
+  factory RenameTaskList.fromJson(Map<String, dynamic> json) => RenameTaskList(
+    name: json['name'] as String,
+    revision: json['revision'] as int,
+  );
+
+  final String name;
+  final int revision;
+  Map<String, dynamic> toJson() => {'name': name, 'revision': revision};
+}
+
 /// The answer of an accepted rescan.
 class RescanAccepted {
   const RescanAccepted({required this.job});
@@ -4264,6 +4298,53 @@ class SyncedLyric {
   final int startMs;
   final String text;
   Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
+}
+
+class TaskList {
+  const TaskList({
+    required this.id,
+    required this.legacy,
+    required this.name,
+    required this.revision,
+  });
+
+  factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
+    id: json['id'] as String,
+    legacy: json['legacy'] == null ? null : json['legacy'] as String,
+    name: json['name'] as String,
+    revision: json['revision'] as int,
+  );
+
+  final String id;
+  final String? legacy;
+  final String name;
+  final int revision;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'legacy': legacy == null ? null : legacy,
+    'name': name,
+    'revision': revision,
+  };
+}
+
+class TaskListPage {
+  const TaskListPage({required this.items, required this.nextCursor});
+
+  factory TaskListPage.fromJson(Map<String, dynamic> json) => TaskListPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TaskList.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<TaskList> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
+  };
 }
 
 /// The body of `PUT /household/modules/{id}`.

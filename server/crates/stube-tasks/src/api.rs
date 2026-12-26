@@ -1,4 +1,5 @@
 use crate::chores::{self, Chore, Chores};
+use crate::lists::{self, List, Selection};
 use crate::shopping::{self, Item, Shopping};
 use axum::{
     Extension,
@@ -32,6 +33,8 @@ struct Check {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Assignment {
+    #[serde(default, deserialize_with = "present_id")]
+    list_id: Option<Uuid>,
     title: String,
     due_on: String,
     assignee: stube_sdk::AccountId,
@@ -43,7 +46,21 @@ struct Completion {
     due_on: String,
     take_over: bool,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateList {
+    name: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameList {
+    name: String,
+    revision: i64,
+}
+
 enum Write {
+    Create(CreateList),
+    Rename(Uuid, RenameList),
     Complete(Uuid, Completion),
     Assign(Assignment),
     Add(Add),
@@ -57,6 +74,16 @@ impl Write {
         mut shop: Shopping,
     ) -> Result<(Value, stube_sdk::HouseholdTx), Problem> {
         let result = match self {
+            Self::Create(input) => {
+                let mut tx = shop.into_transaction();
+                let list = lists::save(&mut tx, &input.name, None).await?;
+                return Ok((json!(list), tx));
+            }
+            Self::Rename(id, input) => {
+                let mut tx = shop.into_transaction();
+                let list = lists::save(&mut tx, &input.name, Some((id, input.revision))).await?;
+                return Ok((json!(list), tx));
+            }
             Self::Complete(id, input) => {
                 let mut service = Chores::from(shop);
                 let chore = service
@@ -67,11 +94,17 @@ impl Write {
             Self::Assign(input) => {
                 let mut service = Chores::from(shop);
                 let chore = service
-                    .add(ctx, &input.title, &input.due_on, input.assignee.uuid())
+                    .add_to(
+                        ctx,
+                        &input.title,
+                        &input.due_on,
+                        input.assignee.uuid(),
+                        input.list_id,
+                    )
                     .await?;
                 return Ok((json!(chore), service.into_transaction()));
             }
-            Self::Add(input) => shop.add(&input.label).await?,
+            Self::Add(input) => shop.add_to(&input.label, input.list_id).await?,
             Self::Check(id, input) => shop.set_checked(id, input.checked, input.revision).await?,
         };
         Ok((json!(result), shop.into_transaction()))
@@ -83,7 +116,13 @@ const PATH: &str = "/shopping";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Add {
+    #[serde(default, deserialize_with = "present_id")]
+    list_id: Option<Uuid>,
     label: String,
+}
+
+fn present_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Uuid>, D::Error> {
+    Uuid::deserialize(input).map(Some)
 }
 
 fn invalid(error: &impl ToString) -> Problem {
@@ -93,9 +132,9 @@ fn invalid(error: &impl ToString) -> Problem {
 async fn list(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
-    query: Result<Query<PageRequest>, QueryRejection>,
+    query: Result<Query<Selection>, QueryRejection>,
 ) -> Result<Json<Page<Item>>, Problem> {
-    shopping::list(&ctx, &p, &query.map_err(|e| invalid(&e))?.0)
+    shopping::selected(&ctx, &p, &query.map_err(|e| invalid(&e))?.0)
         .await
         .map(Json)
 }
@@ -143,8 +182,8 @@ async fn write(
         return Ok(response);
     }
     let status = match input {
-        Write::Add(_) | Write::Assign(_) => StatusCode::CREATED,
-        Write::Check(..) | Write::Complete(..) => StatusCode::OK,
+        Write::Create(_) | Write::Add(_) | Write::Assign(_) => StatusCode::CREATED,
+        Write::Rename(..) | Write::Check(..) | Write::Complete(..) => StatusCode::OK,
     };
     let (item, mut tx) = input.apply(&ctx, shop).await?;
     if let Some(Extension(ticket)) = completion {
@@ -169,16 +208,23 @@ pub(super) async fn call(
 ) -> Result<Value, Problem> {
     let p = call.principal();
     match action {
+        "list_lists" => {
+            let page = serde_json::from_value(args).map_err(|e| invalid(&e))?;
+            Ok(json!(lists::page(ctx, p, &page).await?))
+        }
         "list_shopping" => {
-            let page: PageRequest = serde_json::from_value(args).map_err(|e| invalid(&e))?;
-            Ok(json!(shopping::list(ctx, p, &page).await?))
+            let page: Selection = serde_json::from_value(args).map_err(|e| invalid(&e))?;
+            Ok(json!(shopping::selected(ctx, p, &page).await?))
         }
         "list_chores" => {
-            let page: PageRequest = serde_json::from_value(args).map_err(|e| invalid(&e))?;
-            Ok(json!(chores::list(ctx, p, &page).await?))
+            let page: Selection = serde_json::from_value(args).map_err(|e| invalid(&e))?;
+            Ok(json!(chores::selected(ctx, p, &page).await?))
         }
-        "add_item" | "set_checked" | "add_chore" | "complete_chore" => {
-            let input = if action == "add_chore" {
+        "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
+        | "complete_chore" => {
+            let input = if action == "create_list" {
+                Write::Create(serde_json::from_value(args).map_err(|e| invalid(&e))?)
+            } else if action == "add_chore" {
                 Write::Assign(serde_json::from_value(args).map_err(|e| invalid(&e))?)
             } else if action == "add_item" {
                 Write::Add(serde_json::from_value(args).map_err(|e| invalid(&e))?)
@@ -189,7 +235,9 @@ pub(super) async fn call(
                     .and_then(|obj| obj.remove("id"))
                     .and_then(|v| serde_json::from_value(v).ok())
                     .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-                if action == "complete_chore" {
+                if action == "rename_list" {
+                    Write::Rename(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
+                } else if action == "complete_chore" {
                     Write::Complete(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
                 } else {
                     Write::Check(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
@@ -218,9 +266,11 @@ fn operation(value: Value) -> Result<Operation, ModuleError> {
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     let item = json!({"type":"object","required":["id","label","checked","revision"],"properties":{
         "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"}}});
-    let input = json!({"type":"object","additionalProperties":false,"required":["label"],"properties":{"label":{"type":"string"}}});
+    let input = json!({"type":"object","additionalProperties":false,"required":["label"],"properties":{"label":{"type":"string"},"list_id":{"type":"string","format":"uuid"}}});
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
-    let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"}}});
+    let mut query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"}}});
+    list_routes(out, &query)?;
+    query["properties"]["list_id"] = json!({"type":"string","format":"uuid"});
     let mut list_schema = page.clone();
     list_schema["properties"]["items"]["items"] =
         json!({"$ref":"#/components/schemas/ShoppingItem"});
@@ -232,6 +282,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     .map_err(|e| ModuleError(e.to_string()))?;
     let get_op = operation(
         json!({"operationId":"listShopping","tags":["tasks"],"parameters":[
+ {"in":"query","required":false,"name":"list_id","schema":query["properties"]["list_id"]},
         {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
         {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]}],
         "responses":{"200":{"description":"Household shopping items","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ShoppingPage"}}}}}}),
@@ -245,15 +296,15 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
         ),
     );
-    out.add(ToolSpec::builder("list_shopping","Shopping list","List groceries shared with non-guest household members. Pass next_cursor as cursor to continue.")
+    out.add(ToolSpec::builder("list_shopping","Shopping list","List simple tasks in list_id or the default Shopping list. Pass next_cursor as cursor to continue.")
         .input_schema(query).output_schema(page).output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(true,false,true,false)).rest_counterpart("GET",PATH)
         .build().map_err(|e|ModuleError(e.to_string()))?);
     out.add(
         ToolSpec::builder(
             "add_item",
-            "Add grocery",
-            "Add one unchecked item visible to all non-guest members of this household.",
+            "Add simple task",
+            "Add an unchecked task to list_id or the default Shopping list.",
         )
         .input_schema(input)
         .output_schema(item)
@@ -299,9 +350,9 @@ const CHORES: &str = "/chores";
 async fn list_chores(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
-    query: Result<Query<PageRequest>, QueryRejection>,
+    query: Result<Query<Selection>, QueryRejection>,
 ) -> Result<Json<Page<Chore>>, Problem> {
-    chores::list(&ctx, &p, &query.map_err(|e| invalid(&e))?.0)
+    chores::selected(&ctx, &p, &query.map_err(|e| invalid(&e))?.0)
         .await
         .map(Json)
 }
@@ -317,12 +368,13 @@ async fn assign(
 }
 
 fn chore_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError> {
-    let input = json!({"type":"object","additionalProperties":false,"required":["title","due_on","assignee"],"properties":{
+    let mut input = json!({"type":"object","additionalProperties":false,"required":["title","due_on","assignee"],"properties":{
  "title":{"type":"string"},"due_on":{"type":"string","format":"date"},"assignee":{"type":"string","description":"Global account ID from the household member list."}}});
     let mut item = input.clone();
     item["required"] = json!(["id", "title", "due_on", "assignee"]);
     item["properties"]["id"] = json!({"type":"string","format":"uuid"});
     item["properties"]["assignee"]["type"] = json!(["string", "null"]);
+    input["properties"]["list_id"] = query["properties"]["list_id"].clone();
     completion_routes(out, &item)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let mut schema = page.clone();
@@ -333,6 +385,7 @@ fn chore_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleErro
     .map_err(|e| ModuleError(e.to_string()))?;
     let read = operation(
         json!({"operationId":"listChores","tags":["tasks"],"parameters":[
+ {"in":"query","required":false,"name":"list_id","schema":query["properties"]["list_id"]},
  {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
  {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]}],
  "responses":{"200":{"description":"Weekly chores","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ChorePage"}}}}}}),
@@ -348,7 +401,7 @@ fn chore_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleErro
             RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
         ),
     );
-    out.add(ToolSpec::builder("list_chores","Weekly chores","Read the next due dates and current assignees. Pass next_cursor as cursor to continue.")
+    out.add(ToolSpec::builder("list_chores","Weekly chores","Read weekly tasks in list_id or the default Chores list. Pass next_cursor as cursor to continue.")
  .input_schema(query.clone()).output_schema(page).output_trust(OutputTrust::UserControlled)
  .annotations(ToolAnnotations::new(true,false,true,false)).rest_counterpart("GET",CHORES)
  .build().map_err(|e|ModuleError(e.to_string()))?);
@@ -407,5 +460,129 @@ fn completion_routes(out: &mut Contributions, item: &Value) -> Result<(), Module
  .input_schema(input).output_schema(item.clone()).output_trust(OutputTrust::UserControlled).transactional_replay()
  .annotations(ToolAnnotations::new(false,false,false,false)).rest_counterpart("POST",COMPLETE)
  .build().map_err(|e|ModuleError(e.to_string()))?);
+    Ok(())
+}
+
+async fn list_lists(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    query: Result<Query<PageRequest>, QueryRejection>,
+) -> Result<Json<Page<List>>, Problem> {
+    lists::page(&ctx, &p, &query.map_err(|e| invalid(&e))?.0)
+        .await
+        .map(Json)
+}
+
+async fn create_list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<CreateList>,
+) -> Result<Response, Problem> {
+    write(ctx, p, completion, saved, Write::Create(input)).await
+}
+
+async fn rename_list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<RenameList>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    write(ctx, p, completion, saved, Write::Rename(id, input)).await
+}
+
+fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError> {
+    const LISTS: &str = "/lists";
+    const RENAME: &str = "/lists/{id}";
+    let id = json!({"type":"string","format":"uuid"});
+    let name =
+        json!({"type":"string","description":"1 to 80 characters after trimming whitespace."});
+    let revision = json!({"type":"integer","format":"int64"});
+    let list = json!({"type":"object","required":["id","name","revision","legacy"],"properties":{
+        "id":id,"name":name,"revision":revision,"legacy":{"type":["string","null"]}}});
+    let create = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name}});
+    let mut rename = json!({"type":"object","additionalProperties":false,"required":["name","revision"],"properties":{"name":name,"revision":revision}});
+    let mut page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/TaskList"}},"next_cursor":{"type":["string","null"]}}});
+    let components: Components = serde_json::from_value(json!({"schemas":{
+        "TaskList":list, "TaskListPage":page, "CreateTaskList":create, "RenameTaskList":rename
+    }}))
+    .map_err(|e| ModuleError(e.to_string()))?;
+    let read = operation(
+        json!({"operationId":"listTaskLists","tags":["tasks"],"parameters":[
+        {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
+        {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]}],
+        "responses":{"200":{"description":"Shared task lists","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TaskListPage"}}}}}}),
+    )?;
+    out.add(
+        RouteSpec::new(1, Method::GET, LISTS, get(list_lists), read).with_components(components),
+    );
+    page["properties"]["items"]["items"] = list.clone();
+    out.add(
+        ToolSpec::builder(
+            "list_lists",
+            "Task lists",
+            "List shared task lists. Pass next_cursor as cursor to continue.",
+        )
+        .input_schema(query.clone())
+        .output_schema(page)
+        .output_trust(OutputTrust::UserControlled)
+        .annotations(ToolAnnotations::new(true, false, true, false))
+        .rest_counterpart("GET", LISTS)
+        .build()
+        .map_err(|e| ModuleError(e.to_string()))?,
+    );
+    rename["properties"]["id"] = id.clone();
+    rename["required"] = json!(["id", "name", "revision"]);
+    for (method, path, handler, op, schema, status, action, title, input) in [
+        (
+            Method::POST,
+            LISTS,
+            post(create_list),
+            "createTaskList",
+            "CreateTaskList",
+            "201",
+            "create_list",
+            "Create a shared task list",
+            create,
+        ),
+        (
+            Method::PUT,
+            RENAME,
+            put(rename_list),
+            "renameTaskList",
+            "RenameTaskList",
+            "200",
+            "rename_list",
+            "Rename a shared task list using its current revision",
+            rename,
+        ),
+    ] {
+        let mut spec = json!({"operationId":op,"tags":["tasks"],
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":format!("#/components/schemas/{schema}")}}}},
+            "responses":{(status):{"description":"Saved task list","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TaskList"}}}}}});
+        if method == Method::PUT {
+            spec["parameters"] = json!([{"in":"path","name":"id","required":true,"schema":id}]);
+        }
+        out.add(
+            RouteSpec::new(1, method.clone(), path, handler, operation(spec)?).with_meta(
+                RouteMeta::rest(&method).with_idempotency(IdempotencyMode::ReplayAuthorized),
+            ),
+        );
+        out.add(
+            ToolSpec::builder(action, title, title)
+                .input_schema(input)
+                .output_schema(list.clone())
+                .output_trust(OutputTrust::UserControlled)
+                .transactional_replay()
+                .annotations(ToolAnnotations::new(false, false, false, false))
+                .rest_counterpart(method.as_str(), path)
+                .build()
+                .map_err(|e| ModuleError(e.to_string()))?,
+        );
+    }
     Ok(())
 }

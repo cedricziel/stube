@@ -1,8 +1,10 @@
+# task-lists Specification
+
 ## Purpose
 
 Household editors organize one-off items and weekly assignments in shared named lists.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Shared named task lists
 
@@ -17,8 +19,14 @@ Tasks SHALL let household editors create, page and rename lists and add and page
 
 #### Scenario: Invalid changes
 
-- **WHEN** an editor sends a blank or over 80 character trimmed name, stale revision or foreign list ID
+- **WHEN** an editor sends a blank name, name longer than 80 Unicode code points after trimming, stale revision or foreign list ID
 - **THEN** both interfaces report RFC 9457 urn:stube:problem:validation (400), urn:stube:problem:conflict (409) or urn:stube:problem:not-found (404) respectively
+
+#### Scenario: Omitted and invalid selections
+
+- **WHEN** an editor adds either task kind with an explicit null list_id
+- **THEN** REST and MCP reject it with 400 urn:stube:problem:validation and create no entry
+- **AND** omitting the field instead selects the original default
 
 #### Scenario: Denied access
 

@@ -52,6 +52,13 @@ impl Shopping {
     /// # Errors
     /// Returns validation for invalid labels or internal on database failure.
     pub async fn add(&mut self, label: &str) -> Result<Item, Problem> {
+        self.add_to(label, None).await
+    }
+    pub(super) async fn add_to(
+        &mut self,
+        label: &str,
+        list_id: Option<Uuid>,
+    ) -> Result<Item, Problem> {
         let label = label.trim();
         if label.is_empty() || label.contains('\0') || label.chars().count() > 200 {
             return Err(Problem::validation([FieldError::new(
@@ -59,14 +66,18 @@ impl Shopping {
                 "Enter 1 to 200 characters without NUL.",
             )]));
         }
+        let list_id = crate::lists::membership(&mut self.0, list_id, "shopping").await?;
         let id = Uuid::now_v7();
-        sqlx::query("INSERT INTO shopping_items (household_id, id, label) VALUES ($1, $2, $3)")
-            .bind(self.0.household())
-            .bind(id)
-            .bind(label)
-            .execute(self.0.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
+        sqlx::query(
+            "INSERT INTO shopping_items (household_id, id, label,list_id) VALUES ($1, $2, $3,$4)",
+        )
+        .bind(self.0.household())
+        .bind(id)
+        .bind(label)
+        .bind(list_id)
+        .execute(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         Ok(Item {
             id,
             label: label.to_owned(),
@@ -134,9 +145,26 @@ pub async fn list(
     principal: &Principal,
     request: &PageRequest,
 ) -> Result<Page<Item>, Problem> {
+    selected(
+        ctx,
+        principal,
+        &crate::lists::Selection {
+            page: request.clone(),
+            list_id: None,
+        },
+    )
+    .await
+}
+pub(super) async fn selected(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    selection: &crate::lists::Selection,
+) -> Result<Page<Item>, Problem> {
     const OP: &str = "tasks_list_shopping";
     let mut tx = Shopping::open(ctx, principal).await?.into_transaction();
-    let fp = query_fingerprint(request)?;
+    let request = &selection.page;
+    let list_id = crate::lists::membership(&mut tx, selection.list_id, "shopping").await?;
+    let fp = query_fingerprint(selection)?;
     let after = match &request.cursor {
         None => Uuid::nil(),
         Some(cursor) => serde_json::from_value(ctx.cursors().open(principal, OP, fp, cursor)?)
@@ -145,10 +173,11 @@ pub async fn list(
     let limit = request.limit();
     let mut rows: Vec<(Uuid, String, bool, i64)> = sqlx::query_as(
         "SELECT id, label, checked, revision FROM shopping_items
-         WHERE id > $1 ORDER BY id LIMIT $2",
+         WHERE id > $1 AND list_id IS NOT DISTINCT FROM $3 ORDER BY id LIMIT $2",
     )
     .bind(after)
     .bind(i64::from(limit) + 1)
+    .bind(list_id)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;

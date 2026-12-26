@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod api;
 pub mod chores;
+mod lists;
 pub mod shopping;
 
 #[cfg(test)]
@@ -94,7 +95,8 @@ impl Module for Tasks {
             ClientSurface::new()
                 .nav("Tasks", "list")
                 .route("/tasks/shopping")
-                .route("/tasks/chores"),
+                .route("/tasks/chores")
+                .route("/tasks/lists/{id}"),
         );
         let empty = json!({"type":"object","properties":{},"additionalProperties":false});
         contributions.add(SettingsSchema::new(empty.clone(), empty));
@@ -121,15 +123,16 @@ impl ObjectResolver for Tasks {
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime)> =
-                sqlx::query_as("SELECT id,label,updated_at FROM shopping_items WHERE id = ANY($1)")
-                    .bind(wanted)
-                    .fetch_all(tx.conn())
-                    .await
-                    .map_err(|e| Problem::internal(&e))?;
+            let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
+                "SELECT id,label,updated_at,list_id FROM shopping_items WHERE id = ANY($1)",
+            )
+            .bind(wanted)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
             tx.commit().await?;
             rows.into_iter()
-                .map(|(id, label, updated)| {
+                .map(|(id, label, updated, list_id)| {
                     let global = GlobalId::from_parts("tasks", "item", id)
                         .map_err(|e| Problem::internal(&e))?;
                     Ok(ObjectSummary::new(
@@ -138,7 +141,10 @@ impl ObjectResolver for Tasks {
                         label,
                         "list",
                         updated,
-                        "/tasks/shopping",
+                        list_id.map_or_else(
+                            || "/tasks/shopping".to_owned(),
+                            |id| format!("/tasks/lists/stube:tasks:list:{id}"),
+                        ),
                     ))
                 })
                 .collect()

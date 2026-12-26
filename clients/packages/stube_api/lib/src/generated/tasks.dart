@@ -37,37 +37,96 @@ class TasksApi {
     decode: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
   );
 
+  /// createTaskList
+  Future<TaskList> createTaskList({required CreateTaskList body}) =>
+      _client.post<TaskList>(
+        '/api/tasks/v1/lists',
+        body: body.toJson(),
+        decode: (json) => TaskList.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listChores
-  Future<ChorePage> listChores({String? cursor, int? limit}) =>
+  Future<ChorePage> listChores({String? listId, String? cursor, int? limit}) =>
       _client.get<ChorePage>(
         '/api/tasks/v1/chores',
-        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        query: {
+          'list_id': listId?.toString(),
+          'cursor': cursor?.toString(),
+          'limit': limit?.toString(),
+        },
         decode: (json) => ChorePage.fromJson(json as Map<String, dynamic>),
       );
 
   /// listChores, all pages.
-  Stream<WeeklyChore> listChoresAll({String? cursor, int? limit}) =>
-      _client.pages(
-        '/api/tasks/v1/chores',
-        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
-        item: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
-      );
+  Stream<WeeklyChore> listChoresAll({
+    String? listId,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/tasks/v1/chores',
+    query: {
+      'list_id': listId?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listShopping
-  Future<ShoppingPage> listShopping({String? cursor, int? limit}) =>
-      _client.get<ShoppingPage>(
-        '/api/tasks/v1/shopping',
-        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
-        decode: (json) => ShoppingPage.fromJson(json as Map<String, dynamic>),
-      );
+  Future<ShoppingPage> listShopping({
+    String? listId,
+    String? cursor,
+    int? limit,
+  }) => _client.get<ShoppingPage>(
+    '/api/tasks/v1/shopping',
+    query: {
+      'list_id': listId?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => ShoppingPage.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listShopping, all pages.
-  Stream<ShoppingItem> listShoppingAll({String? cursor, int? limit}) =>
-      _client.pages(
-        '/api/tasks/v1/shopping',
+  Stream<ShoppingItem> listShoppingAll({
+    String? listId,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/tasks/v1/shopping',
+    query: {
+      'list_id': listId?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listTaskLists
+  Future<TaskListPage> listTaskLists({String? cursor, int? limit}) =>
+      _client.get<TaskListPage>(
+        '/api/tasks/v1/lists',
         query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
-        item: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+        decode: (json) => TaskListPage.fromJson(json as Map<String, dynamic>),
       );
+
+  /// listTaskLists, all pages.
+  Stream<TaskList> listTaskListsAll({String? cursor, int? limit}) =>
+      _client.pages(
+        '/api/tasks/v1/lists',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        item: (json) => TaskList.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// renameTaskList
+  Future<TaskList> renameTaskList({
+    required String id,
+    required RenameTaskList body,
+  }) => _client.put<TaskList>(
+    '/api/tasks/v1/lists/${id}',
+    body: body.toJson(),
+    decode: (json) => TaskList.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setShoppingChecked
   Future<ShoppingItem> setShoppingChecked({
