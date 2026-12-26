@@ -169,7 +169,8 @@ async fn stage_writer(
 fn stage(error: StageError) -> BlobError {
     match error {
         StageError::TooLarge { max } => BlobError::TooLarge { max },
-        e => BlobError::Backend(e.to_string()),
+        StageError::Disk(e) => crate::space::failed("staging file", &e),
+        e @ StageError::Body(_) => BlobError::Backend(e.to_string()),
     }
 }
 

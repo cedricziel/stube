@@ -876,7 +876,6 @@ impl Storage {
                 max_size,
                 claim_ttl: std::time::Duration::from_secs(86_400),
                 upload_expiry,
-                staging_available: u64::MAX,
                 quotas,
                 gc_grace: std::time::Duration::from_secs(7 * 86_400),
                 gc_delete: true,

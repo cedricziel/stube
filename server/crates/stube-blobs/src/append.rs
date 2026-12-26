@@ -461,7 +461,6 @@ async fn append_body(
         scope.household(),
         account,
         upload.id,
-        start,
         upload.length.is_none(),
     );
     let mut written = 0u64;
@@ -498,7 +497,7 @@ async fn append_body(
         body_digest.update(&chunk);
         if let Err(error) = file.write_all(&chunk).await {
             rollback(&mut file, path, start, &mut quota).await;
-            return Err(Problem::internal(&error));
+            return Err(disk_problem(&error));
         }
         written = written.saturating_add(chunk.len() as u64);
     }
@@ -522,11 +521,11 @@ async fn append_body(
     // then makes the acknowledged bytes durable.
     if let Err(error) = file.flush().await {
         rollback(&mut file, path, start, &mut quota).await;
-        return Err(Problem::internal(&error));
+        return Err(disk_problem(&error));
     }
     if let Err(error) = file.sync_data().await {
         rollback(&mut file, path, start, &mut quota).await;
-        return Err(Problem::internal(&error));
+        return Err(disk_problem(&error));
     }
     if let Some(dir) = path.parent() {
         match tokio::fs::File::open(dir).await {
@@ -675,8 +674,6 @@ pub(crate) struct Quota {
     household: HouseholdId,
     account: AccountId,
     upload: Uuid,
-    /// Where the upload already is: the volume holds these bytes for it too.
-    floor: u64,
     /// Whether this request still gives its bytes back when it fails.
     active: bool,
     bytes: u64,
@@ -688,7 +685,6 @@ impl Quota {
         household: HouseholdId,
         account: AccountId,
         upload: Uuid,
-        floor: u64,
         active: bool,
     ) -> Self {
         Self {
@@ -696,7 +692,6 @@ impl Quota {
             household,
             account,
             upload,
-            floor,
             active,
             bytes: 0,
         }
@@ -725,13 +720,9 @@ impl Quota {
     }
 
     async fn reserve(&mut self, bytes: u64) -> Result<(), BlobError> {
-        // The upload's staged bytes plus this request's reservation must fit the volume.
-        if self.floor.saturating_add(self.bytes).saturating_add(bytes)
-            > self.store.settings().staging_available
-        {
-            return Err(BlobError::InsufficientStorage {
-                scope: stube_sdk::QuotaScope::Instance,
-            });
+        // What is already written no longer counts as free.
+        if bytes > self.store.backend().staging_available() {
+            return Err(crate::space::full());
         }
         self.store
             .reserve_for_upload(self.household, self.account, self.upload, bytes)
@@ -802,13 +793,18 @@ impl Drop for Quota {
     }
 }
 
+/// A failed write of the staging file.
+fn disk_problem(error: &std::io::Error) -> Problem {
+    Problem::from(crate::space::failed("staging file", error))
+}
+
 /// Opens (or creates) the staging file at `start` bytes, discarding anything a crash left
 /// beyond the recorded offset.
 async fn open_staged(path: &std::path::Path, start: u64) -> Result<tokio::fs::File, Problem> {
     if let Some(dir) = path.parent()
         && let Err(error) = tokio::fs::create_dir_all(dir).await
     {
-        return Err(Problem::internal(&error));
+        return Err(disk_problem(&error));
     }
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
@@ -817,7 +813,7 @@ async fn open_staged(path: &std::path::Path, start: u64) -> Result<tokio::fs::Fi
         .write(true)
         .open(path)
         .await
-        .map_err(|error| Problem::internal(&error))?;
+        .map_err(|error| disk_problem(&error))?;
     let len = file
         .metadata()
         .await
@@ -1043,7 +1039,6 @@ mod tests {
                 upload_expiry: std::time::Duration::from_secs(86_400),
                 gc_grace: std::time::Duration::from_secs(7 * 86_400),
                 gc_delete: false,
-                staging_available: u64::MAX,
                 quotas: DefaultQuotas {
                     household: crate::config::Quota::Unlimited,
                     account: crate::config::Quota::Unlimited,
@@ -1055,16 +1050,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_append_past_the_staging_volume_keeps_the_step_from_masking_it() {
-        let (_db, store, household, _staging) = store(150).await;
-        // The upload already holds 100 bytes; 60 more would not fit.
-        let mut quota = Quota::new(
-            store,
-            household,
-            AccountId::new(),
-            Uuid::now_v7(),
-            100,
-            true,
-        );
+        // Room for less than the 60 bytes asked for, let alone a whole step.
+        let (_db, store, household, _staging) = store(50).await;
+        let mut quota = Quota::new(store, household, AccountId::new(), Uuid::now_v7(), true);
 
         let error = quota.grow_to(60).await.unwrap_err();
 

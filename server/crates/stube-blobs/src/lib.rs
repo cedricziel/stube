@@ -19,6 +19,7 @@ pub mod orphans;
 pub mod read;
 mod refs;
 pub mod reservation;
+mod space;
 pub mod staging;
 pub mod storage;
 pub mod store;

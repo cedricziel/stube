@@ -6,6 +6,30 @@ Stores binary content for all modules once per household, addressed by its BLAKE
 
 ## ADDED Requirements
 
+### Requirement: A full disk refuses uploads and keeps the server working
+
+Blob writes SHALL check the free space of the staging directory and of a local blob store as they write, and SHALL leave a built-in reserve free: 1 GiB, or 5% of a volume under 20 GiB. A write that would enter the reserve SHALL fail with 507, problem type `urn:stube:problem:insufficient-storage` and `scope: "instance"`.
+
+#### Scenario: Disk fills while the server runs
+
+- **WHEN** something else fills the volume after the server started and a client uploads
+- **THEN** the response is 507 with `scope: "instance"`, and uploads work again once space is freed, without a restart
+
+#### Scenario: Disk refuses a write
+
+- **WHEN** writing staged or stored bytes fails with "no space left" or a disk quota error
+- **THEN** the response is 507 with `scope: "instance"`, not 500
+
+#### Scenario: The server stays usable
+
+- **WHEN** free space is down to the reserve and a person signs in or downloads a file
+- **THEN** the request succeeds
+
+#### Scenario: Local store needs room twice
+
+- **WHEN** publishing to a local blob store would copy a staged file into the reserve
+- **THEN** the upload fails with 507 and the staged file is removed
+
 ### Requirement: Content addressing by BLAKE3
 
 The system SHALL identify every blob by the lowercase hex BLAKE3 hash (64 characters) of its exact bytes. Within one household, identical bytes SHALL be stored once, however many uploads or owners they have.

@@ -4,8 +4,11 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(any(test, feature = "testing"))]
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::space::Space;
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
 use object_store::local::LocalFileSystem;
 use object_store::path::Path as ObjectPath;
@@ -26,8 +29,8 @@ pub struct Backend {
     staging_dir: PathBuf,
     /// The local backend's root; `None` for any other.
     local_root: Option<PathBuf>,
-    /// Free bytes on the staging volume when it was opened; tests override it.
-    staging_available: u64,
+    /// How much room there is to write.
+    space: Space,
 }
 
 /// Leaves out the store: the S3 store's `Debug` prints the access key id, a secret.
@@ -98,12 +101,14 @@ impl Backend {
         probe_staging(&staging_dir)
             .await
             .map_err(|e| BackendError::new("blobs.staging_dir", e))?;
-        let staging_available = available_space(&staging_dir);
+        let volumes = std::iter::once(staging_dir.clone())
+            .chain(local_root.clone())
+            .collect();
         Ok(Self {
             store,
             staging_dir,
             local_root,
-            staging_available,
+            space: Space::Volumes(volumes),
         })
     }
 
@@ -117,23 +122,31 @@ impl Backend {
             staging_dir,
             local_root: None,
             // A wrapped store in a test has no real volume behind it.
-            staging_available: u64::MAX,
+            space: Space::Fixed(Arc::new(AtomicU64::new(u64::MAX))),
         }
     }
 
-    /// The same backend, reporting `available` free bytes on its staging volume; for
-    /// tests that need a full disk.
+    /// The same backend, reporting `available` free bytes; for tests that need a full
+    /// disk.
     #[cfg(feature = "testing")]
     #[must_use]
-    pub const fn with_available_space(mut self, available: u64) -> Self {
-        self.staging_available = available;
+    pub fn with_available_space(self, available: u64) -> Self {
+        self.with_free_space(Arc::new(AtomicU64::new(available)))
+    }
+
+    /// The same backend, reading its free bytes from `free`; for tests in which the
+    /// disk fills up.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn with_free_space(mut self, free: Arc<AtomicU64>) -> Self {
+        self.space = Space::Fixed(free);
         self
     }
 
-    /// The free bytes the last startup saw on the staging volume (or a test's value).
+    /// The bytes blobs may still write now.
     #[must_use]
-    pub const fn staging_available(&self) -> u64 {
-        self.staging_available
+    pub fn staging_available(&self) -> u64 {
+        self.space.available()
     }
 
     /// A backend keeping objects in memory, for tests of code that uses the store.
@@ -216,19 +229,6 @@ fn install_tls_provider() {
     let provider = rustls::crypto::ring::default_provider();
     // An error means another part of the server installed one first, which is fine.
     let _ = provider.install_default();
-}
-
-/// The free bytes on the volume holding `path`; a failure is reported as no space, which
-/// fails a reservation rather than the request.
-fn available_space(path: &Path) -> u64 {
-    nix::sys::statvfs::statvfs(path).map_or(0, |stat| {
-        // `nix` reports the block counts as `u32` on Apple platforms and as `u64` elsewhere.
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let blocks = u64::from(stat.blocks_available());
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let blocks = stat.blocks_available();
-        blocks.saturating_mul(stat.fragment_size())
-    })
 }
 
 /// Writes the README, then writes and deletes a probe object.
@@ -392,7 +392,7 @@ mod tests {
             store: Arc::new(object_store::memory::InMemory::new()),
             staging_dir: PathBuf::from("/s"),
             local_root: None,
-            staging_available: u64::MAX,
+            space: Space::Fixed(Arc::default()),
         };
 
         assert_eq!(
