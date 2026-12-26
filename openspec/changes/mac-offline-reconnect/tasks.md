@@ -4,8 +4,8 @@ Each group is a separate reviewed PR. Start each task with the named failing tes
 
 ## 1. Show offline edits without enabling writes
 
-- [ ] 1.1 Fail `legacy_difference_has_no_baseline` and `verified_install_survives_restart`. Persist verified identity and digest outside the editable directory. Keep old differences untrusted.
-- [ ] 1.2 Fail `offline_reopen_shows_pending`, `other_household_cannot_read_journal` and `linked_draft_is_excluded`. Inspect stable bounded files through OfflineCopy and show counts and last check in Hub. Update stube-ui.
+- [x] 1.1 Fail `legacy_difference_has_no_baseline` and `verified_install_survives_restart`. Persist verified identity and digest outside the editable directory. Keep old differences untrusted.
+- [x] 1.2 Fail `offline_reopen_shows_pending`, `other_household_cannot_read_journal` and `linked_draft_is_excluded`. Inspect stable bounded files through OfflineCopy and show counts and last check in Hub. Update stube-ui.
 
 ## 2. Prevent publication to a moved document
 
@@ -13,7 +13,7 @@ Each group is a separate reviewed PR. Start each task with the named failing tes
 
 ## 3. Recover interrupted edits before exposing upload
 
-- [ ] 3.1 Fail `lost_reply_keeps_later_edit`, `stop_exports_unsent_snapshot` and `revocation_blocks_resume`. Share reconciliation decisions with Linux, stage exact retries and protect recovery through process death. Update stube-feature and run Linux regressions.
+- [x] 3.1 Fail `lost_reply_keeps_later_edit`, `stop_exports_unsent_snapshot` and `revocation_blocks_resume`. Share reconciliation decisions with Linux, stage exact retries and protect recovery through process death. Update stube-feature and run Linux regressions.
 
 ## 4. Send reviewed edits from Hub
 

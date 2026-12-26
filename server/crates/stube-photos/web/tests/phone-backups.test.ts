@@ -23,7 +23,7 @@ async function show(answer: () => Response) {
       url.pathname === "/api/photos/v1/phone-backups" ? answer() : undefined,
   });
   await fireEvent.click(
-    await screen.findByRole("button", { name: "Phone backups" }),
+    await screen.findByRole("button", { name: /Phone backups|phones? / }),
   );
 }
 

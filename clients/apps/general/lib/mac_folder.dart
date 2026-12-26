@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart';
+import 'package:stube_core/mac_journal.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -12,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 class MacFolderPage extends StatefulWidget {
   /// Open the folder for the current household.
   const MacFolderPage({
+    required this.storage,
     required this.session,
     required this.household,
     required this.httpClient,
@@ -19,6 +22,9 @@ class MacFolderPage extends StatefulWidget {
     required this.onAuthenticationFailure,
     super.key,
   });
+
+  /// Account-private metadata outside the editable folder.
+  final Directory storage;
 
   /// Signed-in member.
   final AccountSession session;
@@ -62,6 +68,38 @@ class _MacFolderState extends State<MacFolderPage> {
     'destination': _binding?['name'],
   };
 
+  String? _summary;
+  MacJournal _journal() => MacJournal.open(
+    widget.storage,
+    _scope,
+    _binding!['folder']!,
+    _binding!['name']!,
+    _binding!['identity']!,
+  );
+  Future<void> _inspect(MacJournal journal, int run) async {
+    final checked = journal.checked;
+    if (checked == null && journal.entries.isEmpty && journal.review == 0) {
+      return;
+    }
+    final counts = await journal.inspect((name) {
+      if (!_active(run)) throw StateError('Stopped');
+      return _channel.invokeMethod<Uint8List>('inspect', {
+        ..._args,
+        'name': name,
+      });
+    });
+    if (!_active(run)) return;
+    if (checked == null) {
+      _summary =
+          '${counts.pending} pending · ${counts.review} need review\nNo completed check yet.';
+      return;
+    }
+    final local = checked.toLocal();
+    final dates = MaterialLocalizations.of(context);
+    _summary =
+        '${counts.pending} pending · ${counts.review} need review\nLast check ${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+  }
+
   bool _visible = false;
   @override
   void didChangeDependencies() {
@@ -71,6 +109,7 @@ class _MacFolderState extends State<MacFolderPage> {
     _visible = visible;
     _generation++;
     if (!visible) return;
+    _summary = null;
     _binding = null;
     _choice = null;
     _choices = [];
@@ -83,7 +122,10 @@ class _MacFolderState extends State<MacFolderPage> {
         );
         if (!_active(run)) return '';
         _binding = saved;
-        if (saved != null) return 'Check now to receive missing documents.';
+        if (saved != null) {
+          await _inspect(_journal(), run);
+          return 'Check now to receive missing documents.';
+        }
         return _list(source);
       }),
     );
@@ -134,6 +176,7 @@ class _MacFolderState extends State<MacFolderPage> {
   void _receive() => unawaited(
     _run('Checking access…', (source, run) async {
       final folder = _binding?['folder'] ?? _choice!.id;
+      late MacJournal journal;
       final result = await source.receive(
         folder,
         prepare: () async {
@@ -152,7 +195,10 @@ class _MacFolderState extends State<MacFolderPage> {
           } else {
             await _channel.invokeMethod<void>('verify', _args);
           }
+          if (!_active(run)) throw StateError('Stopped');
+          journal = _journal();
         },
+        observed: (node, matched) => journal.record(node, matched),
         install: (name, bytes) async =>
             await _channel.invokeMethod<bool>('install', {
               ..._args,
@@ -163,6 +209,9 @@ class _MacFolderState extends State<MacFolderPage> {
         progress: (done, total) =>
             setState(() => _message = 'Checked $done of $total items.'),
       );
+      if (!_active(run)) return '';
+      journal.save();
+      await _inspect(journal, run);
       return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
           '${result.different > 0 ? "Local and server copies kept. " : ""}'
           '${result.reported ? "" : "Status could not be shared."}';
@@ -174,9 +223,22 @@ class _MacFolderState extends State<MacFolderPage> {
     unawaited(
       _run('Stopping…', (source, run) async {
         final folder = _binding!['folder']!;
+        final binding = _binding!;
         await _channel.invokeMethod<bool>('stop', _args);
+        try {
+          MacJournal.open(
+            widget.storage,
+            _scope,
+            folder,
+            binding['name']!,
+            binding['identity']!,
+          ).forget();
+        } on Object {
+          // Stopping must still work when local history is damaged.
+        }
         if (!_active(run)) return '';
         setState(() {
+          _summary = null;
           _binding = null;
           _choices = [];
           _message = 'Stopped. Files kept on this Mac.';
@@ -199,6 +261,7 @@ class _MacFolderState extends State<MacFolderPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: Theme.of(context).extension<StubeTokens>()!.space4,
         children: [
+          if (_summary case final summary?) Text(summary),
           if (_binding?['source'] case final name?) Text('Home / $name'),
           if (_binding != null)
             Text("Hub Documents / ${_binding!['name']}")

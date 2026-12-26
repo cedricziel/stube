@@ -266,8 +266,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: 0 var(--space-2);
     min-block-size: 2rem;
+  }
+
+  /* A note belongs to the name above it: tight within a file, more room before the next. */
+  li:has(.message) {
+    padding-block-end: var(--space-3);
   }
 
   li > :global([role="progressbar"]) {

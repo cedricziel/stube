@@ -53,8 +53,10 @@ export async function listAlbums(
   cursor: string | null,
   signal: AbortSignal,
   filter: "owned" | "shared" = "owned",
+  limit?: number,
 ): Promise<AlbumPage> {
   const query = new URLSearchParams({ filter });
+  if (limit) query.set("limit", String(limit));
   if (cursor) query.set("cursor", cursor);
   const response = await api.fetch(`${BASE}?${query.toString()}`, { signal });
   if (!response.ok) return throwProblem(response, "The albums could not be loaded");
@@ -74,18 +76,26 @@ export async function listContributable(
 }
 
 /** Every album shared with the caller, over every page. */
-export async function listShared(
+export const listShared = (
   api: ApiAccess,
   signal: AbortSignal,
+): Promise<readonly AlbumSummary[]> => listEvery(api, signal, "shared");
+
+/** Every album of a list, over every page; `limit` is the page size. */
+export async function listEvery(
+  api: ApiAccess,
+  signal: AbortSignal,
+  filter: "owned" | "shared",
+  limit?: number,
 ): Promise<readonly AlbumSummary[]> {
   // A page can repeat an album that moved across the cursor; it is listed once.
   const found = new Map<string, AlbumSummary>();
   let cursor: string | null = null;
   do {
-    const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
+    const page: AlbumPage = await listAlbums(api, cursor, signal, filter, limit);
     for (const album of page.items) found.set(album.id, album);
     cursor = page.nextCursor;
-  } while (cursor !== null);
+  } while (cursor);
   return [...found.values()];
 }
 

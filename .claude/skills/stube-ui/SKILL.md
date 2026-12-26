@@ -185,7 +185,7 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 ## Mac offline folder
 
-Keep the local stop available from Hub Settings even when Files is unavailable. Use the account route guard and the sandboxed offline channel. Run General’s `test/mac_folder_test.dart` and verify Finder and exclusive installation on macOS.
+Keep the local stop available from Hub Settings even when Files is unavailable. Use the account route guard and the sandboxed offline channel. Keep pending counts local to the account and binding. A last check is not proof of upload. Run core’s `test/mac_journal_test.dart`, General’s `test/mac_folder_test.dart` and verify Finder and exclusive installation on macOS.
 
 ## Linux Files
 

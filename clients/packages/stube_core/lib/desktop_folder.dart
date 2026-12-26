@@ -152,6 +152,7 @@ final class DesktopFolder {
     required Future<void> Function() prepare,
     required Future<bool> Function(String, List<int>) install,
     required void Function(int, int) progress,
+    void Function(FilesNode, bool)? observed,
   }) async {
     if (!(await folders()).any((node) => node.id == folder)) {
       throw const StubeProblem(
@@ -175,7 +176,10 @@ final class DesktopFolder {
       } else {
         final bytes = await verifiedDownload(_client, item, active: _active);
         _check();
-        if (await install(item.name, bytes)) {
+        final matched = await install(item.name, bytes);
+        _check();
+        observed?.call(item, matched);
+        if (matched) {
           verified++;
         } else {
           different++;
@@ -239,3 +243,20 @@ final class _ActiveTransport extends http.BaseClient {
     return client.send(request);
   }
 }
+
+/// Whether a fresh listing still identifies the same direct managed document.
+bool sameDocument(
+  FilesNode current, {
+  required String id,
+  required String? parent,
+  required String name,
+}) =>
+    current.managed &&
+    current.kind == 'file' &&
+    current.id == id &&
+    current.parent == parent &&
+    current.name == name;
+
+/// A confirmed server snapshot does not settle a later local edit.
+bool hasLaterEdit(List<int>? local, String confirmedHash) =>
+    local == null || digest(local) != confirmedHash;

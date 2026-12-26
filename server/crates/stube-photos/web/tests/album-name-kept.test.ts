@@ -76,7 +76,7 @@ const places: Record<string, { readonly dialog: string; readonly go: (page: Retu
     go: async (page) => {
       await viaTimeline(page, ALBUMS_PATH);
       await screen.findByText("Album 1");
-      await click("New album");
+      await click("New album", await screen.findByRole("region", { name: "Albums" }));
     },
   },
   rename: {
