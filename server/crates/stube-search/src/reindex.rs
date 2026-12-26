@@ -437,16 +437,12 @@ impl SearchService {
             .begin(&scope)
             .await
             .map_err(|p| format!("{p:?}"))?;
-        let (current_generation, language) =
-            self.generation(&mut tx).await.map_err(|e| e.to_string())?;
-        // Take the settings row before the advisory lock, matching the drain's order.
-        sqlx::query(
-            "SELECT generation FROM core.search_settings WHERE household_id = $1 FOR UPDATE",
-        )
-        .bind(household)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|error| error.to_string())?;
+        // The settings row first and exclusively, before the advisory lock, matching the
+        // drain's order; a shared read first would deadlock with another run's.
+        let (current_generation, language) = self
+            .generation_exclusive(&mut tx)
+            .await
+            .map_err(|e| e.to_string())?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(format!("core.search-index:{household}"))
             .execute(tx.conn())
@@ -948,6 +944,70 @@ mod tests {
                 .await
         }
 
+        /// A queued run over `kind` that nobody started through the API.
+        async fn queue_run(&self, kind: &str) -> Uuid {
+            let mut tx = self.household_tx().await;
+            let (generation, _) = self.service.generation(&mut tx).await.unwrap();
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO core.search_reindex_runs \
+                   (id, household_id, kind, generation, state, requested_by) \
+                 VALUES ($1, $2, $3, $4, 'queued', $5)",
+            )
+            .bind(id)
+            .bind(self.household)
+            .bind(kind)
+            .bind(generation)
+            .bind(super::SYSTEM_REQUESTER)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            id
+        }
+
+        /// Waits until two statements wait for the household's settings row.
+        async fn two_wait_for_the_settings_row(&self) {
+            let waiting = async {
+                loop {
+                    let mut tx = self.db.db().instance_tx().await.unwrap();
+                    let waiters: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM pg_stat_activity \
+                         WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                         AND query LIKE '%core.search_settings%'",
+                    )
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                    if waiters >= 2 {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(20), waiting)
+                .await
+                .expect("the runs never waited for the settings row");
+        }
+
+        fn spawn_run(&self, id: Uuid) -> tokio::task::JoinHandle<JobOutcome> {
+            let handle = self.handle.clone();
+            let household = self.household;
+            tokio::spawn(async move {
+                let ctx = stube_sdk::jobs::JobCtx::new(
+                    JobId::new(),
+                    REINDEX_JOB,
+                    Some(household),
+                    1,
+                    Arc::new(Control),
+                );
+                super::ReindexJob(handle)
+                    .run(ctx, serde_json::json!({"run_id": id}).to_string())
+                    .await
+            })
+        }
+
         async fn document(&self, id: Uuid) -> Option<(String, i64)> {
             let mut tx = stube_db::ModuleTxSource::core(self.db.db().clone())
                 .begin(&TxScope::for_job(self.household, "test"))
@@ -1208,6 +1268,30 @@ mod tests {
 
         assert_eq!(fixture.document(plain).await.unwrap().0, "plain");
         assert_eq!(fixture.document(nul).await.unwrap().0, "Mietvertrag.txt");
+    }
+
+    /// A person's read of the settings row is held, as a batch of the index drain holds it,
+    /// while two runs of different types reach their last step. Each used to read the row
+    /// shared and then ask for it exclusively, so each waited for the other's share.
+    #[tokio::test]
+    async fn runs_of_two_types_finishing_together_do_not_deadlock() {
+        let fixture = Fixture::new().await;
+        let notes = fixture.queue_run("notes/note").await;
+        let folders = fixture.queue_run("notes/folder").await;
+        let mut reader = fixture.household_tx().await;
+        fixture.service.generation(&mut reader).await.unwrap();
+
+        let first = fixture.spawn_run(notes);
+        let second = fixture.spawn_run(folders);
+        fixture.two_wait_for_the_settings_row().await;
+        reader.commit().await.unwrap();
+
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            (first.await.unwrap(), second.await.unwrap())
+        })
+        .await
+        .expect("the runs never finished");
+        assert!(matches!(finished, (JobOutcome::Done, JobOutcome::Done)));
     }
 
     #[tokio::test]
