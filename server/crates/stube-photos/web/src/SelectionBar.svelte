@@ -1,0 +1,134 @@
+<script lang="ts">
+  import { tick, untrack, type Snippet } from "svelte";
+  import { Button, IconButton, MenuButton, Toolbar } from "@stube/ui";
+
+  export interface SelectionAction {
+    readonly id: string;
+    readonly label: string;
+    readonly onselect: () => void;
+    readonly loading?: boolean;
+    readonly disabled?: boolean;
+    /** Set for an action that is a state, such as a month that is all chosen. */
+    readonly pressed?: "true" | "mixed" | "false";
+  }
+
+  /**
+   * What stands in the toolbar's place while a selection is made. It keeps one line: the actions that
+   * do not fit, the last one first, are in "More".
+   */
+  let {
+    count,
+    actions,
+    onleave,
+    extra,
+  }: {
+    count: number;
+    actions: readonly SelectionAction[];
+    onleave: () => void;
+    /** What keeps its own keys, so it stands beside the toolbar rather than in it. */
+    extra?: Snippet | undefined;
+  } = $props();
+
+  let row: HTMLElement | undefined = $state();
+  /** How many of the last actions are in "More". */
+  let over = $state(0);
+  let width = $state(0);
+  let run = 0;
+  /** The focus in the bar before its actions changed. */
+  let held: Element | null = null;
+
+  async function fit(): Promise<void> {
+    const mine = ++run;
+    over = 0;
+    await tick();
+    const bar = row?.firstElementChild;
+    while (mine === run && over < actions.length && bar && bar.scrollWidth > bar.clientWidth) {
+      over += 1;
+      await tick();
+    }
+    // The action that had the focus is in "More" now: that is where it went.
+    if (mine === run && held && !held.isConnected)
+      row?.querySelector<HTMLElement>(".more button")?.focus();
+  }
+
+  const words = $derived(`${String(count)} ${actions.map((action) => action.label).join()}`);
+  /** True once there is something to measure; reading it names what a new measure follows. */
+  const changed = (): boolean => words !== "" && width >= 0;
+  $effect.pre(() => {
+    if (!changed()) return;
+    untrack(() => {
+      const root = row?.getRootNode() as Document | ShadowRoot | undefined;
+      const active = root?.activeElement ?? null;
+      held = active && row?.contains(active) ? active : null;
+    });
+  });
+  $effect(() => {
+    if (changed()) untrack(() => void fit());
+  });
+
+  $effect(() => {
+    const node = row;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      width = node.clientWidth;
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  });
+</script>
+
+<div class="selection-bar" bind:this={row}>
+  <Toolbar label="Selection">
+    <IconButton label="Leave selection" icon="close" onclick={onleave} />
+    <span class="count">{count} selected</span>
+    {#each actions.slice(0, actions.length - over) as action (action.id)}
+      <Button
+        loading={action.loading ?? false}
+        disabled={action.disabled}
+        aria-pressed={action.pressed}
+        onclick={action.onselect}>{action.label}</Button
+      >
+    {/each}
+    <!-- Always here: a button that comes and goes would lose the focus a dialog gives back. -->
+    <span class="more" hidden={over === 0}>
+      <MenuButton
+        label="More"
+        items={actions.slice(actions.length - over).map((action) => ({
+          id: action.id,
+          label: action.label,
+          disabled: (action.disabled ?? false) || (action.loading ?? false),
+          onselect: action.onselect,
+        }))}
+      />
+    </span>
+  </Toolbar>
+  {@render extra?.()}
+</div>
+
+<style>
+  .selection-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+  .selection-bar > :global([role="toolbar"]) {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+  .selection-bar > :global([role="toolbar"] > *) {
+    flex: none;
+    white-space: nowrap;
+  }
+  .more:not([hidden]) {
+    display: contents;
+  }
+  .count {
+    color: var(--ink-muted);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+  }
+</style>

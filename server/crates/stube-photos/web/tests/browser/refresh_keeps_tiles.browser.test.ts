@@ -115,6 +115,7 @@ describe("Photos refresh in a real browser", () => {
       expect(pageStatus().textContent).toBe("1 selected");
     });
     await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{ArrowRight}");
     const favourite = screen.getByRole("button", { name: "Favourite" });
     await waitFor(() => {
       expect(document.activeElement).toBe(favourite);

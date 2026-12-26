@@ -126,7 +126,19 @@ async function start(width: number, { adds, session, tiles = 3 }: Options = {}) 
 
 const options = () => document.querySelectorAll<HTMLElement>('[role="option"]');
 const selectButton = () => screen.getByRole("button", { name: "Select" });
-const addButton = () => screen.getByRole("button", { name: "Add to album" });
+/** "Add to album" in the bar, or "More" when a narrow bar keeps it there. */
+const addButton = () =>
+  screen.queryByRole("button", { name: "Add to album" }) ??
+  screen.getByRole("button", { name: "More" });
+async function pressAdd() {
+  // The bar settles what goes into "More" once it has been measured.
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const shown = addButton();
+  await userEvent.click(shown);
+  if (shown.textContent.trim() === "More")
+    await userEvent.click(screen.getByRole("menuitem", { name: "Add to album" }));
+}
+const selecting = () => screen.queryByRole("toolbar", { name: "Selection" }) !== null;
 const picker = () => screen.getByRole("dialog", { name: "Add to album" });
 const inPicker = (name: RegExp | string) => within(picker()).getByRole("button", { name });
 const listbox = () => screen.getByRole("listbox", { name: "Photo timeline" });
@@ -149,7 +161,7 @@ async function select(count: number) {
 }
 async function openPicker(count = 2) {
   await select(count);
-  await userEvent.click(addButton());
+  await pressAdd();
   await screen.findByRole("dialog", { name: "Add to album" });
   await userEvent.click(await screen.findByRole("radio", { name: /Album 1/ }));
 }
@@ -195,10 +207,10 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
       expect(dialogsOpen()).toBe(0);
     });
     expect(document.activeElement).toBe(addButton());
-    expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+    expect(selecting()).toBe(true);
     expect(pageStatus().textContent).toBe("2 selected");
 
-    await userEvent.click(addButton());
+    await pressAdd();
     await screen.findByRole("dialog", { name: "Add to album" });
     await userEvent.keyboard("{Escape}");
 
@@ -206,7 +218,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
       expect(dialogsOpen()).toBe(0);
     });
     expect(document.activeElement).toBe(addButton());
-    expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+    expect(selecting()).toBe(true);
     expect(options().length).toBeGreaterThan(0);
     expect(document.querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(2);
   });
@@ -228,7 +240,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
       expect(document.activeElement).toBe(inPicker("Retry"));
     });
     expect(pageStatus().textContent).toBe("2 selected");
-    expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+    expect(selecting()).toBe(true);
 
     await userEvent.click(inPicker("Retry"));
 
@@ -272,7 +284,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
         count === 1 ? problem("Down", 503) : json({ added: [id("asset", 1), id("asset", 2)], skipped: [] }),
     });
     await select(2);
-    await userEvent.click(addButton());
+    await pressAdd();
     await screen.findByRole("dialog", { name: "Add to album" });
     await userEvent.click(await within(picker()).findByRole("button", { name: "New album" }));
     await userEvent.type(await screen.findByRole("textbox", { name: /Title/ }), "Holiday");
@@ -366,9 +378,9 @@ describe.each([1280, 414])("Focus after the picker is closed for the member at %
     // And again when the route comes back through the history: the timeline is as it was left.
     ctx.navigate("/");
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Add to album" })).not.toBeNull();
+      expect(addButton()).not.toBeNull();
     });
-    await userEvent.click(addButton());
+    await pressAdd();
     await screen.findByRole("dialog", { name: "Add to album" });
     ctx.navigate("/albums");
     await waitFor(() => {

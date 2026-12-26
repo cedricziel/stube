@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner, Toolbar } from "@stube/ui";
+  import { Button, EmptyState, Icon, ProblemView, RadioGroup, Spinner } from "@stube/ui";
   import Albums from "./Albums.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
@@ -19,6 +19,7 @@
   } from "./rows.ts";
   import PhotosNav from "./PhotosNav.svelte";
   import Uploads from "./Uploads.svelte";
+  import SelectionBar, { type SelectionAction } from "./SelectionBar.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
   import { provideUploading } from "./upload-context.ts";
@@ -237,7 +238,7 @@
    * an empty selection. A bulk write that ends the mode by using up the selection says what it did
    * instead (`announceExit` false), so its summary is the last word.
    */
-  function leaveSelecting(announceExit = true): void {
+  function leaveSelecting(announceExit = true, toToggle = false): void {
     const wasSelecting = selecting;
     selecting = false;
     selection = emptySelection;
@@ -245,11 +246,57 @@
     overtake();
     // A control that went with the mode may have held the focus; the grid takes it.
     void tick().then(() => {
+      if (toToggle) selectToggle?.querySelector("button")?.focus();
       const active = document.activeElement;
       if (!active || active === document.body) viewport?.focus();
     });
     if (wasSelecting && announceExit) void announce("0 selected");
   }
+
+  let selectToggle: HTMLElement | undefined = $state();
+  const selectionActions = $derived.by((): SelectionAction[] => {
+    const chosen = selection.ids.size > 0;
+    const current = activeBucket;
+    const covered = current && coverage(selection, monthIdsOf(current));
+    return [
+      ...(chosen
+        ? [
+            {
+              id: "favourite",
+              label: labels.favourite,
+              loading: bulkBusy,
+              onselect: () => void bulk("favourite", labels.favourite === "Favourite"),
+            },
+          ]
+        : []),
+      ...(chosen && labels.archived
+        ? [
+            {
+              id: "archive",
+              label: labels.archived,
+              loading: bulkBusy,
+              onselect: () => void bulk("archived", labels.archived === "Archive"),
+            },
+          ]
+        : []),
+      ...(chosen && albumsAllowed
+        ? [{ id: "add", label: "Add to album", disabled: bulkBusy, onselect: () => {
+            openAdd();
+          } }]
+        : []),
+      ...(current
+        ? [
+            {
+              id: "month",
+              label: `Select ${monthLabel(current.key)}`,
+              pressed:
+                covered === "all" ? ("true" as const) : covered === "some" ? ("mixed" as const) : ("false" as const),
+              onselect: () => void selectMonth(current),
+            },
+          ]
+        : []),
+    ];
+  });
 
   /** The album picker is open for `addIds`, the selection as it was when the member asked. */
   let adding = $state(false);
@@ -630,10 +677,8 @@
     heading: spaceUnit / 2,
     square: compact,
   });
-  /** What stands above a month's rows: its space and its title line. */
-  const monthHead = $derived(compact ? spaceUnit / 2 : (spaceUnit * 3) / 4);
-  const monthSpace = $derived(compact ? 0 : spaceUnit / 4);
-  const chrome = $derived(monthSpace + monthHead);
+  /** What stands above a month's rows: its title line. */
+  const monthHead = $derived(spaceUnit / 2);
   // A month's rows are worked out once for its items at one width; the map lets them go with it.
   const rowsFor = $derived.by(() => {
     const options = rowOptions;
@@ -650,7 +695,7 @@
       const items = contents[bucket.key]?.items;
       const rows = items?.length ? rowsFor(items) : null;
       const body = rows ? rows.height : estimateMonth(bucket.count, rowOptions);
-      const layout = { bucket, rows, top, height: chrome + body };
+      const layout = { bucket, rows, top, height: monthHead + body };
       top += layout.height;
       return layout;
     });
@@ -659,7 +704,7 @@
 
   /** Where a photo stands within its month, from the month's top. */
   const within = (layout: MonthLayout, offset: number): number =>
-    chrome + (layout.rows?.boxes[offset]?.top ?? 0);
+    monthHead + (layout.rows?.boxes[offset]?.top ?? 0);
 
   // The scroll stays on what is shown when the rows move: a resize, or a month above or around the
   // member getting its real height. A change of the viewport's height alone moves no month, so it
@@ -692,13 +737,13 @@
       if (!earlier || !layout) return;
       const offset = scrollTop - earlier.top;
       let next = layout.top + offset;
-      if (earlier.rows && layout.rows && earlier.rows !== layout.rows && offset > chrome) {
+      if (earlier.rows && layout.rows && earlier.rows !== layout.rows && offset > monthHead) {
         // By the first photo still on screen, which keeps its place on it.
-        const { first } = between(earlier.rows.boxes, offset - chrome, Infinity);
+        const { first } = between(earlier.rows.boxes, offset - monthHead, Infinity);
         const from = earlier.rows.boxes[first];
         const to = layout.rows.boxes[first];
         if (from && to) next += to.top - from.top;
-      } else if (earlier.height !== layout.height && offset > chrome) {
+      } else if (earlier.height !== layout.height && offset > monthHead) {
         next = layout.top + (offset / earlier.height) * layout.height;
       }
       if (Math.abs(next - scrollTop) < 1) return;
@@ -1132,7 +1177,7 @@
   function itemWindow(layout: MonthLayout): { firstItem: number; lastItem: number } {
     if (!layout.rows) return { firstItem: 0, lastItem: 0 };
     const margin = rowOptions.target * 2;
-    const from = scrollTop - layout.top - chrome;
+    const from = scrollTop - layout.top - monthHead;
     const { first, end } = between(layout.rows.boxes, from - margin, from + viewportHeight + margin);
     return { firstItem: first, lastItem: end };
   }
@@ -1214,11 +1259,11 @@
   let page: HTMLElement | undefined = $state();
   function onPageKeydown(event: KeyboardEvent): void {
     if (onAlbums) return;
-    if (event.key !== "Escape" || !selecting || viewerOpen) return;
+    if (event.key !== "Escape" || event.defaultPrevented || !selecting || viewerOpen) return;
     const target = event.target as Element;
     if (target.closest("dialog") || !page?.contains(target)) return;
     event.preventDefault();
-    leaveSelecting();
+    leaveSelecting(true, true);
   }
 
   function onTimelineKeydown(event: KeyboardEvent): void {
@@ -1397,6 +1442,18 @@
   onblur={endScrub}
 />
 
+{#snippet monthJump(holding = false)}
+  <label class="scrubber">
+    <span class="spoken">Jump to month</span>
+    {#if holding}
+      <input type="range" disabled />
+    {:else}
+      {@render scrubber()}
+    {/if}
+    <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+  </label>
+{/snippet}
+
 {#snippet scrubber()}
   <input
     bind:this={scrubberInput}
@@ -1506,6 +1563,8 @@
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
   <header class="topbar" class:narrow={compact}>
+    <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
+    <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
     <h1>{compact ? "Photos" : placeTitle}</h1>
     {#if members && !compact}
       <div class="pills" bind:this={views}>
@@ -1521,30 +1580,19 @@
     {/if}
     <span class="spacer"></span>
     {#if buckets.length > 0 && !compact}
-      <label class="scrubber">
-        <span class="spoken">Jump to month</span>
-        {@render scrubber()}
-        <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01")}</span>
-      </label>
+      <!-- While selecting, the selection bar draws the month jump; this one holds its place. -->
+      {@render monthJump(selecting)}
     {/if}
     {#if members}
-      <Button
-        aria-pressed={selecting}
-        onclick={() => {
-          if (selecting) leaveSelecting();
-          else selecting = true;
-        }}
-      >Select</Button>
-      {#if selecting && activeBucket}
-        {@const current = activeBucket}
-        {@const covered = coverage(selection, monthIdsOf(current))}
+      <span class="normal" bind:this={selectToggle}>
         <Button
-          aria-pressed={covered === "all" ? "true" : covered === "some" ? "mixed" : "false"}
+          aria-pressed={selecting}
           onclick={() => {
-            void selectMonth(current);
+            selecting = true;
+            viewport?.focus();
           }}
-        >Select {monthLabel(current.key)}</Button>
-      {/if}
+        >Select</Button>
+      </span>
     {/if}
     {#if canUpload}
       <Button variant="primary" onclick={() => picker?.click()}>Upload</Button>
@@ -1576,32 +1624,21 @@
         />
       </div>
     {/if}
+    </div>
+    {#if selecting}
+      <div class="over">
+        <SelectionBar
+          count={selection.ids.size}
+          actions={selectionActions}
+          extra={buckets.length > 0 && !compact ? monthJump : undefined}
+          onleave={() => {
+            leaveSelecting(true, true);
+          }}
+        />
+      </div>
+    {/if}
   </header>
 
-  {#if selecting && selection.ids.size > 0}
-    <div class="selection-bar">
-      <Toolbar label="Selection">
-        <span class="selection-count">{selection.ids.size} selected</span>
-        <Button
-          loading={bulkBusy}
-          onclick={() => {
-            void bulk("favourite", labels.favourite === "Favourite");
-          }}
-        >{labels.favourite}</Button>
-        {#if labels.archived}
-          <Button
-            loading={bulkBusy}
-            onclick={() => {
-              void bulk("archived", labels.archived === "Archive");
-            }}
-          >{labels.archived}</Button>
-        {/if}
-        {#if albumsAllowed}
-          <Button disabled={bulkBusy} onclick={openAdd}>Add to album</Button>
-        {/if}
-      </Toolbar>
-    </div>
-  {/if}
 
   {#if loading}
     <div class="state"><Spinner label="Loading Photos timeline" /></div>
@@ -1642,7 +1679,6 @@
           data-loaded={state?.status === "ready"}
           aria-busy={state?.status === "loading" && state.refreshing ? "true" : undefined}
           style:height="{layout.height}px"
-          style:padding-block-start="{monthSpace}px"
         >
           <div class="month-head" style:block-size="{monthHead}px">
             <h2>{monthLabel(layout.bucket.key)}</h2>
@@ -1802,6 +1838,7 @@
     display: none;
   }
   .topbar {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     flex-wrap: wrap;
@@ -1927,13 +1964,20 @@
   .bubble.shown {
     opacity: 1;
   }
-  .selection-bar {
-    padding: var(--space-2) var(--space-6);
+  .normal {
+    display: contents;
   }
-  .selection-count {
-    color: var(--ink-muted);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
+  .over {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    padding-inline: var(--space-6);
+    background: var(--surface);
+  }
+  .topbar.narrow .over {
+    padding-inline: var(--space-3);
   }
   .announcement {
     position: absolute;
@@ -1957,7 +2001,7 @@
     overflow: auto;
     /* Rows are as wide as the scroller, so a scrollbar that comes and goes would resize them. */
     scrollbar-gutter: stable;
-    padding: var(--space-4) var(--space-6);
+    padding: var(--space-1) var(--space-6) var(--space-4);
     outline: none;
   }
   .timeline:focus-visible {
@@ -2036,9 +2080,6 @@
     padding: var(--space-8);
   }
   /* The photos come first on a phone: little above them. */
-  .body.narrow .timeline {
-    padding-block-start: var(--space-1);
-  }
   @media (max-width: 48rem) {
     .timeline {
       padding-inline: var(--space-3);

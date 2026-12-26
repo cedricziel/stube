@@ -120,9 +120,14 @@ describe("Photos media type filter in a real browser", () => {
     if (!header) throw new Error("expected the header");
     const box = header.getBoundingClientRect();
     const parts = [
-      ...header.querySelectorAll<HTMLElement>("h1, .pills, button"),
-    ].filter((part) => part.parentElement === header || part.closest(".pills") === null);
-    expect(parts.length).toBeGreaterThanOrEqual(4);
+      ...header.querySelectorAll<HTMLElement>("h1, .pills, button, .count"),
+    ].filter(
+      (part) =>
+        getComputedStyle(part).visibility !== "hidden" &&
+        part.getBoundingClientRect().width > 0 &&
+        (part.closest(".pills") === null || part.matches(".pills")),
+    );
+    expect(parts.length).toBeGreaterThanOrEqual(3);
     for (const part of parts) {
       const rect = part.getBoundingClientRect();
       expect(rect.width).toBeGreaterThan(0);
@@ -153,8 +158,8 @@ describe("Photos media type filter in a real browser", () => {
         reached.add(active.getAttribute("aria-label") ?? active.textContent);
       }
     }
-    // The month scrubber is the phone rail at this width (see the phone grid tests), not a header stop.
-    expect(reached.size).toBeGreaterThanOrEqual(3);
+    // The selection bar is one tab stop. The month scrubber is the phone rail at this width.
+    expect([...reached]).toEqual(["Leave selection"]);
     expect(document.querySelector(".rail input[type=range]")).not.toBeNull();
   });
 });
