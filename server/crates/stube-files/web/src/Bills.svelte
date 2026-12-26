@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
+  import { saveBlob } from "./save.ts";
   import ImportBill from "./ImportBill.svelte";
   import { findBills, exportBill, type Match } from "./bills.ts";
 
@@ -9,6 +10,11 @@
   let open = $state(true);
   let key = $state<File>();
   let importing = $state(false);
+  let creating = $state(false);
+  let notice = $state("");
+  const exportLabel = $derived(
+    ctx.objects.save ? "Save encrypted original" : "Export original",
+  );
   let saved = $state("");
   let phrase = $state("");
   let result = $state.raw<Awaited<ReturnType<typeof findBills>>>();
@@ -27,7 +33,25 @@
     { once: true },
   );
 
+  async function createKey() {
+    if (busy || key || ctx.objects.save) return;
+    busy = true;
+    clear();
+    try {
+      const { generateIdentity } = await import("age-encryption");
+      const secret = await generateIdentity();
+      signal.throwIfAborted();
+      saveBlob(new Blob([secret + "\n"]), "stube-bills.key");
+      notice = "Choose the downloaded key to use it.";
+    } catch {
+      error = "Could not create a bill key on this device.";
+    } finally {
+      busy = false;
+    }
+  }
   function clear() {
+    creating = false;
+    notice = "";
     result = undefined;
     error = "";
   }
@@ -35,7 +59,11 @@
     if (!key || busy || !phrase.trim()) return;
     busy = true;
     try {
-      if (match) await exportBill(ctx, key, match, signal);
+      notice = "";
+      if (match && ctx.objects.save) {
+        const { saved } = await ctx.objects.save(match.original.id);
+        notice = saved ? "Encrypted original saved." : "Save cancelled.";
+      } else if (match) await exportBill(ctx, key, match, signal);
       else {
         clear();
         result = await findBills(ctx, key, phrase, signal);
@@ -76,6 +104,26 @@
         }}
       />
     {:else}
+      {#if !ctx.objects.save && !key}
+        {#if creating}
+          Only download to a private, unsynced location. Anyone with this key
+          and your files can read your bills. Back it up separately.
+          <Button onclick={() => void createKey()} disabled={busy}>
+            Download new private key
+          </Button>
+        {:else}
+          <Button
+            variant="quiet"
+            disabled={busy}
+            onclick={() => {
+              creating = true;
+            }}
+          >
+            Create a bill key
+          </Button>
+        {/if}
+      {/if}
+      {#if notice}<div role="status">{notice}</div>{/if}
       {#if saved}<div role="status">Saved in Home/{saved}</div>{/if}
       <Button
         disabled={!key || busy}
@@ -114,10 +162,10 @@
           <div>{match.supplier} · {match.folder.slice(0, 13)}…</div>
           <Button
             disabled={busy}
-            aria-label="Export original for {match.supplier}"
+            aria-label="{exportLabel} for {match.supplier}"
             onclick={() => void run(match)}
           >
-            Export original
+            {exportLabel}
           </Button>
         {/each}
       {/if}

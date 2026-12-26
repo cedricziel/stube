@@ -34,3 +34,7 @@ A member who already has a photo and on-device OCR text can correct the supplier
 ## Local recognition in Files
 
 A member can extract English text directly from a selected scan before review, without using a separate scanner or clipboard. Reuse the same encrypted filing flow. No REST, MCP, permission or core changes.
+
+## First use and Hub export (#1831)
+
+A web member can create a dedicated age key without a terminal. In Hub → Files → Upload → Private bills, an existing key enables the same local review and search. Hub can save the encrypted original by object ID. The native bridge cannot receive decrypted bytes. Keep native cleartext save and real device proof tracked in #1831. REST and MCP continue to see ciphertext only.

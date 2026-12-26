@@ -50,3 +50,17 @@ Enter a printed phrase and choose **Find on this device**. Files reads encrypted
 ## Import a scan from your device
 
 In **Private bills**, choose your bill key and **Import scan**. Choose a clear, upright English JPEG or PNG and select **Recognize on this device**. The first run loads the bundled English reader from Stube. You can also enter the words yourself. Avoid a synced clipboard for sensitive text. Correct the words, choose **Review on this device**, and check the suggested supplier. **Confirm and save encrypted bill** sends the encrypted pair to a new folder in your private Home. A shared Home blocks filing. If a save stops partway through, inspect the reported folder before trying again. Each new save uses another folder.
+
+## Start without a terminal
+
+In a trusted browser, open **Files → Upload → Private bills → Create a bill key**. Check your download destination first. Use a private, unsynced directory, choose **Download new private key**, back it up separately and select it under **Bill key**. This creates a hybrid age identity. Older age programs may require an upgrade to read it. Continue using the same key for later scans.
+
+## Check the workflow on a phone
+
+In Hub, open **Files → Upload → Private bills** and select the dedicated key through the system picker. Import a synthetic scan, recognize it on this device, correct the supplier, save and find a printed phrase. Choose **Save encrypted original** and a private location. Hub saves the encrypted file through the native dialog. Use the web flow for a decrypted photo. Never upload an unencrypted copy to make a download work.
+
+The Chromium touch-host test runs the built Files module, local recognition, supplier review and cancellation with a synthetic session. Reproduce with `make web` and `pnpm exec vitest run private-bills.test.ts`. Check the system picker and save dialog separately on Android and iOS, including cancellation, revoked access, an account switch and a byte comparison after decryption. Real-device verification and native decrypted export remain open in [#1831](https://github.com/cedricziel/stube/issues/1831).
+
+## API and MCP boundaries
+
+Files uses `GET /api/files/v1/spaces`, guarded node lookup, `POST /api/files/v1/folders`, resumable `/api/v1/uploads`, `POST /api/files/v1/files`, folder children and file content reads. The corresponding `files_create_folder`, `files_write` (up to 3 MiB) and `files_list` operations can work with opaque names and encrypted data. Use `private_home_only` on creates and reuse an idempotency key only for the same operation. Local recognition, decryption and phrase matching require a trusted client. Do not send identities, photos, transcripts or search phrases to a model. MCP original retrieval and full cross-client proof remain open.
