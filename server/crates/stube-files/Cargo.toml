@@ -18,7 +18,6 @@ ignored = ["utoipa"]
 
 [dependencies]
 base64.workspace = true
-async_zip = { workspace = true, default-features = false, features = ["tokio"] }
 axum = { workspace = true, default-features = false, features = ["json", "query"] }
 bytes = { workspace = true }
 caseless = { workspace = true }
@@ -38,6 +37,7 @@ stube-dav.workspace = true
 stube-sandbox.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
+stube-zip-stream.workspace = true
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting", "macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
@@ -51,6 +51,7 @@ notify = { workspace = true }
 stube-web-embed.workspace = true
 
 [dev-dependencies]
+async_zip = { workspace = true, default-features = false, features = ["tokio"] }
 stube-testkit.workspace = true
 stube-mcp.workspace = true
 stube-authz.workspace = true
