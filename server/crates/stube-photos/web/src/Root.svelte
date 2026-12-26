@@ -1918,10 +1918,10 @@
   }
   /* The photos come first on a phone: little above them. */
   .body.narrow .timeline {
-    padding-block-start: var(--space-2);
+    padding-block-start: var(--space-1);
   }
   .body.narrow .month {
-    padding-block-start: var(--space-2);
+    padding-block-start: var(--space-1);
   }
   @media (max-width: 48rem) {
     .timeline {
