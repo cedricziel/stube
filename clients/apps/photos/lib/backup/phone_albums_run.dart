@@ -92,20 +92,15 @@ Future<Set<String>> albumsFedByBackup(
   if (setup == null || setup.off) return const {};
   final chosen = setup.albums;
   final record = PhoneAlbumRecord.of(durable);
-  try {
-    if (!await record.enabled(selected: chosen != null)) return const {};
-    final made = await record.made();
-    final filled = chosen ?? await _ordinaryAlbums(source);
-    return {
-      for (final MapEntry(key: phone, value: album) in made.entries)
-        if ((filled?.contains(phone) ?? true) ||
-            (setup.sharedAlbums?.contains(phone) ?? false))
-          album,
-    };
-  } on PhoneAlbumsUnreadable {
-    // Nothing is put into any album then.
-    return const {};
-  }
+  if (!await record.enabled(selected: chosen != null)) return const {};
+  final made = await record.made();
+  final filled = chosen ?? await _ordinaryAlbums(source);
+  return {
+    for (final MapEntry(key: phone, value: album) in made.entries)
+      if ((filled?.contains(phone) ?? true) ||
+          (setup.sharedAlbums?.contains(phone) ?? false))
+        album,
+  };
 }
 
 Future<Set<String>?> _ordinaryAlbums(LibrarySource source) async {

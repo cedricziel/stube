@@ -574,12 +574,23 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 
 ### Requirement: The person is told when backup shares photos
 
-While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with the location they carry. Nothing is blocked. A phone SHALL say this only of the albums its own backup fills, so not of one made from an iCloud Shared Album that is no longer ticked.
+While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with the location they carry. Where a backup lookup is available, the screen SHALL wait for its result before offering new recipients. Removing access SHALL remain available throughout. A phone SHALL say this only of the albums its own backup fills, so not of one made from an iCloud Shared Album that is no longer ticked.
 
 #### Scenario: Sharing an album that backup fills
 
 - **WHEN** the person opens the share screen of an album this phone's backup fills, shared or not
 - **THEN** the screen says that backup adds new photos from the phone's album and that everyone the album is shared with sees them, with the location they carry
+
+#### Scenario: Backup is slower than the share list
+
+- **WHEN** the share list is ready and the phone is still checking backup
+- **THEN** the owner can remove access but cannot grant a person or the household access
+- **AND** if backup fills this album, the warning appears before the new recipient actions in reading order when they become available
+
+#### Scenario: Backup cannot be checked
+
+- **WHEN** the phone cannot read its backup record
+- **THEN** the owner sees that the check failed and can retry or remove access, without new recipients being offered until the check succeeds
 
 #### Scenario: Who has access cannot be read
 
