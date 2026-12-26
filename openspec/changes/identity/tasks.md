@@ -215,6 +215,10 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 - [x] 33.1 "Use another account" on the "Continue as" and consent pages; prove with `tests/consent.rs::use_another_account_ends_the_session_and_resumes_the_same_request`, `another_session_cannot_switch_the_account` and `continue_as_page_offers_another_account`
 
+## 34. Host-issued recovery link
+
+- [x] 34.1 `stube admin recovery-link <username>` and `/recover/<token>`: one use, one hour, restricted session, earlier sessions ended, audited without an issuer (migration 17 makes `recovery_audit.issued_by` nullable); prove with `tests/recovery_link.rs::a_link_signs_in_once_to_add_a_method_and_ends_other_sessions`, `an_old_or_replaced_link_does_nothing`, `there_is_no_link_for_an_unknown_name`, `tests/api_household.rs::owner_sees_a_link_made_on_the_server_host` and `stube/tests/recovery_link_cli.rs`
+
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings

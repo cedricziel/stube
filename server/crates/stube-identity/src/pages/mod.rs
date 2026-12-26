@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{FromRequest, Query, Request, State};
+use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -237,6 +237,7 @@ impl Pages {
             .route("/logout", post(logout))
             .route("/setup", get(setup_page).post(setup_submit))
             .route("/invite/{token}", get(invite::page).post(invite::submit))
+            .route("/recover/{token}", get(recover_page).post(recover))
             .route("/account/security", get(account_security))
             .route(
                 "/account/security/passkeys/start",
@@ -1313,7 +1314,7 @@ struct PasskeyPath {
 
 async fn passkey_delete(
     State(pages): State<Pages>,
-    axum::extract::Path(PasskeyPath { id }): axum::extract::Path<PasskeyPath>,
+    Path(PasskeyPath { id }): Path<PasskeyPath>,
     headers: HeaderMap,
     Form(form): Form<CsrfForm>,
 ) -> Response {
@@ -1544,6 +1545,73 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
             unavailable()
         }
     }
+}
+
+#[derive(Template)]
+#[template(path = "recover.html")]
+struct RecoverPage;
+
+fn link_gone() -> Response {
+    message(
+        StatusCode::NOT_FOUND,
+        "This link does not work",
+        "It was used already, is older than an hour or was replaced by a newer one.",
+    )
+}
+
+/// `GET /recover/{token}`: changes nothing, so a link preview does not use the link up.
+async fn recover_page(State(pages): State<Pages>, Path(token): Path<RecoverPath>) -> Response {
+    let now = pages.0.clock.now();
+    match pages
+        .0
+        .bootstrap
+        .check_recovery_link(&token.token, now)
+        .await
+    {
+        Ok(true) => render(&RecoverPage, StatusCode::OK),
+        Ok(false) => link_gone(),
+        Err(error) => {
+            tracing::error!(%error, "could not check a recovery link");
+            unavailable()
+        }
+    }
+}
+
+/// `POST /recover/{token}`: a restricted session that continues on `/account/security`.
+async fn recover(
+    State(pages): State<Pages>,
+    Path(token): Path<RecoverPath>,
+    request: Request,
+) -> Response {
+    let Some(ip) = pages.request_ip(&request) else {
+        return unavailable();
+    };
+    let now = pages.0.clock.now();
+    match pages.0.bootstrap.use_recovery_link(&token.token, now).await {
+        Ok(Some(account)) => {
+            tracing::warn!(account = %account.uuid(), "a recovery link was used");
+            pages
+                .signed_in(
+                    account,
+                    vec![Amr::Rec],
+                    true,
+                    ip,
+                    request.headers(),
+                    "/account/security",
+                )
+                .await
+        }
+        Ok(None) => link_gone(),
+        Err(error) => {
+            tracing::error!(%error, "could not use a recovery link");
+            unavailable()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RecoverPath {
+    token: String,
 }
 
 #[derive(Deserialize)]

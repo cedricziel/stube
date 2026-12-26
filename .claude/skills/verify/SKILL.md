@@ -175,6 +175,11 @@ grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/login-header
 test -n "$(find "$work/data/setup-token" -perm 600)"
 curl -sf -o /dev/null "http://127.0.0.1:$port/setup?token=$(cat "$work/data/setup-token")"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/setup?token=wrong" | grep -q '^404$'
+# A recovery link comes only from `stube admin recovery-link`: an unknown one is a page,
+# never a cookie.
+curl -s -D "$work/recover-headers" -o /dev/null -X POST -H "Origin: http://127.0.0.1:$port" "http://127.0.0.1:$port/recover/wrong"
+head -n1 "$work/recover-headers" | grep -q ' 404'
+if grep -qi '^set-cookie:' "$work/recover-headers"; then echo "cookie set for an unknown recovery link"; exit 1; fi
 # Upstream sign-in: /login offers an enabled provider, one that cannot be reached leaves
 # the other ways, and an unknown one is not found. The issuer never resolves (RFC 6761).
 # Managing providers needs an instance admin; linking needs a session.

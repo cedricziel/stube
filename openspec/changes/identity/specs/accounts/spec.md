@@ -475,6 +475,30 @@ An instance admin SHALL be able to issue a one-time recovery link for another ac
 - **WHEN** an account without the flag calls `POST /api/v1/admin/accounts/{id}/recovery-link`
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
+### Requirement: Host-issued recovery link
+
+`stube admin recovery-link <username>`, run on the server host, SHALL print a `/recover/<token>` URL for an active person, and nothing SHALL log it. The link works once, for one hour, and replaces an unused one. Continuing from it ends the account's browser sessions and refresh families and starts a restricted session that can only add a sign-in method. Existing credentials stay.
+
+#### Scenario: Locked out owner gets back in
+
+- **WHEN** the operator runs the command and the owner opens the link and continues
+- **THEN** opening alone changed nothing, continuing lets them add a passkey or a password with an authenticator, and every earlier session has ended
+
+#### Scenario: Old, used or replaced link
+
+- **WHEN** a link is opened after an hour, after it was used, or after a newer one was made
+- **THEN** the response is 404 with the generic invalid-link page and nothing changes
+
+#### Scenario: Unknown username
+
+- **WHEN** the command names no active person
+- **THEN** it prints no link and exits with status 1
+
+#### Scenario: Owners see it
+
+- **WHEN** an owner of the account's household reads `GET /api/v1/household/audit/recoveries`
+- **THEN** the entry appears with no `issued_by`, with `used_at` set once the link was used, which the server also logs as a warning
+
 ### Requirement: First-run bootstrap
 
 While no instance admin exists, the server SHALL generate a one-time setup token at startup, log the `/setup` URL containing it and write it to `<server.data_dir>/setup-token` with mode 0600. `/setup` with that token creates the first account, sets `instance_admin`, creates the first household with that account as owner, and starts a restricted session in which the account enrols its first credential. `/setup` is disabled once that account has a sign-in method.
