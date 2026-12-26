@@ -27,6 +27,8 @@
   } = $props();
 
   const ALBUM = "photos/album";
+  /** Stands before a path\'s last folder, its spaces included. */
+  const MARK = " › ";
   const id = $props.id();
   let query = $state("");
   let field: HTMLInputElement | undefined = $state();
@@ -360,7 +362,7 @@
               {@const [above, last] = splitPath(detail.line)}
               <span class="snippet line">
                 {#if above}<span class="above">{above}</span><span class="mark">
-                    {" › "}
+                    {MARK}
                   </span>{/if}<span class="last">{last}</span>{#if found}<span
                     class="found"
                   >
