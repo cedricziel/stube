@@ -1,5 +1,5 @@
 //! [`Engine::check_batch_as`] and [`Engine::check_removed_batch_as`]: one permission for one account on many objects (change
-//! `photos-identical-once`). `list_objects` re-verifies its pages with it. It
+//! `photos-identical-once`). `list_objects` re-verifies its pages the same way. It
 //! reads the tuples of all the objects at once, a few queries per level of the schema, where [`Engine::check`] walks object by object. The rewrites,
 //! subjects and depth limit are the check's; permissions are unions, so no cycle cut is
 //! needed.
@@ -59,7 +59,7 @@ const TUPLESET_WITH_REMOVED: &str = "SELECT object_id, subject_type, subject_id,
 impl Engine {
     /// Of up to [`MAX_BATCH`] objects, in order, whether `account` holds `permission` on
     /// each as a member of the transaction's household: [`Engine::check`] for its
-    /// principal. An account that is no member holds nothing.
+    /// principal, limits included. An account that is no member holds nothing.
     ///
     /// # Errors
     ///
@@ -191,24 +191,35 @@ impl Engine {
         }
         let snapshot = self.sync(tx).await?;
         let subjects = self.subjects(tx, &principal, snapshot).await?;
-        let mut batch = Batch {
-            schema: self.schema(),
-            household,
-            subjects: &subjects,
-            with_removed,
-            columns: subjects.columns(),
-            memo: HashMap::new(),
-            reach: Reach::default(),
-        };
         let mut types: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
         for object in objects {
             types.entry(&object.type_name).or_default().push(object.id);
         }
-        let mut granted = HashMap::new();
+        let mut granted: HashMap<&str, HashSet<Uuid>> = HashMap::new();
         for (type_name, ids) in types {
-            let holding = batch
-                .holding(tx, type_name.to_owned(), permission.to_owned(), ids, 0)
-                .await?;
+            let holding = if with_removed {
+                // Retained tuples have no walk to fall back on here.
+                let mut batch = Batch {
+                    schema: self.schema(),
+                    household,
+                    subjects: &subjects,
+                    with_removed,
+                    columns: subjects.columns(),
+                    memo: HashMap::new(),
+                    reach: Reach::default(),
+                };
+                batch
+                    .holding(tx, type_name.to_owned(), permission.to_owned(), ids, 0)
+                    .await?
+            } else {
+                let held = self
+                    .check_page(tx, &subjects, permission, type_name, &ids, snapshot)
+                    .await?;
+                ids.into_iter()
+                    .zip(held)
+                    .filter_map(|(id, holds)| holds.then_some(id))
+                    .collect()
+            };
             granted.insert(type_name, holding);
         }
         Ok(objects
