@@ -19,7 +19,7 @@ One group, one PR, about 500 changed lines, in order. Each task names the failin
 ## 4. Streaming
 
 - [ ] 4.1 `GET /downloads/{token}` streams the ZIP64 with each photo checked before its bytes are read, names by who holds the photo, numbering, capture times; prove with `tests/photos_download.rs::a_member_gets_their_originals_in_one_zip`, `::an_album_viewer_gets_date_time_names`, `::equal_names_are_numbered`, `::another_session_cannot_use_the_address` and `::a_link_is_refused_the_stream`
-- [ ] 4.2 Live Photos bring their clip, numbered together with it; a clip that may not be read is counted; prove with `tests/photos_download.rs::a_live_photo_brings_both_parts`, `::two_live_photos_with_one_stem_share_numbers` and `::a_withheld_clip_is_counted`
+- [ ] 4.2 Live Photos bring their clip, numbered together with it; a clip that may not be read is left out silently; prove with `tests/photos_download.rs::a_live_photo_brings_both_parts`, `::two_live_photos_with_one_stem_share_numbers` and `::an_unreadable_clip_leaves_no_trace`, which compares a still with an unreadable clip to a still without a clip for a selection of one, a larger selection and an album, in the ZIP, the answer and the report, and `::a_clip_that_goes_away_is_counted_as_a_photo`
 - [ ] 4.3 What is no longer there is left out and said in plain words, without names; prove with `tests/photos_download.rs::a_photo_removed_meanwhile_is_left_out_and_counted` and `::the_report_names_nothing`
 
 ## 5. Web and guide

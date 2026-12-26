@@ -66,7 +66,7 @@ Photos SHALL give a person who may see photos one ZIP of the originals of up to 
 
 ### Requirement: The answer says what is coming
 
-The answer to the request SHALL give the number of items as the album counts them, a Live Photo being one, the total of their sizes including the clips, and the name of the ZIP, taken from the photos the person may see at that moment.
+The answer to the request SHALL give the number of items as the album counts them, a Live Photo being one, the total of their sizes including the clips the person may read, and the name of the ZIP, taken from the photos the person may see at that moment.
 
 #### Scenario: Items and size
 
@@ -104,7 +104,7 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 
 ### Requirement: A Live Photo brings both parts
 
-A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's own extension and numbered together with it. A clip the person may not read SHALL be left out and counted in the report, and the still keeps its name.
+A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's own extension and numbered together with it. A clip the person may not read SHALL be left out without a word, in the ZIP, in the answer's `items` and `bytes` and in the report alike, and its still SHALL look like an ordinary photo.
 
 #### Scenario: Both parts
 
@@ -116,14 +116,19 @@ A still with a paired clip that the person may read as `GET /assets/{id}/motion`
 - **WHEN** B downloads two Live Photos named `IMG_1.heic` and `IMG_1.jpg`, each with a clip `IMG_1.mov`
 - **THEN** the ZIP holds `IMG_1.heic` with `IMG_1.mov`, and `IMG_1 (2).jpg` with `IMG_1 (2).mov`, because a still and its clip take the first number for which both names are free, compared without regard to case, and never `IMG_1.jpg` beside `IMG_1 (2).mov`
 
-#### Scenario: The clip is withheld
+#### Scenario: The clip may not be read
 
-- **WHEN** B may see the still but not read the clip
-- **THEN** the ZIP holds the still under the name it would have had with its clip, and the report counts one motion clip that could not be added
+- **WHEN** B may see the still but not read its clip
+- **THEN** the answer and the ZIP are the same as for a still that has no clip, and there is no `_stube-skipped.txt` if nothing else is missing
+
+#### Scenario: The clip goes away meanwhile
+
+- **WHEN** B could read the clip when the stream started and it cannot be read when its turn comes
+- **THEN** the report counts it as one photo that could not be added, in the words used for a photo, and does not mention a clip
 
 ### Requirement: What is missing is said in plain words
 
-A photo or clip that is no longer available when its turn comes SHALL be left out, and the ZIP SHALL end with `_stube-skipped.txt` that counts them in words and names neither a photo, a file, an id nor a reason that tells what the person may not see. The report SHALL be absent when nothing was left out. A read that fails half-way SHALL end the stream with an error.
+A photo, or a clip that the person could read when the stream started, that is no longer available when its turn comes SHALL be left out, and the ZIP SHALL end with `_stube-skipped.txt` that counts them in words, calls each one a photo, and names neither a photo, a file, an id nor a reason that tells what the person may not see. The report SHALL be absent when nothing was left out. A read that fails half-way SHALL end the stream with an error.
 
 #### Scenario: Removed meanwhile
 
