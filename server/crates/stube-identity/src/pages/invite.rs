@@ -233,12 +233,12 @@ pub(super) async fn submit(
     }
 }
 
+#[derive(Template)]
+#[template(path = "joined.html")]
+struct JoinedPage;
+
 fn joined() -> Response {
-    message(
-        StatusCode::OK,
-        "You joined the household",
-        "Open Stube to see it. You can switch households from your account menu.",
-    )
+    render(&JoinedPage, StatusCode::OK)
 }
 
 /// The visitor form again, with what went wrong.

@@ -557,6 +557,8 @@ struct PasskeyRow {
 struct AccountSecurityPage {
     passkeys_available: bool,
     restricted: bool,
+    /// Restricted because the account has no sign-in method yet, not because of a recovery.
+    new_account: bool,
     message: Option<String>,
     passkeys: Vec<PasskeyRow>,
     no_recovery_codes: bool,
@@ -1296,6 +1298,7 @@ async fn security_page(
         &AccountSecurityPage {
             passkeys_available: pages.0.passkeys.available(),
             restricted: session.restricted,
+            new_account: session.restricted && session.amr.is_empty(),
             message: note.map(str::to_owned),
             passkeys: passkeys
                 .into_iter()

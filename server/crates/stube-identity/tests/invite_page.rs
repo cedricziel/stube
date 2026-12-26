@@ -134,6 +134,17 @@ async fn visitor_creates_account_joins_and_continues_to_security() {
     let nina = account_named(&f, "nina").await.unwrap();
     assert_eq!(role_of(&f, home, nina).await.as_deref(), Some("member"));
 
+    // A new account has nothing to recover: it is told to finish now.
+    let session = cookie.split(';').next().unwrap().to_owned();
+    let (status, _, html) = send(&pages, get("/account/security", Some(&session))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains("Until you have one of them, you cannot sign in again."),
+        "{html}"
+    );
+    assert!(!html.contains("to recover this account"), "{html}");
+    assert!(!html.contains("Open Stube"), "{html}");
+
     // Used up: the link now shows the generic page.
     let (status, _, _) = send(&pages, get(&path, None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -172,6 +183,9 @@ async fn signed_in_account_confirms_with_csrf() {
     let (status, _, html) = send(&pages, post(&path, &form, Some(&cookie))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(role_of(&f, home, ada).await.as_deref(), Some("guest"));
+    assert!(html.contains("href=\"/\">Open Stube</a>"), "{html}");
+    let (_, _, html) = send(&pages, get("/account/security", Some(&cookie))).await;
+    assert!(html.contains("href=\"/\">Open Stube</a>"), "{html}");
     let (status, _, _) = send(&pages, post(&path, &form, Some(&cookie))).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
