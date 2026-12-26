@@ -242,6 +242,28 @@ void main() {
     expect(find.byTooltip('Back to Albums'), findsOneWidget);
   });
 
+  testWidgets('the_words_sit_on_the_dark_part_at_any_text_size', (
+    tester,
+  ) async {
+    await open(tester, two, size: const Size(600, 900), textScale: 2);
+
+    // Behind the topmost line the shade is already dark enough for white words
+    // over a white picture.
+    final behind = tester.widget<DecoratedBox>(
+      find
+          .ancestor(
+            of: inCard(find.text('Shared with Jonas, Lea and Ilse')),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    final gradient =
+        (behind.decoration as BoxDecoration).gradient! as LinearGradient;
+    for (final colour in gradient.colors) {
+      expect(colour.a, greaterThanOrEqualTo(0.65));
+    }
+  });
+
   testWidgets('the_card_grows_with_large_text', (tester) async {
     await open(tester, two, size: const Size(600, 900), textScale: 2);
     expect(card, findsOneWidget);

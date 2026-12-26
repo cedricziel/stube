@@ -42,6 +42,19 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
   /// Opens the album.
   final VoidCallback onOpen;
 
+  /// [shade] from [top] to [bottom] opacity, downwards.
+  static BoxDecoration _fade(Color shade, double top, double bottom) =>
+      BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            shade.withValues(alpha: top),
+            shade.withValues(alpha: bottom),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -85,27 +98,20 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // The fade has a height of its own, so that large text
+                      // never begins on its light end.
+                      SizedBox(
+                        height: tokens.space10,
+                        child: DecoratedBox(decoration: _fade(shade, 0, 0.7)),
+                      ),
                       DecoratedBox(
-                        // Dark enough where the words begin to read on a white
-                        // picture.
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [0, 0.35, 1],
-                            colors: [
-                              shade.withValues(alpha: 0),
-                              shade.withValues(alpha: 0.7),
-                              shade.withValues(alpha: 0.85),
-                            ],
-                          ),
-                        ),
+                        // Dark enough to read on a white picture.
+                        decoration: _fade(shade, 0.7, 0.85),
                         child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            tokens.space4,
-                            tokens.space10,
-                            tokens.space4,
-                            tokens.space4,
+                          padding: EdgeInsets.only(
+                            left: tokens.space4,
+                            right: tokens.space4,
+                            bottom: tokens.space4,
                           ),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
