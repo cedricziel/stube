@@ -471,6 +471,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     route = MaterialPageRoute<void>(
       builder: (context) => offline && home != null
           ? MacFolderPage(
+              storage: widget.sessions.durableFor(session),
               session: session,
               household: home,
               httpClient: widget.httpClient,
