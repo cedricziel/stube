@@ -17,3 +17,9 @@ Group 3 snapshots the accepted Library selection. Submit only the explicit globa
 ## Hub on iPhone and iPad
 
 Pass Hub’s existing system SaveDialog through PhotosSendCopyService on iOS only. Embedded Photos owns confirmation, staging, cancellation and session checks just as in standalone Photos. Android keeps Send copy. Keep the web bridge separate and never open a browser to save.
+
+## Mac save panel
+
+Hub on macOS keeps App Sandbox enabled. Both DebugProfile and Release add the app-wide entitlement `com.apple.security.files.user-selected.read-write`. It allows access to user-selected files throughout the app. Only the Photos export uses it here, for the single ZIP file explicitly confirmed in NSSavePanel. No directory grants, bookmarks, persistent destination paths or changes to offline sync, reconnect or Files.
+
+Keep the chosen URL native. Stage a complete archive privately, reject unsafe destinations and recheck that the session and view remain current before publishing the file. A cancelled panel or failed write must leave existing files intact and release staging. An export already delivered to the user cannot be recalled.

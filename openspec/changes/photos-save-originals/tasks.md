@@ -25,4 +25,4 @@
 
 ## 6. Save from Hub on Mac
 
-- [ ] 6.1 After group 5, use the native Mac save panel for albums and selections. Prove with mac_save_cancel_and_revocation and mac_save_complete_only. Run verify and CI.
+- [ ] 6.1 After group 5, use the native Mac save panel for albums and selections. Prove with mac_save_cancel_and_revocation and mac_save_complete_only and mac_save_unsafe_destination. Run verify and CI.
