@@ -56,6 +56,8 @@ async function setup(width: number, { albums = 2, height = 844, ...options }: Op
         return new Promise<Response>((resolve) => (createGates[one - 1] = resolve));
       }
       // Nobody shares an album with this member.
+      // The sidebar's reads, in the largest pages, are not the ones counted here.
+      if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
       if (url.searchParams.get("filter") === "shared") return Promise.resolve(pageOf([]));
       reads.push(url.search);
       const cursor = url.searchParams.get("cursor");

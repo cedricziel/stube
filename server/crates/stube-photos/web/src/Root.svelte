@@ -15,7 +15,9 @@
   import { uploads } from "./uploads.ts";
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
-  import { ALBUMS_PATH, addBlock, canUseAlbums, parseAlbumRoute } from "./albums.ts";
+  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
+  import NewAlbumDialog from "./NewAlbumDialog.svelte";
+  import PhotosSidebar from "./PhotosSidebar.svelte";
   import { parseAssetRoute } from "./routes.ts";
   import {
     bulkBody,
@@ -133,6 +135,14 @@
   const assetRoute = $derived(parseAssetRoute(current.path));
   /** Whether the single asset is up; the timeline stays hidden until then. */
   let assetStatus: "loading" | "ready" | "unavailable" | "error" = $state("loading");
+  /** Counts what may have changed the sidebar's lists: every move, and what the section reports. */
+  let changes = $state(0);
+  $effect(() => {
+    if (current.path) untrack(() => (changes += 1));
+  });
+  /** The New album dialog of the sidebar, and how many albums it has made. */
+  let creating = $state(false);
+  let created = $state(0);
   function selectSection(section: "timeline" | "albums"): void {
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
@@ -357,7 +367,7 @@
       viewport?.focus();
       await tick();
       revealActive();
-    } else views?.querySelector<HTMLElement>("input:checked")?.focus();
+    } else viewControl()?.focus();
   }
 
   /**
@@ -514,6 +524,11 @@
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
   const members = $derived(ctx.session.kind !== "link");
+  const KINDS: readonly { value: string; label: string }[] = [
+    { value: "all", label: "All" },
+    { value: "photo", label: "Photos" },
+    { value: "video", label: "Videos" },
+  ];
   let views: HTMLElement | undefined = $state();
   /** The media type the route filters by; anything but a video or photo means every kind. */
   const mediaKind = $derived.by(() => {
@@ -540,6 +555,26 @@
     ctx.navigate(text ? `${route.path}?${text}` : route.path);
   }
 
+  /** One row of pills stands for the view and the media type where there is no sidebar. */
+  function showFilter(next: string): void {
+    const query = new SvelteURLSearchParams(route.query);
+    query.delete("view");
+    query.delete("kind");
+    if (next === "favourites" || next === "archive") query.set("view", next);
+    else if (next !== "all") query.set("kind", next);
+    const text = query.toString();
+    ctx.navigate(text ? `${route.path}?${text}` : route.path);
+  }
+
+  const placeTitle = $derived(favourites ? "Favourites" : archive ? "Archive" : "Timeline");
+
+  /** Where the focus goes when the grid has gone: the sidebar's current view, or the chosen pill. */
+  const viewControl = (): HTMLElement | null =>
+    (compact
+      ? views?.querySelector<HTMLElement>("input:checked")
+      : page?.querySelector<HTMLElement>("nav[aria-label='Photos sections'] [aria-current='page']")) ??
+    null;
+
   let hadBuckets = false;
   // With nothing left to show there is no viewer and the grid is gone, so a focus the page just
   // lost goes to the view filter instead of the document.
@@ -555,7 +590,7 @@
     void tick().then(() => {
       const active = document.activeElement;
       if (!active || active === document.body)
-        views?.querySelector<HTMLElement>("input:checked")?.focus();
+        viewControl()?.focus();
     });
   });
   const activeBucket = $derived(buckets[activeIndex]);
@@ -1301,6 +1336,14 @@
   />
 {/snippet}
 
+{#snippet phoneLine()}
+  <PhoneBackups api={ctx.api} signal={ctx.signal} variant="line" />
+{/snippet}
+
+{#snippet phoneButton()}
+  {#if albumsAllowed}<PhoneBackups api={ctx.api} signal={ctx.signal} />{/if}
+{/snippet}
+
 <!-- The button does by keyboard what a drop does. -->
 <main
   class="photos"
@@ -1310,10 +1353,33 @@
   ondragover={dragOver}
   ondrop={dropFiles}
 >
-  {#if albumsAllowed && !compact}
-    <PhotosNav variant="top" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
+  {#if members && !compact}
+    <PhotosSidebar
+      api={ctx.api}
+      signal={ctx.signal}
+      current={albumRoute
+        ? albumRoute.kind === "detail"
+          ? albumRoute.id
+          : "albums"
+        : placeTitle.toLowerCase()}
+      albums={albumsAllowed}
+      {changes}
+      onview={showView}
+      onallalbums={() => {
+        ctx.navigate(ALBUMS_PATH);
+      }}
+      onalbum={(id: string) => {
+        ctx.navigate(albumPath(id));
+      }}
+      onnew={() => {
+        creating = true;
+      }}
+      foot={albumsAllowed ? phoneLine : undefined}
+    />
   {/if}
+  <div class="main">
   {#if albumRoute}
+    {#key created}
     <Albums
       {ctx}
       api={ctx.api}
@@ -1326,7 +1392,12 @@
       onannounce={(message: string) => {
         void announce(message);
       }}
+      onchange={() => {
+        changes += 1;
+      }}
+      phones={compact ? phoneButton : undefined}
     />
+    {/key}
   {/if}
   {#if assetRoute}
     <AssetLink
@@ -1343,52 +1414,29 @@
     />
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
-  <header class="topbar">
-    <div class="title">
-      <h1>Photos</h1>
-      {#if canUpload}
-        <Button variant="primary" onclick={() => picker?.click()}>Upload</Button>
-        <input
-          bind:this={picker}
-          type="file"
-          multiple
-          accept={ACCEPT}
-          hidden
-          onchange={(event) => {
-            uploads.add([...(event.currentTarget.files ?? [])]);
-            event.currentTarget.value = "";
-          }}
-        />
-      {/if}
-    </div>
-    {#if albumsAllowed}<PhoneBackups api={ctx.api} signal={ctx.signal} />{/if}
-    {#if members}
-      <div class="views" bind:this={views}>
+  <header class="topbar" class:narrow={compact}>
+    <h1>{compact ? "Photos" : placeTitle}</h1>
+    {#if members && !compact}
+      <div class="pills" bind:this={views}>
         <RadioGroup
-          legend="Show"
-          options={[
-            { value: "timeline", label: "All photos" },
-            { value: "favourites", label: "Favourites" },
-            { value: "archive", label: "Archive" },
-          ]}
-          value={favourites || archive ? view : "timeline"}
-          name="photos-view"
-          onchange={showView}
-        />
-      </div>
-      <div class="kinds">
-        <RadioGroup
+          variant="chips"
           legend="Media type"
-          options={[
-            { value: "all", label: "All" },
-            { value: "photo", label: "Photos" },
-            { value: "video", label: "Videos" },
-          ]}
+          options={KINDS}
           value={mediaKind}
           name="photos-kind"
           onchange={showKind}
         />
       </div>
+    {/if}
+    <span class="spacer"></span>
+    {#if buckets.length > 0 && !compact}
+      <label class="scrubber">
+        <span class="spoken">Jump to month</span>
+        {@render scrubber()}
+        <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+      </label>
+    {/if}
+    {#if members}
       <Button
         aria-pressed={selecting}
         onclick={() => {
@@ -1407,12 +1455,35 @@
         >Select {monthLabel(current.key)}</Button>
       {/if}
     {/if}
-    {#if buckets.length > 0 && !compact}
-      <label class="scrubber">
-        <span>Jump to month</span>
-        {@render scrubber()}
-        <span>{monthLabel(activeBucket?.key ?? "2000-01")}</span>
-      </label>
+    {#if canUpload}
+      <Button variant="primary" onclick={() => picker?.click()}>Upload</Button>
+      <input
+        bind:this={picker}
+        type="file"
+        multiple
+        accept={ACCEPT}
+        hidden
+        onchange={(event) => {
+          uploads.add([...(event.currentTarget.files ?? [])]);
+          event.currentTarget.value = "";
+        }}
+      />
+    {/if}
+    {#if members && compact}
+      <div class="pills filters" bind:this={views}>
+        <RadioGroup
+          variant="chips"
+          legend="Show"
+          options={[
+            ...KINDS,
+            { value: "favourites", label: "Favourites" },
+            { value: "archive", label: "Archive" },
+          ]}
+          value={favourites || archive ? view : mediaKind}
+          name="photos-view"
+          onchange={showFilter}
+        />
+      </div>
     {/if}
   </header>
 
@@ -1452,7 +1523,7 @@
       <EmptyState icon={emptyText.icon} title={emptyText.title} description={emptyText.description} />
     </div>
   {:else}
-    <div class="body">
+    <div class="body" class:narrow={compact}>
     <div
       bind:this={viewport}
       class="timeline"
@@ -1575,9 +1646,25 @@
   </div>
   <Uploads />
   {#if albumsAllowed && compact}
-    <PhotosNav variant="bottom" current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
+    <PhotosNav current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
   {/if}
+  </div>
   {#if albumsAllowed}
+    <NewAlbumDialog
+      bind:open={creating}
+      api={ctx.api}
+      signal={ctx.signal}
+      oncreated={() => {
+        created += 1;
+        changes += 1;
+      }}
+      onfocus={(album: AlbumSummary) => {
+        ctx.navigate(albumPath(album.id));
+      }}
+      onfailed={(message: string) => {
+        void announce(message);
+      }}
+    />
     <AddToAlbum bind:open={adding} api={ctx.api} signal={ctx.signal} ids={addIds} ondone={addDone} />
   {/if}
   <!-- Always in the page, so a screen reader that watches it sees the text arrive; a region that is
@@ -1588,13 +1675,19 @@
 <style>
   .photos {
     display: flex;
-    flex-direction: column;
     height: 100%;
     min-height: 0;
     color: var(--ink);
     background: var(--surface);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
+  }
+  .main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
   }
   .pane {
     display: flex;
@@ -1606,50 +1699,68 @@
     display: none;
   }
   .topbar {
+    box-sizing: border-box;
     display: flex;
-    align-items: center;
     flex-wrap: wrap;
-    justify-content: space-between;
-    gap: var(--space-4);
-    padding: var(--space-4) var(--space-6);
+    align-items: center;
+    gap: var(--space-3);
+    min-block-size: calc(var(--space-12) + var(--space-2));
+    padding: var(--space-2) var(--space-6);
     border-bottom: 1px solid var(--line);
   }
-  .views :global(.group),
-  .kinds :global(.group) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-4);
+  .narrow {
+    gap: var(--space-1) var(--space-2);
+    min-block-size: 0;
+    padding: var(--space-2) var(--space-3);
   }
-  .views :global(legend),
-  .kinds :global(legend) {
-    float: inline-start;
-    margin: 0 var(--space-3) 0 0;
+  .spacer {
+    flex: 1;
+  }
+  .pills :global(label) {
+    box-sizing: border-box;
+    min-block-size: var(--space-8);
+    white-space: nowrap;
+  }
+  .pills :global(.group) {
+    flex-wrap: nowrap;
+  }
+  .filters {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .filters :global(.group) {
+    min-width: 0;
+    overflow-x: auto;
+    /* Room for a pill's focus ring inside the scroller. */
+    padding: var(--space-1);
+    margin: calc(-1 * var(--space-1));
   }
   h1 {
     margin: 0;
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
   }
-  .title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-  }
   .scrubber {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
-    min-width: min(45vw, 32rem);
+    gap: var(--space-2);
     color: var(--ink-muted);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
   }
   .scrubber input {
-    flex: 1;
+    inline-size: calc(var(--space-16) * 2);
     accent-color: var(--accent);
-    min-height: var(--touch-target);
+    min-height: var(--control-md);
+  }
+  .scrubbed {
+    min-inline-size: calc(var(--space-16) * 2);
+  }
+  .spoken {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   /* On a phone the scrubber is a strip beside the grid, so the grid's own width leaves it out. */
   .rail {
@@ -1809,14 +1920,14 @@
     place-items: center;
     padding: var(--space-8);
   }
+  /* The photos come first on a phone: little above them. */
+  .body.narrow .timeline {
+    padding-block-start: var(--space-2);
+  }
+  .body.narrow .month {
+    padding-block-start: var(--space-2);
+  }
   @media (max-width: 48rem) {
-    .topbar {
-      align-items: stretch;
-      flex-direction: column;
-    }
-    .scrubber {
-      min-width: 0;
-    }
     .timeline {
       padding-inline: var(--space-3);
     }

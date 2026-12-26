@@ -1,6 +1,6 @@
 <script lang="ts">
   import { keepFresh, LIST_MS } from "./fresh.ts";
-  import { onMount, tick, untrack } from "svelte";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
@@ -35,6 +35,8 @@
     onnavigate,
     openFile,
     onannounce,
+    onchange,
+    phones,
   }: {
     /** The window's context, for what the shared components need of it. */
     ctx: ModuleContext;
@@ -48,6 +50,10 @@
     openFile: (fileId: string) => Promise<void>;
     /** Says something through the page's status region. */
     onannounce: (message: string) => void;
+    /** Something that the lists show may have changed. */
+    onchange?: () => void;
+    /** The way to the phone backups, where the window has no sidebar to hold it. */
+    phones?: Snippet | undefined;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -560,13 +566,26 @@
     }}
     {openFile}
     {onannounce}
-    onedited={edited}
+    onedited={(album: AlbumDetail, sentAt: number) => {
+      edited(album, sentAt);
+      onchange?.();
+    }}
     onremovalstart={removalStart}
-    onremovalsettled={removalSettled}
-    onsharechange={albumChanged}
-    onadded={albumChanged}
+    onremovalsettled={(id: string, changed: boolean) => {
+      removalSettled(id, changed);
+      onchange?.();
+    }}
+    onsharechange={(id: string) => {
+      albumChanged(id);
+      onchange?.();
+    }}
+    onadded={(id: string) => {
+      albumChanged(id);
+      onchange?.();
+    }}
     onseen={(id: string) => {
       seenAt.set(id, stamp());
+      onchange?.();
     }}
   />
 {:else}
@@ -613,6 +632,7 @@
       >{SHARED_WITH_ME}{#if newSharedCount > 0}
         <span class="new">{newSharedCount}<span class="spoken"> new</span></span>{/if}</Button
     >
+    {@render phones?.()}
   </div>
 
   {#if listing === "shared"}
@@ -686,7 +706,10 @@
   bind:open={creating}
   {api}
   signal={controller.signal}
-  oncreated={inserted}
+  oncreated={(album: AlbumSummary) => {
+    inserted(album);
+    onchange?.();
+  }}
   onfocus={focusAlbum}
   onfailed={onannounce}
 />

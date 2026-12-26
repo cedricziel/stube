@@ -59,6 +59,8 @@ async function openAlbums(
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
     // The switch's number reads the shared list beside every visit; these tests are about the own one.
+    // The sidebar's reads, in the largest pages, are not the ones counted here.
+    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
     if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [] }));

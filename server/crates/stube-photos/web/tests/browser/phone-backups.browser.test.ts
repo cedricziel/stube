@@ -12,7 +12,7 @@ it("opens phone status by keyboard and returns to the timeline", async () => {
   document.body.append(el);
   const ctx = createTestContext({
     module: { id: "photos", version: "0.1.0" },
-    route: "/",
+    route: "/albums",
   });
   ctx.api.fetch = (path) =>
     Promise.resolve(
@@ -33,12 +33,12 @@ it("opens phone status by keyboard and returns to the timeline", async () => {
                 },
               ],
             }
-          : { buckets: [] },
+          : { buckets: [], items: [], next_cursor: null },
       ),
     );
   const handle = mount(el, ctx);
   try {
-    const button = page.getByRole("button", { name: "Phone backups" });
+    const button = page.getByRole("button", { name: /Phone backups|phones? /i });
     await expect.element(button).toBeVisible();
     (button.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");

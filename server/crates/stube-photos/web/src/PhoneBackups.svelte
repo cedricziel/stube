@@ -1,10 +1,21 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { keepFresh, LIST_MS } from "./fresh.ts";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, EmptyState, ProblemView, Spinner } from "@stube/ui";
   import { throwProblem } from "./timeline.ts";
 
-  let { api, signal }: { api: ApiAccess; signal: AbortSignal } = $props();
+  let {
+    api,
+    signal,
+    variant = "button",
+  }: {
+    api: ApiAccess;
+    signal: AbortSignal;
+    /** `line`: a quiet line that says how the phones are, for the foot of the sidebar. */
+    variant?: "button" | "line";
+  } = $props();
 
   interface Report {
     device_id: string;
@@ -29,14 +40,53 @@
       timeStyle: "short",
     });
 
+  /** What can be said of the phones without opening the list; "Phone backups" when nothing can. */
+  let summary = $state("Phone backups");
+  const fine = (report: Report): boolean =>
+    report.completed &&
+    !!report.last_completed_ms &&
+    Date.now() - report.last_completed_ms < 86_400_000 &&
+    report.failed === 0 &&
+    report.queued === 0;
+  const phones = (n: number): string => (n === 1 ? "1 phone" : `${String(n)} phones`);
+  function summarize(all: readonly Report[]): void {
+    const behind = all.filter((report) => !fine(report)).length;
+    summary =
+      all.length === 0
+        ? "Phone backups"
+        : behind === 0
+          ? `${phones(all.length)} up to date`
+          : `${String(behind)} of ${phones(all.length)} need${behind === 1 ? "s" : ""} a look`;
+  }
+
+  async function read(request: AbortSignal): Promise<Report[]> {
+    const response = await api.fetch("/api/photos/v1/phone-backups", { signal: request });
+    if (!response.ok) return throwProblem(response, title);
+    return ((await response.json()) as { reports: Report[] }).reports;
+  }
+
+  onMount(() => {
+    if (variant !== "line") return;
+    const check = async (): Promise<boolean> => {
+      try {
+        summarize(await read(signal));
+        return true;
+      } catch {
+        // Nothing is claimed about phones that could not be asked about.
+        summary = "Phone backups";
+        return signal.aborted;
+      }
+    };
+    void check();
+    return keepFresh(check, LIST_MS);
+  });
+
   async function load(request: AbortSignal, generation: number): Promise<void> {
     try {
-      const response = await api.fetch("/api/photos/v1/phone-backups", {
-        signal: request,
-      });
-      if (!response.ok) return await throwProblem(response, title);
-      const body = (await response.json()) as { reports: Report[] };
-      if (!request.aborted && generation === refresh) reports = body.reports;
+      const found = await read(request);
+      if (request.aborted || generation !== refresh) return;
+      reports = found;
+      summarize(found);
     } catch (error) {
       if (!request.aborted && generation === refresh)
         problem =
@@ -70,13 +120,23 @@
   }
 </script>
 
-<Button
-  onclick={() => {
-    open = true;
-  }}
->
-  Phone backups
-</Button>
+{#if variant === "line"}
+  <button
+    type="button"
+    class="line"
+    onclick={() => {
+      open = true;
+    }}>{summary}</button
+  >
+{:else}
+  <Button
+    onclick={() => {
+      open = true;
+    }}
+  >
+    Phone backups
+  </Button>
+{/if}
 <Dialog bind:open title="Phone backups">
   {#if problem}
     <ProblemView {problem} onretry={reload} />
@@ -129,6 +189,26 @@
 </Dialog>
 
 <style>
+  .line {
+    inline-size: 100%;
+    min-block-size: var(--control-md);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    text-align: start;
+    cursor: pointer;
+  }
+  .line:hover {
+    background: var(--surface-hover);
+  }
+  .line:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
   .reports,
   section {
     display: grid;

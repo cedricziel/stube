@@ -284,7 +284,7 @@ describe.each([
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
 
-    await page.getByRole("button", { name: "Archive" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Archive" }).click();
 
     await waitFor(() => {
       expect(tiles()).toEqual([3, 1]);
