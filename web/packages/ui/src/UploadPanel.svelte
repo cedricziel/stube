@@ -13,6 +13,11 @@
     onpause?: (paused: boolean) => void;
     /** Offers "Clear list" once no row is active. */
     onclear?: () => void;
+    /**
+     * One line until it is opened, then at most a third of its parent's height; a new failure
+     * opens it.
+     */
+    collapsible?: boolean;
   }
 
   let {
@@ -22,7 +27,20 @@
     paused = false,
     onpause,
     onclear,
+    collapsible = false,
   }: Props = $props();
+
+  const id = $props.id();
+  let open = $state(false);
+  const shown = $derived(!collapsible || open);
+  let failedRows: ReadonlySet<string> = new Set();
+  $effect.pre(() => {
+    const now = new Set(
+      rows.filter((row) => row.state === "failed").map((row) => row.id),
+    );
+    if ([...now].some((row) => !failedRows.has(row))) open = true;
+    failedRows = now;
+  });
 
   const done = $derived(rows.filter((row) => row.state === "done").length);
   const failed = $derived(rows.filter((row) => row.state === "failed").length);
@@ -40,6 +58,23 @@
     const uploaded = `${String(done)} of ${String(counted)} uploaded`;
     return failed > 0 ? `${uploaded}, ${String(failed)} failed` : uploaded;
   });
+  /** How much of what is counted the server holds, each file as much as the next. */
+  const overall = $derived(
+    rows.reduce(
+      (sum, row) =>
+        sum +
+        (row.state === "done" ? 1 : row.state === "active" ? row.fraction : 0),
+      0,
+    ) / Math.max(1, counted),
+  );
+  /** A short list shows what failed without scrolling to it. */
+  const listed = $derived(
+    collapsible
+      ? [...rows].sort(
+          (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
+        )
+      : rows,
+  );
   const preparing = (
     row: UploadRow,
   ): row is UploadRow & { preparing: number } =>
@@ -47,10 +82,32 @@
 </script>
 
 {#if rows.length > 0}
-  <section class="uploads" aria-label="Uploads">
+  <section class="uploads" class:collapsible aria-label="Uploads">
     <header>
-      <h2>Uploads</h2>
-      <span class="count">{summary}</span>
+      {#if collapsible}
+        <h2>
+          <button
+            type="button"
+            class="toggle"
+            aria-expanded={open}
+            aria-controls="{id}-rows"
+            onclick={() => {
+              open = !open;
+            }}
+          >
+            <span class="chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
+            Uploads <span class="count">{summary}</span>
+          </button>
+        </h2>
+        {#if rows.some((row) => row.state === "active")}
+          <span class="overall">
+            <ProgressBar label="All uploads" value={overall} />
+          </span>
+        {/if}
+      {:else}
+        <h2>Uploads</h2>
+        <span class="count">{summary}</span>
+      {/if}
       <!-- Said when reading starts; the percentages on the rows are not announced. -->
       <span class="visually-hidden" role="status">
         {rows.some(preparing) ? "Preparing upload" : ""}
@@ -69,8 +126,8 @@
         />
       {/if}
     </header>
-    <ul>
-      {#each rows as row (row.id)}
+    <ul id="{id}-rows" hidden={!shown}>
+      {#each listed as row (row.id)}
         <li>
           <span class="name">{row.name}</span>
           {#if row.state === "failed"}
@@ -131,6 +188,58 @@
   h2 {
     margin: 0;
     font-size: inherit;
+  }
+
+  .collapsible {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    max-block-size: 33%;
+    overflow: hidden;
+  }
+
+  .collapsible header h2 {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .collapsible ul {
+    min-block-size: 0;
+    overflow-y: auto;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    inline-size: 100%;
+    min-block-size: var(--control-sm);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .toggle:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  .chevron {
+    color: var(--ink-muted);
+  }
+
+  .toggle .count {
+    font-weight: normal;
+  }
+
+  .overall {
+    flex: 0 1 12rem;
+    display: grid;
   }
 
   .visually-hidden {

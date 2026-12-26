@@ -64,6 +64,7 @@
   </div>
 {/if}
 <UploadPanel
+  collapsible
   {rows}
   onretry={(id: string) => {
     uploads.retry(id);

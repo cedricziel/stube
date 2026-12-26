@@ -74,12 +74,16 @@ describe("Admin: overview", () => {
     expect(await screen.findByText("Too long")).toBeTruthy();
   });
 
-  const backups = async (backup: unknown, instanceAdmin = true) => {
+  const backups = async (
+    backup: unknown,
+    instanceAdmin = true,
+    last_update: unknown = null,
+  ) => {
     const opened = openAdmin({
       api: {
         "GET /api/v1/household": json(household, 200, { etag: '"3"' }),
         "GET /api/v1/me": { instance_admin: instanceAdmin },
-        "GET /api/v1/system/backup": { backup },
+        "GET /api/v1/system/backup": { backup, last_update },
       },
     });
     await screen.findByRole("textbox", { name: "Household name" });
@@ -111,6 +115,53 @@ describe("Admin: overview", () => {
   it("says_when_no_backup_is_recorded", async () => {
     await backups(null);
     expect(await screen.findByText("No backup recorded yet")).toBeTruthy();
+  });
+
+  it("says_whether_the_last_update_had_a_copy", async () => {
+    await backups({ last_success_at: hoursAgo(3), last_outcome: "ok" }, true, {
+      at: hoursAgo(72),
+      outcome: "copied",
+      reason: null,
+    });
+    expect(
+      await screen.findByText(
+        "Last update: 3 days ago, with a copy of the database made first.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("an_update_without_a_copy_says_why", async () => {
+    await backups(null, true, {
+      at: hoursAgo(5),
+      outcome: "without_copy",
+      reason: "the backup destination is full",
+    });
+    expect(
+      await screen.findByText(
+        "Warning: the last update (5 hours ago) ran without a copy of the database, because it could not be made: the backup destination is full.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/^Warning: the last update/).className).toContain(
+      "error",
+    );
+  });
+
+  it("an_update_with_no_destination_says_so_without_an_alarm", async () => {
+    await backups(null, true, {
+      at: hoursAgo(5),
+      outcome: "no_destination",
+      reason: null,
+    });
+    const line = await screen.findByText(
+      "The last update (5 hours ago) ran without a copy of the database, because no backup destination is set up.",
+    );
+    expect(line.className).not.toContain("error");
+  });
+
+  it("says_nothing_of_updates_when_none_is_recorded", async () => {
+    await backups(null);
+    await screen.findByText("No backup recorded yet");
+    expect(screen.queryByText(/Last update/)).toBeNull();
   });
 
   // Anything under /api/v1/admin/ makes the shell ask for an admin sign-in.

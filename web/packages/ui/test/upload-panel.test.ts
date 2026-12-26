@@ -157,3 +157,51 @@ describe("UploadPanel while a file is prepared", () => {
     expect(await axeViolations(view.container)).toEqual([]);
   });
 });
+
+describe("UploadPanel as one line", () => {
+  const props = { onretry: vi.fn(), oncancel: vi.fn(), collapsible: true };
+  const toggle = () => screen.getByRole("button", { name: /^Uploads/ });
+
+  it("is_one_line_until_it_is_opened", async () => {
+    const view = render(UploadPanel, {
+      ...props,
+      rows: [row({}), row({ id: "2", name: "b.jpg", state: "done" })],
+    });
+    expect(toggle().textContent).toContain("1 of 2 uploaded");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("a.jpg")?.closest("[hidden]")).toBeTruthy();
+    const overall = screen.getByRole("progressbar", { name: "All uploads" });
+    expect(overall.getAttribute("aria-valuenow")).toBe("75");
+
+    await fireEvent.click(toggle());
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("a.jpg").closest("[hidden]")).toBeNull();
+    expect(await axeViolations(view.container)).toEqual([]);
+  });
+
+  it("lists_the_failed_first", () => {
+    const failed = row({ id: "2", name: "b.jpg", state: "failed" });
+    render(UploadPanel, {
+      ...props,
+      rows: [row({}), failed, row({ id: "3", name: "c.jpg", state: "done" })],
+    });
+    const names = [...document.querySelectorAll(".name")].map(
+      (name) => name.textContent,
+    );
+    expect(names).toEqual(["b.jpg", "a.jpg", "c.jpg"]);
+  });
+
+  it("opens_by_itself_for_a_failure_and_stays_closed_once_closed", async () => {
+    const failed = row({ id: "2", state: "failed", error: "Too large" });
+    const view = render(UploadPanel, { ...props, rows: [row({})] });
+    await view.rerender({ rows: [row({}), failed] });
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+
+    await fireEvent.click(toggle());
+    await view.rerender({ rows: [row({ fraction: 0.9 }), failed] });
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+
+    await view.rerender({ rows: [{ ...failed, id: "1" }, failed] });
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  });
+});

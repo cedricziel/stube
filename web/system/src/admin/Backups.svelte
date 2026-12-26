@@ -11,9 +11,16 @@
     readonly last_outcome: "ok" | "full" | "failed";
   }
 
+  interface LastUpdate {
+    readonly at: string;
+    readonly outcome: "copied" | "no_destination" | "without_copy";
+    readonly reason: string | null;
+  }
+
   interface Report {
     readonly backup: Backup | null;
     readonly alert: "stopped" | "full" | "failing" | null;
+    readonly last_update?: LastUpdate | null;
   }
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -31,6 +38,19 @@
     });
     return data;
   }
+
+  /** What the last update did about a copy, in words. */
+  function updateLine(update: LastUpdate): string {
+    const when = age(ctx.session, update.at);
+    switch (update.outcome) {
+      case "copied":
+        return `Last update: ${when}, with a copy of the database made first.`;
+      case "no_destination":
+        return `The last update (${when}) ran without a copy of the database, because no backup destination is set up.`;
+      default:
+        return `Warning: the last update (${when}) ran without a copy of the database, because it could not be made: ${update.reason ?? "no reason recorded"}.`;
+    }
+  }
 </script>
 
 {#await isInstanceAdmin(ctx) then admin}
@@ -39,7 +59,7 @@
       <h3 class="type-heading">Backups</h3>
       {#key attempt}
         <Loaded {load}>
-          {#snippet children({ backup, alert }: Report)}
+          {#snippet children({ backup, alert, last_update }: Report)}
             {#if !backup}
               <p>No backup recorded yet</p>
               <p>
@@ -72,6 +92,11 @@
                   storage before the next retry.
                 </p>
               {/if}
+            {/if}
+            {#if last_update}
+              <p class={last_update.outcome === "without_copy" ? "error" : ""}>
+                {updateLine(last_update)}
+              </p>
             {/if}
             <div><Button onclick={recheck}>Check again</Button></div>
             <details>

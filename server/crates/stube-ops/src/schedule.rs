@@ -7,7 +7,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{Error, Result, root, snapshot, verify};
 
-fn destination(dir: &Path) -> Result<()> {
+pub(super) fn destination(dir: &Path) -> Result<()> {
     if !dir
         .join(".stube-backup")
         .symlink_metadata()
@@ -18,7 +18,7 @@ fn destination(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn complete(dir: &Path) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
+pub(super) fn complete(dir: &Path, kind: &str) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
     if !dir.try_exists()? {
         return Ok(Vec::new());
     }
@@ -31,13 +31,13 @@ fn complete(dir: &Path) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
         let path = entry.path();
         let Some(created) = verify::inventory(&path)
             .ok()
-            .filter(|m| m.kind == "scheduled")
+            .filter(|m| m.kind == kind)
             .and_then(|m| OffsetDateTime::parse(&m.created_at, &Rfc3339).ok())
             .filter(|date| *date <= OffsetDateTime::now_utc())
         else {
             let _ = writeln!(
                 io::stderr(),
-                "ignoring damaged scheduled manifest in {}",
+                "ignoring damaged {kind} manifest in {}",
                 path.display()
             );
             continue;
@@ -48,8 +48,8 @@ fn complete(dir: &Path) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
     Ok(sets)
 }
 
-fn prune(dir: &Path, keep: usize) -> Result<()> {
-    let sets = complete(dir)?;
+pub(super) fn prune(dir: &Path, keep: usize, kind: &str) -> Result<()> {
+    let sets = complete(dir, kind)?;
     let remove = sets.len().saturating_sub(keep.max(1));
     for (_, path) in sets.into_iter().take(remove) {
         fs::remove_dir_all(path)?;
@@ -66,7 +66,7 @@ enum Last {
 
 fn last(interval: Duration) -> Result<Last> {
     destination(&root())?;
-    let Some((created, path)) = complete(&root().join("scheduled"))?.pop() else {
+    let Some((created, path)) = complete(&root().join("scheduled"), "scheduled")?.pop() else {
         return Ok(Last::Due(None));
     };
     let age = OffsetDateTime::now_utc() - created;
@@ -100,7 +100,7 @@ async fn tick(interval: Duration, keep: usize) -> Result<(PathBuf, Duration)> {
     snapshot::report(&result).await;
     let path = result?;
     let _ = writeln!(io::stderr(), "verified scheduled backup {}", path.display());
-    prune(&root().join("scheduled"), keep)?;
+    prune(&root().join("scheduled"), keep, "scheduled")?;
     Ok((path, interval.saturating_sub(started.elapsed())))
 }
 
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn retention_preserves_last_good_set_and_unrelated_paths() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::temp()?;
         for day in 1..=4 {
             let path = dir.path().join(day.to_string());
             fs::create_dir(&path)?;
@@ -251,8 +251,8 @@ mod tests {
             }
         }
         fs::create_dir_all(dir.path().join("broken/manifest.json"))?;
-        assert_eq!(complete(dir.path())?.len(), 2);
-        prune(dir.path(), 1)?;
+        assert_eq!(complete(dir.path(), "scheduled")?.len(), 2);
+        prune(dir.path(), 1, "scheduled")?;
         assert!(!dir.path().join("1").exists());
         assert!(dir.path().join("2").exists());
         assert!(dir.path().join("3").exists());

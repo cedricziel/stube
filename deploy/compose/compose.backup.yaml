@@ -1,5 +1,15 @@
 # Apply with -f compose.yaml -f compose.backup.yaml --profile backup.
 services:
+  # The copy before an update goes to the same destination.
+  upgrade:
+    environment:
+      STUBE_BACKUP__DIR: /destination
+    volumes:
+      - type: bind
+        source: ${STUBE_BACKUP_PATH:?set STUBE_BACKUP_PATH to the mounted destination}
+        target: /destination
+        bind:
+          create_host_path: false
   backup:
     volumes:
       - type: bind

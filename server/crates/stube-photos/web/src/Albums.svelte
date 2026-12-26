@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepFresh, LIST_MS } from "./fresh.ts";
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
@@ -94,23 +95,75 @@
     sentAt: 0,
   });
   let sharedProblem: ProblemError | null = $state(null);
-  let sharedReading: Promise<void> = Promise.resolve();
+  let sharedReading: Promise<unknown> = Promise.resolve();
   const sharedMarker = (album: AlbumSummary): string | null =>
     (seenAt.get(album.id) ?? 0) > shared.sentAt ? null : newLabel(album);
   const newSharedCount = $derived(
     shared.items?.filter((album) => sharedMarker(album) !== null).length ?? 0,
   );
 
-  /** A failure keeps what is there; with nothing there, the list says so. */
-  async function readShared(): Promise<void> {
+  /** Reads what the list on screen shows again, for what others did meanwhile. */
+  async function check(): Promise<boolean> {
+    if (route.kind !== "list" || listing === "left") return true;
+    const [own, others] = await Promise.all([
+      listing === "mine" ? refreshOwn() : true,
+      readShared(),
+    ]);
+    return own && others;
+  }
+
+  /**
+   * Reads the pages the member has loaded again. Left alone while anything else is at work on the
+   * list, and dropped when something was meanwhile. It brings the counts too, also those that
+   * could not be read before.
+   */
+  async function refreshOwn(): Promise<boolean> {
+    const settled = () => status === "ready" && more !== "loading" && pending.size === 0;
+    if (!settled()) return true;
+    const before = items;
     const sentAt = stamp();
-    sharedProblem = null;
+    const found = new SvelteMap<string, AlbumSummary>();
+    let cursor: string | null = null;
+    let pages = 0;
+    try {
+      do {
+        const page = await listAlbums(api, cursor, controller.signal);
+        for (const item of page.items) found.set(item.id, item);
+        cursor = page.nextCursor;
+        pages += 1;
+      } while (cursor !== null && pages < pagesLoaded);
+    } catch {
+      return false;
+    }
+    if (controller.signal.aborted || items !== before || !settled()) return true;
+    const fresh = [...found.values()];
+    read(fresh);
+    items = fresh;
+    nextCursor = cursor;
+    pagesLoaded = Math.max(1, pages);
+    for (const item of fresh) {
+      if (sentAt <= (dirty.get(item.id) ?? sentAt)) continue;
+      dirty.delete(item.id);
+      unavailable.delete(item.id);
+    }
+    // An album this read listed first may have changed while it was out.
+    distrust(fresh, sentAt);
+    return true;
+  }
+
+  /** A failure keeps what is there; with nothing there, the list says so. */
+  async function readShared(): Promise<boolean> {
+    const sentAt = stamp();
     try {
       const items = await listShared(api, controller.signal);
       if (sentAt > shared.sentAt) shared = { items, sentAt };
+      sharedProblem = null;
+      return true;
     } catch (error) {
-      if (controller.signal.aborted || shared.items !== null) return;
-      sharedProblem = readProblem(error, "The albums could not be loaded");
+      if (controller.signal.aborted) return true;
+      if (shared.items === null)
+        sharedProblem ??= readProblem(error, "The albums could not be loaded");
+      return false;
     }
   }
 
@@ -126,7 +179,9 @@
   let listStarted = false;
   onMount(() => {
     signal.addEventListener("abort", stop);
+    const stopFresh = keepFresh(check, LIST_MS);
     return () => {
+      stopFresh();
       signal.removeEventListener("abort", stop);
       stop();
     };
@@ -566,7 +621,10 @@
       signal={controller.signal}
       items={shared.items}
       problem={sharedProblem}
-      onretry={refreshShared}
+      onretry={() => {
+        sharedProblem = null;
+        refreshShared();
+      }}
       marker={sharedMarker}
       onopen={(id: string) => {
         onnavigate(albumPath(id));

@@ -873,7 +873,7 @@ enum BackupOutcome {
 
 /// What `GET /api/v1/system/backup` returns.
 class BackupReport {
-  const BackupReport({this.alert, this.backup});
+  const BackupReport({this.alert, this.backup, this.lastUpdate});
 
   factory BackupReport.fromJson(Map<String, dynamic> json) => BackupReport(
     alert: json['alert'] == null
@@ -882,13 +882,18 @@ class BackupReport {
     backup: json['backup'] == null
         ? null
         : BackupStatus.fromJson(json['backup'] as Map<String, dynamic>),
+    lastUpdate: json['last_update'] == null
+        ? null
+        : LastUpdate.fromJson(json['last_update'] as Map<String, dynamic>),
   );
 
   final BackupAlert? alert;
   final BackupStatus? backup;
+  final LastUpdate? lastUpdate;
   Map<String, dynamic> toJson() => {
     if (alert != null) 'alert': alert!.toJson(),
     if (backup != null) 'backup': backup!.toJson(),
+    if (lastUpdate != null) 'last_update': lastUpdate!.toJson(),
   };
 }
 
@@ -2196,6 +2201,26 @@ class JoinRules {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     'providers': providers.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// What became of the last update that changed the schema.
+class LastUpdate {
+  const LastUpdate({required this.at, required this.outcome, this.reason});
+
+  factory LastUpdate.fromJson(Map<String, dynamic> json) => LastUpdate(
+    at: DateTime.parse(json['at'] as String),
+    outcome: UpdateOutcome.fromJson(json['outcome'] as String),
+    reason: json['reason'] == null ? null : json['reason'] as String,
+  );
+
+  final DateTime at;
+  final UpdateOutcome outcome;
+  final String? reason;
+  Map<String, dynamic> toJson() => {
+    'at': at.toUtc().toIso8601String(),
+    'outcome': outcome.toJson(),
+    if (reason != null) 'reason': reason!,
   };
 }
 
@@ -4651,6 +4676,27 @@ class TrackSummary {
     'size': size,
     'title': title,
   };
+}
+
+/// Whether the update had a copy made first.
+enum UpdateOutcome {
+  copied('copied'),
+  noDestination('no_destination'),
+  withoutCopy('without_copy');
+
+  const UpdateOutcome(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UpdateOutcome fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown UpdateOutcome: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 class WeeklyChore {

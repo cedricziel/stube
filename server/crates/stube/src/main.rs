@@ -35,7 +35,7 @@ async fn main() -> ExitCode {
     match args.first().and_then(|arg| arg.to_str()) {
         Some("openapi") => return openapi(),
         Some("admin") => return stube::admin::run(args[1..].to_vec(), modules()).await,
-        Some("backup" | "restore") => {
+        Some("backup" | "restore" | "upgrade") => {
             let sources = modules()
                 .iter()
                 .map(|module| MigrationSource::module(module.manifest().id, module.migrations()))

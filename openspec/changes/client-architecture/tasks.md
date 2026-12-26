@@ -177,6 +177,8 @@ Requires: jobs-and-events group 16 ("SSE stream basics"); jobs-and-events group 
 
 - [ ] 22.1 One `EventSource("/api/v1/events?types=dev.stube.core.notification.*")`, leader election with Web Locks, relay over `BroadcastChannel("stube-events")`, takeover with the last id, per-tab fallback, `ctx.events.subscribe`, resync on `reset`; prove with failing tests `events.test.ts::one_stream_for_three_tabs`, `takeover_sends_last_event_id`, `falls_back_without_web_locks`, `reset_tells_subscribers_to_resync`, `stream_requests_notification_types`, `cloudevents_reach_tray_not_modules`.
 
+  Postponed, with jobs-and-events groups 16–18: about 3,500 lines for little that a person notices beyond the periodic checks (Photos web on return and every 30–60 s, Files web every 10 s). Do not start without sizing it again. Order when it is taken up: a new photo or album change appears in an open Photos window without a reload, then a changed file list in Files, then the "New" counts on shared albums. Findings to settle first: there is no SSE route; Photos events name no collection, and a job cannot publish one that does; jobs-and-events group 17 revalidates on `dev.stube.core.token.revoked`, which nothing publishes.
+
 ## 23. Keyboard model and accessibility
 
 - [x] 23.1 Shell shortcuts with text-field exemptions, window menu with keyboard move and resize, the shortcut overview; prove with failing tests `keys.test.ts::alt_backtick_cycles_mru`, `shortcuts_ignored_in_text_field_except_mod_k_and_escape`, `window_menu_moves_10px_per_arrow`.
