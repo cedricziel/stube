@@ -5422,6 +5422,7 @@ dependencies = [
  "stube-testkit",
  "stube-web",
  "stube-web-embed",
+ "stube-zip-stream",
  "tempfile",
  "thiserror 2.0.24",
  "time",
@@ -5884,6 +5885,18 @@ dependencies = [
  "thiserror 2.0.24",
  "time",
  "unicode-normalization",
+]
+
+[[package]]
+name = "stube-zip-stream"
+version = "0.1.0"
+dependencies = [
+ "astral_async_zip",
+ "bytes",
+ "futures-lite",
+ "futures-util",
+ "time",
+ "tokio",
 ]
 
 [[package]]
