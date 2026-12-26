@@ -1,8 +1,18 @@
 # Edit a document offline on Linux
 
-This developer pilot runs in a Linux terminal with glibc, GLib 2, procfs, xdg-open and a desktop browser. It needs a filesystem that supports atomic exchange. Windows, macOS, phones and browser-only sessions cannot run the command. Use synthetic documents until Home file history and recovery have been verified.
+This developer pilot runs on Linux with glibc, GLib 2, procfs, xdg-open and a desktop browser. It needs a filesystem that supports atomic exchange. Windows, macOS, phones and browser-only sessions cannot run the command. Use synthetic documents until Home file history and recovery have been verified.
 
-## Take a folder with you
+## Use the Stube Files window
+
+1. Open **stube_desktop** from the Linux bundle. Close any running terminal pilot first. They share the same local pairing.
+2. Enter the HTTPS address of your Stube server and choose **Sign in**. Approve access in the system browser and return to the window. An existing pairing resumes only for its original account and household.
+3. For a new pairing, choose a folder directly in Files → Home. Review what stays on the laptop, then choose **Pair folder**.
+4. Wait for **Verified** beside each document. Copy the local path from the window into your file manager. Save an edit offline and reconnect. Leave the window open for the 30-second check or choose **Check now**. Verify the edit from another device.
+5. Choose **Disconnect** and confirm to stop transfers. Local drafts remain. After loss of access, the window stops checking. Close it and sign in again after access is restored.
+
+To build the bundle from source, install the Flutter Linux toolchain and the GTK 3, WebKitGTK 4.1 and libsecret development packages. From `clients/apps/desktop`, run `flutter pub get` and `flutter build linux`. Keep the entire release bundle together. No packaged installer is provided yet.
+
+## Use the terminal pilot
 
 1. In Files, put a small document in a folder directly inside Home. From the repository with its Flutter SDK installed, run the following commands. Substitute your server's HTTPS address.
 

@@ -33,4 +33,4 @@
 
 ## 7. Launch the window from a Linux bundle
 
-- [ ] 7.1 Start with `flutter build linux --debug` failing without a Linux target. Add the Flutter Linux runner for the tested window, document the bundle and check the build, focused tests and verify before PR. Require all applicable CI.
+- [x] 7.1 Start with `flutter build linux --debug` failing without a Linux target. Add the Flutter Linux runner for the tested window, document the bundle and check the build, focused tests and verify before PR. Require all applicable CI.
