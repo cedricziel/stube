@@ -199,6 +199,8 @@ Use the active membership in `HouseholdSwitcher` for Hub's Household members pag
 
 Keep one `MemberInvitation` through retries in Hub. Share the link only on a separate tap with a non-secret widget key. Do not put an invitation token in a route, clipboard, log or model response.
 
+Web Settings → Households uses the `readOnly` variant of `web/system/src/admin/Members.svelte`. Keep management actions and email addresses confined to Admin.
+
 ### Photos phone reports
 
 In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.
