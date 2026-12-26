@@ -130,6 +130,9 @@ const addButton = () => screen.getByRole("button", { name: "Add to album" });
 const picker = () => screen.getByRole("dialog", { name: "Add to album" });
 const inPicker = (name: RegExp | string) => within(picker()).getByRole("button", { name });
 const listbox = () => screen.getByRole("listbox", { name: "Photo timeline" });
+// Tiles taken in the same minute can share a label as their previews fail.
+const optionAt = (index: number) =>
+  page.getByRole("listbox", { name: "Photo timeline" }).getByRole("option").nth(index);
 const dialogsOpen = () => document.querySelectorAll("dialog[open]").length;
 
 /** Select mode with the first `count` photos picked. */
@@ -139,9 +142,7 @@ async function select(count: number) {
   });
   await userEvent.click(selectButton());
   for (let n = 0; n < count; n++) {
-    const tile = options()[n];
-    if (!tile) throw new Error("no tile");
-    await userEvent.click(tile);
+    await optionAt(n).click();
   }
   await waitFor(() => {
     expect(pageStatus().textContent).toBe(`${String(count)} selected`);
@@ -429,8 +430,7 @@ describe("Add to album is not offered without albums", () => {
     const toggle = screen.queryByRole("button", { name: "Select" });
     if (toggle) {
       await userEvent.click(toggle);
-      const first = options()[0];
-      if (first) await userEvent.click(first);
+      await optionAt(0).click();
     }
 
     expect(screen.queryByRole("button", { name: "Add to album" })).toBeNull();
