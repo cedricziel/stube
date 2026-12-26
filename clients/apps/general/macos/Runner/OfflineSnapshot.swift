@@ -64,26 +64,28 @@ struct OfflineSnapshot {
     try beforeExchange()
     guard renameatx_np(directory, file, recovery, file, UInt32(RENAME_SWAP)) == 0
     else { return false }
-    let displaced = try read(recovery, file)
+    let displaced = try? read(recovery, file)
     guard exactName(output, file) != nil, let displaced else {
-      // Withdraw the candidate first. Verify what actually moved, then
-      // restore exclusively: a second save must win even during rollback.
-      var live = stat()
-      guard let spelling = entryName(output),
-        fstatat(directory, spelling, &live, AT_SYMLINK_NOFOLLOW) == 0,
-        live.st_dev == stagedInfo.st_dev, live.st_ino == stagedInfo.st_ino
+      // Preserve spelling even if Finder renames again during rollback.
+      // Keep both paths populated throughout, including on read failure.
+      func occupies(_ parent: Int32, _ name: String, _ expected: stat) -> Bool {
+        var info = stat()
+        return fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+          info.st_dev == expected.st_dev && info.st_ino == expected.st_ino
+      }
+      var originalInfo = stat()
+      guard let spelling = entryName(output), occupies(directory, spelling, stagedInfo),
+        fstatat(recovery, file, &originalInfo, AT_SYMLINK_NOFOLLOW) == 0
       else { return false }
-      let withdrawn = "Incoming-" + UUID().uuidString
       try beforeRestore()
-      guard renameatx_np(directory, spelling, recovery, withdrawn, UInt32(RENAME_EXCL)) == 0
+      guard renameatx_np(directory, spelling, recovery, file, UInt32(RENAME_SWAP)) == 0
       else { return false }
-      if let moved = try read(recovery, withdrawn),
-        moved.identity == staged.identity, moved.data == incoming {
-        if renameatx_np(recovery, file, directory, spelling, UInt32(RENAME_EXCL)) == 0 {
-          _ = renameatx_np(recovery, withdrawn, recovery, file, UInt32(RENAME_EXCL))
+      // If the swap caught an editor save instead of the unchanged candidate,
+      // return that save unless another editor already replaced the alias.
+      if !occupies(recovery, file, stagedInfo) || (try? read(recovery, file))?.data != incoming {
+        if occupies(directory, spelling, originalInfo) {
+          _ = renameatx_np(directory, spelling, recovery, file, UInt32(RENAME_SWAP))
         }
-      } else {
-        _ = renameatx_np(recovery, withdrawn, directory, spelling, UInt32(RENAME_EXCL))
       }
       return false
     }

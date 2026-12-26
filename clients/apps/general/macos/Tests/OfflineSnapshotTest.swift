@@ -81,6 +81,19 @@ struct OfflineSnapshotTest {
     precondition(stillOriginal == bytes)
     precondition(unlinkat(directory, "late-link", 0) == 0)
 
+    let caseDuringRestore = try OfflineSnapshot.update(
+      directory, archive, name, beforeHardLink.identity, bytes, incoming,
+      beforeRestore: { precondition(renameat(directory, name, directory, "trip.txt") == 0) },
+      beforeExchange: {
+        precondition(linkat(directory, name, directory, "case-link", 0) == 0)
+      })
+    let renamed = try Data(contentsOf: root.appendingPathComponent("trip.txt"))
+    precondition(!caseDuringRestore && renamed == bytes)
+    precondition(unlinkat(directory, "case-link", 0) == 0)
+    let spelling = try OfflineSnapshot.read(directory, "trip.txt")
+    precondition(spelling?.identity == beforeHardLink.identity)
+    precondition(renameat(directory, "trip.txt", directory, name) == 0)
+
     let latest = Data("second save".utf8)
     let restored = try OfflineSnapshot.update(
       directory, archive, name, beforeHardLink.identity, bytes, incoming,
