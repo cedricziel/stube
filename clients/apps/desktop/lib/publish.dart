@@ -28,6 +28,7 @@ extension _Publication on Pair {
     if (result is UploadFailure) {
       if (result.kind == UploadFailureKind.signInRequired ||
           result.kind == UploadFailureKind.forbidden ||
+          result.kind == UploadFailureKind.uploadGone ||
           result.kind == UploadFailureKind.authRetry ||
           result is UploadServerFailure &&
               [401, 403, 404].contains(result.status)) {
@@ -104,7 +105,7 @@ extension _Publication on Pair {
         latest.blake3 != hash) {
       return 'Files changed again';
     }
-    final live = _read(dir, node.name);
+    final live = _read(dir, node.name, pairing: this);
     return live != null && digest(live) == hash ? null : 'Later edit pending';
   }
 }

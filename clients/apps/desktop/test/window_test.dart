@@ -20,8 +20,9 @@ void main() {
   var cancelled = false;
 
   setUp(() {
-    home = Directory.systemTemp.createTempSync();
-    addTearDown(() => home.deleteSync(recursive: true));
+    final laptop = Directory.systemTemp.createTempSync();
+    addTearDown(() => laptop.deleteSync(recursive: true));
+    home = Directory('${laptop.path}/.stube-linux')..createSync();
     denied = false;
     current = 'household';
     cancelled = false;
@@ -98,9 +99,16 @@ void main() {
     await tester.tap(find.text('Trip'));
     await tester.pumpAndSettle();
     expect(home.listSync(), isEmpty);
+    await tester.enterText(find.byType(TextField), 'Itinerary');
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Pair folder'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Verified'), findsOneWidget);
+    expect(find.text('Open local folder'), findsOneWidget);
+    expect(
+      File('${home.parent.path}/Itinerary/Trip.txt').readAsStringSync(),
+      'train',
+    );
     expect(
       File('${home.path}/pair.json').readAsStringSync(),
       isNot(contains('synthetic')),
@@ -123,7 +131,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(File('${home.path}/pair.json').existsSync(), isFalse);
     expect(
-      home
+      home.parent
           .listSync(recursive: true)
           .whereType<File>()
           .single

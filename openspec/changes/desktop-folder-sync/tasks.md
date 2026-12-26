@@ -38,3 +38,8 @@
 ## 8. Protect queued edits on revocation and disconnect
 
 - [x] 8.1 Fail `forbidden_upload_stops_the_pass` and `disconnect_retains_superseded_upload`. Stop checks on a denied upload. Preserve queued document snapshots outside the pairing before forgetting it. Run focused tests, verify and required CI.
+
+## 9. Choose a visible local folder
+
+- [x] 9.1 Fail `pair_in_window_and_stop_on_denial`, `never_adopt_a_destination`, `replaced_destination_stops_before_transfer` and `hidden_folder_creates_no_pairing` first. Offer a private new folder directly inside the member's Linux home and a local file manager action. Verify Flutter tests, Linux build, analysis, visuals, spec checks, verify and required CI.
+- [x] 9.2 Fail `replacement_before_install_cannot_receive_bytes` and `missing_upload_stops_the_pass` first. Validate the paired root on the same descriptor traversal as each read and install. Stop if upload presence is hidden. Run focused tests, verify and required CI.

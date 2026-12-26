@@ -106,7 +106,7 @@ extension Additions on Pair {
     }
     final folder = _kind(path) == FileSystemEntityType.directory;
     final dir = _parent(path);
-    final bytes = folder ? null : _read(dir, name);
+    final bytes = folder ? null : _read(dir, name, pairing: this);
     if (!folder && bytes == null) {
       report('Excluded link, special or oversized file ${jsonEncode(path)}');
       return true;

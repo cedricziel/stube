@@ -98,8 +98,59 @@ void main() {
     await Pair(home, client, owner).check();
     expect(transfers, 1);
   });
+  test('never_adopt_a_destination', () async {
+    final state = Directory('${home.path}/.stube-linux')..createSync();
+    final occupied = Directory('${home.path}/occupied')..createSync();
+    Link('${home.path}/link').createSync(occupied.path);
+    for (final name in [
+      'occupied',
+      'link',
+      '../escape',
+      '.hidden',
+      '',
+      'bad/name',
+    ]) {
+      final next = Pair(state, client, owner);
+      await expectLater(next.start(folder, localName: name), throwsStateError);
+      expect(next.folder, isNull);
+      expect(occupied.listSync(), isEmpty);
+      expect(transfers, 0);
+    }
+  });
+  test('replacement_before_install_cannot_receive_bytes', () async {
+    final state = Directory('${home.path}/.stube-linux')..createSync();
+    final next = Pair(state, client, owner);
+    await next.start(folder, localName: 'Holiday');
+    final location = next.local;
+    location.renameSync('${home.path}/original');
+    home.createTempSync().renameSync(location.path);
+    expect(
+      () =>
+          install(location, 'private.txt', [1], staging: state, pairing: next),
+      throwsStateError,
+    );
+    expect(location.listSync(), isEmpty);
+  });
+  test('replaced_destination_stops_before_transfer', () async {
+    final state = Directory('${home.path}/.stube-linux')..createSync();
+    final next = Pair(state, client, owner);
+    await next.start(folder, localName: 'Holiday');
+    expect(next.local.statSync().mode & 63, 0);
+    final location = next.local;
+    location.renameSync('${home.path}/original');
+    home.createTempSync().renameSync(location.path);
+    await expectLater(Pair(state, client, owner).check(), throwsStateError);
+    expect(transfers, 1);
+    expect(location.listSync(), isEmpty);
+  });
   test('hidden_folder_creates_no_pairing', () async {
     denied = true;
+    final state = Directory('${home.path}/.stube-linux')..createSync();
+    await expectLater(
+      Pair(state, client, owner).start(folder, localName: 'Holiday'),
+      throwsA(isA<StubeProblem>()),
+    );
+    expect(Directory('${home.path}/Holiday').existsSync(), isFalse);
     await expectLater(pair.start(folder), throwsA(isA<StubeProblem>()));
     expect(Pair(home, client, owner).folder, isNull);
   });
