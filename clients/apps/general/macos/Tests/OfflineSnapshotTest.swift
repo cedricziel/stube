@@ -5,9 +5,18 @@ import Foundation
 @main
 struct OfflineSnapshotTest {
   static func main() throws {
-    let root = try FileManager.default.url(
-      for: .itemReplacementDirectory, in: .userDomainMask,
-      appropriateFor: FileManager.default.temporaryDirectory, create: true)
+    // Pass a parent on case-sensitive APFS to exercise the ENOENT fallback.
+    // Foundation can choose a replacement directory outside TMPDIR.
+    let root: URL
+    if CommandLine.arguments.count == 2 {
+      let parent = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+      root = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    } else {
+      root = try FileManager.default.url(
+        for: .itemReplacementDirectory, in: .userDomainMask,
+        appropriateFor: FileManager.default.temporaryDirectory, create: true)
+    }
     defer { try? FileManager.default.removeItem(at: root) }
     let directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
     precondition(directory >= 0)
@@ -16,6 +25,12 @@ struct OfflineSnapshotTest {
     let path = root.appendingPathComponent(name)
     let bytes = Data("train".utf8)
     try bytes.write(to: path)
+    if CommandLine.arguments.count == 2 {
+      let distinct = openat(directory, "trip.txt", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+      precondition(distinct >= 0, "Expected a case-sensitive directory")
+      Darwin.close(distinct)
+      precondition(unlinkat(directory, "trip.txt", 0) == 0)
+    }
     let first = try OfflineSnapshot.read(directory, name)!
     let same = try OfflineSnapshot.read(directory, name)!
     precondition(first.identity == same.identity && first.data == bytes)
@@ -115,12 +130,15 @@ struct OfflineSnapshotTest {
     let beforeSecondSave = try OfflineSnapshot.read(directory, name)!
 
     let latest = Data("second save".utf8)
+    var linkedForRollback = false
     let restored = try OfflineSnapshot.update(
       directory, archive, name, beforeSecondSave.identity, bytes, incoming,
       beforeRestore: { try latest.write(to: path, options: .atomic) },
       beforeExchange: {
         precondition(linkat(directory, name, directory, "rollback-link", 0) == 0)
+        linkedForRollback = true
       })
+    precondition(linkedForRollback, "The second save did not reach the exchange")
     let winner = try Data(contentsOf: path)
     let earlier = try Data(contentsOf: root.appendingPathComponent("rollback-link"))
     precondition(!restored && winner == latest && earlier == bytes)
