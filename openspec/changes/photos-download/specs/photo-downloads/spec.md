@@ -85,7 +85,7 @@ The answer to the request SHALL give the number of items as the album counts the
 
 ### Requirement: Names follow what the person may know
 
-An entry SHALL be named as `GET /assets/{id}/original` names the same photo for the same person: the file's own name for a person who holds it in their library, `YYYY-MM-DD_HHMMSS.ext` for a person who only sees it. A name that is taken SHALL get ` (2)`, ` (3)` before the extension, compared without regard to case.
+An entry SHALL be named as `GET /assets/{id}/original` names the same photo for the same person: the file's own name for a person who holds it in their library, `YYYY-MM-DD_HHMMSS.ext` for a person who only sees it. A name that is taken SHALL get ` (2)`, ` (3)` before the extension, compared without regard to case. Every entry name SHALL be one path component, made so before names are compared.
 
 #### Scenario: Library names
 
@@ -97,6 +97,16 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 - **WHEN** B downloads photos that B only sees through an album
 - **THEN** the entries are named by their capture time and nothing in the ZIP shows the owner's file or folder names
 
+#### Scenario: A name that could leave the folder
+
+- **WHEN** a photo is named `..\..\x.jpg`, `a/b.jpg` or `..`, or holds a control character
+- **THEN** `/`, `\` and control characters are escaped as `%XX` and `.`, `..` and an empty name never stand for themselves, so its entry is `..%5C..%5Cx.jpg`, `a%2Fb.jpg`, `%2E%2E` or the character as `%XX`, never a path, and two names that become equal this way are numbered
+
+#### Scenario: A clip's extension
+
+- **WHEN** anyone downloads a Live Photo, the owner and a person who holds only the still included, and the clip's file name ends in something that is not plainly an extension
+- **THEN** the clip is named like its still, without an extension, and nothing of the clip's file name is in the ZIP; a plain extension is kept in lower case
+
 #### Scenario: A burst
 
 - **WHEN** three photos taken in the same second go to someone who only sees them
@@ -104,7 +114,7 @@ An entry SHALL be named as `GET /assets/{id}/original` names the same photo for 
 
 ### Requirement: A Live Photo brings both parts
 
-A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's own extension and numbered together with it. A clip the person may not read SHALL be left out without a word, in the ZIP, in the answer's `items` and `bytes` and in the report alike, and its still SHALL look like an ordinary photo.
+A still with a paired clip that the person may read as `GET /assets/{id}/motion` allows SHALL be followed in the ZIP by its clip, named like the still with the clip's plain extension, in lower case or none, and numbered together with it. A clip the person may not read SHALL be left out without a word, in the ZIP, in the answer's `items` and `bytes` and in the report alike, and its still SHALL look like an ordinary photo.
 
 #### Scenario: Both parts
 
@@ -161,19 +171,39 @@ Originals SHALL be streamed as stored, with no rewriting. The ZIP SHALL give no 
 
 ### Requirement: Photos web offers the download
 
-Photos web SHALL offer **Download** for a selection and for an album, say what is coming before it starts, say "try again" when the address is gone, and download one selected photo as the file itself, not as a ZIP.
+Photos web SHALL offer **Download** where it works, ask for what B selected, say what is coming before it starts, and say "try again" when the download did not start.
 
 #### Scenario: Say what is coming
 
 - **WHEN** B chooses Download for 223 items of 1.8 GB
-- **THEN** the page says "223 items, 1.8 GB" and starts the download through the browser
+- **THEN** the page says "223 items, 1.8 GB" below the buttons, so that it moves none of them, and starts the download through the browser
 
 #### Scenario: One photo
 
 - **WHEN** B selects one photo and chooses Download
 - **THEN** the file is downloaded as it is today and no ZIP is requested
 
+#### Scenario: A selection larger than what is loaded
+
+- **WHEN** B has selected 3 photos of which the page has loaded 1, and chooses Download
+- **THEN** a ZIP of all 3 is requested by their ids; only a selection of exactly one photo that is loaded goes as the file itself
+
+#### Scenario: Not offered
+
+- **WHEN** B looks at an album that shows no photos, or opens Photos in a link session or in the Hub's web view
+- **THEN** there is no Download button; in the Hub's web view the link navigation that starts a download is cancelled
+
 #### Scenario: A Live Photo in a selection
 
 - **WHEN** B selects only one Live Photo and chooses Download
 - **THEN** it downloads as it does today, the still and then its clip, and no ZIP is requested
+
+#### Scenario: Nothing to download
+
+- **WHEN** B chooses Download and the answer says 0 items
+- **THEN** the page says there is nothing to download and opens no address
+
+#### Scenario: It did not start
+
+- **WHEN** the address is gone or the download could not be made
+- **THEN** the page says so and offers "Try again", which asks for a new address; a browser does not tell the page that a download it was handed failed, so the note of a started download offers "Didn't start? Try again"

@@ -5,6 +5,8 @@
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, Icon, Menu, ProblemView, RadioGroup, Spinner } from "@stube/ui";
+  import Download from "./Download.svelte";
+  import { offersDownload } from "./save-original.ts";
   import Albums from "./Albums.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
@@ -26,7 +28,7 @@
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
-  import NewAlbumDialog from "./NewAlbumDialog.svelte";
+  import NewAlbum from "./NewAlbum.svelte";
   import PhotosSidebar from "./PhotosSidebar.svelte";
   import { parseAssetRoute } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
@@ -282,6 +284,7 @@
         ? [
             {
               id: "month",
+              trailing: true,
               label: `Select ${monthLabel(current.key)}`,
               pressed:
                 covered === "all" ? ("true" as const) : covered === "some" ? ("mixed" as const) : ("false" as const),
@@ -572,7 +575,8 @@
 
   const view = $derived(route.query.get("view") ?? "timeline");
   /** What the selection offers: the assets as the grid shows them decide the labels. */
-  const labels = $derived(bulkLabels(loadedItems.filter((item) => selection.ids.has(item.id)), view));
+  const chosen = $derived(loadedItems.filter((item) => selection.ids.has(item.id)));
+  const labels = $derived(bulkLabels(chosen, view));
   const favourites = $derived(view === "favourites");
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
@@ -1468,6 +1472,15 @@
 />
 
 <!-- The bar's month button already names the month. -->
+{#snippet barDownload()}
+  <Download
+    api={ctx.api}
+    signal={ctx.signal}
+    target={{ assets: [...selection.ids], file: selection.ids.size === 1 ? chosen[0] : undefined }}
+    locale={ctx.session.locale}
+  />
+{/snippet}
+
 {#snippet barJump()}
   <label class="scrubber">
     <span class="spoken">Jump to month</span>
@@ -1664,6 +1677,7 @@
           count={selection.ids.size}
           actions={selectionActions}
           extra={buckets.length > 0 && !compact ? barJump : undefined}
+          download={selection.ids.size > 0 && offersDownload(ctx) ? barDownload : undefined}
           onleave={() => {
             leaveSelecting(true, true);
           }}
@@ -1832,7 +1846,7 @@
   {/if}
   </div>
   {#if albumsAllowed}
-    <NewAlbumDialog
+    <NewAlbum
       bind:open={creating}
       api={ctx.api}
       signal={ctx.signal}
@@ -2019,11 +2033,12 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-items: center;
-    padding-inline: var(--space-6);
+    --over-inset: var(--space-6);
+    padding-inline: var(--over-inset);
     background: var(--surface);
   }
   .topbar.narrow .over {
-    padding-inline: var(--space-3);
+    --over-inset: var(--space-3);
   }
   .announcement {
     position: absolute;

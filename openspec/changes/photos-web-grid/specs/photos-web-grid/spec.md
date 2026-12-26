@@ -86,3 +86,12 @@ While a selection is being made in the timeline, one selection bar SHALL take th
 
 - **WHEN** two photos are selected at 390 px
 - **THEN** the bar is one line, the rest is in "More" and the grid has not moved
+
+### Requirement: Download in the selection bar
+
+Where Download is offered, it SHALL stay in the selection bar rather than move to "More", and what it says SHALL appear below the bar without moving the grid or the bar's buttons.
+
+#### Scenario: A download is started
+
+- **WHEN** Download is chosen for selected photos on a phone
+- **THEN** its message appears below the bar and the grid has not moved

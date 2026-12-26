@@ -353,6 +353,18 @@ fn asked_album(id: &str) -> Result<Uuid, Problem> {
         .ok_or_else(|| Problem::validation([FieldError::new("/album", "not a photos album id")]))
 }
 
+/// Who an address belongs to: the account and login session of `principal`, which has an
+/// account or is refused.
+pub(crate) fn holder_of(principal: &Principal) -> Result<Holder, Problem> {
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    Ok(Holder {
+        account: account.uuid(),
+        session: principal.session_id().map(|session| session.uuid()),
+    })
+}
+
 /// `POST /downloads`.
 async fn ask_route(
     State(ctx): State<ModuleCtx>,
@@ -406,16 +418,11 @@ async fn ask_route(
         tx.rollback().await?;
         answered
     };
-    let account = principal
-        .account_id()
-        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-    let holder = Holder {
-        account: account.uuid(),
-        session: principal.session_id().map(|session| session.uuid()),
-    };
+    let holder = holder_of(&principal)?;
     let grant = Grant {
         household,
         selection,
+        planned: plan.items.iter().map(|item| item.asset).collect(),
         name: name.clone(),
     };
     let token = Addresses::shared()

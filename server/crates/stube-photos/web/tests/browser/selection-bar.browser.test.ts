@@ -112,8 +112,10 @@ describe("The selection bar", () => {
   });
 
   it("a_narrow_bar_keeps_add_to_album_and_moves_the_less_used_actions_first", async () => {
-    await open(390);
+    // Room for the two main actions, not for all.
+    await open(520);
     await choose(2);
+    await screen.findByRole("button", { name: "Download" });
 
     await userEvent.click(await screen.findByRole("button", { name: "More" }));
 
@@ -121,7 +123,21 @@ describe("The selection bar", () => {
     const names = offered.map((each) => each.textContent.trim());
     expect(names).toContain("Favourite");
     expect(names).not.toContain("Add to album");
-    expect(inBar().map((each) => each.textContent.trim())).toContain("Add to album");
+    const main = inBar().map((each) => each.textContent.trim());
+    expect(main.indexOf("Download")).toBe(main.indexOf("Add to album") + 1);
+  });
+
+  it("what_download_says_hangs_below_the_bar_without_moving_the_grid", async () => {
+    await open(390);
+    const before = gridTop();
+    await choose(2);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Download" }));
+
+    await waitFor(() => {
+      expect(document.querySelector("[data-download-note]:not(.empty)")).not.toBeNull();
+    });
+    expect(gridTop()).toBe(before);
   });
 
   it("escape_leaves_and_gives_focus_to_select", async () => {

@@ -39,9 +39,13 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 
 - [x] 4.5 Fail `mac_consent_to_controller_household`, `mac_consent_to_controller_rename`, `mac_consent_to_controller_stop` and `mac_consent_to_controller_send`. Exercise the real controller through the screen and recheck the Home listing. Verify success, move and permission loss against the disposable gateway.
 
-### 4.6 Open the reviewed edit from Hub
+### 4.6a Respect the current session grant
 
-- [ ] 4.6 Fail `hub_review_verified_document`, `hub_denied_review_keeps_draft` and `hub_stop_keeps_pending_edit`. Connect the account-scoped offline folder to review, persist verified history and document manual publication. Repeat `check_now_verifies_both_copies` against the integrated path. No local additions or privileges by default.
+- [x] 4.6a Fail `mac_consent_to_controller_no_core_write`, `mac_consent_to_controller_refresh_reduced` and `scope_follows_only_the_current_session`. Keep actual grants in memory and stop on a reduced grant without changing requested scopes.
+
+### 4.6b Open the reviewed edit from Hub
+
+- [x] 4.6b Fail `hub_review_verified_document`, `hub_denied_review_keeps_draft`, `hub_stop_keeps_pending_edit`, `hub_denied_then_edited_again` and both `hub_lost_response_edit_before_check` orderings. Connect the account-scoped offline folder to review, persist verified history and document manual publication. Repeat `check_now_verifies_both_copies` against the integrated path. No local additions or privileges by default.
 
 ## 5. Bring back remote edits and keep both drafts
 

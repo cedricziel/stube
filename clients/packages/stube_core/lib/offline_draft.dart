@@ -11,6 +11,7 @@ import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'desktop_folder.dart';
 import 'mac_journal.dart';
 import 'stube_core.dart';
+import 'upload.dart';
 
 /// Result of comparing a pending snapshot with fresh Files and local bytes.
 enum DraftDecision {
@@ -156,6 +157,17 @@ final class OfflineDraft {
   /// Compare a reviewed local copy without releasing the staged bytes.
   bool matches(List<int> local) => digest(local) == _hash;
 
+  /// A fresh, verified download can settle a lost replacement response.
+  bool confirmedBy(FilesNode node) =>
+      sameDocument(
+        node,
+        id: document.id,
+        parent: folder,
+        name: document.name,
+      ) &&
+      (node.contentVersion ?? 0) > document.version &&
+      node.blake3 == _hash;
+
   /// Never use the response to an earlier PUT as current confirmation.
   DraftDecision reconcile(FilesNode node, List<int> local) {
     if (!sameDocument(
@@ -231,5 +243,51 @@ final class OfflineDraft {
       '${_directory.path}.finished-$key',
     );
     await finished.delete(recursive: true);
+  }
+}
+
+/// Resume only the upload belonging to this private pending intent.
+final class DraftUploadStore implements UploadStateStore {
+  /// [base] is the document's private staging directory.
+  DraftUploadStore(this.base);
+
+  /// No server path or local file name is used as a path component.
+  final Directory base;
+  File _file(String key) =>
+      File('${base.path}/pending/upload-${digest(utf8.encode(key))}');
+
+  @override
+  Future<UploadState?> load(String itemKey) async {
+    final file = _file(itemKey);
+    if (!file.existsSync()) return null;
+    final data = jsonDecode(file.readAsStringSync()) as Map;
+    return UploadState(
+      blake3: data['hash'] as String,
+      size: data['size'] as int,
+      idempotencyKey: data['key'] as String,
+      uploadPath: data['path'] as String?,
+    );
+  }
+
+  @override
+  Future<void> save(String itemKey, UploadState state) async {
+    final file = _file(itemKey);
+    File('${file.path}.tmp')
+      ..writeAsStringSync(
+        jsonEncode({
+          'hash': state.blake3,
+          'size': state.size,
+          'key': state.idempotencyKey,
+          'path': state.uploadPath,
+        }),
+        flush: true,
+      )
+      ..renameSync(file.path);
+  }
+
+  @override
+  Future<void> clear(String itemKey) async {
+    final file = _file(itemKey);
+    if (file.existsSync()) file.deleteSync();
   }
 }

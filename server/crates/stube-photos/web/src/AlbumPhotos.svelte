@@ -64,6 +64,7 @@
     albumRevision = 0,
     onrefresh,
     onshown,
+    oncount,
     oncovered,
   }: {
     api: ApiAccess;
@@ -107,6 +108,8 @@
     onrefresh?: () => Promise<AlbumDetail | null>;
     /** The photos are on screen: after the first page, and when others added more to them. */
     onshown?: () => void;
+    /** How many photos are listed, once the first page is in and whenever that changes. */
+    oncount?: (count: number) => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
     oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
@@ -117,6 +120,9 @@
   let problem: ProblemError | null = $state(null);
   let more: "idle" | "loading" | "error" = $state("idle");
   let moreProblem: ProblemError | null = $state(null);
+  $effect(() => {
+    if (status === "ready") oncount?.(items.length);
+  });
   let moreArea: HTMLElement | undefined = $state();
   let box: HTMLElement | undefined = $state();
   /** The photo the listbox is on; by id, so a list that changes under it keeps it. */

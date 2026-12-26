@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +12,21 @@ import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../../../packages/stube_core/test/support/abort_aware_client.dart';
+import '../../../packages/stube_core/test/support/fake_upload_server.dart';
 import 'support/fixture.dart';
+
+class _HubWire extends http.BaseClient {
+  _HubWire(this.files, this.uploads);
+  final http.Client files;
+  final FakeUploadServer uploads;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    expect(request.headers['authorization'], 'Bearer $accessToken');
+    return (request.url.path.startsWith('/api/v1/') ? uploads.client : files)
+        .send(request);
+  }
+}
 
 const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
@@ -23,9 +38,17 @@ void main() {
   late Map<String, String>? binding;
   late List<String> reports;
   late String local;
+  late FakeUploadServer uploads;
+  late bool refuseWrite, loseReply;
+  late String remote;
+  late int writes, checks;
   setUp(() async {
     phone = await Phone.create();
     session = (await phone.seed())!;
+    uploads = FakeUploadServer();
+    refuseWrite = loseReply = false;
+    remote = 'Train';
+    writes = checks = 0;
     denied = false;
     download = null;
     binding = null;
@@ -42,6 +65,13 @@ void main() {
         switch (call.method) {
           case 'current':
             return binding;
+          case 'reviewSnapshot':
+            expect(args['identity'], binding!['identity']);
+            return {
+              'name': args['name'],
+              'identity': '1:3',
+              'bytes': Uint8List.fromList(utf8.encode(local)),
+            };
           case 'inspect':
             return Uint8List.fromList(utf8.encode(local));
           case 'verify':
@@ -49,13 +79,16 @@ void main() {
           case 'create':
             expect(binding, isNull);
             return binding = {
+              'source': args['source'] as String,
               'folder': args['folder'] as String,
               'identity': '1:2',
               'name': 'Stube-Test',
             };
           case 'install':
             expect(args['name'], 'Trip: notes.txt');
-            if (local.isNotEmpty) return false;
+            if (local.isNotEmpty) {
+              return local == utf8.decode(args['bytes'] as Uint8List);
+            }
             local = utf8.decode(args['bytes'] as Uint8List);
             return true;
           case 'stop':
@@ -69,13 +102,33 @@ void main() {
     final client = MockClient((request) async {
       final path = request.url.path;
       if (denied) return http.Response('{}', 403);
+      if (request.method == 'PUT') {
+        final body = jsonDecode(request.body) as Map;
+        if (body.containsKey('check')) {
+          expect(request.headers['idempotency-key'], isNull);
+          expect(request.headers['if-match'], '"${writes + 1}"');
+          checks++;
+          return http.Response('', refuseWrite ? 403 : 204);
+        }
+        expect(body['guarded'], {
+          'name': 'Trip: notes.txt',
+          'parent': folder.split(':').last,
+          'blob': digest(utf8.encode(local)),
+        });
+        expect(request.headers['idempotency-key'], isNotNull);
+        expect(request.headers['if-match'], '"${writes + 1}"');
+        remote = local;
+        writes++;
+        if (loseReply) throw http.ClientException('Lost reply');
+        return http.Response('{}', 200);
+      }
       if (request.method == 'POST') {
         reports.add((jsonDecode(request.body) as Map)['state'] as String);
         return http.Response('', 204);
       }
       if (path.endsWith('/content')) {
         await download?.future;
-        return http.Response('Train', 200);
+        return http.Response(remote, 200);
       }
       final items = path.endsWith('/spaces')
           ? [
@@ -99,12 +152,16 @@ void main() {
                 'name': 'Trip: notes.txt',
                 'origin': 'managed',
                 'size': 5,
-                'content_version': 1,
-                'blake3': digest(utf8.encode('Train')),
+                'content_version': writes + 1,
+                'blake3': digest(utf8.encode(remote)),
               },
             ];
       return http.Response(
-        jsonEncode({'items': items, 'next_cursor': null}),
+        jsonEncode(
+          path.contains('/nodes/')
+              ? items.single
+              : {'items': items, 'next_cursor': null},
+        ),
         200,
         headers: {'content-type': 'application/json'},
       );
@@ -113,10 +170,11 @@ void main() {
       MaterialApp(
         theme: StubeTheme.light(),
         home: MacFolderPage(
+          documents: () async => phone.support,
           storage: phone.sessions().durableFor(session),
           session: session,
           household: session.tokens.household!,
-          httpClient: client,
+          httpClient: AbortAwareClient(_HubWire(client, uploads)),
           isCurrent: () => true,
           onAuthenticationFailure: (_) async {},
         ),
@@ -193,4 +251,170 @@ void main() {
     expect(binding, isNull);
     expect(reports, isEmpty);
   });
+
+  Future<void> pending(WidgetTester t, {bool reduced = false}) async {
+    final auth = signedIn();
+    final adoption = await real(
+      t,
+      () => phone.sessions().adopt(
+        serverAt(home),
+        SignInSucceeded(
+          account: auth.account,
+          tokens: TokenSet(
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            expiresAt: auth.tokens.expiresAt,
+            scopes: [
+              ...oauthBaseScopes.where(
+                (scope) => !reduced || scope != 'core:write',
+              ),
+              'files:read',
+              'files:write',
+            ],
+          ),
+        ),
+      ),
+    );
+    session = (adoption as SessionAdopted).session;
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    expect(local, 'Train');
+    local = 'Draft';
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.textContaining('1 pending'), findsOneWidget);
+    expect(uploads.seen, isEmpty);
+    expect(writes, 0);
+  }
+
+  testWidgets('hub_reduced_grant_keeps_readable_draft', (t) async {
+    await pending(t, reduced: true);
+    expect(find.text('Review edit'), findsNothing);
+    expect(local, 'Draft');
+    expect(find.text('Check now'), findsOneWidget);
+  });
+  for (final mode in [
+    'review_verified_document',
+    'denied_review_keeps_draft',
+    'denied_then_edited_again',
+    'stop_keeps_pending_edit',
+    'cancel',
+  ]) {
+    testWidgets('hub_$mode', (t) async {
+      await pending(t);
+      expect(find.text('Review edit'), findsOneWidget);
+      await tap(t, 'Review edit');
+      expect(find.text('Trip: notes.txt'), findsOneWidget);
+      expect(find.text('Home / Trip'), findsOneWidget);
+      expect(checks, 0);
+      if (mode == 'cancel') {
+        await tap(t, 'Cancel');
+        expect(checks, 0);
+        expect(uploads.seen, isEmpty);
+        expect(local, 'Draft');
+        return;
+      }
+      refuseWrite = mode.startsWith('denied');
+      final hold = Completer<http.StreamedResponse?>();
+      if (mode == 'stop_keeps_pending_edit') {
+        uploads.intercept = (req) => req.method == 'PATCH' ? hold.future : null;
+      }
+      await t.tap(find.text('Send'));
+      if (mode == 'stop_keeps_pending_edit') {
+        await settleOrFail(
+          t,
+          done: () => uploads.requests('PATCH').isNotEmpty,
+          what: 'append',
+        );
+        await tap(t, 'Stop');
+        hold.complete(null);
+      }
+      await settleOrFail(
+        t,
+        done: () => find.text('Close').evaluate().isNotEmpty,
+        what: 'review outcome',
+      );
+      expect(checks, 1);
+      final verified = mode == 'review_verified_document';
+      if (refuseWrite) expect(uploads.seen, isEmpty);
+      expect(writes, verified ? 1 : 0);
+      if (verified) {
+        expect(uploads.requests('PATCH').single.body, utf8.encode('Draft'));
+      }
+      await tap(t, 'Close');
+      await t.pumpWidget(const SizedBox());
+      await open(t);
+      expect(
+        find.textContaining(verified ? '0 pending' : '1 pending'),
+        findsOneWidget,
+      );
+      expect(local, 'Draft');
+      if (verified) {
+        await tap(t, 'Check now');
+        expect(reports.last, 'checked');
+        expect(writes, 1);
+      } else {
+        local = 'Later edit';
+        if (mode == 'denied_then_edited_again') {
+          refuseWrite = false;
+          await tap(t, 'Review edit');
+          await t.tap(find.text('Send'));
+          await settleOrFail(
+            t,
+            done: () => find.text('Close').evaluate().isNotEmpty,
+            what: 'new send',
+          );
+          expect(checks, 2);
+          expect(writes, 1);
+          expect(uploads.requests('PATCH').single.body, utf8.encode(local));
+          await tap(t, 'Close');
+        }
+        await tap(t, 'Stop and keep files');
+        await settleOrFail(t, done: () => binding == null, what: 'disconnect');
+        final recovered = phone.support
+            .listSync()
+            .whereType<Directory>()
+            .singleWhere((d) => d.path.contains('/Unsent-'));
+        expect(
+          File('${recovered.path}/Trip: notes.txt').readAsStringSync(),
+          'Draft',
+        );
+        expect(local, 'Later edit');
+      }
+    });
+  }
+
+  for (final before in [true, false]) {
+    testWidgets('hub_lost_response_edit_before_check_$before', (t) async {
+      await pending(t);
+      loseReply = true;
+      for (final version in [1, 2]) {
+        await tap(t, 'Review edit');
+        await t.tap(find.text('Send'));
+        await settleOrFail(
+          t,
+          done: () => find.text('Close').evaluate().isNotEmpty,
+          what: 'send outcome',
+        );
+        expect(writes, version);
+        expect(remote, version == 1 ? 'Draft' : 'Later');
+        await tap(t, 'Close');
+        if (version == 2) break;
+        loseReply = false;
+        if (before) local = 'Later';
+        await tap(t, 'Check now');
+        await settleOrFail(
+          t,
+          done: () => find.text('Check now').evaluate().isNotEmpty,
+          what: 'fresh verification',
+        );
+        expect(writes, 1);
+        local = 'Later';
+        await t.pumpWidget(const SizedBox());
+        await open(t);
+        expect(find.text('Review edit'), findsOneWidget);
+      }
+    });
+  }
 }

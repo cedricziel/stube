@@ -10,6 +10,8 @@
     readonly disabled?: boolean;
     /** A main action: it stays in the bar until all others are in "More". */
     readonly keep?: boolean;
+    /** Not about the chosen items, so it stands after Download. */
+    readonly trailing?: boolean;
     /** Set for an action that is a state, such as a month that is all chosen. */
     readonly pressed?: "true" | "mixed" | "false";
   }
@@ -22,11 +24,14 @@
     count,
     actions,
     onleave,
+    download,
     extra,
   }: {
     count: number;
     actions: readonly SelectionAction[];
     onleave: () => void;
+    /** Download, a main action that draws itself and so never goes into "More". */
+    download?: Snippet | undefined;
     /** What keeps its own keys, so it stands beside the toolbar rather than in it. */
     extra?: Snippet | undefined;
   } = $props();
@@ -41,13 +46,14 @@
 
   async function fit(): Promise<void> {
     const mine = ++run;
+    fitting = true;
     over = 0;
     await tick();
-    const bar = row?.firstElementChild;
-    while (mine === run && over < actions.length && bar && bar.scrollWidth > bar.clientWidth) {
+    while (mine === run && over < actions.length && overflows()) {
       over += 1;
       await tick();
     }
+    if (mine === run) fitting = false;
     // The action that had the focus is in "More" now: that is where it went.
     if (mine === run && held && !held.isConnected)
       row?.querySelector<HTMLElement>(".more button")?.focus();
@@ -59,6 +65,16 @@
     ...actions.filter((action) => action.keep).reverse(),
   ]);
   const gone = $derived(new Set(leaving.slice(0, over).map((action) => action.id)));
+  const shown = $derived(actions.filter((action) => !gone.has(action.id)));
+  /** Download stands before the trailing actions. A button must not change sides, or it loses focus. */
+  const before = $derived(shown.filter((action) => !action.trailing));
+  const after = $derived(shown.filter((action) => action.trailing));
+
+  let fitting = false;
+  const overflows = (): boolean => {
+    const bar = row?.firstElementChild;
+    return !!bar && bar.scrollWidth > bar.clientWidth;
+  };
 
   const words = $derived(`${String(count)} ${actions.map((action) => action.label).join()}`);
   /** True once there is something to measure; reading it names what a new measure follows. */
@@ -75,6 +91,19 @@
     if (changed()) untrack(() => void fit());
   });
 
+  // Download is fetched when first shown, so it can arrive after the bar was measured.
+  $effect(() => {
+    const node = row;
+    if (!node) return;
+    const observer = new MutationObserver(() => {
+      if (!fitting && over < actions.length && overflows()) void fit();
+    });
+    observer.observe(node, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+    };
+  });
+
   $effect(() => {
     const node = row;
     if (!node || typeof ResizeObserver === "undefined") return;
@@ -88,22 +117,32 @@
   });
 </script>
 
+{#snippet button(action: SelectionAction)}
+  <Button
+    loading={action.loading ?? false}
+    disabled={action.disabled}
+    aria-pressed={action.pressed}
+    onclick={action.onselect}>{action.label}</Button
+  >
+{/snippet}
+
 <div class="selection-bar" bind:this={row}>
   <Toolbar label="Selection">
     <IconButton label="Leave selection" icon="close" onclick={onleave} />
     <span class="count">{count} selected</span>
-    {#each actions.filter((action) => !gone.has(action.id)) as action (action.id)}
-      <Button
-        loading={action.loading ?? false}
-        disabled={action.disabled}
-        aria-pressed={action.pressed}
-        onclick={action.onselect}>{action.label}</Button
-      >
+    {#each before as action (action.id)}
+      {@render button(action)}
+    {/each}
+    {@render download?.()}
+    {#each after as action (action.id)}
+      {@render button(action)}
     {/each}
     <!-- Always here: a button that comes and goes would lose the focus a dialog gives back. -->
     <span class="more" hidden={over === 0}>
+      <!-- On the narrowest phones the word does not fit beside Download. -->
       <MenuButton
         label="More"
+        icon={width > 0 && width < 340 ? "menu" : undefined}
         items={actions
           .filter((action) => gone.has(action.id))
           .map((action) => ({
@@ -133,6 +172,18 @@
   .selection-bar > :global([role="toolbar"] > *) {
     flex: none;
     white-space: nowrap;
+  }
+  /* What Download says hangs below the bar, over the pictures: a line in the bar would move the
+     buttons or the grid. */
+  .selection-bar :global([data-download-note]:not(.empty)) {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 100%;
+    z-index: var(--layer-menu);
+    padding: var(--space-1) var(--over-inset);
+    background: var(--surface);
+    border-block-end: 1px solid var(--line);
+    white-space: normal;
   }
   .more:not([hidden]) {
     display: contents;

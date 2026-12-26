@@ -1,5 +1,4 @@
 /// One foreground attempt for a previously verified desktop document.
-/// Not connected to Hub until the Files guard and native consent checks land.
 library;
 
 import 'dart:async';
@@ -82,6 +81,16 @@ final class ReviewedEdit {
   final void Function(int)? _onProgress;
   final _stopped = Completer<void>();
 
+  (OfflineDraft, FilesNode)? _verified;
+
+  /// Save the observed version before retiring this exact draft.
+  Future<void> commitTo(MacJournal journal) async {
+    final (draft, node) = _verified!;
+    if (!_active()) return;
+    journal.record(node, true);
+    await draft.finish();
+  }
+
   bool _active() => !_stopped.isCompleted && _isCurrent();
 
   /// Permanently cancel this controller without deleting the pending draft.
@@ -129,9 +138,9 @@ final class ReviewedEdit {
   }
 
   /// A retry uses fresh local consent, fresh Files metadata and a new check.
-  Future<EditOutcome> attempt() async {
+  Future<EditOutcome> attempt({Future<Directory> Function()? recovery}) async {
     try {
-      final pending = await OfflineDraft.restore(_base);
+      var pending = await OfflineDraft.restore(_base);
       if (pending != null &&
           (pending.folder != _folder || pending.document != _document)) {
         return EditOutcome.review;
@@ -160,8 +169,7 @@ final class ReviewedEdit {
         return EditOutcome.review;
       }
       final hash = digest(local.bytes);
-      if (hash == _document.hash ||
-          pending != null && !pending.matches(local.bytes)) {
+      if (hash == _document.hash) {
         return EditOutcome.review;
       }
       final review = (
@@ -174,6 +182,14 @@ final class ReviewedEdit {
         return EditOutcome.retained;
       }
       if (!await _unchanged(review) || !_active()) return EditOutcome.review;
+      if (pending != null && !pending.matches(local.bytes)) {
+        if (recovery == null) return EditOutcome.review;
+        final directory = await recovery();
+        if (!_active()) return EditOutcome.retained;
+        await pending.recover(directory);
+        pending = null;
+        if (!await _unchanged(review) || !_active()) return EditOutcome.review;
+      }
       final draft =
           pending ??
           await OfflineDraft.stage(_base, _folder, _document, local.bytes);
@@ -247,7 +263,12 @@ final class ReviewedEdit {
     if (!_active() || live == null || live.identity != identity) {
       return EditOutcome.review;
     }
-    return switch (draft.reconcile(node, live.bytes)) {
+    final decision = draft.reconcile(node, live.bytes);
+    if (decision == DraftDecision.confirmed ||
+        decision == DraftDecision.laterEdit) {
+      _verified = (draft, node);
+    }
+    return switch (decision) {
       DraftDecision.confirmed => EditOutcome.verified,
       DraftDecision.laterEdit => EditOutcome.laterEdit,
       DraftDecision.retry => null,

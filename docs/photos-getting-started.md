@@ -78,7 +78,7 @@ To stop seeing an album, open it, choose **More actions** (⋮), then **Leave al
 
 ### Add to a shared album
 
-If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
+If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library (on a narrow screen it is under **More**) and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
 
 Each added photo and video says who added it. You can remove what you added: open it, then **More actions** (⋮) and **Remove from album**. The owner can remove anything. The photo stays in the library of the person who added it. If you change to **Can view**, what you added stays and you can still remove it.
 
@@ -185,6 +185,35 @@ A file that says **Already in your library** is not sent again. An empty file, o
 Uploads go to the folder **Uploaded to Photos** in your home space. If you have shared that folder, Photos uses **Uploaded to Photos (2)** instead, and so on, so that new uploads stay private. If your whole home space is shared, Photos asks first: choose **Upload anyway** if others may see the files, or **Cancel uploads**.
 
 You can close the Photos window in the web desktop while files upload, but keep the browser page open. The browser warns you before you close or reload it. If your storage is full, the files that are left fail. Make room, then choose **Retry** beside each one.
+
+## Download photos or an album
+
+Current `main`, unreleased: Photos on the web can download photos you can see.
+
+- **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
+- **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
+
+Download is not offered when you open Photos through a shared link, nor in the Stube app yet. In the app, open Photos in a web browser to download.
+
+Photos says what is coming, below the buttons, for example "Downloading 12 items, about 31.2 MB." Your browser then saves a file called `Photos 2026-07-12.zip`, or the album's name, and shows its own progress. The size is a guess made when you chose Download. If nothing starts, choose **Didn't start? Try again**. If there is nothing to download, because the photos were removed meanwhile, Photos says so and starts nothing.
+
+![Synthetic photos selected on the web, with what Download says](images/photos-getting-started/download-selection-web.png)
+
+![A synthetic album with Download](images/photos-getting-started/download-album-web.png)
+
+One photo or video you pick is saved as the file itself, not as a ZIP. A Live Photo is saved as its photo and then its video.
+
+The ZIP holds the originals exactly as they are stored, so they keep where and when they were taken. Nothing is converted or shrunk. A Live Photo adds its video next to its photo under the same name. Names follow what you may know about the photo:
+
+- Photos in your own library keep their own file names.
+- Photos you see only through an album someone shared are named by when they were taken, such as `2026-07-12_100000.jpg`. Nothing of the owner's file names is in the ZIP.
+- A name that is already taken gets ` (2)`, ` (3)` before the extension, so nothing is overwritten.
+
+If some photos could not be added, the ZIP ends with a file `_stube-skipped.txt`. It says only how many, for example "2 photos could not be added. They were removed or are no longer available to you." It never names them, because you may not be allowed to know what they were. When every photo was added, the file is not there. If a photo already has that name, the file is called `_stube-skipped-1.txt`.
+
+If the connection breaks while the file is saved, the download ends with an error in your browser instead of looking finished. Start it again.
+
+The pictures are real renders of the web page with synthetic photos. Regenerate them from the repository root with `VITE_CAPTURE=1 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/download.browser.test.ts`.
 
 ## Regenerate the sample renders
 

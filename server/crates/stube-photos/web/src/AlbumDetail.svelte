@@ -4,6 +4,8 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
+  import Download from "./Download.svelte";
+  import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import { features } from "./features.ts";
@@ -76,6 +78,8 @@
   let heading: HTMLElement | undefined = $state();
   let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
   let album: AlbumDetailData | null = $state(null);
+  /** How many photos the album shows, as its list has loaded them; Download waits for one. */
+  let photos = $state(0);
   let editing = $state(false);
   let adding = $state(false);
   /** Files of the computer that wait in the Add photos dialog. */
@@ -348,6 +352,10 @@
         }}
       />
     {/if}
+    <!-- Last, so that it moves none of the buttons when the photos arrive. -->
+    {#if status === "ready" && album && photos > 0 && offersDownload(ctx)}
+      <Download {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
+    {/if}
   </div>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading album" /></div>
@@ -419,6 +427,9 @@
           heading?.focus();
         }}
         onshown={shown}
+        oncount={(count: number) => {
+          photos = count;
+        }}
         onstale={stale}
         {onremovalstart}
         {onremovalsettled}

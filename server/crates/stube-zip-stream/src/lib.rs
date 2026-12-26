@@ -20,7 +20,7 @@ use tokio::io::{AsyncReadExt, DuplexStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-pub use numbering::{Names, skipped_report_path};
+pub use numbering::{Names, safe_component, skipped_report_path};
 
 /// The writer a producer gets.
 pub type Writer = async_zip::tokio::write::ZipFileWriter<DuplexStream>;
