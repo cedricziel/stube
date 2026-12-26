@@ -3,7 +3,7 @@ import 'package:stube_api/stube_api.dart';
 
 /// The web contract version the native contract mirrors (`@stube/sdk`'s
 /// `CONTRACT_VERSION`); the app reports it as `NativeModuleContext.contractVersion`.
-const String webContractVersion = '1.3.0';
+const String webContractVersion = '1.4.0';
 
 /// The first web contract with `Intent.uploads`. A bundle that reads the claims
 /// declares a range that starts here, which is how an app knows before it

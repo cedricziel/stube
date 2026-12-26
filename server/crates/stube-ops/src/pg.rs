@@ -117,7 +117,62 @@ pub(super) async fn migration_records(path: &std::path::Path) -> Result<String> 
     String::from_utf8(output.stdout).map_err(|_| super::damaged(path))
 }
 
+/// The name of the trigram index on search titles (search migration 7). The server builds
+/// it at start, where the extension can be created, so a restore never loads it: the
+/// index needs the `pg_trgm` operator class, which a schema-filtered dump leaves out and a
+/// fresh database, or a role that may not create extensions, does not have.
+const TRIGRAM_INDEX: &str = "search_documents_title_trgm";
+
+/// `toc` without the entry that creates [`TRIGRAM_INDEX`]. Anything else, including a list
+/// from a dump made before that index existed, comes back as it was.
+fn without_trigram_index(toc: &str) -> String {
+    let mut kept = String::with_capacity(toc.len());
+    for line in toc.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words
+            .windows(3)
+            .any(|window| window == ["INDEX", "core", TRIGRAM_INDEX])
+        {
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
+}
+
+/// The dump's table of contents without the trigram index, as a file `pg_restore` reads
+/// with `--use-list`.
+async fn restore_list(path: &std::path::Path) -> Result<NamedTempFile> {
+    let mut cmd = Command::new("pg_restore");
+    cmd.env_clear()
+        .arg("--list")
+        .arg("--")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    for key in ["PATH", "LD_LIBRARY_PATH"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let output = tokio::time::timeout(time::Duration::HOUR.unsigned_abs(), cmd.output())
+        .await
+        .map_err(|_| super::damaged(path))?
+        .map_err(|_| super::damaged(path))?;
+    if !output.status.success() {
+        return Err(super::damaged(path));
+    }
+    let toc = String::from_utf8(output.stdout).map_err(|_| super::damaged(path))?;
+    let mut file = NamedTempFile::new()?;
+    file.write_all(without_trigram_index(&toc).as_bytes())?;
+    file.flush()?;
+    Ok(file)
+}
+
 pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
+    let list = restore_list(path).await?;
     let (mut cmd, _file) = client("pg_restore", url)?;
     cmd.args([
         "--no-owner",
@@ -126,8 +181,10 @@ pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
         "--single-transaction",
         "--dbname",
         url.path().trim_start_matches('/'),
-        "--",
+        "--use-list",
     ])
+    .arg(list.path())
+    .arg("--")
     .arg(path);
     execute(cmd, Error::Database).await
 }
@@ -136,6 +193,37 @@ pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    const TOC: &str = "\
+;
+; Archive created at 2026-12-26 07:00:00 UTC
+3280; 1259 16631 TABLE core search_documents stube
+3427; 1259 22611 INDEX core search_documents_title_trgm stube
+3428; 1259 22612 INDEX core search_documents_refold stube
+3429; 1259 22613 INDEX core search_documents_title_trgm_other stube
+";
+
+    #[test]
+    fn the_trigram_index_is_left_out_of_a_restore_and_nothing_else() {
+        let kept = without_trigram_index(TOC);
+
+        assert!(!kept.contains(" search_documents_title_trgm "), "{kept}");
+        assert_eq!(kept.lines().count(), TOC.lines().count() - 1);
+        for kept_line in [
+            "TABLE core search_documents",
+            "search_documents_refold",
+            "title_trgm_other",
+        ] {
+            assert!(kept.contains(kept_line), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_list_from_before_the_trigram_index_is_unchanged() {
+        let old = "3280; 1259 16631 TABLE core search_documents stube\n";
+
+        assert_eq!(without_trigram_index(old), old);
+    }
 
     #[test]
     fn passfile_is_private_and_ephemeral() -> Result<()> {

@@ -26,6 +26,8 @@ FROM (VALUES
   ('00000000-0000-7000-8000-000000000003', 'file', '00000000-0000-7000-8000-000000000002',
    'a.jpg', decode(repeat('ab', 32), 'hex'))
 ) AS n (id, kind, parent, name, hash);
+INSERT INTO sync_reports (household_id, folder_id, account_id, state)
+SELECT household_id, root_id, account_id, 'pending' FROM spaces WHERE kind = 'home';
 UPDATE nodes SET content_version = 2 WHERE kind = 'file';
 INSERT INTO previous_versions (household_id, file_id, account_id, content_version, size, media_type, blob_hash)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000003',

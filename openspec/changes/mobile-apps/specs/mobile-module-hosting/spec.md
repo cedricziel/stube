@@ -326,7 +326,7 @@ The bridge SHALL implement `ctx.objects.open` for an object the module itself sh
 
 ### Requirement: A module saves a file through the platform save dialog
 
-The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. The app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
+The bridge SHALL implement `ctx.objects.save` for a `files/file` object or a `files/folder` archive, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. The app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
 
 #### Scenario: Same-named files stay separate
 
@@ -350,7 +350,7 @@ The bridge SHALL implement `ctx.objects.save` for a `files/file` object, so the 
 
 #### Scenario: The page supplies more than an id
 
-- **WHEN** a bundle passes a URL, a path, a name or bytes, or an id that is not a global `files/file` id
+- **WHEN** a bundle passes a URL, a path, a name or bytes, or an id that is not a global `files/file` or `files/folder` id
 - **THEN** only a valid id is used, the name comes from the lookup, and anything else is refused as `invalid-argument` or `unsupported` before any request
 
 #### Scenario: One save at a time

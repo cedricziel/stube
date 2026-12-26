@@ -116,7 +116,7 @@ The web shell, the share page and the mobile General app SHALL implement every `
 
 ### Requirement: A host may offer to save an object's file
 
-`ctx.objects.save(idOrRef)` MAY be present from contract 1.2.0. A host with it SHALL take only the object's global id, read the bytes itself with the person's session, let the person choose where to save them, and resolve `{ saved: boolean }`, false on cancel. A host without a place to save SHALL leave it out.
+`ctx.objects.save(idOrRef)` MAY be present from contract 1.2.0. A host with it SHALL take only the object's global id, read the bytes itself with the person's session, let the person choose where to save them, and resolve `{ saved: boolean }`, false on cancel. A host without a place to save SHALL leave it out. From 1.4.0 a host that can save folder ZIPs MAY set `ctx.objects.folderArchives` to true. A bundle SHALL pass a folder ID to save only when this flag is true.
 
 #### Scenario: Desktop keeps its own download
 

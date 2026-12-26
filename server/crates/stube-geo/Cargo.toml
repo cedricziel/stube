@@ -1,0 +1,18 @@
+[package]
+name = "stube-geo"
+description = "An offline gazetteer: the nearest populated place of a coordinate, in German and English."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[dependencies]
+flate2.workspace = true
+
+[lints]
+workspace = true

@@ -1,5 +1,20 @@
 # Try one Nextcloud folder in Files
 
+## Preview a synced folder in Files web
+
+Make one Nextcloud folder available offline and let sync finish. In Files,
+choose **Upload → Preview Nextcloud folder → Choose folder** and grant read
+access. This action appears in browsers with a directory picker, such as
+desktop Chromium over HTTPS. Review the counts and excluded paths. A skipped
+folder excludes its contents. Hidden local files may be included. Stube cannot
+see what Nextcloud left out of the local folder or confirm available space.
+Close the preview to discard it. No data is sent and no password is needed.
+
+This preview does not start a copy. Ordinary uploads use the open destination,
+which might be shared. For a verified private copy, use the trial below.
+
+## Copy from WebDAV
+
 Use a private Linux account with Python 3.11 or newer and uv. Start with a
 small folder that you can check yourself. Keep the originals in Nextcloud.
 From this checkout, run `uv run tools/nextcloud/trial.py`.

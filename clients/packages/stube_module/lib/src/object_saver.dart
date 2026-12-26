@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -31,6 +32,7 @@ final class ObjectSaver {
   const ObjectSaver({
     required this.resolve,
     required this.openContent,
+    this.openArchive,
     required this.dialog,
     required this.isCurrent,
   });
@@ -41,6 +43,9 @@ final class ObjectSaver {
   /// Opens the content of the file with module-local UUID `id`.
   final Future<Stream<List<int>>> Function(String id) openContent;
 
+  /// Opens a folder ZIP by module-local UUID when the host supports it.
+  final Future<Stream<List<int>>> Function(String id)? openArchive;
+
   /// Where the file goes.
   final SaveDialog dialog;
 
@@ -48,10 +53,10 @@ final class ObjectSaver {
   /// app shows.
   final bool Function() isCurrent;
 
-  /// Saves the file with global id [id]; false when the person cancelled.
+  /// Saves the file or folder ZIP with global id [id]; false when the person cancelled.
   ///
   /// Throws [ObjectNotFound] when the household cannot see it or its content,
-  /// [ObjectNotSavable] when it is not a file, and a [StateError] when the
+  /// [ObjectNotSavable] when unsupported, and a [StateError] when the
   /// session ended or the household changed on the way. Any other failure is
   /// the caller's to hide.
   Future<bool> save(String id) async {
@@ -68,14 +73,20 @@ final class ObjectSaver {
     }
     _stillCurrent();
     if (object == null) throw ObjectNotFound(id);
-    if (object.type != 'files/file') throw ObjectNotSavable(id);
+    final archive = object.type == 'files/folder';
+    final open = switch (object.type) {
+      'files/file' when id.startsWith('stube:files:file:') => openContent,
+      'files/folder' when id.startsWith('stube:files:folder:') => openArchive,
+      _ => null,
+    };
+    if (open == null) throw ObjectNotSavable(id);
+    final stem = _safeName(object.title);
+    final name = archive ? _archiveName(stem) : stem;
     final scratch = await dialog.createScratchDirectory();
     try {
       _stillCurrent();
-      final target = File(
-        '${scratch.path}${Platform.pathSeparator}${_safeName(object.title)}',
-      );
-      await _download(id, target);
+      final target = File('${scratch.path}${Platform.pathSeparator}$name');
+      await _download(id, target, open);
       _stillCurrent();
       return await dialog.save(sourcePath: target.path);
     } finally {
@@ -87,10 +98,14 @@ final class ObjectSaver {
     }
   }
 
-  Future<void> _download(String id, File target) async {
+  Future<void> _download(
+    String id,
+    File target,
+    Future<Stream<List<int>>> Function(String) open,
+  ) async {
     final Stream<List<int>> body;
     try {
-      body = await openContent(id.split(':').last);
+      body = await open(id.split(':').last);
     } on StubeProblem catch (problem) {
       if (problem.status == 403 || problem.status == 404) {
         throw ObjectNotFound(id);
@@ -113,6 +128,19 @@ final class ObjectSaver {
   }
 }
 
+/// Leave room for the extension in a 255-byte cache filename.
+String _archiveName(String stem) {
+  final bytes = utf8.encode(stem);
+  var end = bytes.length;
+  if (end > 251) {
+    end = 251;
+    while ((bytes[end] & 0xc0) == 0x80) {
+      end--;
+    }
+  }
+  return '${utf8.decode(bytes.sublist(0, end))}.zip';
+}
+
 /// The last path segment of [title] without control characters, or `file`
 /// when nothing usable is left, so a name can never choose a directory.
 String _safeName(String? title) {
@@ -124,9 +152,11 @@ String _safeName(String? title) {
 /// The content request of one account session, in the form
 /// [ObjectSaver.openContent] takes: `GET /api/files/v1/files/{id}/content`
 /// through the session's own client, which refreshes an expired token once and
-/// ends the account when the server confirms it is revoked.
+/// ends the account when the server confirms it is revoked. Set [archive]
+/// to read a folder ZIP instead.
 Future<Stream<List<int>>> Function(String id) sessionContentOpener(
   AccountSession session, {
+  bool archive = false,
   required http.Client httpClient,
   required bool Function() isCurrent,
   required Future<void> Function(AccountSession session)
@@ -145,6 +175,10 @@ Future<Stream<List<int>>> Function(String id) sessionContentOpener(
   );
   return (id) async {
     if (!current()) throw StateError('The session or household changed');
-    return client.getStream('/api/files/v1/files/$id/content');
+    return client.getStream(
+      archive
+          ? '/api/files/v1/folders/$id/archive'
+          : '/api/files/v1/files/$id/content',
+    );
   };
 }

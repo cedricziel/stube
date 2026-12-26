@@ -221,3 +221,11 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 39. Read backup health in first-party sessions
 
 - [x] 39.1 Share the report between REST and MCP with live admin checks. Prove with `private_redirect_and_its_handoff_are_refused`, `backup_health_matches_across_first_party_sessions`, `household_owners_and_members_are_refused` and `an_instance_admins_other_credentials_are_refused`. Run focused checks, verify and required CI.
+
+## 40. Recheck a backup and plan recovery in web Admin
+
+- [x] 40.1 Show a stopped schedule and host recovery guidance. Prove with `rechecking_clears_a_revoked_notice`, `stopped_backups_can_be_rechecked` and `only_instance_admins_hear_about_backups`. Run web checks, verify and required CI.
+
+## 41. Read backup health in Hub Settings
+
+- [x] 41.1 Show the same report and guarded recovery guidance in Hub. Prove with `backup_health_in_settings` and `backup_health_is_private`. Run Flutter checks, verify and required CI.
