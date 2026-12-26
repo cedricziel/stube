@@ -10,6 +10,9 @@ export const problem = (
     headers: { "content-type": "application/problem+json" },
   });
 
+/** The household of `createTestContext`'s session. */
+export const HOUSEHOLD =
+  "stube:core:household:00000000-0000-7000-8000-000000000002";
 export const folder = (name: string): string => `stube:files:folder:${name}`;
 
 /** The home space as the destination check sees it: folders by name, and what has a grant. */
@@ -20,6 +23,8 @@ export function fakeHome(state: {
   readonly linked?: readonly string[];
   readonly refused?: boolean;
   readonly home?: boolean;
+  /** The household the session answers for; the test context's by default. */
+  readonly household?: string;
 }) {
   const folders = new Set(state.folders);
   const sent: string[] = [];
@@ -27,6 +32,13 @@ export function fakeHome(state: {
   const fetch = (path: string, init?: RequestInit): Promise<Response> => {
     const url = new URL(path, "http://test");
     sent.push(`${init?.method ?? "GET"} ${url.pathname}`);
+    if (url.pathname === "/api/v1/me/households")
+      return Promise.resolve(
+        Response.json({
+          items: [{ id: state.household ?? HOUSEHOLD, current: true }],
+          next_cursor: null,
+        }),
+      );
     if (url.pathname === "/api/files/v1/spaces")
       return Promise.resolve(
         Response.json({

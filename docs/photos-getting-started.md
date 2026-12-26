@@ -122,6 +122,16 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
+## Check a phone backup
+
+In Stube Photos choose **Account → Backup → Phone backups**. Match the six characters next to **This phone** with the phone in the list. Only your account in the same household sees these reports. The first time, choose **Back up now** on the source phone and then **Refresh** on the other client.
+
+The report shows when the phone last checked in and when a scan last finished. A scan can finish with failed or skipped items. Counts cover only media the phone could access and you selected. A Live Photo can count as two resources. Reports contain no filenames, photos or permission settings.
+
+If no report arrived, a scan was interrupted or the last completed scan is 24 hours old, open **Backup** on that phone. Check photo access, the selected albums, network and charging requirements. Review **Not backed up**, use **Retry failed** for failed items, then choose **Back up now**. An offline phone cannot update its report. An older report does not verify what is on the server today.
+
+## Set up backup
+
 On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: on an iPhone **My albums**, **Shared** (your iCloud Shared Albums) and **Automatic** (groups the phone puts together, such as Videos or Favourites), where each appears only if it has albums; on Android the folders of your photos. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
 iCloud Shared Albums are backed up only if you tick them. They are never part of **All photos**, which means your own library; you can tick them under **All photos** too. iCloud may keep smaller copies there, and albums can contain other people’s photos. With access to selected photos only, shared albums aren’t listed. A shared photo that can’t be read from iCloud is tried again later. The Backup screen says how many couldn’t be read, and so does each shared album in the backup settings. This is not about the iCloud Shared Photo Library: the app reads your library as the iPhone gives it, without leaving those photos out.
@@ -157,6 +167,24 @@ The image is a real widget render with sample data. Regenerate it with the comma
 If Backup says your phone could not schedule automatic backup, your choice is still saved. Use **Back up now** to send your photos. Photos asks the phone to schedule backup again the next time the app starts.
 
 If automatic backup is on and no backup has finished for 24 hours, the Library and the Backup screen say since when, and why the last try stopped. Press **Open Backup** on the Library to see what to do. If the backup only waits for the phone, such as for Wi-Fi, the charger or a network connection, just the Backup screen says so. The notice goes after the next backup that finishes. This phone shows no system notification for it.
+
+## Upload from your computer
+
+Current `main`, unreleased: you can also add photos and videos from Photos on the web, in your browser.
+
+1. Open the Photos timeline.
+2. Choose **Upload** and pick your files, or drop them on the page.
+3. Follow each file under **Uploads**. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
+
+To upload into an album, open it, choose **Add photos**, then **Choose from your computer**, or drop the files on the album. Read who can see the album, then choose **Upload and add**. This works in your own albums and in shared albums you may add to.
+
+You need a home space of your own in Files. Without one, for example as a guest, you do not see **Upload**. It is also missing when you open Photos through a shared link.
+
+A file that says **Already in your library** is not sent again. A file type Photos does not support is skipped and named in the list, and the other files continue.
+
+Uploads go to the folder **Uploaded to Photos** in your home space. If you have shared that folder, Photos uses **Uploaded to Photos (2)** instead, and so on, so that new uploads stay private. If your whole home space is shared, Photos asks first: choose **Upload anyway** if others may see the files, or **Cancel uploads**.
+
+You can close the Photos window in the web desktop while files upload, but keep the browser page open. The browser warns you before you close or reload it. If your storage is full, the files that are left fail. Make room, then choose **Retry** beside each one.
 
 ## Regenerate the sample renders
 

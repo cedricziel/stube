@@ -44,6 +44,7 @@
   import ActionSheet from "./ActionSheet.svelte";
   import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
+  import SyncReport from "./SyncReport.svelte";
   import PreviousSave from "./PreviousSave.svelte";
   import {
     Formats,
@@ -267,6 +268,8 @@
   // Each target loads afresh; leaving it cancels its requests.
   $effect(() => {
     const { at } = target;
+    acting = null;
+    sheetOpen = false;
     if (at.kind === "search") return;
     const leave = new AbortController();
     const { signal } = leave;
@@ -769,10 +772,28 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
-  let note = $state<{ parent: string; label: string } | null>(null);
+  let note = $state<{ parent: string; label: string; source?: FileNode } | null>(null);
   let editing = $state(false);
   let bills = $state(false);
   let requests = $state(false);
+
+  function noteAction(item: FileNode): MenuItem | null {
+    if (!uploadTarget.folder || !shown.some((entry) => entry.id === item.id) ||
+        item.kind !== "file" || item.origin !== "managed" ||
+        !item.available || !/\.(md|markdown)$/i.test(item.name)) return null;
+    const parent = uploadTarget.folder;
+    const label = dropLabel;
+    return {
+      id: "edit-note",
+      label: note ? "Resume note" : "Edit note",
+      icon: "file-text",
+      onselect: () => {
+        note ??= { parent, label, source: item };
+        editing = true;
+      },
+    };
+  }
+  const editAction = $derived(focus && selected.length === 1 ? noteAction(focus) : null);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
   async function newFolder(name: string): Promise<void> {
@@ -1231,6 +1252,7 @@
     const item = acting;
     if (!item) return [];
     const managed = item.origin === "managed";
+    const edit = noteAction(item);
     return [
       {
         id: "open",
@@ -1240,6 +1262,7 @@
           open(item);
         },
       },
+      ...(edit ? [edit] : []),
       {
         id: "details",
         label: "Details",
@@ -1445,7 +1468,9 @@
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
       {/if}
-      {#if note && view.kind !== "folder"}
+      {#if editAction}
+        <Button onclick={editAction.onselect}>{editAction.label}</Button>
+      {:else if note && view.kind !== "folder"}
         <Button onclick={() => { editing = true; }}>Resume note</Button>
       {/if}
       {#if focus?.kind === "file" && openWith.length > 0}
@@ -1620,6 +1645,11 @@
       }}
     >
       {#snippet history(item: FileNode)}
+        {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+          {#key item.id}
+            <SyncReport {ctx} {formats} id={item.id} />
+          {/key}
+        {/if}
         {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
           {#key item.id}
             <PreviousSave
@@ -1665,7 +1695,7 @@
   {/if}
 </div>
 {#if note}
-  <NoteEditor bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+  <NoteEditor {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
 {/if}
 {#if requests}
   <Requests
@@ -1677,7 +1707,7 @@
   />
 {/if}
 {#if inspecting}
-  <NextcloudPreview signal={ctx.signal} {formats} onclose={() => { inspecting = false; }} />
+  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { inspecting = false; }} />
 {/if}
 {#if exporting}
   <FolderExport

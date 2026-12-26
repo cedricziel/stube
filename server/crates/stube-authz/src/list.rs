@@ -1170,6 +1170,17 @@ mod tests {
         let mut tx = fx.tx(h).await;
         let listed = list_all(&engine, &mut tx, &member, "view", "files/note", 7).await;
         assert_eq!(listed, Some(Vec::new()));
+        let mut tx = fx.tx(h).await;
+        let batch = Engine::without_cache(Arc::new(test_schema()))
+            .check_batch_as(
+                &mut tx,
+                member.account_id().unwrap(),
+                "view",
+                std::slice::from_ref(&crowded),
+            )
+            .await
+            .unwrap();
+        assert_eq!(batch, vec![false]);
     }
 
     /// A page is read at once: its queries grow with the schema's depth, not its size.

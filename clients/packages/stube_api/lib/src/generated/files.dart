@@ -72,6 +72,14 @@ class FilesApi {
         decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getFolderSyncReport
+  Future<FolderSyncReport> getFolderSyncReport({required String id}) =>
+      _client.get<FolderSyncReport>(
+        '/api/files/v1/folders/${id}/sync-report',
+        decode: (json) =>
+            FolderSyncReport.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getMount
   Future<void> getMount({required String id}) =>
       _client.get<void>('/api/files/v1/mounts/${id}');
@@ -125,6 +133,15 @@ class FilesApi {
   /// replaceFileContent
   Future<void> replaceFileContent({required String id}) =>
       _client.put<void>('/api/files/v1/files/${id}/content');
+
+  /// reportFolderSync
+  Future<void> reportFolderSync({
+    required String id,
+    required FolderObservation body,
+  }) => _client.post<void>(
+    '/api/files/v1/folders/${id}/sync-report',
+    body: body.toJson(),
+  );
 
   /// rescanMount
   Future<RescanAccepted> rescanMount({

@@ -21,6 +21,7 @@ stube-dav.workspace = true
 axum = { workspace = true, default-features = false, features = ["query"] }
 http.workspace = true
 stube-sdk.workspace = true
+stube-web-embed.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 uuid = { workspace = true, features = ["v7", "serde"] }
 
@@ -32,3 +33,6 @@ stube-db = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[build-dependencies]
+stube-web-embed.workspace = true

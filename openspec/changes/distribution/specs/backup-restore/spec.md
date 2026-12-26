@@ -36,7 +36,7 @@ When a backup fails for lack of room, the command SHALL say that the destination
 
 ### Requirement: An instance admin sees how old the last good backup is
 
-`stube backup` SHALL record each attempt in the database. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return the last attempt, its outcome and the last success only to a current instance admin without an admin sign-in. REST SHALL require a live web or Hub session. MCP SHALL require a separately approved Hub grant. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
+`stube backup` SHALL record each attempt when the database accepts the write. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return the last attempt, its outcome and the last success only to a current instance admin without an admin sign-in. REST SHALL require a live web or Hub session. MCP SHALL require a separately approved Hub grant. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
 
 #### Scenario: A full destination after a good backup
 
@@ -59,14 +59,21 @@ When a backup fails for lack of room, the command SHALL say that the destination
 - **THEN** each returns the same recorded times, outcome and alert
 - **AND** after removal as instance admin both refuse with `urn:stube:problem:forbidden` (403) even with the original session
 
+#### Scenario: A manual archive is unreadable
+
+- **WHEN** a manual dump exits successfully but its archive cannot be listed
+- **THEN** the command fails without publishing a complete manifest or advancing the last success
+- **AND** the recorded outcome is `failed` when the database is available
+
 #### Scenario: Recording fails
 
 - **WHEN** the outcome cannot be recorded
-- **THEN** the backup still succeeds and the log says so
+- **THEN** the run keeps its original result and the log warns that the server cannot show it
+- **AND** the command does not replay the outcome later, which could overwrite a newer success
 
 ### Requirement: An instance admin is told when backups stop
 
-The answer SHALL name an `alert`: `full` at once; `failing` when the last attempt failed and no backup was made for more than 48 hours, or ever; `stopped` when the last success is older than 8 days. With no recorded attempt it SHALL name none. The web shell SHALL show it to instance admins on every page, each closable for a day, and link to the backups, which they reach without managing the household.
+The answer SHALL name the first applicable alert. Use `stopped` when the last success is older than eight days, `full` for a full destination, and `failing` for failure with no success in 48 hours or ever. Otherwise return no alert. The web shell SHALL show it on every page to instance admins, who can dismiss it for a day or open backups without managing the household.
 
 #### Scenario: One failed attempt
 
@@ -76,7 +83,7 @@ The answer SHALL name an `alert`: `full` at once; `failing` when the last attemp
 #### Scenario: The service stops
 
 - **WHEN** the last success is nine days old
-- **THEN** the alert is `stopped`, whatever the last outcome
+- **THEN** the alert is `stopped`, whatever the last outcome, and the report still names that outcome
 
 #### Scenario: An install without backups
 
@@ -170,7 +177,7 @@ With `--with-blobs` (or `[backup] with_blobs = true`), `stube backup create` SHA
 
 ### Requirement: Backup sets are private to the process user
 
-The `backups` directory, every set directory and every file in a set SHALL be created with modes `0700` and `0600` and owned by the process user, because a set holds every household's data. Neither the server nor any REST or MCP endpoint SHALL start, trigger, download or delete a backup. The admin status endpoint reads manifests only.
+The `backups` directory, every set directory and every file in a set SHALL be created with modes `0700` and `0600` and owned by the process user, because a set holds every household's data. Neither the server nor any REST or MCP endpoint SHALL start, trigger, download or delete a backup. The admin status endpoint reads only the database report.
 
 #### Scenario: Modes
 
@@ -203,8 +210,14 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 #### Scenario: Failure is visible
 
-- **WHEN** the dump fails because the database is down
+- **WHEN** the destination is unavailable and the database is reachable
 - **THEN** the scheduler logs the error, retries later, and `GET /api/v1/system/backup` shows that the attempt failed and when the last good backup ended
+
+#### Scenario: The database is unavailable throughout the attempt
+
+- **WHEN** the scheduler cannot connect to make the dump or record the failure
+- **THEN** it logs both failures and retries later
+- **AND** after database recovery the report retains the last recorded attempt until another attempt can be recorded
 
 ### Requirement: Backups can be verified, shallowly and deeply
 
