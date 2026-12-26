@@ -16,7 +16,11 @@ class RecoveryDrillTest(unittest.TestCase):
         self.assertIn("deploy/tests/recovery_ci.sh", jobs["restore-drill"])
         self.assertIn("restore-drill", jobs["ci"])
         script = (ROOT / "deploy/tests/recovery_ci.sh").read_text()
-        self.assertIn("runuser -u postgres -- bash deploy/tests/recovery.sh", script)
+        self.assertIn("runuser -u postgres -- ", script)
+        self.assertIn("bash deploy/tests/recovery.sh", script)
+        # Debian's /usr/bin/pg_restore is a wrapper that picks its program by the name it is
+        # called by, and the drill calls it through a link of another name.
+        self.assertIn('PATH="/usr/lib/postgresql/$PG_MAJOR/bin:$PATH"', script)
 
 
 if __name__ == "__main__":
