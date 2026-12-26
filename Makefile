@@ -41,7 +41,7 @@ dart-check-packages:
 	cd clients && dart format --set-exit-if-changed .
 	cd clients && flutter analyze --fatal-infos
 	cd clients/packages/stube_core && dart test
-	cd clients/apps/desktop && dart test
+	cd clients/apps/desktop && flutter test
 	cd clients/packages/stube_tokens && dart test
 	cd clients/packages/stube_api && dart test
 	cd clients/tools/stube_api_gen && dart test
