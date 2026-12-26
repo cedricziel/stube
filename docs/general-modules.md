@@ -335,6 +335,8 @@ Offline copies stay on this Mac even if someone revokes your access to the folde
 
 In Hub, go to **Settings → Offline folder**. Choose a folder directly in Files Home, then choose **Create private copy**. Hub creates a new folder in its own Documents area. Choose **Open in Finder** to locate it.
 
-Choose **Check now** to receive missing documents up to 16 MiB. Hub skips subfolders and leaves different copies untouched. Edits and new files on your Mac stay local. Save them separately before removing Hub. To end the pairing, note the folder location in Finder and choose **Stop and keep files**. This works even if Files denies access.
+Choose **Check now** to receive missing documents up to 16 MiB. Hub skips subfolders and leaves different copies untouched. New files stay local. Save them separately before removing Hub. To end the pairing, note the folder location in Finder and choose **Stop and keep files**. This works even if Files denies access. Hub saves interrupted sends in separate **Unsent-** folders in Hub’s Documents before disconnecting.
 
 Reopen **Offline folder** to see edits since the last check, even without Wi-Fi. **Pending** counts local changes to previously verified documents. **Need review** includes unavailable files and differences with no trusted baseline. Neither count means Hub has uploaded anything.
+
+With a signed-in session that allows uploads, choose **Review edit** under a pending document. Check the file and Home folder, then choose **Send** to replace the copy for everyone with access. **Cancel** leaves Files unchanged. **Stop** interrupts a send but cannot undo a replacement already received by Files. If Hub cannot confirm the result, check both copies before trying again. Older servers without guarded replacement stay receive-only.

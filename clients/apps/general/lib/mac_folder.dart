@@ -5,16 +5,23 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/mac_journal.dart';
+import 'package:stube_core/offline_draft.dart';
+import 'package:stube_core/reviewed_edit.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
+
+import 'mac_edit_page.dart';
+import 'mac_snapshot.dart';
 
 /// One private offline copy per account and household on this Mac.
 class MacFolderPage extends StatefulWidget {
   /// Open the folder for the current household.
   const MacFolderPage({
     required this.storage,
+    this.documents = getApplicationDocumentsDirectory,
     required this.session,
     required this.household,
     required this.httpClient,
@@ -25,6 +32,9 @@ class MacFolderPage extends StatefulWidget {
 
   /// Account-private metadata outside the editable folder.
   final Directory storage;
+
+  /// Sandbox Documents, outside the paired directory.
+  final Future<Directory> Function() documents;
 
   /// Signed-in member.
   final AccountSession session;
@@ -69,6 +79,118 @@ class _MacFolderState extends State<MacFolderPage> {
   };
 
   String? _summary;
+  List<VerifiedDocument> _pending = [];
+  EditConsent? _consent;
+  ReviewedEdit? _attempt;
+  Future<EditOutcome>? _sending;
+
+  EditScope get _live => (
+    account: widget.session.record.accountKey,
+    household: widget.household,
+    binding: _binding!['identity']!,
+  );
+  Directory get _drafts {
+    final key = digest(
+      utf8.encode(
+        jsonEncode([
+          _scope,
+          _binding!['folder'],
+          _binding!['name'],
+          _live.binding,
+        ]),
+      ),
+    );
+    return Directory('${widget.storage.path}/edit-$key');
+  }
+
+  Directory _base(VerifiedDocument doc) =>
+      Directory('${_drafts.path}/${digest(utf8.encode(doc.id))}');
+
+  Future<LocalEdit?> _read(VerifiedDocument doc) => readMacSnapshot(
+    scope: _scope,
+    folder: _binding!['folder']!,
+    destination: _binding!['name']!,
+    directoryIdentity: _live.binding,
+    name: doc.name,
+  );
+
+  void _review(VerifiedDocument doc) => unawaited(
+    _run('Reading edit…', (_, run) async {
+      final local = await _read(doc);
+      if (local == null || !_active(run) || digest(local.bytes) == doc.hash) {
+        return 'The copy changed. Check again.';
+      }
+      _consent = (
+        scope: _live,
+        destination: _binding!['source']!,
+        review: (
+          folder: _binding!['folder']!,
+          document: doc,
+          identity: local.identity,
+          hash: digest(local.bytes),
+        ),
+      );
+      return '';
+    }),
+  );
+
+  Future<EditOutcome> _send(
+    EditConsent approved,
+    ValueChanged<int> progress,
+  ) async {
+    final run = _generation;
+    if (!_active(run) || _consent != approved) return EditOutcome.retained;
+    final doc = approved.review.document;
+    final base = _base(doc);
+    final attempt = _attempt = _source(run).reviewedEdit(
+      approved: approved,
+      current: () => _active(run) ? _live : null,
+      base: base,
+      store: DraftUploadStore(base),
+      read: () => _read(doc),
+      onProgress: progress,
+    );
+    try {
+      final result = await attempt.attempt();
+      if (_active(run) &&
+          (result == EditOutcome.verified || result == EditOutcome.laterEdit)) {
+        await attempt.commitTo(_journal());
+      }
+      return result;
+    } on Object {
+      return EditOutcome.retained;
+    }
+  }
+
+  void _closeReview() {
+    _consent = null;
+    unawaited(
+      _run('Checking local edits…', (_, run) async {
+        await _sending;
+        if (_active(run)) await _inspect(_journal(), run);
+        return '';
+      }),
+    );
+  }
+
+  Future<void> _recover(int run) async {
+    await _sending;
+    if (!_active(run) || !_drafts.existsSync()) return;
+    for (final base
+        in _drafts.listSync(followLinks: false).whereType<Directory>()) {
+      if (!_active(run)) return;
+      final draft = await OfflineDraft.restore(base);
+      if (draft == null || !_active(run)) continue;
+      if (draft.folder != _binding!['folder'] ||
+          _base(draft.document).path != base.path) {
+        throw const FormatException('Unexpected draft');
+      }
+      final documents = await widget.documents();
+      if (!_active(run)) return;
+      await draft.recover(documents);
+    }
+  }
+
   MacJournal _journal() => MacJournal.open(
     widget.storage,
     _scope,
@@ -81,14 +203,16 @@ class _MacFolderState extends State<MacFolderPage> {
     if (checked == null && journal.entries.isEmpty && journal.review == 0) {
       return;
     }
+    final edits = <VerifiedDocument>[];
     final counts = await journal.inspect((name) {
       if (!_active(run)) throw StateError('Stopped');
       return _channel.invokeMethod<Uint8List>('inspect', {
         ..._args,
         'name': name,
       });
-    });
+    }, onPending: edits.add);
     if (!_active(run)) return;
+    _pending = edits;
     if (checked == null) {
       _summary =
           '${counts.pending} pending · ${counts.review} need review\nNo completed check yet.';
@@ -108,6 +232,9 @@ class _MacFolderState extends State<MacFolderPage> {
     if (_visible == visible) return;
     _visible = visible;
     _generation++;
+    _attempt?.stop();
+    _consent = null;
+    _pending = [];
     if (!visible) return;
     _summary = null;
     _binding = null;
@@ -138,6 +265,13 @@ class _MacFolderState extends State<MacFolderPage> {
         : 'Choose a folder in Home.';
   }
 
+  DesktopFolder _source(int run) => DesktopFolder.forSession(
+    widget.session,
+    httpClient: widget.httpClient,
+    isCurrent: () => _active(run),
+    onAuthenticationFailure: widget.onAuthenticationFailure,
+  );
+
   Future<void> _run(
     String message,
     Future<String> Function(DesktopFolder, int) task,
@@ -147,12 +281,7 @@ class _MacFolderState extends State<MacFolderPage> {
       _busy = true;
       _message = message;
     });
-    final source = DesktopFolder.forSession(
-      widget.session,
-      httpClient: widget.httpClient,
-      isCurrent: () => _active(run),
-      onAuthenticationFailure: widget.onAuthenticationFailure,
-    );
+    final source = _source(run);
     try {
       final result = await task(source, run);
       if (_active(run)) _message = result;
@@ -224,6 +353,12 @@ class _MacFolderState extends State<MacFolderPage> {
       _run('Stopping…', (source, run) async {
         final folder = _binding!['folder']!;
         final binding = _binding!;
+        try {
+          await _recover(run);
+        } on Object {
+          return 'Could not save an unsent copy. The folder is still paired. Free space and try Stop again.';
+        }
+        if (!_active(run)) return '';
         await _channel.invokeMethod<bool>('stop', _args);
         try {
           MacJournal.open(
@@ -238,6 +373,7 @@ class _MacFolderState extends State<MacFolderPage> {
         }
         if (!_active(run)) return '';
         setState(() {
+          _pending = [];
           _summary = null;
           _binding = null;
           _choices = [];
@@ -254,7 +390,19 @@ class _MacFolderState extends State<MacFolderPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    if (_consent case final consent?) {
+      return MacEditPage(
+        consent: consent,
+        close: _closeReview,
+        stop: () => _attempt?.stop(),
+        send: (approved, progress) => _sending = _send(approved, progress),
+      );
+    }
+    return _folderPage(context);
+  }
+
+  Widget _folderPage(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Offline folder')),
     body: StubeActionPage(
       body: Column(
@@ -269,7 +417,7 @@ class _MacFolderState extends State<MacFolderPage> {
             Text('Home / ${_choice!.name}'),
           if (_binding != null || _choice != null)
             const Text(
-              'Hub receives missing documents up to 16 MiB directly in this folder. Subfolders are skipped. Local edits stay on this Mac and are never uploaded or replaced.',
+              'Hub receives missing documents up to 16 MiB directly in this folder. Subfolders are skipped. New files stay local. Only Send replaces a document in Files.',
             ),
           if (_choice != null)
             const Text(
@@ -277,6 +425,16 @@ class _MacFolderState extends State<MacFolderPage> {
               'If you share or lose this Mac, someone else could read them.\n\n'
               'Create a new private folder in Hub’s Documents on this Mac?',
             ),
+          if (!_busy &&
+              _binding?['source']?.isNotEmpty == true &&
+              widget.session.tokens.hasScope('core:write') &&
+              widget.session.tokens.hasScope('files:write'))
+            for (final doc in _pending)
+              StubeValueTile(
+                title: doc.name,
+                value: 'Review edit',
+                onTap: () => _review(doc),
+              ),
           if (_message.isNotEmpty)
             Semantics(liveRegion: true, child: Text(_message)),
           if (!_busy && _binding == null && _choice == null)

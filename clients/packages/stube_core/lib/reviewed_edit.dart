@@ -1,5 +1,4 @@
 /// One foreground attempt for a previously verified desktop document.
-/// Not connected to Hub until the Files guard and native consent checks land.
 library;
 
 import 'dart:async';
@@ -81,6 +80,16 @@ final class ReviewedEdit {
   final UploadStateStore _store;
   final void Function(int)? _onProgress;
   final _stopped = Completer<void>();
+
+  (OfflineDraft, FilesNode)? _verified;
+
+  /// Save the observed version before retiring this exact draft.
+  Future<void> commitTo(MacJournal journal) async {
+    final (draft, node) = _verified!;
+    if (!_active()) return;
+    journal.record(node, true);
+    await draft.finish();
+  }
 
   bool _active() => !_stopped.isCompleted && _isCurrent();
 
@@ -247,7 +256,12 @@ final class ReviewedEdit {
     if (!_active() || live == null || live.identity != identity) {
       return EditOutcome.review;
     }
-    return switch (draft.reconcile(node, live.bytes)) {
+    final decision = draft.reconcile(node, live.bytes);
+    if (decision == DraftDecision.confirmed ||
+        decision == DraftDecision.laterEdit) {
+      _verified = (draft, node);
+    }
+    return switch (decision) {
       DraftDecision.confirmed => EditOutcome.verified,
       DraftDecision.laterEdit => EditOutcome.laterEdit,
       DraftDecision.retry => null,
