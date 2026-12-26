@@ -28,4 +28,4 @@
 ## 6. Start in the browser and export ciphertext in Hub
 
 - [x] 6.1 Start with `requires confirmation and reselection of a generated key` and `passes only the encrypted original ID to Hub`. Keep device-local keys out of the bridge.
-- [ ] 6.2 Check the built bundle in the touch host, run focused checks and verify. Require CI and isolated review.
+- [x] 6.2 Check the built bundle in the touch host, run focused checks and verify. Require CI and isolated review.
