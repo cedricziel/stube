@@ -223,6 +223,58 @@ describe("UploadQueue", () => {
     expect(queue.busy).toBe(false);
   });
 
+  it("more_files_keep_the_failed_rows", async () => {
+    const { server, queue, states } = setup();
+    let large = true;
+    server.answer.on = (call) =>
+      call.route === UPLOADS && large ? server.problem(413) : null;
+    queue.add([photo("a.jpg")]);
+    await queue.idle();
+    large = false;
+    queue.add([photo("b.jpg")]);
+    await queue.idle();
+    queue.add([photo("c.jpg")]);
+    await queue.idle();
+    expect(queue.items.map((item) => item.name)).toEqual(["a.jpg", "c.jpg"]);
+    expect(states()).toEqual(["failed", "done"]);
+  });
+
+  it("a_blob_the_server_dropped_is_sent_again", async () => {
+    const { server, queue, states } = setup();
+    let gone = true;
+    server.answer.on = (call) =>
+      call.route === FILES && gone ? server.problem(404) : null;
+    queue.add([photo()]);
+    await queue.idle();
+    expect(states()).toEqual(["failed"]);
+    gone = false;
+    queue.retry(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(states()).toEqual(["done"]);
+    expect(server.routes(UPLOADS)).toHaveLength(2);
+    expect(server.routes("PATCH ")).toHaveLength(2);
+  });
+
+  it("cancel_after_the_save_says_it_is_in_the_library", async () => {
+    const server = fakeServer();
+    server.answer.indexes = false;
+    const queue: UploadQueue = new UploadQueue({
+      hash: () => Promise.resolve(HASH),
+      pause: () => {
+        queue.cancel(queue.items[0]?.id ?? "");
+        return Promise.resolve();
+      },
+    });
+    queue.attach({ api: server.api, progress: vi.fn() });
+    queue.add([photo()], { album: ALBUM });
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({
+      state: "cancelled",
+      note: "In your library, not in the album",
+    });
+    expect(server.routes(ADDS)).toEqual([]);
+  });
+
   it("cancel_leaves_the_others", async () => {
     const { queue, states } = setup();
     queue.add([photo("a.jpg"), photo("b.jpg")]);

@@ -136,7 +136,7 @@ The client SHALL show progress per file and overall, let the person cancel one f
 
 ### Requirement: Named upload failures
 
-A 413 SHALL fail only its file, named as too large. A 507 SHALL fail its file and every file still queued with the reason that storage is full, without sending the queued ones. Failed files SHALL be retryable.
+A 413 SHALL fail only its file, named as too large. A 507 SHALL fail its file and every file still queued with the reason that storage is full, without sending the queued ones. Failed files SHALL be retryable and SHALL stay listed when more files are added. A retry after the create answered 404 SHALL send the bytes again. A file cancelled after it was saved SHALL say that it is in the library and not in the album.
 
 #### Scenario: Too large
 

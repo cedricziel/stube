@@ -162,8 +162,13 @@ export class UploadQueue {
   }
 
   add(files: readonly File[], { album }: { album?: string } = {}): void {
-    // Finished rows of earlier batches make room for this one.
-    if (!this.busy) this.#items.length = 0;
+    // Finished rows make room for this batch; failed ones stay, with their Retry.
+    if (!this.busy)
+      this.#items.splice(
+        0,
+        this.#items.length,
+        ...this.#items.filter((item) => item.state === "failed"),
+      );
     const batch: Batch = {
       album: album ?? null,
       acknowledged: false,
@@ -223,6 +228,7 @@ export class UploadQueue {
     const item = this.#items.find((i) => i.id === id);
     if (!item || item.state === "done" || item.state === "cancelled") return;
     item.state = "cancelled";
+    item.note = item.saved ? "In your library, not in the album" : null;
     item.controller.abort();
     const api = this.#host?.api;
     if (api && item.location && !item.blob)
@@ -453,6 +459,12 @@ export class UploadQueue {
       // The server stores a definite refusal under the key; only a new one asks again.
       if (!retriesWithSameKey(error))
         item.createKey = `"${crypto.randomUUID()}"`;
+      // The answer for a blob the server no longer holds: a retry sends the bytes again.
+      if (error instanceof ProblemError && error.status === 404) {
+        item.blob = null;
+        item.location = null;
+        item.sent = 0;
+      }
       throw error;
     }
     item.saved = true;
@@ -473,6 +485,7 @@ export class UploadQueue {
     let asset = await this.#lookUp(api, item.hash, signal);
     for (let wait = 1000; !asset && now() < deadline; wait *= 2) {
       await pause(Math.min(wait, 16_000), signal);
+      signal.throwIfAborted();
       asset = await this.#lookUp(api, item.hash, signal);
     }
     if (!asset) throw new Stop("Uploaded, not yet in the album");

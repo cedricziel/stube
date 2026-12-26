@@ -62,6 +62,8 @@ The list is the one in `media_kind` and `extension_kind` (`stube-photos/src/inge
 | ---------------------------------------------- | ---------------------------------------------------------------------------------- |
 | 413 `urn:stube:problem:payload-too-large`      | That file fails, named as too large. Others continue.                              |
 | 507 `urn:stube:problem:insufficient-storage`   | That file and all still queued fail with this reason. Each can be retried.         |
+| Create 404                                     | The server may no longer hold the blob. A retry sends the bytes again.            |
+| Cancel while only the album step is left       | The row says "In your library, not in the album".                                  |
 | Album add 403 or 404, or a skipped asset       | The file stays in the library. The row says so, and retry repeats only the add.    |
 | No asset after 2 minutes                       | "Uploaded, not yet in the album". Retry repeats only step 6.                       |
 
