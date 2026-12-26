@@ -528,4 +528,20 @@ describe("launcher panel pictures and paths", () => {
       `${subtitle} · Meet at Marienplatz`,
     );
   });
+
+  it("cuts_the_found_words_before_any_folder", async () => {
+    const snippet = "found word ".repeat(40);
+    showLauncher(
+      answer([], [{ ...trip[0], subtitle: "Home › Docs", snippet }]),
+      withModules,
+    );
+    typeQuery("Marienplatz");
+    await expect.poll(() => document.body.textContent).toContain("Docs");
+    const folder = at("[role=option] .above");
+    const text = document.createRange();
+    text.selectNodeContents(folder);
+    expect(folder.getBoundingClientRect().width).toBeGreaterThanOrEqual(
+      text.getBoundingClientRect().width - 0.01,
+    );
+  });
 });

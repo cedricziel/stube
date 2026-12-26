@@ -545,7 +545,8 @@
   }
 
   .line .found {
-    flex: 0 100 auto;
+    /* Only what the path leaves: a folder loses nothing to these words. */
+    flex: 1 1 0;
     min-inline-size: 0;
   }
 
