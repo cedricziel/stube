@@ -715,6 +715,59 @@ mod tests {
         assert_eq!(counts(&with_clip), (Some(1), Some(21)), "{with_clip}");
     }
 
+    #[tokio::test]
+    async fn a_clip_the_caller_may_not_view_is_in_neither_count() {
+        use stube_sdk::authz::{TupleKey, TupleWrite};
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Download private clip").await;
+        let owner = member(db, home, "member").await;
+        let friend = member(db, home, "member").await;
+        let h = harness(db);
+        let (still, _clip, still_file) = live_photo(db, home, &owner).await;
+        let mut tx = begin(db, home).await;
+        // The friend may view the still's file and not the clip's.
+        let view = TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", still_file),
+            "viewer",
+            crate::http::tests::account(&friend),
+        ));
+        crate::test_support::engine()
+            .write(&mut tx, &owner, &[view], &[])
+            .await
+            .unwrap();
+        let album = album_of(&h, &mut tx, &owner, "Live").await;
+        item(&mut tx, album, still, &owner).await;
+        share_album(&mut tx, &owner, album, &friend, &[still]).await;
+        versioned(&mut tx).await;
+        tx.commit().await.unwrap();
+
+        let selection = serde_json::json!({"assets": [global(still)]});
+        let whole = serde_json::json!({"album": album_global(album)});
+        let (_, friends_selection) = ask(db, &friend, selection.clone()).await;
+        let (_, friends_album) = ask(db, &friend, whole.clone()).await;
+        let (_, owners_selection) = ask(db, &owner, selection).await;
+        let (_, owners_album) = ask(db, &owner, whole).await;
+
+        // The still is a photo of 4 bytes; the clip of 17 is the owner's alone.
+        assert_eq!(
+            counts(&friends_selection),
+            (Some(1), Some(4)),
+            "{friends_selection}"
+        );
+        assert_eq!(
+            counts(&friends_album),
+            (Some(1), Some(4)),
+            "{friends_album}"
+        );
+        assert_eq!(
+            counts(&owners_selection),
+            (Some(1), Some(21)),
+            "{owners_selection}"
+        );
+        assert_eq!(counts(&owners_album), (Some(1), Some(21)), "{owners_album}");
+    }
+
     #[test]
     fn names_of_albums_are_cleaned() {
         assert_eq!(album_zip_name("Summer 2026"), "Summer 2026.zip");
