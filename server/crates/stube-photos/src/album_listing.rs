@@ -107,8 +107,8 @@ pub(crate) async fn list_assets(
     page: &PageRequest,
     max_set: u32,
 ) -> Result<Page<PhotosTimelineBucketItem>, Problem> {
-    let readable = readable_album(ctx, tx, principal, album, false).await?;
-    let sort = readable.sort.clone();
+    let opened = Opened::new(ctx, tx, principal, album, max_set).await?;
+    let sort = opened.readable.sort.clone();
     let fingerprint = query_fingerprint(&serde_json::json!({ "album": album, "sort": sort }))?;
     let after: Option<ItemCursor> = page
         .cursor
@@ -120,55 +120,16 @@ pub(crate) async fn list_assets(
             })
         })
         .transpose()?;
-    let account = readable.account;
-    let Entries {
-        shown,
-        playable_among,
-        mine,
-        failing,
-    } = entries(ctx, tx, principal, &readable, album, max_set).await?;
     let limit = i64::from(page.limit());
-    let (column, cast, direction, comparison) = match sort.as_str() {
-        "taken_asc" => ("a.taken_local", "timestamp", "ASC", ">"),
-        "added_desc" => ("i.added_at", "timestamptz", "DESC", "<"),
-        _ => ("a.taken_local", "timestamp", "DESC", "<"),
-    };
-    let statement = format!(
-        "SELECT a.id, a.taken_local, a.width, a.height, a.kind, a.duration_ms, \
-           shown.favourite, shown.archived, \
-           a.thumbhash, \
-           COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
-                     WHERE d.household_id = a.household_id AND d.asset_id = a.id \
-                       AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v, \
-           {column}::text AS sort_key, i.added_by \
-         FROM unnest($1::uuid[], $2::bool[], $7::bool[], $9::bool[]) \
-              AS shown(id, favourite, archived, mine) \
-         CROSS JOIN LATERAL (SELECT i.household_id, i.asset_id, i.added_at, i.added_by FROM album_items i \
-           WHERE i.asset_id = shown.id AND i.album_id = $3 \
-           ORDER BY (i.added_by = $8 AND shown.mine) DESC, \
-             EXISTS (SELECT 1 FROM unnest($10::uuid[], $11::uuid[]) AS f(asset, adder) \
-                      WHERE f.asset = i.asset_id AND f.adder = i.added_by), \
-             i.added_at, i.added_by LIMIT 1) i \
-         JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
-         WHERE a.trashed_at IS NULL \
-           AND ($4::text IS NULL OR ({column}, a.id) {comparison} ($4::{cast}, $5)) \
-         ORDER BY {column} {direction}, a.id {direction} LIMIT $6"
-    );
-    let mut rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
-        .bind(&shown.ids)
-        .bind(&shown.favourite)
-        .bind(album)
-        .bind(after.as_ref().map(|after| after.key.clone()))
-        .bind(after.as_ref().map(|after| after.id))
-        .bind(limit + 1)
-        .bind(&shown.archived)
-        .bind(account)
-        .bind(&mine)
-        .bind(failing.iter().map(|(asset, _)| *asset).collect::<Vec<_>>())
-        .bind(failing.iter().map(|(_, adder)| *adder).collect::<Vec<_>>())
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    let mut rows: Vec<Row> = opened
+        .rows(
+            tx,
+            &statement(&sort, PAGED),
+            album,
+            after.as_ref(),
+            limit + 1,
+        )
+        .await?;
     let has_more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
     if has_more {
         rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
@@ -186,7 +147,7 @@ pub(crate) async fn list_assets(
     };
     let (items, adders): (Vec<PhotosTimelineBucketItemRow>, Vec<Uuid>) =
         rows.into_iter().map(|row| (row.item, row.added_by)).unzip();
-    let playable = playable_stills(tx, principal, &playable_among, &items).await?;
+    let playable = playable_stills(tx, principal, &opened.entries.playable_among, &items).await?;
     let items = items
         .into_iter()
         .zip(adders)
@@ -197,6 +158,112 @@ pub(crate) async fn list_assets(
         })
         .collect::<Result<Vec<_>, Problem>>()?;
     Ok(Page { items, next_cursor })
+}
+
+/// The ids of every photo the album shows the caller, in the album's `sort`: the listing of
+/// [`list_assets`] in one read, without paging. The access work of [`Opened::new`] is done once,
+/// so a download of a large album does not repeat it for each page.
+pub(crate) async fn list_ids(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    max_set: u32,
+) -> Result<Vec<Uuid>, Problem> {
+    let opened = Opened::new(ctx, tx, principal, album, max_set).await?;
+    let sort = opened.readable.sort.clone();
+    let rows: Vec<(Uuid,)> = opened
+        .rows(tx, &statement(&sort, IDS), album, None, i64::MAX)
+        .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+/// An album opened for its reader: the gate passed and what it shows worked out once.
+struct Opened {
+    readable: Readable,
+    entries: Entries,
+}
+
+/// What a statement of [`statement`] selects.
+const PAGED: &str = "a.id, a.taken_local, a.width, a.height, a.kind, a.duration_ms, \
+     shown.favourite, shown.archived, a.thumbhash, \
+     COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
+               WHERE d.household_id = a.household_id AND d.asset_id = a.id \
+                 AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v, \
+     {column}::text AS sort_key, i.added_by";
+const IDS: &str = "a.id";
+
+/// The statement that lists what an album shows, in the album's order, from the cursor on.
+fn statement(sort: &str, select: &str) -> String {
+    let (column, cast, direction, comparison) = match sort {
+        "taken_asc" => ("a.taken_local", "timestamp", "ASC", ">"),
+        "added_desc" => ("i.added_at", "timestamptz", "DESC", "<"),
+        _ => ("a.taken_local", "timestamp", "DESC", "<"),
+    };
+    let select = select.replace("{column}", column);
+    format!(
+        "SELECT {select} \
+         FROM unnest($1::uuid[], $2::bool[], $7::bool[], $9::bool[]) \
+              AS shown(id, favourite, archived, mine) \
+         CROSS JOIN LATERAL (SELECT i.household_id, i.asset_id, i.added_at, i.added_by FROM album_items i \
+           WHERE i.asset_id = shown.id AND i.album_id = $3 \
+           ORDER BY (i.added_by = $8 AND shown.mine) DESC, \
+             EXISTS (SELECT 1 FROM unnest($10::uuid[], $11::uuid[]) AS f(asset, adder) \
+                      WHERE f.asset = i.asset_id AND f.adder = i.added_by), \
+             i.added_at, i.added_by LIMIT 1) i \
+         JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
+         WHERE a.trashed_at IS NULL \
+           AND ($4::text IS NULL OR ({column}, a.id) {comparison} ($4::{cast}, $5)) \
+         ORDER BY {column} {direction}, a.id {direction} LIMIT $6"
+    )
+}
+
+impl Opened {
+    async fn new(
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        album: Uuid,
+        max_set: u32,
+    ) -> Result<Self, Problem> {
+        let readable = readable_album(ctx, tx, principal, album, false).await?;
+        let entries = entries(ctx, tx, principal, &readable, album, max_set).await?;
+        Ok(Self { readable, entries })
+    }
+
+    async fn rows<O>(
+        &self,
+        tx: &mut HouseholdTx,
+        statement: &str,
+        album: Uuid,
+        after: Option<&ItemCursor>,
+        limit: i64,
+    ) -> Result<Vec<O>, Problem>
+    where
+        O: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
+    {
+        let Entries {
+            shown,
+            mine,
+            failing,
+            ..
+        } = &self.entries;
+        sqlx::query_as(sqlx::AssertSqlSafe(statement.to_owned()))
+            .bind(&shown.ids)
+            .bind(&shown.favourite)
+            .bind(album)
+            .bind(after.map(|after| after.key.clone()))
+            .bind(after.map(|after| after.id))
+            .bind(limit)
+            .bind(&shown.archived)
+            .bind(self.readable.account)
+            .bind(mine)
+            .bind(failing.iter().map(|(asset, _)| *asset).collect::<Vec<_>>())
+            .bind(failing.iter().map(|(_, adder)| *adder).collect::<Vec<_>>())
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))
+    }
 }
 
 #[cfg(test)]

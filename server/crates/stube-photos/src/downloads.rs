@@ -12,7 +12,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde::{Deserialize, Serialize};
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
@@ -23,7 +23,7 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{IdempotencyMode, ModuleCtx, PageRequest, Principal};
+use stube_sdk::{IdempotencyMode, ModuleCtx, Principal};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -170,6 +170,25 @@ async fn stored(
     Ok(rows.into_iter().map(|row| (row.id, row)).collect())
 }
 
+/// Whether the caller holds `view` on each of `ids`, in order, in batches.
+async fn viewable(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    ids: &[Uuid],
+) -> Result<Vec<bool>, Problem> {
+    let authz = ctx.authz()?;
+    let mut allowed = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .map(|id| ObjectRef::new("photos/asset", *id))
+            .collect();
+        allowed.extend(authz.check_batch(tx, principal, "view", &objects).await?);
+    }
+    Ok(allowed)
+}
+
 /// The photos of `ids` the caller may read, in order: `view`, not in the trash, not hidden
 /// by the caller, and not a clip that its still withholds (as for `original_source`).
 async fn readable(
@@ -180,23 +199,25 @@ async fn readable(
 ) -> Result<Vec<Uuid>, Problem> {
     let account = principal.account_id().map(|account| account.uuid());
     let rows = stored(tx, account, ids).await?;
+    let candidates: Vec<&Stored> = ids
+        .iter()
+        .filter_map(|id| rows.get(id))
+        .filter(|row| !row.hidden)
+        .collect();
+    let asked: Vec<Uuid> = candidates.iter().map(|row| row.id).collect();
+    let allowed = viewable(ctx, tx, principal, &asked).await?;
     let authz = ctx.authz()?;
     let mut readable = Vec::new();
-    for id in ids {
-        let Some(row) = rows.get(id) else { continue };
-        if row.hidden
-            || !authz
-                .check(tx, principal, "view", &ObjectRef::new("photos/asset", *id))
-                .await?
-        {
+    for (row, allowed) in candidates.into_iter().zip(allowed) {
+        if !allowed {
             continue;
         }
         if let Some(still) = row.motion_of
-            && assets::still_withholds(tx, authz, principal, still, *id).await?
+            && assets::still_withholds(tx, authz, principal, still, row.id).await?
         {
             continue;
         }
-        readable.push(*id);
+        readable.push(row.id);
     }
     Ok(readable)
 }
@@ -216,16 +237,14 @@ async fn plan_of(
         .filter(|id| rows.get(id).is_some_and(|row| row.kind == "photo"))
         .copied()
         .collect();
-    let authz = ctx.authz()?;
-    let mut clips = HashMap::new();
-    for (still, clip) in motion::playable_clips(tx, account, &stills).await? {
-        if authz
-            .check(tx, principal, "view", &ObjectRef::new("photos/asset", clip))
-            .await?
-        {
-            clips.insert(still, clip);
-        }
-    }
+    let pairs = motion::playable_clips(tx, account, &stills).await?;
+    let clip_ids: Vec<Uuid> = pairs.iter().map(|(_, clip)| *clip).collect();
+    let allowed = viewable(ctx, tx, principal, &clip_ids).await?;
+    let clips: HashMap<Uuid, Uuid> = pairs
+        .into_iter()
+        .zip(allowed)
+        .filter_map(|(pair, allowed)| allowed.then_some(pair))
+        .collect();
     let clip_ids: Vec<Uuid> = clips.values().copied().collect();
     let clip_rows = stored(tx, account, &clip_ids).await?;
     let mut plan = Plan::default();
@@ -261,24 +280,7 @@ pub(crate) async fn plan_album(
     album: Uuid,
 ) -> Result<Plan, Problem> {
     let max_set = config(ctx)?.max_library_set;
-    let mut ids = Vec::new();
-    let mut page = PageRequest {
-        cursor: None,
-        limit: Some(stube_sdk::page::MAX_LIMIT),
-    };
-    loop {
-        let listed = album_listing::list_assets(ctx, tx, principal, album, &page, max_set).await?;
-        ids.extend(
-            listed
-                .items
-                .iter()
-                .filter_map(|item| album_items::asset_uuid(&item.id)),
-        );
-        match listed.next_cursor {
-            Some(cursor) => page.cursor = Some(cursor),
-            None => break,
-        }
-    }
+    let ids = album_listing::list_ids(ctx, tx, principal, album, max_set).await?;
     plan_of(ctx, tx, principal, &ids).await
 }
 
@@ -434,8 +436,8 @@ mod tests {
     use stube_sdk::principal::Jti;
 
     use super::*;
-    use crate::albums::tests::{album_of, harness, held, item, share_album};
-    use crate::http::tests::{asset, gateway_app, live_photo};
+    use crate::albums::tests::{album_of, harness, held, hide, item, share_album};
+    use crate::http::tests::{asset, gateway_app_in, live_photo};
     use crate::test_support::{begin, household, member, migrated};
 
     type Reply = (StatusCode, serde_json::Value);
@@ -464,9 +466,12 @@ mod tests {
             .header(http::header::CONTENT_TYPE, "application/json")
             .body(axum::body::Body::from(body.to_string()))
             .unwrap();
-        let response = tower::ServiceExt::oneshot(gateway_app(db, who.clone()), request)
-            .await
-            .unwrap();
+        let ctx = harness(db).ctx;
+        let sealer = std::sync::Arc::new(stube_testkit::fakes::NoSealer);
+        let idempotency: std::sync::Arc<dyn stube_sdk::Idempotency> =
+            std::sync::Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
+        let app = gateway_app_in(db, who.clone(), &idempotency, &|_| ctx.clone());
+        let response = tower::ServiceExt::oneshot(app, request).await.unwrap();
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
@@ -646,6 +651,68 @@ mod tests {
             StatusCode::NOT_FOUND,
             "an album that is not there answers alike"
         );
+    }
+
+    async fn trash(tx: &mut HouseholdTx, photo: Uuid) {
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(photo)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+
+    /// `(items, bytes)` of an answer.
+    fn counts(answer: &serde_json::Value) -> (Option<i64>, Option<i64>) {
+        (answer["items"].as_i64(), answer["bytes"].as_i64())
+    }
+
+    #[tokio::test]
+    async fn what_the_caller_may_not_read_is_in_neither_count() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Download unreadable").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let (still, clip, _) = live_photo(db, home, &owner).await;
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Mixed").await;
+        let mut photos = Vec::new();
+        for hour in 10..14 {
+            photos.push(held(&mut tx, album, &owner, &format!("2026-07-12 {hour}:00:00")).await);
+        }
+        let [kept, hidden, trashed, also_kept] = photos[..] else {
+            unreachable!()
+        };
+        versioned(&mut tx).await;
+        hide(&mut tx, hidden, &owner).await;
+        trash(&mut tx, trashed).await;
+        tx.commit().await.unwrap();
+        let both = [kept, hidden, trashed, also_kept].map(global);
+
+        let (_, selection) = ask(db, &owner, serde_json::json!({"assets": both})).await;
+        let (_, whole) = ask(
+            db,
+            &owner,
+            serde_json::json!({"album": album_global(album)}),
+        )
+        .await;
+        // A clip named on its own is the Live Photo's, so it is not a photo of its own.
+        let (_, clip_alone) = ask(db, &owner, serde_json::json!({"assets": [global(clip)]})).await;
+        let (_, with_clip) = ask(
+            db,
+            &owner,
+            serde_json::json!({"assets": [global(still), global(clip)]}),
+        )
+        .await;
+
+        assert_eq!(
+            counts(&selection),
+            (Some(2), Some(8)),
+            "selection {selection}"
+        );
+        assert_eq!(counts(&whole), (Some(2), Some(8)), "album {whole}");
+        assert_eq!(counts(&clip_alone), (Some(0), Some(0)), "{clip_alone}");
+        assert_eq!(counts(&with_clip), (Some(1), Some(21)), "{with_clip}");
     }
 
     #[test]
