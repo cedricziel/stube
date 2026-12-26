@@ -8,6 +8,7 @@
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import PhotosNav from "./PhotosNav.svelte";
+  import PhoneBackups from "./PhoneBackups.svelte";
   import Uploads from "./Uploads.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
@@ -1331,6 +1332,7 @@
         />
       {/if}
     </div>
+    {#if albumsAllowed}<PhoneBackups api={ctx.api} signal={ctx.signal} />{/if}
     {#if members}
       <div class="views" bind:this={views}>
         <RadioGroup

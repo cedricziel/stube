@@ -124,7 +124,7 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ## Check a phone backup
 
-In Stube Photos choose **Account → Backup → Phone backups**. Match the six characters next to **This phone** with the phone in the list. Only your account in the same household sees these reports. The first time, choose **Back up now** on the source phone and then **Refresh** on the other client.
+In Stube Photos choose **Account → Backup → Phone backups**. On the web open **Photos → Phone backups**. Match the six characters next to **This phone** with the phone in the list. Only your account in the same household sees these reports. The first time, choose **Back up now** on the source phone and then **Refresh** on the other client.
 
 The report shows when the phone last checked in and when a scan last finished. A scan can finish with failed or skipped items. Counts cover only media the phone could access and you selected. A Live Photo can count as two resources. Reports contain no filenames, photos or permission settings.
 
