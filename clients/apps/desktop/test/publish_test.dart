@@ -18,7 +18,7 @@ void main() {
   final requests = <http.Request>[];
   final versions = <String, String>{};
   var lost = false;
-  var forbidden = false;
+  int? refusal;
   var checks = 0;
   var second = false;
   var limited = false;
@@ -51,7 +51,8 @@ void main() {
     version = 1;
     lost = false;
     checks = 0;
-    forbidden = second = false;
+    refusal = null;
+    second = false;
     busy = rateLimited = race = false;
     body = 'train';
     client = StubeClient(
@@ -60,7 +61,7 @@ void main() {
         if (limited) return http.Response('{}', 429);
         if (request.url.path.endsWith('/check')) {
           checks++;
-          if (forbidden) return http.Response('{}', 403);
+          if (refusal != null) return http.Response('{}', refusal!);
           if (rateLimited) return http.Response('{}', 429);
           return json({
             'present': [
@@ -116,19 +117,26 @@ void main() {
     await pair.start(folder);
     draft = File('${pair.local.path}/Trip.txt')..writeAsStringSync('bus');
   });
-  test('forbidden_upload_stops_the_pass', () async {
-    second = true;
-    Pair.disconnect(home);
-    pair = Pair(home, client, owner);
-    await pair.start(folder);
-    for (final name in ['Trip.txt', 'Map.txt']) {
-      File('${pair.local.path}/$name').writeAsStringSync('bus');
-    }
-    forbidden = true;
-    await expectLater(pair.check(), throwsA(isA<SignedOut>()));
-    expect(checks, 1);
-    expect(requests, isEmpty);
-  });
+  for (final status in [403, 404]) {
+    test(
+      status == 403
+          ? 'forbidden_upload_stops_the_pass'
+          : 'missing_upload_stops_the_pass',
+      () async {
+        second = true;
+        Pair.disconnect(home);
+        pair = Pair(home, client, owner);
+        await pair.start(folder);
+        for (final name in ['Trip.txt', 'Map.txt']) {
+          File('${pair.local.path}/$name').writeAsStringSync('bus');
+        }
+        refusal = status;
+        await expectLater(pair.check(), throwsA(isA<SignedOut>()));
+        expect(checks, 1);
+        expect(requests, isEmpty);
+      },
+    );
+  }
   test('disconnect_retains_superseded_upload', () async {
     lost = true;
     await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
@@ -228,7 +236,8 @@ void main() {
     await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
     lost = false;
     checks = 0;
-    forbidden = second = false;
+    refusal = null;
+    second = false;
     busy = true;
     await pair.check();
     busy = false;

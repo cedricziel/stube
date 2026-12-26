@@ -117,6 +117,20 @@ void main() {
       expect(transfers, 0);
     }
   });
+  test('replacement_before_install_cannot_receive_bytes', () async {
+    final state = Directory('${home.path}/.stube-linux')..createSync();
+    final next = Pair(state, client, owner);
+    await next.start(folder, localName: 'Holiday');
+    final location = next.local;
+    location.renameSync('${home.path}/original');
+    home.createTempSync().renameSync(location.path);
+    expect(
+      () =>
+          install(location, 'private.txt', [1], staging: state, pairing: next),
+      throwsStateError,
+    );
+    expect(location.listSync(), isEmpty);
+  });
   test('replaced_destination_stops_before_transfer', () async {
     final state = Directory('${home.path}/.stube-linux')..createSync();
     final next = Pair(state, client, owner);

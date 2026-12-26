@@ -14,6 +14,9 @@ extension Tree on Pair {
     _save();
   }
 
+  T _inside<T>(Directory dir, T Function(int, Arena) action) =>
+      _pinned(dir, action, pairing: this);
+
   Directory _parent(String path) => File('${local.path}/$path').parent;
 
   Future<Map<String, FilesNode>> _remoteTree() async {
@@ -23,14 +26,7 @@ extension Tree on Pair {
       if (!seen.add(parent)) throw StateError('Repeated folder');
       final items = await children(FilesBackupClient(client), parent);
       final localNames = exists
-          ? _pinned(
-              Directory('${local.path}/$prefix'),
-              (fd, arena) =>
-                  Directory('/proc/self/fd/$fd')
-                      .listSync(followLinks: false)
-                      .map((f) => f.path.split('/').last)
-                      .toList(),
-            )
+          ? _listNames(Directory('${local.path}/$prefix'))
           : <String>[];
       final keys = <String>{...localNames, ...items.map((n) => n.name)};
       if (keys.map(_nameKey).toSet().length != keys.length) {
@@ -79,15 +75,17 @@ extension Tree on Pair {
     return nodes;
   }
 
+  List<String> _listNames(Directory dir) => _inside(
+    dir,
+    (fd, arena) =>
+        Directory('/proc/self/fd/$fd')
+            .listSync(followLinks: false)
+            .map((f) => f.path.split('/').last)
+            .toList(),
+  );
+
   List<String> _names(Directory dir) {
-    final names = _pinned(
-      dir,
-      (fd, arena) =>
-          Directory('/proc/self/fd/$fd')
-              .listSync(followLinks: false)
-              .map((f) => f.path.split('/').last)
-              .toList(),
-    );
+    final names = _listNames(dir);
     if (names.map(_nameKey).toSet().length != names.length) {
       throw StateError('Ambiguous local names');
     }
@@ -152,7 +150,7 @@ extension Tree on Pair {
       final kind = _kind(path);
       if (node.kind == 'folder') {
         if (kind == FileSystemEntityType.notFound) {
-          _pinned(
+          _inside(
             dir,
             (fd, arena) =>
                 Directory('/proc/self/fd/$fd/${node.name}').createSync(),
@@ -194,7 +192,7 @@ extension Tree on Pair {
     }
   }
 
-  FileSystemEntityType _kind(String path) => _pinned(
+  FileSystemEntityType _kind(String path) => _inside(
     _parent(path),
     (fd, arena) => FileSystemEntity.typeSync(
       '/proc/self/fd/$fd/${path.split('/').last}',

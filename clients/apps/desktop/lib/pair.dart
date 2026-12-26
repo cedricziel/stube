@@ -106,14 +106,14 @@ final class Pair {
   Future<void> start(String id, {String? localName}) async {
     if (folder != null) throw StateError('Already paired');
     final items = await children(FilesBackupClient(client), id);
-    final docs = localName == null
-        ? home.createTempSync('Documents-')
-        : _newDestination(home.parent, localName);
+    final (docs, identity) = localName == null
+        ? (home.createTempSync('Documents-'), null)
+        : _newDestination(home, localName);
     _data = {
       'owner': owner,
       'folder': id,
       'path': docs.path,
-      if (localName != null) 'directory': _identity(docs),
+      'directory': ?identity,
       'entries': <String, dynamic>{},
     };
     for (final node in items) {
@@ -180,8 +180,7 @@ final class Pair {
     for (final node in items.where((n) => !_entries.containsKey(n.name))) {
       report('Outside pairing in Files ${jsonEncode(node.name)}');
     }
-    for (final file in local.listSync(followLinks: false)) {
-      final name = file.path.split('/').last;
+    for (final name in _listNames(local)) {
       if (!_entries.containsKey(name)) {
         report('Outside pairing locally ${jsonEncode(name)}');
       }
@@ -196,7 +195,7 @@ final class Pair {
     final name = node.name;
     if ((node.size ?? 0) > 16 * 1024 * 1024) return 'Over 16 MiB in Files';
     final baseline = entry['hash'] as String?;
-    final bytes = _read(dir, name);
+    final bytes = _read(dir, name, pairing: this);
     if (entry['recovery'] != null) {
       return 'Review displaced draft in ${entry["recovery"]}';
     }
@@ -213,7 +212,7 @@ final class Pair {
       }
       final download = await _download(node);
       _directory(local);
-      install(dir, name, download, staging: home);
+      install(dir, name, download, staging: home, pairing: this);
     } else if (digest(bytes) != node.blake3) {
       if (digest(bytes) != baseline) {
         return node.blake3 == baseline
@@ -222,14 +221,14 @@ final class Pair {
       }
       final updated = await _download(node);
       _directory(local);
-      final latest = _read(dir, name);
+      final latest = _read(dir, name, pairing: this);
       if (latest == null || digest(latest) != baseline) {
         return 'Edited during download, both drafts kept';
       }
       final displaced = home.createTempSync('Previous-');
       entry['recovery'] = displaced.path;
       _save();
-      install(dir, name, updated, recovery: displaced);
+      install(dir, name, updated, recovery: displaced, pairing: this);
       final old = _read(displaced, name);
       if (old == null || digest(old) != baseline) {
         return 'Review displaced draft in ${displaced.path}';

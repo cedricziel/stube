@@ -32,57 +32,75 @@ const _noFollow = 0x20000;
 const _directoryFlag = 0x10000;
 const _nonBlock = 0x800;
 
-T _pinned<T>(Directory dir, T Function(int, Arena) action) => using((arena) {
-  var fd = _open(_cwd, '/'.toNativeUtf8(allocator: arena), _directoryFlag);
-  try {
-    for (final part
-        in dir.absolute.path.split('/').where((part) => part.isNotEmpty)) {
-      if (part == '..') throw StateError('Unsafe directory');
-      final next = _open(
-        fd,
-        part.toNativeUtf8(allocator: arena),
-        _directoryFlag | _noFollow,
-      );
-      if (next < 0) throw StateError('Folder missing or linked');
-      _close(fd);
-      fd = next;
-    }
-    return action(fd, arena);
-  } finally {
-    _close(fd);
-  }
-});
+T _pinned<T>(Directory dir, T Function(int, Arena) action, {Pair? pairing}) =>
+    using((arena) {
+      final expected = pairing?._data['directory'];
+      final root = expected == null
+          ? null
+          : Directory(pairing!.localPath).absolute.path;
+      var verified = root == null;
+      var path = '';
+      var fd = _open(_cwd, '/'.toNativeUtf8(allocator: arena), _directoryFlag);
+      try {
+        for (final part
+            in dir.absolute.path.split('/').where((part) => part.isNotEmpty)) {
+          if (part == '..') throw StateError('Unsafe directory');
+          final next = _open(
+            fd,
+            part.toNativeUtf8(allocator: arena),
+            _directoryFlag | _noFollow,
+          );
+          if (next < 0) throw StateError('Folder missing or linked');
+          _close(fd);
+          fd = next;
+          if (!verified) {
+            path += '/$part';
+            if (path == root) {
+              if (_descriptorIdentity(fd, arena) != expected) {
+                throw StateError('Local folder replaced');
+              }
+              verified = true;
+            }
+          }
+        }
+        if (!verified) throw StateError('Outside paired folder');
+        return action(fd, arena);
+      } finally {
+        _close(fd);
+      }
+    });
 
-List<int>? _read(Directory dir, String name) => _pinned(dir, (parent, arena) {
-  if (!safeName(name)) return null;
-  final fd = _open(
-    parent,
-    name.toNativeUtf8(allocator: arena),
-    _noFollow | _nonBlock,
-  );
-  if (fd < 0) return null;
-  try {
-    // Linux statx has a fixed layout independent of libc's struct stat.
-    final stat = arena<Uint8>(256);
-    if (_stat(fd, ''.toNativeUtf8(allocator: arena), 0x1000, 0x7ff, stat) !=
-            0 ||
-        stat.cast<Uint16>()[14] & 0xf000 != 0x8000 ||
-        stat.cast<Uint32>()[4] != 1 ||
-        stat.cast<Uint64>()[5] > 16 * 1024 * 1024) {
-      return null;
-    }
-    final file = File('/proc/self/fd/$fd').openSync();
-    try {
-      final size = stat.cast<Uint64>()[5];
-      final bytes = file.readSync(size + 1);
-      return bytes.length == size ? bytes : null;
-    } finally {
-      file.closeSync();
-    }
-  } finally {
-    _close(fd);
-  }
-});
+List<int>? _read(Directory dir, String name, {Pair? pairing}) =>
+    _pinned(dir, (parent, arena) {
+      if (!safeName(name)) return null;
+      final fd = _open(
+        parent,
+        name.toNativeUtf8(allocator: arena),
+        _noFollow | _nonBlock,
+      );
+      if (fd < 0) return null;
+      try {
+        // Linux statx has a fixed layout independent of libc's struct stat.
+        final stat = arena<Uint8>(256);
+        if (_stat(fd, ''.toNativeUtf8(allocator: arena), 0x1000, 0x7ff, stat) !=
+                0 ||
+            stat.cast<Uint16>()[14] & 0xf000 != 0x8000 ||
+            stat.cast<Uint32>()[4] != 1 ||
+            stat.cast<Uint64>()[5] > 16 * 1024 * 1024) {
+          return null;
+        }
+        final file = File('/proc/self/fd/$fd').openSync();
+        try {
+          final size = stat.cast<Uint64>()[5];
+          final bytes = file.readSync(size + 1);
+          return bytes.length == size ? bytes : null;
+        } finally {
+          file.closeSync();
+        }
+      } finally {
+        _close(fd);
+      }
+    }, pairing: pairing);
 
 /// Publish a verified download using RENAME_NOREPLACE or RENAME_EXCHANGE.
 /// The displaced inode survives a crash or a late local write.
@@ -92,6 +110,7 @@ Directory install(
   List<int> bytes, {
   Directory? recovery,
   Directory? staging,
+  Pair? pairing,
 }) {
   if (!safeName(name)) throw StateError('Invalid name');
   final exchange = recovery != null;
@@ -110,7 +129,7 @@ Directory install(
       if (!exchange) work.deleteSync(recursive: true);
       throw StateError('Cannot safely install');
     }
-  });
+  }, pairing: pairing);
   _flush(directory);
   if (!exchange) {
     work.deleteSync();
@@ -155,28 +174,34 @@ String _unicode(String name, {bool fold = false}) => using((arena) {
 });
 String _nameKey(String name) => _unicode(name, fold: true);
 
-final _mkdir = _libc
-    .lookupFunction<
-      Int32 Function(Int32, Pointer<Utf8>, Uint32),
-      int Function(int, Pointer<Utf8>, int)
-    >('mkdirat');
-
-Directory _newDestination(Directory parent, String name) {
+(Directory, String) _newDestination(Directory home, String name) {
   if (!safeName(name) || name != _unicode(name)) {
     throw StateError('Invalid local name');
   }
-  _pinned(parent, (fd, arena) {
-    // mkdirat fails on every existing entry, including dangling links.
-    const ownerOnly = 0x1c0; // 0700
-    if (_mkdir(fd, name.toNativeUtf8(allocator: arena), ownerOnly) != 0) {
+  final stage = home.createTempSync('.pairing-');
+  final identity = _identity(stage);
+  _pinned(home.parent, (fd, arena) {
+    // Record the private inode before publishing it. Never adopt an existing entry.
+    if (_rename(
+          _cwd,
+          stage.path.toNativeUtf8(allocator: arena),
+          fd,
+          name.toNativeUtf8(allocator: arena),
+          1,
+        ) !=
+        0) {
+      stage.deleteSync();
       throw StateError('Cannot create a new private folder');
     }
   });
-  _flush(parent);
-  return Directory('${parent.path}/$name');
+  _flush(home.parent);
+  _flush(home);
+  return (Directory('${home.parent.path}/$name'), identity);
 }
 
-String _identity(Directory dir) => _pinned(dir, (fd, arena) {
+String _identity(Directory dir) => _pinned(dir, _descriptorIdentity);
+
+String _descriptorIdentity(int fd, Arena arena) {
   final stat = arena<Uint8>(256);
   if (_stat(fd, ''.toNativeUtf8(allocator: arena), 0x1000, 0x7ff, stat) != 0 ||
       stat.cast<Uint16>()[14] & 63 != 0) {
@@ -185,4 +210,4 @@ String _identity(Directory dir) => _pinned(dir, (fd, arena) {
   // statx device major/minor and inode identify this directory across restarts.
   final words = stat.cast<Uint32>();
   return '${words[34]}:${words[35]}:${stat.cast<Uint64>()[4]}';
-});
+}
