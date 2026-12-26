@@ -116,6 +116,60 @@ void main() {
     );
   });
 
+  test(
+    'photo_info_shows_the_country_by_its_name_and_falls_back_to_its_code',
+    () async {
+      const assetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+      for (final (place, shown) in [
+        (
+          {
+            'city': 'Munich',
+            'region': 'Bavaria',
+            'country': 'DE',
+            'country_name': 'Germany',
+          },
+          'Munich, Bavaria, Germany',
+        ),
+        (
+          {'city': 'Munich', 'region': 'Bavaria', 'country': 'DE'},
+          'Munich, Bavaria, DE',
+        ),
+        ({'city': 'Konstanz', 'region': null, 'country': null}, 'Konstanz'),
+      ]) {
+        final contents = client(
+          MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'account_state': {
+                  'archived': false,
+                  'favourite': false,
+                  'hidden': false,
+                },
+                'camera': <String, Object?>{},
+                'file_name': 'a.jpg',
+                'has_motion': false,
+                'id': 'stube:photos:asset:$assetUuid',
+                'kind': 'photo',
+                'media_type': 'image/jpeg',
+                'place': place,
+                'revision': 1,
+                'size': 4,
+                'sources': {'taken': 'exif'},
+                'state': 'ready',
+                'taken_at': '2026-07-12T10:00:00Z',
+                'taken_local': '2026-07-12 10:00:00.0',
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            ),
+          ),
+        );
+
+        expect((await contents.photoInfo(assetUuid)).place, shown);
+      }
+    },
+  );
+
   test('owner_album_pages_and_thumbnails_use_active_session', () async {
     final requests = <http.Request>[];
     const assetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
