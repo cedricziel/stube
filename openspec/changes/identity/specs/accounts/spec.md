@@ -446,6 +446,45 @@ Being an instance admin SHALL NOT grant membership, tokens, or visibility into a
 - **WHEN** the same admin sends an authorization request with `household` = H
 - **THEN** the client is redirected with OAuth error `access_denied`
 
+### Requirement: Recovery codes offered after the first sign-in method
+
+When a person who had to add a sign-in method has added it and has no unused recovery code, the pages SHALL offer to show a set, with "Later" next to it. Nothing is generated until they ask. The codes can be copied or downloaded, and are never required. While an account has no unused code, `/account/security` SHALL say so.
+
+#### Scenario: Save after set-up or an invitation
+
+- **WHEN** a new account adds its passkey or password
+- **THEN** the next page offers the codes; showing them offers copy, download and "I saved them"
+
+#### Scenario: Later
+
+- **WHEN** the person chooses "Later", or leaves before asking for the codes
+- **THEN** no code exists and `/account/security` reminds them
+
+#### Scenario: Sign-in started by an app
+
+- **WHEN** an app's authorization request sent the person to sign in, they used a recovery code within 10 minutes, and they add a method
+- **THEN** the request resumes afterwards, also after "Later"
+
+#### Scenario: Nothing else chooses where to return
+
+- **WHEN** the browser visits a page while enrolment is pending, or the recovery sign-in carries an authorization request without a valid sign-in marker
+- **THEN** that request is not remembered
+
+#### Scenario: Another sign-in
+
+- **WHEN** the person signs out, or the browser signs in again another way
+- **THEN** the remembered request is forgotten
+
+#### Scenario: Codes already saved
+
+- **WHEN** a person who has unused codes adds a method
+- **THEN** there is no offer
+
+#### Scenario: No code at hand
+
+- **WHEN** a person opens the recovery-code sign-in page
+- **THEN** it says the person who runs the server can make a recovery link
+
 ### Requirement: Admin-issued account recovery
 
 An instance admin SHALL be able to issue a one-time recovery link for another account, valid 24 hours. This lets the admin take over that account, and the spec accepts it as the price of family-run recovery. Using the link revokes all sessions, refresh families, PATs, app passwords, passkeys, password, TOTP, recovery codes and federated links of the account, then requires a new credential. An audit entry is visible to the account and to the owners and admins of its households.

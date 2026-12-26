@@ -38,6 +38,7 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 - [x] 6.2 Update the `ui-components` skill for the shared panel.
 - [x] 6.3 Fixes from the first try in a phone browser: the panel names accounts from the member list, a dialog keeps to the window's width, and "My albums" marks shared albums; prove with `names_accounts_from_the_member_list_and_the_rest_from_resolve`, `keeps_to_a_phones_width`, `a_shared_album_says_so_on_its_card` and `back_on_the_list_the_card_says_it_is_shared`.
 - [x] 6.4 The household owners' list and delete of left-behind albums on the web; prove with `albums-left-behind.test.ts::a_household_owner_sees_the_albums_left_behind`, `nobody_else_is_asked_for_or_shown_them`, `delete_asks_first_and_says_what_stays` and `albums-left-behind.browser.test.ts::is_reached_asked_about_and_left_by_keyboard_and_fits`.
+- [x] 6.5 Land on "Shared with me", show what others add to an open album, and ask before a share ends; prove with `a_member_with_no_album_of_their_own_starts_on_shared_with_me`, `shows_new_photos_by_itself`, `reads_again_when_the_window_gets_focus`, `asks_nothing_while_the_page_is_hidden`, `asks_before_removing_where_the_owner_wants_that`, `stop_sharing_asks_first` (web and app). The question also says who keeps the album: `somebody_the_household_share_still_covers_is_not_said_to_lose_the_album`, `says_when_they_can_no_longer_add`, `somebody_the_household_still_covers_is_not_said_to_lose_it`; and `a_failed_quiet_read_says_nothing_and_keeps_the_photos`.
 
 ## 7. Photos app
 

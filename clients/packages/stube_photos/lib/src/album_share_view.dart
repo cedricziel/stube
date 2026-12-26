@@ -225,15 +225,57 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     );
   }
 
-  void _remove(AlbumShare share, String name) => unawaited(
-    _run(
+  Future<void> _remove(AlbumShare share, String name) async {
+    final stop = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          _isHousehold(share.subject)
+              ? 'Stop sharing with everyone in the household?'
+              : 'Stop sharing with $name?',
+        ),
+        content: Text(_afterStopping(share)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Stop sharing'),
+          ),
+        ],
+      ),
+    );
+    if (!_current || stop != true) return;
+    await _run(
       () => _repository.end(share.id),
       failure: 'Could not remove access.',
       done: () => _removed(share.subject, name),
-    ),
-  );
+    );
+  }
 
   /// What to say once the share with [subject] is gone.
+  /// Who keeps the album once [share] is gone, so the question claims no more than happens.
+  String _afterStopping(AlbumShare share) {
+    final shares = _sharing?.shares ?? const <AlbumShare>[];
+    if (_stillCovered(share.subject)) {
+      final everyone = shares.firstWhere((s) => _isHousehold(s.subject));
+      final losesAdding =
+          share.role == AlbumRole.add && everyone.role == AlbumRole.view;
+      return 'They can still see the album through “$_everyone”.'
+          '${losesAdding ? ' They can no longer add to it.' : ''}';
+    }
+    if (_isHousehold(share.subject) &&
+        shares.any((s) => !_isHousehold(s.subject))) {
+      return 'People you chose by name keep the album. The others lose it, '
+          'and what they added is no longer shown. Copies they saved stay '
+          'with them.';
+    }
+    return 'They lose the album, and the others no longer see what they '
+        'added. Copies they saved stay with them.';
+  }
+
   String _removed(String subject, String name) => _stillCovered(subject)
       ? '$name can still see this album through “$_everyone”.'
       : 'The album is no longer shared with $name.';
@@ -442,7 +484,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           name: name,
           everyone: _isHousehold(share.subject),
           action: 'Remove',
-          onPressed: (name) => _remove(share, name),
+          onPressed: (name) => unawaited(_remove(share, name)),
         ),
         if (_adding)
           if (share.role case final role?)
