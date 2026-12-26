@@ -51,7 +51,8 @@ String? photosSendCopyFailureMessage(
           'colour profile, cannot be rewritten safely. Turn off "Remove '
           'metadata" to send the original instead.',
     PhotosSendCopyStatus.tooLarge when video =>
-      'This video is too large to $what here. Open Stube in a browser to '
+      'This video is too large to ${action == PhotosCopyAction.save ? 'save' : 'send'} '
+          'here. Open Stube in a browser to '
           'download it.',
     PhotosSendCopyStatus.tooLarge =>
       'This $kind is too large to $what. $nothing',
