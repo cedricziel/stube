@@ -1962,7 +1962,7 @@ async fn apply_upsert(
            (household_id, object_id, kind, revision, title, body, lang, facets, created_at, \
             updated_at, generation, tsv, fold) \
          VALUES ($1, $2, $3, $4, $5, $6, $7::regconfig, $8::jsonb, $9, $10, $11, \
-           core.search_tsv($7::regconfig, $5, $6), 2) \
+           core.search_tsv3($7::regconfig, $5, $6), 3) \
          ON CONFLICT (household_id, object_id) DO UPDATE SET \
            kind = excluded.kind, revision = excluded.revision, title = excluded.title, \
            body = excluded.body, lang = excluded.lang, facets = excluded.facets, \

@@ -26,6 +26,11 @@ const MIGRATIONS: [Migration; 4] = [
         name: "search_prefix",
         sql: include_str!("../migrations/0004_search_prefix.sql"),
     },
+    Migration {
+        version: 5,
+        name: "search_letters",
+        sql: include_str!("../migrations/0005_search_letters.sql"),
+    },
 ];
 
 /// The search and activity tables' migrations, tracked as `core/search` in schema `core`.

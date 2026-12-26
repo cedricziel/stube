@@ -19,7 +19,8 @@ pub(crate) struct FacetDocument {
 const FACET_DOCUMENTS_SQL: &str = "\
   SELECT d.object_id, d.kind, d.facets \
   FROM core.search_documents d, \
-    (SELECT core.search_match_query($7::regconfig, $6, $9, $8) AS matching, \
+    (SELECT core.search_match_query3($7::regconfig, $6, $9, $8) AS matching, \
+            core.search_match_query($7::regconfig, $6, $9, $8) AS matching2, \
             websearch_to_tsquery($7::regconfig, $6) \
             || websearch_to_tsquery('simple', $6) AS legacy \
      OFFSET 0) q \
@@ -33,7 +34,8 @@ const FACET_DOCUMENTS_SQL: &str = "\
     AND ($4::timestamptz IS NULL OR d.updated_at >= $4) \
     AND ($5::timestamptz IS NULL OR d.updated_at <= $5) \
     AND ($6::text = '' \
-         OR (d.fold >= 2 AND d.tsv @@ q.matching) \
+         OR (d.fold >= 3 AND d.tsv @@ q.matching) \
+         OR (d.fold = 2 AND d.tsv @@ q.matching2) \
          OR (d.fold < 2 AND d.tsv @@ q.legacy))";
 
 pub(crate) async fn documents(
