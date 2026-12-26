@@ -144,7 +144,7 @@ Nothing in this change triggers a reindex, and the app cannot tell whether step 
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the repository root, on a Mac with the system Arial:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the repository root:
 
 ```sh
 cd clients/apps/photos
@@ -156,6 +156,6 @@ for state in idle results no-matches denied preview cannot-confirm turned-off no
 done
 ```
 
-The loop writes 27 PNGs into `/tmp/photos-search-captures`: every state at 390 by 844 and at 320 by 480 in the Day theme, and at 390 by 844 in the Evening theme. `TZ=UTC` makes the held time in the cannot-confirm capture read the same on every machine. Run the loop from `clients/apps/photos`, not from `clients/`: the screens use the app's own assets. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file; text widths differ slightly between fonts, so your render will not match the committed pixels there.
+The loop writes 27 PNGs into `/tmp/photos-search-captures`: every state at 390 by 844 and at 320 by 480 in the Day theme, and at 390 by 844 in the Evening theme. `TZ=UTC` makes the held time in the cannot-confirm capture read the same on every machine. Run the loop from `clients/apps/photos`, not from `clients/`: the screens use the app's own assets. A render draws text with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial, so your render will not match their pixels.
 
 `clients/apps/photos/test/photos_search_capture_test.dart` renders the same states in every normal test run. It checks the three-column grid at 390 dp and at 320 dp, the reachable Back button, that no control is inactive and every disabled field says why, that every string, id, word and request is synthetic, and that no permission or plugin call is made.

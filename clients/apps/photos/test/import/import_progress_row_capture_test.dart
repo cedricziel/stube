@@ -16,6 +16,8 @@ import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_progress_row.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../support/bundled_font.dart';
+
 final class _Rows implements ImportRowSource {
   final readings = <String, ImportProgress>{};
   final owed = <String>{};
@@ -64,17 +66,11 @@ ImportProgress _at(
 void main() {
   final output = Platform.environment['PHOTOS_SCREEN_EXPORT_DIR'];
   final skip = output == null ? 'set PHOTOS_SCREEN_EXPORT_DIR' : null;
-  final font =
-      Platform.environment['PHOTOS_SCREEN_EXPORT_FONT'] ??
-      '/System/Library/Fonts/Supplemental/Arial.ttf';
 
   setUpAll(() async {
     if (skip != null) return;
     TestWidgetsFlutterBinding.ensureInitialized();
-    final bytes = ByteData.sublistView(await File(font).readAsBytes());
-    for (final family in ['Atkinson Hyperlegible Next', 'Roboto']) {
-      await (FontLoader(family)..addFont(Future.value(bytes))).load();
-    }
+    await loadBundledFont();
     final icons = File(
       '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
       'material_fonts/MaterialIcons-Regular.otf',

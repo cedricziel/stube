@@ -35,7 +35,7 @@ void main() {
       reason: 'one loop renders every screen',
     );
     expect(text, isNot(contains('PHOTOS_SCREEN_EXPORT_FONT=')));
-    expect(text, contains('All seven images use the system Arial'));
+    expect(text, contains('bundled Atkinson Hyperlegible'));
     expect(text, isNot(contains('DejaVu Sans (')));
 
     final images = RegExp(r'!\[[^\]]*\]\(([^)]+)\)')
