@@ -152,7 +152,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn photos_resolves_albums_but_no_asset() {
+    fn photos_resolves_albums_but_no_asset_and_searches_both() {
         let mut registry = Registry::default();
         for capability in manifest::manifest().capabilities {
             registry.provide(*capability);
@@ -163,9 +163,16 @@ mod tests {
         let collected = collect(&order, &test_support::unchecked_validators()).unwrap();
 
         let sources: Vec<_> = collected.contributions.get::<SearchSource>().collect();
-        assert_eq!(sources.len(), 1);
-        let summaries = sources[0].1.summaries.as_ref().unwrap();
-        assert_eq!(summaries.object_type(), "photos/asset");
+        let mut searched: Vec<_> = sources
+            .iter()
+            .map(|(_, source)| {
+                let summaries = source.summaries.as_ref().unwrap();
+                assert_eq!(summaries.object_type(), source.type_name);
+                source.type_name.as_str()
+            })
+            .collect();
+        searched.sort_unstable();
+        assert_eq!(searched, ["photos/album", "photos/asset"]);
         let resolvers = collected.contributions.get::<Box<dyn ObjectResolver>>();
         let types: Vec<_> = resolvers.map(|(_, r)| r.object_type()).collect();
         assert_eq!(types, ["photos/album"]);
