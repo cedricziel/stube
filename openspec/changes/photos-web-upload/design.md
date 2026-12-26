@@ -41,6 +41,8 @@ The check runs at the start of every batch, before any byte is sent:
 
 A later batch walks the same names, so it reuses the newer folder and makes no folder per upload.
 
+A household switch in another tab keeps the session, so the queue would go on in the household switched to. Each batch records the home space when its files are chosen. Each file compares it before a new destination check, after hashing, before its file is created, before its album add and after a refusal. A home space belongs to one account in one household, so it tells both apart. Another home space fails the file for good, and nothing more is sent. The batch's "Upload anyway" holds only for that home space.
+
 A retry of a file that was not created yet runs the check again, because the folder or the root may have been shared since. A create that goes to another folder than before takes a new `Idempotency-Key`: the body differs. The lookup runs before it, so a create that did succeed is found and not repeated. A retry of only the album step needs no check.
 
 | Result                      | What happens                                                                                    |

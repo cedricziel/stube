@@ -44,6 +44,11 @@ The client SHALL accept the media types Photos indexes. When the browser gives n
 - **WHEN** a member chooses a PDF and a JPEG
 - **THEN** the PDF is named as not supported, nothing is sent for it, and the JPEG is uploaded
 
+#### Scenario: Denied after a household switch
+
+- **WHEN** a member switches account or household in another tab while chosen files wait, upload, or wait for "Upload anyway" or Retry
+- **THEN** those files fail with "You switched to another account or household. Choose the files again.", no file is created and nothing is added to an album
+
 ### Requirement: Identical content is sent once
 
 The client SHALL look up each file's BLAKE3 hash before upload. Content already in the person's library SHALL show "Already in your library", SHALL NOT be sent, and SHALL still be added to the chosen album. Identical files in one batch SHALL be uploaded once. The result SHALL depend only on what this person may see.
