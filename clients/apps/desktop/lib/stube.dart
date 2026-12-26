@@ -6,9 +6,12 @@ import 'dart:math';
 import 'package:ffi/ffi.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart' show StubeClient;
-import 'package:stube_core/hashing.dart';
+import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
+
+export 'package:stube_core/desktop_folder.dart'
+    show choices, children, digest, safeName;
 
 part 'conflict.dart';
 part 'create.dart';
@@ -178,35 +181,6 @@ Future<Pair> signIn(
     result.account.subject,
     household,
   ], progress: progress);
-}
-
-/// Direct children only. Read every page before displaying the choices.
-Future<List<FilesNode>> choices(StubeClient client) async {
-  final files = FilesBackupClient(client);
-  final home = await files.homeRoot();
-  return (await children(
-    files,
-    home,
-  )).where((item) => item.kind == 'folder' && item.managed).toList();
-}
-
-/// Fetches a complete listing, refusing misplaced nodes or repeated cursors.
-Future<List<FilesNode>> children(FilesBackupClient files, String parent) async {
-  final items = <FilesNode>[];
-  final seen = <String>{};
-  String? cursor;
-  do {
-    final page = await files.listChildren(parent, cursor: cursor);
-    for (final item in page.items) {
-      if (item.parent != parent) throw const FilesAnswerMalformed('parent');
-      items.add(item);
-    }
-    cursor = page.nextCursor;
-    if (cursor != null && !seen.add(cursor)) {
-      throw const FilesAnswerMalformed('cursor');
-    }
-  } while (cursor != null);
-  return items;
 }
 
 void _directory(Directory dir) {

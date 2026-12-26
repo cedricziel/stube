@@ -1,16 +1,5 @@
 part of 'stube.dart';
 
-/// BLAKE3, in the same form as Files listings.
-String digest(List<int> bytes) => (Blake3Hasher()..update(bytes)).finalizeHex();
-
-/// Exclude hidden editor state, path separators and confusing display names.
-bool safeName(String name) =>
-    name.isNotEmpty &&
-    !name.startsWith('.') &&
-    name.trim() == name &&
-    !RegExp(r'[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufffd]')
-        .hasMatch(name);
-
 typedef _Json = Map<String, dynamic>;
 
 /// One account-bound pairing, loaded only after acquiring the process lock.
@@ -122,15 +111,7 @@ final class Pair {
       'entries': <String, dynamic>{},
     };
     for (final node in items) {
-      if (!node.managed ||
-          node.kind != 'file' ||
-          node.blake3 == null ||
-          (node.size ?? 0) > 16 * 1024 * 1024 ||
-          !safeName(node.name) ||
-          items
-                  .where((n) => n.name.toLowerCase() == node.name.toLowerCase())
-                  .length !=
-              1) {
+      if (!eligibleDocument(node, items)) {
         _report('Excluded ${jsonEncode(node.name)}');
         continue;
       }
@@ -141,22 +122,7 @@ final class Pair {
     await _receive(items, _report);
   }
 
-  Future<List<int>> _download(FilesNode node) async {
-    final stream = await client.getStream(
-      '/api/files/v1/files/${node.id.split(':').last}/content',
-    );
-    final bytes = <int>[];
-    await for (final chunk in stream) {
-      if (bytes.length + chunk.length > 16 * 1024 * 1024) {
-        throw StateError('Document over 16 MiB');
-      }
-      bytes.addAll(chunk);
-    }
-    if (digest(bytes) != node.blake3) {
-      throw StateError('Changed during download');
-    }
-    return bytes;
-  }
+  Future<List<int>> _download(FilesNode node) => verifiedDownload(client, node);
 
   /// Reauthorize before examining any local edit.
   Future<void> check({void Function(String)? report}) async {
