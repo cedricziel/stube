@@ -107,13 +107,17 @@ test.each([
     const ical =
       moved.slice(0, moved.indexOf("END:VEVENT")) +
       "END:VEVENT\r\nEND:VCALENDAR\r\n";
-    const result = expand({
-      ical: ical
-        .replace("20270321T090000", day + "T013000")
-        .replace("20270321T093000", day + "T033000"),
-      etag: '"rev"',
-    });
+    const result = expand(
+      {
+        ical: ical
+          .replace("20270321T090000", day + "T013000")
+          .replace("20270321T093000", day + "T033000"),
+        etag: '"rev"',
+      },
+      "/events/id",
+    );
     expect(result[0]?.end.toISOString()).toBe(expected);
+    expect(result[0]?.edit?.end).toBe("03:30");
   },
 );
 
@@ -127,12 +131,15 @@ test.each([
     const ical =
       moved.slice(0, moved.indexOf("END:VEVENT")) +
       "END:VEVENT\r\nEND:VCALENDAR\r\n";
-    const result = expand({
-      ical: ical
-        .replace("20270321T090000", day + "T023000")
-        .replace("20270321T093000", day + "T043000"),
-      etag: '"rev"',
-    });
+    const result = expand(
+      {
+        ical: ical
+          .replace("20270321T090000", day + "T023000")
+          .replace("20270321T093000", day + "T043000"),
+        etag: '"rev"',
+      },
+      "/events/id",
+    );
     expect(result[0]?.start.toISOString()).toBe(expected);
   },
 );

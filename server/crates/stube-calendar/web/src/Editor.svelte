@@ -1,17 +1,22 @@
 <script lang="ts">
   import { Button, Select, TextField } from "@stube/ui";
-  import { create, options } from "./write.ts";
+  import { untrack } from "svelte";
+  import type { Pickup } from "./agenda.ts";
+  import { move, create, options } from "./write.ts";
   let {
+    selected,
     submit: save,
     cancel,
   }: {
+    selected: Pickup | undefined;
     submit: (value: ReturnType<typeof create>) => void;
     cancel: () => void;
   } = $props();
+  const edit = untrack(() => selected?.edit);
   let title = $state("");
-  let date = $state("");
-  let start = $state("09:00");
-  let end = $state("09:30");
+  let date = $state(edit?.date ?? "");
+  let start = $state(edit?.start ?? "09:00");
+  let end = $state(edit?.end ?? "09:30");
   let count = $state("3");
   const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let zone = $state(options.find((o) => o.value === local)?.value ?? "UTC");
@@ -27,12 +32,15 @@
   oninput={() => (reversed = false)}
   onsubmit={(event) => {
     event.preventDefault();
-    if (title.trim() && end > start)
+    if (edit && end > start) submit(move(edit, date, start, end));
+    else if (title.trim() && end > start)
       submit(create(title, zone, date, start, end, count));
   }}
 >
   <p>All household members except guests can see and edit this weekly event.</p>
-  <TextField label="Title" bind:value={title} required maxlength={120} />
+  {#if edit}<strong>{selected?.title}</strong>
+    <p>Time zone · {edit.zone}</p>{:else}
+    <TextField label="Title" bind:value={title} required maxlength={120} />{/if}
   <TextField
     label="Date"
     type="date"
@@ -41,7 +49,7 @@
     bind:value={date}
     required
   />
-  <Select label="Time zone" {options} bind:value={zone} />
+  {#if !edit}<Select label="Time zone" {options} bind:value={zone} />{/if}
   <TextField label="Start (HH:MM)" bind:value={start} {pattern} required />
   <TextField
     label="End (HH:MM)"
@@ -54,20 +62,20 @@
         ? "Choose a later end time to account for the clock change."
         : undefined}
   />
-  <TextField
-    label="Occurrences"
-    bind:value={count}
-    inputmode="numeric"
-    pattern="([2-9]|[1-4][0-9]|5[0-2])"
-    description="Every week, 2 to 52 times"
-    required
-  />
-  <Button
+  {#if !edit}<TextField
+      label="Occurrences"
+      bind:value={count}
+      inputmode="numeric"
+      pattern="([2-9]|[1-4][0-9]|5[0-2])"
+      description="Every week, 2 to 52 times"
+      required
+    />
+  {/if}<Button
     type="submit"
     variant="primary"
-    disabled={!title.trim() || end <= start}
+    disabled={(!edit && !title.trim()) || end <= start}
   >
-    Share with household
+    {edit ? "Move this occurrence" : "Share with household"}
   </Button>
   <Button onclick={cancel}>Cancel</Button>
 </form>
