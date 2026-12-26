@@ -1,9 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type BackupReport,
-  close,
+  backupNotices,
   noticeText,
-  readNotice,
 } from "../src/notice/backup.ts";
 
 const NOW = Date.parse("2026-06-15T12:00:00Z");
@@ -23,9 +22,18 @@ const storage = () => {
   };
 };
 
-const api = (body: unknown, status = 200) => ({
-  fetch: () => Promise.resolve(Response.json(body, { status })),
-});
+/** Answers with each of `replies` in turn, then with the last one. */
+const api = (...replies: [unknown, number?][]) => {
+  let asked = 0;
+  return {
+    fetch: vi.fn(() => {
+      const [body, status = 200] = replies[
+        Math.min(asked++, replies.length - 1)
+      ] ?? [null];
+      return Promise.resolve(Response.json(body, { status }));
+    }),
+  };
+};
 
 describe("backup notice", () => {
   it("says_what_happened_how_old_and_what_to_do", () => {
@@ -45,28 +53,55 @@ describe("backup notice", () => {
     expect(noticeText({ alert: null, backup: null }, NOW)).toBeNull();
   });
 
+  const day = 24 * 3_600_000;
+  const told = async (
+    alert: BackupReport["alert"],
+    kept: ReturnType<typeof storage>,
+    now = NOW,
+  ) =>
+    (await backupNotices(api([report(alert, ago(1))]), kept, "k").read(now))
+      ?.text ?? null;
+  const closed = (
+    alert: "full" | "failing" | "stopped",
+    kept: ReturnType<typeof storage>,
+  ) => {
+    backupNotices(api([null]), kept, "k").close(alert, NOW);
+  };
+
   it("stays_closed_for_a_day_and_then_returns", async () => {
     const kept = storage();
-    const server = api(report("full", null));
-    close(kept, "k", NOW);
-    const day = 24 * 3_600_000;
-    expect(await readNotice(server, kept, "k", NOW + day - 1)).toBeNull();
-    expect(await readNotice(server, kept, "k", NOW + day)).toContain("full");
+    closed("full", kept);
+    expect(await told("full", kept, NOW + day - 1)).toBeNull();
+    expect(await told("full", kept, NOW + day)).toContain("full");
+  });
+
+  it("closing_one_alert_hides_no_other", async () => {
+    const kept = storage();
+    closed("failing", kept);
+    expect(await told("full", kept)).toContain("full");
+    closed("full", kept);
+    expect(await told("full", kept)).toBeNull();
+    expect(await told("failing", kept)).toBeNull();
+    expect(await told("stopped", kept)).toContain("stopped");
   });
 
   it("a_good_backup_ends_it_and_the_next_problem_is_told_at_once", async () => {
     const kept = storage();
-    close(kept, "k", NOW);
-    expect(
-      await readNotice(api(report(null, ago(0))), kept, "k", NOW),
-    ).toBeNull();
-    expect(
-      await readNotice(api(report("full", ago(0))), kept, "k", NOW),
-    ).toContain("full");
+    closed("full", kept);
+    expect(await told(null, kept)).toBeNull();
+    expect(await told("full", kept)).toContain("full");
   });
 
-  it("clears_for_a_refused_reader_and_keeps_through_a_failed_request", async () => {
-    expect(await readNotice(api({}, 403), storage(), "k", NOW)).toBeNull();
-    expect(await readNotice(api({}, 503), storage(), "k", NOW)).toBeUndefined();
+  it("keeps_what_is_shown_through_a_failed_request", async () => {
+    const notices = backupNotices(api([{}, 503]), storage(), "k");
+    expect(await notices.read(NOW)).toBeUndefined();
+  });
+
+  it("asks_no_more_once_refused", async () => {
+    const server = api([{}, 403], [report("full", null)]);
+    const notices = backupNotices(server, storage(), "k");
+    expect(await notices.read(NOW)).toBeNull();
+    expect(await notices.read(NOW + day)).toBeNull();
+    expect(server.fetch).toHaveBeenCalledOnce();
   });
 });

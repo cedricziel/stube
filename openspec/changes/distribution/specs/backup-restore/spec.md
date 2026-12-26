@@ -55,7 +55,7 @@ When a backup fails for lack of room, the command SHALL say that the destination
 
 ### Requirement: An instance admin is told when backups stop
 
-The answer SHALL name an `alert`: `full` at once; `failing` when the last attempt failed and no backup was made for more than 48 hours, or ever; `stopped` when the last success is older than 8 days. With no recorded attempt it SHALL name none. The web shell SHALL show it to instance admins on every page, closable for a day, and link to the backups, which they reach without managing the household.
+The answer SHALL name an `alert`: `full` at once; `failing` when the last attempt failed and no backup was made for more than 48 hours, or ever; `stopped` when the last success is older than 8 days. With no recorded attempt it SHALL name none. The web shell SHALL show it to instance admins on every page, each closable for a day, and link to the backups, which they reach without managing the household.
 
 #### Scenario: One failed attempt
 
@@ -76,6 +76,11 @@ The answer SHALL name an `alert`: `full` at once; `failing` when the last attemp
 
 - **WHEN** the admin closed it and the problem lasts a day longer
 - **THEN** it shows again, and it goes after a good backup
+
+#### Scenario: Another alert
+
+- **WHEN** the admin closed `failing` and the destination then becomes full
+- **THEN** the `full` notice shows at once
 
 ### Requirement: A damaged set is named
 

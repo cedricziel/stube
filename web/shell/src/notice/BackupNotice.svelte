@@ -2,7 +2,7 @@
   import type { ApiAccess } from "@stube/sdk";
   import { Button, Icon, IconButton } from "@stube/ui";
   import { untrack } from "svelte";
-  import { close, type NoticeStorage, readNotice } from "./backup.ts";
+  import { backupNotices, type Notice, type NoticeStorage } from "./backup.ts";
 
   let {
     api,
@@ -18,13 +18,15 @@
   } = $props();
 
   const EVERY = 15 * 60_000;
-  const key = $derived(`stube.backup-notice.${account}`);
-  let text: string | null = $state(null);
+  const notices = untrack(() =>
+    backupNotices(api, storage, `stube.backup-notice.${account}`),
+  );
+  let notice: Notice | null = $state(null);
 
   async function check(): Promise<void> {
     try {
-      const next = await readNotice(api, storage, key, Date.now());
-      if (next !== undefined) text = next;
+      const next = await notices.read(Date.now());
+      if (next !== undefined) notice = next;
     } catch {
       // Offline: the next check asks again.
     }
@@ -47,17 +49,17 @@
 </script>
 
 <div role="status">
-  {#if text}
+  {#if notice}
     <div class="notice">
       <span class="mark"><Icon name="warning" /></span>
-      <p class="type-body">{text}</p>
+      <p class="type-body">{notice.text}</p>
       <Button onclick={onopen}>Open Backups</Button>
       <IconButton
         label="Close backup notice"
         icon="close"
         onclick={() => {
-          close(storage, key, Date.now());
-          text = null;
+          if (notice) notices.close(notice.alert, Date.now());
+          notice = null;
         }}
       />
     </div>

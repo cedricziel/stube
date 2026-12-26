@@ -52,50 +52,76 @@ export function noticeText(report: BackupReport, now: number): string | null {
   return `${what} ${age} ${todo}`;
 }
 
-export function close(storage: NoticeStorage, key: string, now: number): void {
-  try {
-    storage.setItem(key, String(now));
-  } catch {
-    // Without storage the notice returns with the next check.
-  }
+export type Alert = keyof typeof WORDS;
+
+export interface Notice {
+  readonly alert: Alert;
+  readonly text: string;
 }
 
-function closed(storage: NoticeStorage, key: string, now: number): boolean {
-  try {
-    const at = Number(storage.getItem(key) ?? Number.NaN);
-    return now - at < CLOSED_FOR;
-  } catch {
-    return false;
-  }
+export interface BackupNotices {
+  /**
+   * What to show at `now`, or null for nothing. Undefined when the server did not answer, so
+   * what is shown stays.
+   */
+  read(now: number): Promise<Notice | null | undefined>;
+  /** Hides `alert`, and no other one, for a day. */
+  close(alert: Alert, now: number): void;
 }
 
-function forget(storage: NoticeStorage, key: string): void {
-  try {
-    storage.removeItem(key);
-  } catch {
-    // Nothing was stored then either.
-  }
-}
-
-/**
- * The text to show now, or null for none. Undefined when the server did not answer, so what
- * is shown stays.
- */
-export async function readNotice(
+/** The notices of one account, whose closings are kept under `key`. */
+export function backupNotices(
   api: Pick<ApiAccess, "fetch">,
   storage: NoticeStorage,
   key: string,
-  now: number,
-): Promise<string | null | undefined> {
-  const response = await api.fetch("/api/v1/system/backup", {
-    headers: { accept: "application/json" },
-  });
-  // A household manager who does not administer the instance.
-  if (response.status === 403) return null;
-  if (!response.ok) return undefined;
-  const report = (await response.json()) as BackupReport;
-  const text = noticeText(report, now);
-  // The next problem is told at once, however recently the last one was closed.
-  if (text === null) forget(storage, key);
-  return text !== null && closed(storage, key, now) ? null : text;
+): BackupNotices {
+  const closedKey = (alert: string) => `${key}.${alert}`;
+  // A household manager who does not administer the instance: asked once, not for ever.
+  let refused = false;
+
+  const closed = (alert: Alert, now: number): boolean => {
+    try {
+      const at = Number(storage.getItem(closedKey(alert)) ?? Number.NaN);
+      return now - at < CLOSED_FOR;
+    } catch {
+      return false;
+    }
+  };
+  const forget = (): void => {
+    try {
+      for (const alert of Object.keys(WORDS))
+        storage.removeItem(closedKey(alert));
+    } catch {
+      // Nothing was stored then either.
+    }
+  };
+
+  return {
+    async read(now) {
+      if (refused) return null;
+      const response = await api.fetch("/api/v1/system/backup", {
+        headers: { accept: "application/json" },
+      });
+      if (response.status === 403) {
+        refused = true;
+        return null;
+      }
+      if (!response.ok) return undefined;
+      const report = (await response.json()) as BackupReport;
+      const text = noticeText(report, now);
+      if (!report.alert || text === null) {
+        // The next problem is told at once, however recently one was closed.
+        forget();
+        return null;
+      }
+      return closed(report.alert, now) ? null : { alert: report.alert, text };
+    },
+    close(alert, now) {
+      try {
+        storage.setItem(closedKey(alert), String(now));
+      } catch {
+        // Without storage the notice returns with the next check.
+      }
+    },
+  };
 }
