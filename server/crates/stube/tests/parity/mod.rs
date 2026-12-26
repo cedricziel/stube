@@ -1238,9 +1238,9 @@ fn split_response(raw: &[u8]) -> Reply {
         serde_json::from_str(&text).unwrap_or(Value::Null)
     };
     Reply {
-        bytes,
         status,
         body,
+        bytes,
         text,
         headers,
     }
