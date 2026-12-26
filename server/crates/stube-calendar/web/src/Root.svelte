@@ -9,14 +9,21 @@
   let offset = $state(0);
   let count = $state(0);
   const batch = 10;
-  const format = new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-  const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+  let zone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const format = $derived(
+    new Intl.DateTimeFormat(undefined, {
+      timeZone: zone,
+      dateStyle: "medium",
+      timeStyle: "short",
+    }),
+  );
+  const clock = $derived(
+    new Intl.DateTimeFormat(undefined, { timeZone: zone, timeStyle: "short" }),
+  );
   let generation = 0;
 
   async function refresh(from = 0) {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const current = ++generation;
     rows = undefined;
     problem = undefined;
@@ -99,7 +106,7 @@
       </nav>
     {/if}
     {#if rows.length}
-      <p>Local time · {format.resolvedOptions().timeZone}</p>
+      <p>Local time · {zone}</p>
       <ol>
         {#each rows as row (row)}
           <li>
