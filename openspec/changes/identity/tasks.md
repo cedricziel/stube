@@ -223,6 +223,10 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 - [x] 34.1 `stube admin recovery-link <username>` and `/recover/<token>`: one use, one hour, restricted session, earlier sessions ended, audited without an issuer (migration 17 makes `recovery_audit.issued_by` nullable); prove with `tests/recovery_link.rs::a_link_signs_in_once_to_add_a_method_and_ends_other_sessions`, `an_old_or_replaced_link_does_nothing`, `there_is_no_link_for_an_unknown_name`, `tests/api_household.rs::owner_sees_a_link_made_on_the_server_host` and `stube/tests/recovery_link_cli.rs`
 
+## 36. Words and a way in after an invitation
+
+- [x] 36.1 A new account is told to add a sign-in method now instead of that it is recovering, and a joined or full session links to Stube; prove with `tests/invite_page.rs::visitor_creates_account_joins_and_continues_to_security` and `signed_in_account_confirms_with_csrf`.
+
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings
