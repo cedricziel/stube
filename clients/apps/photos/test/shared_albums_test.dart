@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_list_line.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/send_copy_fixture.dart';
@@ -266,7 +267,8 @@ void main() {
     expect(find.text('1 item · Shared'), findsOneWidget);
 
     home.ownIsShared = false;
-    await tap(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('1 item'), findsOneWidget);
   });
 
@@ -280,7 +282,8 @@ void main() {
 
     await tap(tester, find.text('My albums'));
     expect(find.text('No albums yet'), findsOneWidget);
-    await tap(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('No albums yet'), findsOneWidget, reason: 'they chose it');
   });
 
@@ -292,7 +295,8 @@ void main() {
     expect(find.text('No albums yet'), findsOneWidget);
 
     home.subjects = [_bea];
-    await tap(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('No albums yet'), findsOneWidget, reason: 'only at first');
   });
 

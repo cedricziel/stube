@@ -274,6 +274,17 @@ void main() {
           }
           expect(button('Account').width, greaterThanOrEqualTo(48));
           final pill = tester.getRect(find.byType(BackupPill));
+          final add = tester.getRect(
+            inBar(
+              size.width < 600
+                  ? find.ancestor(
+                      of: find.byTooltip('New album'),
+                      matching: find.byType(IconButton),
+                    )
+                  : find.byType(FilledButton),
+            ),
+          );
+          expect(add.left - pill.right, greaterThanOrEqualTo(8));
           expect(
             pill.left,
             greaterThanOrEqualTo(title.localToGlobal(Offset.zero).dx),

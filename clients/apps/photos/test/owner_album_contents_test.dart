@@ -12,6 +12,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_list_line.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 
@@ -947,7 +948,7 @@ void main() {
     });
     await pump(tester, await session(tester, subject), client);
     await settle(tester);
-    await tester.tap(find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
     await tester.pump();
     await tester.ensureVisible(find.text('Family'));
     await tester.pump();

@@ -119,6 +119,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     with WidgetsBindingObserver {
   static const _pageSize = 50;
+
+  /// From this many albums on, the list has a filter.
+  static const _filterFrom = 12;
   final _albums = <PhotosAlbumSummary>[];
 
   /// Whether the list holds what others share instead of the account's own albums.
@@ -1336,7 +1339,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _remaining == null;
 
   bool get _showFilter =>
-      _listed.length > 1 || _nextCursor != null || _filter.text.isNotEmpty;
+      _listed.length >= (widget.addAssetIds == null ? _filterFrom : 2) ||
+      _nextCursor != null ||
+      _filter.text.isNotEmpty;
 
   bool get _canFind =>
       _showFilter &&
@@ -1367,6 +1372,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       focusNode: _filterFocus,
       controller: _filter,
       enabled: !_busy,
+      slim: widget.addAssetIds == null,
       label: 'Filter loaded albums',
       clearTooltip: 'Clear album filter',
       onChanged: () => setState(() {}),
@@ -1422,21 +1428,102 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     });
   }
 
+  bool get _canRefresh =>
+      !_busy && !_loading && !_loadingMore && _remaining == null;
+
+  /// Whether the list itself is on screen, so that pulling it down reads it again.
+  bool get _onList =>
+      _started &&
+      widget.addAssetIds == null &&
+      !_creating &&
+      _editing == null &&
+      _openAlbum == null &&
+      _linkedId == null &&
+      !_leftBehindOpen;
+
+  Future<void> _pullToRefresh() async {
+    if (_canRefresh) await _loadFirstPage();
+  }
+
   Widget _refreshButton(StubeProblem? error) => Align(
     alignment: AlignmentDirectional.centerEnd,
     child: IconButton(
       tooltip: 'Refresh albums',
-      onPressed:
-          _busy ||
-              _loading ||
-              _loadingMore ||
-              error != null ||
-              _remaining != null
-          ? null
-          : _loadFirstPage,
+      onPressed: _canRefresh && error == null ? _loadFirstPage : null,
       icon: const Icon(Icons.refresh),
     ),
   );
+
+  /// The list's own line: what it holds, how it is sorted and what else it can do.
+  Widget _heading(StubeProblem? error) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(
+        start: tokens.space5,
+        end: tokens.space2,
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              _shared ? 'Shared with you' : 'Your albums',
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_listed.length > 1 || _sortByName)
+                PopupMenuButton<bool>(
+                  tooltip: 'Sort loaded albums',
+                  enabled: !_busy,
+                  initialValue: _sortByName,
+                  onSelected: (byName) => setState(() => _sortByName = byName),
+                  itemBuilder: (_) => [
+                    for (final byName in const [false, true])
+                      CheckedPopupMenuItem(
+                        value: byName,
+                        checked: byName == _sortByName,
+                        child: Text(byName ? 'Name' : 'Recent'),
+                      ),
+                  ],
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: kMinInteractiveDimension,
+                      minWidth: kMinInteractiveDimension,
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text(
+                        'Sort: ${_sortByName ? 'Name' : 'Recent'}',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              PopupMenuButton<void>(
+                tooltip: 'Album list options',
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    enabled: _canRefresh && error == null,
+                    onTap: _loadFirstPage,
+                    child: const Text('Refresh albums'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
@@ -1589,10 +1676,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   Widget _page() {
     if (!widget.fillsPage || _coversBar) return _body();
-    return SingleChildScrollView(
-      key: const PageStorageKey<String>('owner-albums-scroll'),
-      primary: true,
-      child: _body(),
+    return RefreshIndicator(
+      onRefresh: _pullToRefresh,
+      notificationPredicate: (notice) => _onList && notice.depth == 0,
+      child: SingleChildScrollView(
+        key: const PageStorageKey<String>('owner-albums-scroll'),
+        primary: true,
+        // A short list can be pulled down as well.
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: _body(),
+      ),
     );
   }
 
@@ -1757,32 +1850,45 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                 ),
               ),
             ),
-          Padding(
-            padding: EdgeInsetsDirectional.only(end: tokens.space2),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (_showFilter)
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsetsDirectional.only(start: tokens.space5),
-                      child: _albumFilter(query, matches),
+          if (widget.addAssetIds == null) ...[
+            const Divider(height: 1),
+            _heading(error),
+            if (_showFilter)
+              Padding(
+                padding: AlbumPage.inset(context),
+                child: _albumFilter(query, matches),
+              ),
+          ] else
+            Padding(
+              padding: EdgeInsetsDirectional.only(end: tokens.space2),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (_showFilter)
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          start: tokens.space5,
+                        ),
+                        child: _albumFilter(query, matches),
+                      ),
                     ),
-                  ),
-                if (_listed.length > 1 || _sortByName)
-                  IconButton(
-                    tooltip: _sortByName
-                        ? 'Restore server order'
-                        : 'Sort loaded albums by name',
-                    icon: Icon(_sortByName ? Icons.undo : Icons.sort_by_alpha),
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() => _sortByName = !_sortByName),
-                  ),
-                _refreshButton(error),
-              ],
+                  if (_listed.length > 1 || _sortByName)
+                    IconButton(
+                      tooltip: _sortByName
+                          ? 'Restore server order'
+                          : 'Sort loaded albums by name',
+                      icon: Icon(
+                        _sortByName ? Icons.undo : Icons.sort_by_alpha,
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() => _sortByName = !_sortByName),
+                    ),
+                  _refreshButton(error),
+                ],
+              ),
             ),
-          ),
           if (_listed.isEmpty)
             _shared
                 ? const StubeEmptyState(

@@ -88,7 +88,12 @@ class _Server {
     return _json({
       'items': [
         if (path == '/api/photos/v1/albums')
-          for (final title in ['Family', 'Garden'])
+          // Enough albums to have a filter.
+          for (final title in [
+            'Family',
+            'Garden',
+            for (var i = 2; i < 12; i++) 'Album $i',
+          ])
             {
               'count': 1,
               'description': '',

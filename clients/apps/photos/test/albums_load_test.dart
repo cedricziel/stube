@@ -349,7 +349,10 @@ void main() {
   });
 
   testWidgets('the_filter_starts_where_the_albums_do', (tester) async {
-    server.pages['owned']!.single.add('Garden');
+    // Enough albums to have a filter.
+    server.pages['owned']!.single.addAll([
+      for (var i = 1; i < 12; i++) 'Garden $i',
+    ]);
     await start(tester);
     await open(tester, 'Albums');
     await settle(tester);

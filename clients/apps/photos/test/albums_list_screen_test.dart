@@ -12,6 +12,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_list_line.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/edit_album.dart';
@@ -136,11 +137,6 @@ void main() {
     await settle(tester);
   }
 
-  Finder refreshButton() => find.ancestor(
-    of: find.byIcon(Icons.refresh),
-    matching: find.byType(IconButton),
-  );
-
   Future<void> loadAlbums(WidgetTester tester) => settle(tester);
 
   testWidgets('rename_refuses_a_mismatched_album_before_editing', (
@@ -191,7 +187,7 @@ void main() {
     addTearDown(client.close);
     await pump(tester, await session(tester), client);
     await loadAlbums(tester);
-    await tapAndSettle(tester, find.byTooltip('Sort loaded albums by name'));
+    await sortAlbums(tester, 'Name');
     await tester.enterText(find.byType(TextField), 'trip');
     await tester.pump();
     await tapAndSettle(tester, find.text('Load more albums'));
@@ -205,7 +201,7 @@ void main() {
     }
 
     expect(before('autumn trip', 'Winter trip'), isTrue);
-    await tapAndSettle(tester, find.byTooltip('Restore server order'));
+    await sortAlbums(tester, 'Recent');
     expect(before('Winter trip', 'autumn trip'), isTrue);
     expect(find.text('Family'), findsNothing);
     expect(requests, hasLength(2));
@@ -236,8 +232,10 @@ void main() {
   });
 
   testWidgets('album_find_after_switch', (tester) async {
+    // Enough albums to have a filter.
     final client = MockClient(
-      (_) async => page([album('a1', 'Family'), album('a2', 'Trips')]),
+      (_) async =>
+          page([for (var i = 0; i < 12; i++) album('a$i', 'Album $i')]),
     );
     addTearDown(client.close);
     await tester.pumpWidget(
@@ -363,7 +361,8 @@ void main() {
     expect(find.text('First page'), findsOneWidget);
     expect(find.text('Second page'), findsOneWidget);
 
-    await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('First page'), findsOneWidget);
     expect(find.text('Second page'), findsOneWidget);
     expect(find.text('Load more albums'), findsNothing);
@@ -394,9 +393,10 @@ void main() {
       expect(find.text('No albums yet'), findsOneWidget);
       expect(find.textContaining('Create'), findsNothing);
       expect(find.text('Load more albums'), findsNothing);
-      expect(tester.widget<IconButton>(refreshButton()).onPressed, isNotNull);
+      expect(await canRefreshAlbums(tester), isTrue);
       titles = [album('a2', 'Newly shared')];
-      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      await chooseRefreshAlbums(tester);
+      await settle(tester);
       expect(find.text('Newly shared'), findsOneWidget);
       client.close();
     },
@@ -452,7 +452,8 @@ void main() {
     await tapAndSettle(tester, find.text('Retry'));
     expect(find.text('Family'), findsOneWidget);
     unauthenticated = true;
-    await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('Family'), findsNothing);
     expect(find.text('Sign in required'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -937,7 +938,8 @@ void main() {
       await tapAndSettle(tester, find.text('Load more albums'));
       now = now.add(const Duration(hours: 2));
 
-      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      await chooseRefreshAlbums(tester);
+      await settle(tester);
       expect(tokenRequests, 1);
       expect(
         requests,
@@ -1173,7 +1175,8 @@ void main() {
       await pump(tester, active, client);
       await loadAlbums(tester);
       await tapAndSettle(tester, find.text('Load more albums'));
-      await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+      await chooseRefreshAlbums(tester);
+      await settle(tester);
       expect(tokenRequests, 1);
       expect(requests, hasLength(3));
       expect(requests[2].url.queryParameters['cursor'], isNull);
@@ -1221,7 +1224,7 @@ void main() {
           ),
         )
         .onPressed!;
-    tester.widget<IconButton>(refreshButton()).onPressed!();
+    await chooseRefreshAlbums(tester);
     await tester.pump();
     await settle(tester, done: () => requests.length == 2);
     staleLoadMore();
@@ -1447,8 +1450,9 @@ void main() {
     expect(deadlines[alex.record.accountKey], isNotNull);
     expect(deadlines[bea.record.accountKey], isNull);
     expect(find.text('Load more albums'), findsNothing);
-    expect(tester.widget<IconButton>(refreshButton()).onPressed, isNull);
-    await tester.pump(const Duration(seconds: 29));
+    expect(await canRefreshAlbums(tester), isFalse);
+    // Looking into the menu took some of the thirty seconds.
+    await tester.pump(const Duration(milliseconds: 28200));
     expect(find.text('Retry in 1 s'), findsOneWidget);
     expect(requests, hasLength(2));
     await tester.pump(const Duration(seconds: 1));
@@ -1519,7 +1523,8 @@ void main() {
     await settle(tester);
     expect(find.text('Family'), findsOneWidget);
     visible = false;
-    await tapAndSettle(tester, find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
+    await settle(tester);
     expect(find.text('Family'), findsNothing);
     expect(find.text('No albums yet'), findsOneWidget);
     client.close();

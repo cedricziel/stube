@@ -269,30 +269,39 @@ class _NewAlbumButton extends StatelessWidget {
     listenable: action,
     builder: (context, _) {
       if (!action.offered) return const SizedBox.shrink();
-      final onPressed = action.onPressed == null
-          ? null
-          : () => action.onPressed?.call();
-      if (MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint) {
-        final scheme = Theme.of(context).colorScheme;
-        return IconButton.filled(
-          focusNode: action.focusNode,
-          tooltip: 'New album',
-          onPressed: onPressed,
-          // The bar's icon colour would otherwise sit on the filled circle.
-          icon: Icon(
-            Icons.add,
-            color: onPressed == null ? null : scheme.onPrimary,
-          ),
-        );
-      }
-      return FilledButton.icon(
-        focusNode: action.focusNode,
-        onPressed: onPressed,
-        icon: const Icon(Icons.add),
-        label: const Text('New album'),
+      final tokens = Theme.of(context).extension<StubeTokens>()!;
+      // Keeps the button clear of the backup pill beside it.
+      return Padding(
+        padding: EdgeInsetsDirectional.only(start: tokens.space2),
+        child: _button(context),
       );
     },
   );
+
+  Widget _button(BuildContext context) {
+    final onPressed = action.onPressed == null
+        ? null
+        : () => action.onPressed?.call();
+    if (MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint) {
+      final scheme = Theme.of(context).colorScheme;
+      return IconButton.filled(
+        focusNode: action.focusNode,
+        tooltip: 'New album',
+        onPressed: onPressed,
+        // The bar's icon colour would otherwise sit on the filled circle.
+        icon: Icon(
+          Icons.add,
+          color: onPressed == null ? null : scheme.onPrimary,
+        ),
+      );
+    }
+    return FilledButton.icon(
+      focusNode: action.focusNode,
+      onPressed: onPressed,
+      icon: const Icon(Icons.add),
+      label: const Text('New album'),
+    );
+  }
 }
 
 class _RetainedPages extends StatelessWidget {
