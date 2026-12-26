@@ -6,7 +6,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Find a photo and a document together on the web
 
-Open **Launcher** with **Ctrl+K** or **Command+K**. Type at least two characters. For example, try a place name that appears in a photo description and a travel itinerary. Up to eight matches appear under **Results**. Use the arrow keys and **Enter**, or select a result to open it in its app.
+Open **Launcher** with **Ctrl+K** or **Command+K**. Type at least two characters. For example, try a place name that appears in a photo description and a travel itinerary. Up to eight matches appear under **Results**. An album whose name or description matches appears first, under **Albums**, and one press of **Enter** opens it. Use the arrow keys and **Enter**, or select a result to open it in its app.
 
 Open Launcher again and repeat the search to see changes to your access. A revoked share disappears from fresh results, and the server checks access again when you open a match.
 
