@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:http/http.dart' as http;
 
 import 'account_record.dart';
@@ -123,6 +124,18 @@ class TokenManager {
   final String? _boundAccountId;
 
   String? _accessToken;
+  Set<String> _scopes = const {};
+  Digest? _rotation;
+
+  /// A local prerequisite only. The server still authorizes each operation.
+  bool hasScope(String scope) =>
+      _accessToken != null && _scopes.contains(scope);
+
+  void _grant(Iterable<String> scopes, String refresh) {
+    _scopes = Set.unmodifiable(scopes);
+    _rotation = sha256.convert(utf8.encode(refresh));
+  }
+
   DateTime? _expiresAt;
   String? _household;
   bool _serverConfirmedRevocation = false;
@@ -325,6 +338,7 @@ class TokenManager {
         // The durable commit cannot be rolled back after acceptance. The
         // caller's notification is best-effort; adoption must still complete.
       }
+      _grant(tokens.scopes, refreshToken);
       _accessToken = tokens.accessToken;
       _serverConfirmedRevocation = false;
       _expiresAt = tokens.expiresAt;
@@ -472,6 +486,18 @@ class TokenManager {
       }
       final expiresIn = json?['expires_in'];
       _lastFailure = null;
+      // Omission can preserve a known grant only along this rotation.
+      // Another isolate or a new sign-in may have replaced the stored token.
+      final scope = json?['scope'];
+      final scopes = switch (scope) {
+        String value => value.split(' '),
+        null
+            when json?.containsKey('scope') == false &&
+                _rotation == sha256.convert(utf8.encode(stored)) =>
+          _scopes,
+        _ => const <String>[],
+      };
+      _grant(scopes, rotated);
       _accessToken = access;
       _serverConfirmedRevocation = false;
       _expiresAt = _clock().add(
@@ -555,6 +581,11 @@ class TokenManager {
         _forget();
         return HouseholdSwitch.failed;
       }
+      final scope = json?['scope'];
+      _grant(
+        scope is String ? scope.split(' ') : const <String>[],
+        rotated is String ? rotated : stored,
+      );
       _accessToken = access;
       final expiresIn = json?['expires_in'];
       _expiresAt = _clock().add(
@@ -672,6 +703,8 @@ class TokenManager {
 
   void _forget() {
     _accessToken = null;
+    _scopes = const {};
+    _rotation = null;
     _expiresAt = null;
     _household = null;
   }

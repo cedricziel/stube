@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/offline_draft.dart';
 import 'package:stube_core/reviewed_edit.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -35,6 +36,14 @@ class _Wire extends http.BaseClient {
 
 void main() {
   for (final scenario in [
+    'no_files_write',
+    'no_core_write',
+    'refresh_reduced',
+    'refresh_during_check',
+    'refresh_before_append',
+    'refresh_omitted',
+    'reduced_then_omitted',
+    'denied_by_server',
     'account',
     'household',
     'stale session',
@@ -47,7 +56,51 @@ void main() {
     testWidgets('mac_consent_to_controller_$scenario', (tester) async {
       final phone = await real(tester, Phone.create);
       addTearDown(phone.dispose);
-      final session = (await real(tester, phone.seed))!;
+      final grants = [...oauthBaseScopes, 'files:read', 'files:write'];
+      if (scenario == 'no_files_write') grants.remove('files:write');
+      if (scenario == 'no_core_write' || scenario == 'reduced_then_omitted') {
+        grants.remove('core:write');
+      }
+      final sessions = AccountSessions(
+        base: phone.accounts,
+        secrets: phone.secrets,
+        hooks: const AccountSignOutHooks.none(),
+        httpClient: MockClient((request) async {
+          expect(request.url.path, '/oauth/token');
+          expect(request.bodyFields['grant_type'], 'refresh_token');
+          return http.Response(
+            jsonEncode({
+              'access_token': 'rotated',
+              'refresh_token': 'rotated-refresh',
+              'expires_in': 3600,
+              if (scenario == 'refresh_reduced' ||
+                  scenario == 'refresh_before_append' ||
+                  scenario == 'refresh_during_check')
+                'scope':
+                    'openid offline_access core:read files:read files:write',
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      final signIn = signedIn();
+      final adoption = await real(
+        tester,
+        () => sessions.adopt(
+          serverAt(home),
+          SignInSucceeded(
+            account: signIn.account,
+            tokens: TokenSet(
+              accessToken: signIn.tokens.accessToken,
+              refreshToken: signIn.tokens.refreshToken,
+              expiresAt: signIn.tokens.expiresAt,
+              scopes: grants,
+            ),
+          ),
+        ),
+      );
+      final session = (adoption as SessionAdopted).session;
       final scope = (
         account: session.record.accountKey,
         household: scenario == 'stale session'
@@ -74,11 +127,39 @@ void main() {
           ),
         ),
       );
+      final reduced = [
+        'no_files_write',
+        'no_core_write',
+        'refresh_reduced',
+        'refresh_during_check',
+        'refresh_before_append',
+        'reduced_then_omitted',
+        'denied_by_server',
+      ].contains(scenario);
+      if (reduced) {
+        await real(
+          tester,
+          () => OfflineDraft.stage(
+            phone.support,
+            _folder,
+            displayed.review.document,
+            bytes,
+          ),
+        );
+      }
       final uploads = FakeUploadServer();
       final held = Completer<http.StreamedResponse?>();
       if (scenario == 'stop') {
         uploads.intercept = (request) =>
             request.method == 'PATCH' ? held.future : null;
+      }
+      if (scenario == 'refresh_before_append') {
+        uploads.intercept = (request) async {
+          if (request.path == '/api/v1/uploads') {
+            expect(await session.tokens.refresh(), 'rotated');
+          }
+          return null;
+        };
       }
       var checks = 0;
       var writes = 0;
@@ -106,6 +187,10 @@ void main() {
         final body = jsonDecode(request.body) as Map;
         if (body.containsKey('check')) {
           checks++;
+          if (scenario == 'refresh_during_check') {
+            expect(await session.tokens.refresh(), 'rotated');
+          }
+          if (scenario == 'denied_by_server') return http.Response('', 403);
           return http.Response('', 204);
         }
         expect(body['guarded'], {
@@ -150,6 +235,10 @@ void main() {
       expect(find.text('Trip.txt'), findsOneWidget);
       expect(find.text('Home / Travel'), findsOneWidget);
       switch (scenario) {
+        case 'refresh_omitted':
+        case 'refresh_reduced':
+        case 'reduced_then_omitted':
+          expect(await real(tester, session.tokens.refresh), 'rotated');
         case 'account':
           current = (
             account: 'other',
@@ -188,7 +277,25 @@ void main() {
         what: 'controller result',
       );
       await tester.pumpAndSettle();
-      if (scenario == 'send') {
+      if (reduced) {
+        if (scenario == 'refresh_before_append') {
+          expect(uploads.uploadCount, 1);
+          expect(uploads.requests('PATCH'), isEmpty);
+          expect(session.tokens.hasScope('core:write'), isFalse);
+        } else {
+          expect(uploads.seen, isEmpty);
+        }
+        expect(writes, 0);
+        if (scenario == 'denied_by_server' ||
+            scenario == 'refresh_during_check') {
+          expect(checks, 1);
+        }
+        final retained = await real(
+          tester,
+          () => OfflineDraft.restore(phone.support),
+        );
+        expect(retained!.matches(bytes), isTrue);
+      } else if (scenario == 'send' || scenario == 'refresh_omitted') {
         expect(result, EditOutcome.verified);
         expect(find.textContaining('matches'), findsOneWidget);
         expect(checks, 1);

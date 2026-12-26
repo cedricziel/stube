@@ -77,3 +77,10 @@ Hub SHALL reconcile only eligible existing documents while open, verify both cop
 - **WHEN** a new or resumed transfer checks the exact target with the current session and original content precondition
 - **THEN** only a fresh HTTP 204 permits draft upload and final replacement independently rechecks authorization, location and version
 - **AND** a missing, ambiguous or unsupported response, HTTP 403 `urn:stube:problem:forbidden`, HTTP 404 `urn:stube:problem:not-found` or HTTP 412 `urn:stube:problem:precondition-failed` sends zero draft bytes
+
+#### Scenario: Session grant changes during review
+
+- **WHEN** a signed-in member reviews an existing draft and the current grant lacks Files write or core write, including after a refresh
+- **THEN** Hub sends no draft bytes and keeps the local copy recoverable, even if an earlier server check succeeded
+- **AND** an omitted refresh scope preserves only a known grant from the same rotation, never a different account, household exchange or cold start
+- **AND** a complete grant still requires a successful server check and guarded replacement
