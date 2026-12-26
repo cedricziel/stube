@@ -43,7 +43,7 @@
       const stale = () => {
         message = `Out of date. ${detail}`;
       };
-      const remaining = Math.min(120000, Date.parse(at) + 120000 - Date.now());
+      const { remaining } = report;
       if (report.stale || remaining <= 0) {
         stale();
         return;
