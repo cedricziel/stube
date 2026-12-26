@@ -35,6 +35,37 @@ struct OfflineSnapshot {
     return OfflineSnapshot(name: actual, identity: identity, data: data)
   }
 
+  // Exchange with a complete file in its own recovery directory. Never unlink
+  // the displaced inode: an editor can still have it open after the exchange.
+  static func update(
+    _ directory: Int32, _ archive: Int32, _ file: String, _ entry: String,
+    _ original: Data, _ incoming: Data, beforeExchange: () throws -> Void = {}
+  ) throws -> Bool {
+    guard incoming.count <= 16 * 1024 * 1024,
+      let first = try read(directory, file), first.identity == entry, first.data == original
+    else { return false }
+    let slot = UUID().uuidString
+    guard mkdirat(archive, slot, 0o700) == 0 else { return false }
+    let recovery = openat(archive, slot, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    guard recovery >= 0 else { return false }
+    defer { Darwin.close(recovery) }
+    let output = openat(recovery, file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    guard output >= 0 else { return false }
+    defer { Darwin.close(output) }
+    try FileHandle(fileDescriptor: output, closeOnDealloc: false).write(contentsOf: incoming)
+    guard fsync(output) == 0,
+      let staged = try read(recovery, file), staged.data == incoming,
+      let current = try read(directory, file), current.identity == entry, current.data == original
+    else { return false }
+    try beforeExchange()
+    guard renameatx_np(recovery, file, directory, file, UInt32(RENAME_SWAP)) == 0,
+      let displaced = try read(recovery, file), displaced.identity == entry, displaced.data == original,
+      let installed = try read(directory, file), installed.identity == staged.identity,
+      installed.data == incoming
+    else { return false }
+    return true
+  }
+
   // Swift String equality accepts canonical equivalents. Consent requires exact bytes.
   private static func exactName(_ descriptor: Int32, _ requested: String) -> String? {
     var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))

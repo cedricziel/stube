@@ -25,6 +25,27 @@ struct OfflineSnapshotTest {
     let alias = try OfflineSnapshot.read(directory, "trip.txt")
     precondition(alias == nil)
 
+    let archiveURL = root.appendingPathComponent("Recovery")
+    try FileManager.default.createDirectory(at: archiveURL, withIntermediateDirectories: false)
+    let archive = Darwin.open(archiveURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    precondition(archive >= 0)
+    defer { Darwin.close(archive) }
+    let incoming = Data("plane".utf8)
+    let stale = try OfflineSnapshot.update(directory, archive, name, first.identity, bytes, incoming)
+    precondition(!stale)
+    let updated = try OfflineSnapshot.update(directory, archive, name, replacement.identity, bytes, incoming)
+    precondition(updated)
+    let next = try OfflineSnapshot.read(directory, name)!
+    precondition(next.data == incoming)
+    let edit = Data("late edit".utf8)
+    let raced = try OfflineSnapshot.update(directory, archive, name, next.identity, incoming, bytes) {
+      try edit.write(to: path, options: .atomic)
+    }
+    precondition(!raced)
+    let saved = try FileManager.default.contentsOfDirectory(at: archiveURL, includingPropertiesForKeys: nil)
+      .map { try Data(contentsOf: $0.appendingPathComponent(name)) }
+    precondition(saved.contains(edit) && saved.contains(bytes))
+
     let composed = "Caf\u{e9}.txt"
     let decomposed = "Cafe\u{301}.txt"
     let fd = openat(directory, composed, O_WRONLY | O_CREAT | O_EXCL, 0o600)

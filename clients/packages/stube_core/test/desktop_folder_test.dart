@@ -87,9 +87,9 @@ void main() {
     prepare: () async {
       installed.add('ready');
     },
-    install: (name, bytes) async {
+    install: (node, bytes) async {
       expect(utf8.decode(bytes), 'day');
-      installed.add(name);
+      installed.add(node.name);
       return !changed;
     },
     progress: (_, _) {},

@@ -193,11 +193,11 @@ final class DesktopFolder {
     );
   }
 
-  /// The caller must install exclusively and return false for different local bytes.
+  /// Preserve displaced local bytes and return false on unresolved differences.
   Future<CopyResult> receive(
     String folder, {
     required Future<void> Function() prepare,
-    required Future<bool> Function(String, List<int>) install,
+    required Future<bool> Function(FilesNode, List<int>) install,
     required void Function(int, int) progress,
     Future<void> Function(FilesNode, bool)? observed,
   }) async {
@@ -223,7 +223,7 @@ final class DesktopFolder {
       } else {
         final bytes = await verifiedDownload(_client, item, active: _active);
         _check();
-        final matched = await install(item.name, bytes);
+        final matched = await install(item, bytes);
         _check();
         await observed?.call(item, matched);
         _check();

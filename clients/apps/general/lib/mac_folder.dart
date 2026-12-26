@@ -251,7 +251,7 @@ class _MacFolderState extends State<MacFolderPage> {
         _binding = saved;
         if (saved != null) {
           await _inspect(_journal(), run);
-          return 'Check now to receive missing documents.';
+          return 'Check now for new and updated documents.';
         }
         return _list(source);
       }),
@@ -342,13 +342,41 @@ class _MacFolderState extends State<MacFolderPage> {
           }
           journal.record(node, matched);
         },
-        install: (name, bytes) async =>
-            await _channel.invokeMethod<bool>('install', {
-              ..._args,
-              'name': name,
-              'bytes': Uint8List.fromList(bytes),
-            }) ??
-            false,
+        install: (node, bytes) async {
+          final data = Uint8List.fromList(bytes);
+          final old = journal.previous(node);
+          if (old != null &&
+              !Directory('${_base(node.id).path}/pending').existsSync()) {
+            final local = await _read(old);
+            if (!_active(run)) return false;
+            if (local != null && digest(local.bytes) == old.hash) {
+              final updated = await _channel.invokeMethod<bool>('update', {
+                ..._args,
+                'identity': _live.binding,
+                'entry': local.identity,
+                'name': node.name,
+                'original': local.bytes,
+                'bytes': data,
+              });
+              if (!_active(run)) return false;
+              final current = await _channel.invokeMapMethod<String, String>(
+                'current',
+                _args,
+              );
+              if (!_active(run) || current?['identity'] != _live.binding) {
+                return false;
+              }
+              _binding = current;
+              return updated == true;
+            }
+          }
+          return await _channel.invokeMethod<bool>('install', {
+                ..._args,
+                'name': node.name,
+                'bytes': data,
+              }) ??
+              false;
+        },
         progress: (done, total) =>
             setState(() => _message = 'Checked $done of $total items.'),
       );
@@ -431,7 +459,23 @@ class _MacFolderState extends State<MacFolderPage> {
             Text('Home / ${_choice!.name}'),
           if (_binding != null || _choice != null)
             const Text(
-              'Hub receives missing documents up to 16 MiB directly in this folder. Subfolders are skipped. New files stay local. Only Send replaces a document in Files.',
+              'Hub receives documents up to 16 MiB and updates unchanged copies. Subfolders are skipped. New files stay local. Only Send replaces a document in Files.',
+            ),
+          if (_binding?['recovery'] != null)
+            StubeValueTile(
+              title: 'Open recovery copies',
+              value: 'Previous copies and edits saved during updates are in Hub’s Documents.',
+              onTap: _busy
+                  ? null
+                  : () => unawaited(
+                      _run('Opening recovery copies…', (_, _) async {
+                        await _channel.invokeMethod<void>(
+                          'openRecovery',
+                          _args,
+                        );
+                        return 'Recovery copies shown in Finder.';
+                      }),
+                    ),
             ),
           if (_choice != null)
             const Text(
