@@ -22,15 +22,16 @@ void main() {
     hash: original,
     version: 3,
   );
-  FilesNode node(String hash, int version) => FilesNode.parse({
-    'id': id,
-    'parent': folder,
-    'content_version': version,
-    'blake3': hash,
-    'origin': 'managed',
-    'kind': 'file',
-    'name': name,
-  }, 'test');
+  FilesNode node(String hash, int version, {String? visibleParent = folder}) =>
+      FilesNode.parse({
+        'id': id,
+        'parent': visibleParent,
+        'content_version': version,
+        'blake3': hash,
+        'origin': 'managed',
+        'kind': 'file',
+        'name': name,
+      }, 'test');
   late Directory temp;
   late OfflineDraft draft;
   late int status, checks, sends;
@@ -91,6 +92,26 @@ void main() {
     final saved = await draft.recover(temp);
     expect(await saved.readAsBytes(), [2]);
     expect(await OfflineDraft.restore(temp), isNull);
+  });
+  test('direct_file_edit_does_not_authorize_hidden_parent_on_resume', () async {
+    final pending = await OfflineDraft.restore(temp);
+    final hidden = node(original, 3, visibleParent: null);
+    expect(pending!.reconcile(hidden, [2]), DraftDecision.review);
+    expect(
+      pending.reconcile(node(digest([2]), 4, visibleParent: null), [2]),
+      DraftDecision.review,
+    );
+
+    // The parent can also disappear after listing but before transfer.
+    expect(pending.reconcile(node(original, 3), [2]), DraftDecision.retry);
+    status = 412;
+    draft = pending;
+    expect(await attempt(), isFalse);
+    expect(checks, 1);
+    expect(sends, 0);
+    final retained = await OfflineDraft.restore(temp);
+    expect(retained!.key, pending.key);
+    expect(await (await retained.recover(temp)).readAsBytes(), [2]);
   });
   test('revocation_blocks_resume', () async {
     expect(await attempt(), isTrue);
