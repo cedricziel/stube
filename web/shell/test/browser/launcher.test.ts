@@ -545,3 +545,48 @@ describe("launcher panel pictures and paths", () => {
     );
   });
 });
+
+describe("launcher covers", () => {
+  const albums = (...titles: string[]) =>
+    titles.map((title, n) => ({
+      ...album,
+      id: `stube:photos:album:0190aa00-0000-7000-8000-00000000001${String(n)}`,
+      title,
+    }));
+
+  /** The name and the line under it of each cover, as they are laid out. */
+  const covers = async (...titles: string[]) => {
+    showLauncher(answer(albums(...titles), []), withModules);
+    typeQuery("Urlaub");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option].card").length)
+      .toBe(titles.length);
+    return [...document.querySelectorAll("[role=option].card .hit")].map(
+      (hit) => {
+        const [name, line] = [...hit.children];
+        if (!name || !line) throw new Error("no name or line");
+        return {
+          name: name.getBoundingClientRect(),
+          line: line.getBoundingClientRect(),
+        };
+      },
+    );
+  };
+
+  it("keeps_no_empty_line_when_every_name_in_the_row_fits_one", async () => {
+    const [first, second] = await covers("Rom", "Ligurien");
+    if (!first || !second) throw new Error("no covers");
+    expect(first.name.height).toBeLessThan(first.line.height * 2);
+    expect(Math.round(first.line.top)).toBe(Math.round(second.line.top));
+  });
+
+  it("keeps_the_lines_of_a_row_level_when_one_name_wraps", async () => {
+    const [first, second] = await covers(
+      "Rom",
+      "Sommerferien an der ligurischen Küste",
+    );
+    if (!first || !second) throw new Error("no covers");
+    expect(second.name.height).toBeGreaterThan(second.line.height * 1.5);
+    expect(Math.round(first.line.top)).toBe(Math.round(second.line.top));
+  });
+});

@@ -550,13 +550,28 @@
     min-inline-size: 0;
   }
 
-  /* A cover's name gets a second line before it is cut; the height is kept either way. */
+  /* Covers beside each other share their rows, so the lines under the names stay level. */
+  [role="option"].card {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+    row-gap: var(--space-1);
+  }
+
+  .card .picture {
+    margin-block-end: var(--space-1);
+  }
+
+  .card .hit {
+    display: contents;
+  }
+
+  /* A cover's name gets a second line before it is cut. */
   .card .hit span:first-child {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
-    min-block-size: 2lh;
     white-space: normal;
   }
 
