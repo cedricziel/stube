@@ -4,7 +4,7 @@
   import { Button, Dialog, TextField } from "@stube/ui";
   import { saveBlob } from "./save.ts";
   import ImportBill from "./ImportBill.svelte";
-  import { findBills, exportBill, type Match } from "./bills.ts";
+  import { canExportCopy, findBills, exportBill, type Match } from "./bills.ts";
 
   let { ctx, onclose }: { ctx: ModuleContext; onclose: () => void } = $props();
   let open = $state(true);
@@ -55,16 +55,30 @@
     result = undefined;
     error = "";
   }
-  async function run(match?: Match) {
+  async function run(match?: Match, decrypted = false) {
     if (!key || busy || !phrase.trim()) return;
     busy = true;
     try {
       notice = "";
-      if (match && ctx.objects.save) {
+      if (match && ctx.objects.save && !decrypted) {
         const { saved } = await ctx.objects.save(match.original.id);
         notice = saved ? "Encrypted original saved." : "Save cancelled.";
-      } else if (match) await exportBill(ctx, key, match, signal);
-      else {
+      } else if (match) {
+        const image = await exportBill(ctx, key, match, signal);
+        signal.throwIfAborted();
+        if (decrypted) {
+          try {
+            const files = [image];
+            if (!navigator.canShare({ files })) throw new Error();
+            await navigator.share({ files });
+          } catch (reason) {
+            notice =
+              reason instanceof DOMException && reason.name === "AbortError"
+                ? "Export cancelled."
+                : "Could not open the system share sheet. Try again.";
+          }
+        } else saveBlob(image, image.name);
+      } else {
         clear();
         result = await findBills(ctx, key, phrase, signal);
       }
@@ -167,6 +181,19 @@
           >
             {exportLabel}
           </Button>
+          {#if ctx.objects.save && canExportCopy(match)}
+            <div>
+              The decrypted photo may include your location. Choose a private
+              destination in the share sheet.
+            </div>
+            <Button
+              disabled={busy}
+              aria-label="Export decrypted original for {match.supplier}"
+              onclick={() => void run(match, true)}
+            >
+              Export decrypted original
+            </Button>
+          {/if}
         {/each}
       {/if}
     {/if}

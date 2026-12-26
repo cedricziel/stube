@@ -1,6 +1,6 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type { Account } from "../../src/context/account.ts";
 import { Toasts } from "../../src/context/toasts.ts";
 import AccountMenu from "../../src/dock/AccountMenu.svelte";
@@ -57,6 +57,21 @@ describe("account menu", () => {
     ]);
   });
 
+  it("warns_before_restart and lets a member cancel sign-out", async () => {
+    const signOut = vi.fn(() => Promise.resolve());
+    showMenu({ signOut });
+    for (const action of ["Cancel", "Sign out"]) {
+      await userEvent.click(nth(MENU_BUTTON));
+      await userEvent.click(nth("[role=menuitem]", 1));
+      expect(signOut).not.toHaveBeenCalled();
+      expect(nth("dialog").textContent).toContain("unsaved work");
+      await userEvent.click(
+        page.getByRole("button", { name: action, exact: true }),
+      );
+    }
+    expect(signOut).toHaveBeenCalledOnce();
+  });
+
   it("failed_switch_shows_a_toast", async () => {
     const toasts = showMenu(
       {
@@ -79,6 +94,9 @@ describe("account menu", () => {
       ]);
     });
     await userEvent.click(nth("[role=menuitem]", 1));
+    await userEvent.click(
+      page.getByRole("button", { name: "Switch to Garden club", exact: true }),
+    );
     await vi.waitFor(() => {
       expect(toasts.list.map((t) => t.message)).toEqual([
         "Could not switch to Garden club: Not found",

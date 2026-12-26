@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
+import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import { launcherApps } from "../../src/launcher/apps.ts";
 import LauncherHost from "./LauncherHost.svelte";
 import "@stube/tokens/tokens.css";
@@ -16,6 +17,8 @@ afterEach(async () => {
 function showLauncher(
   fetch: Parameters<typeof shellFixture>[0] = () =>
     Promise.resolve(Response.json({ items: [] })),
+  /** The modules listed as apps, when a test needs other than the manifest's. */
+  appModules?: ReturnType<typeof filesFixture>[],
 ) {
   const { shell } = shellFixture(fetch, {
     manifest: {
@@ -28,6 +31,7 @@ function showLauncher(
     shell,
     apps: launcherApps({
       ...manifestFixture,
+      ...(appModules && { modules: appModules }),
       system_apps: ["search", "settings"],
     }),
     onopen,
@@ -216,9 +220,11 @@ describe("launcher results", () => {
     typeQuery("Marienplatz");
     await expect
       .poll(() => document.querySelectorAll("[role=option]").length)
-      .toBe(2);
+      .toBe(3);
     expect(document.body.textContent).toContain("Meet at Marienplatz");
-    if (hit.type === "photos/asset") await userEvent.keyboard("{ArrowDown}");
+    // Past the Files hit and its "Show all".
+    if (hit.type === "photos/asset")
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await userEvent.keyboard("{Enter}");
     await expect
       .poll(() => shell.windows.deepLink())
@@ -243,7 +249,7 @@ describe("launcher results", () => {
     ).toBe("");
     typeQuery("Marienplatz");
     expect(document.body.textContent).not.toContain("Itinerary.md");
-    await expect.poll(() => document.body.textContent).toContain("Munich");
+    await expect.poll(() => document.body.textContent).toContain("Marienplatz");
     expect(document.body.textContent).not.toContain("Itinerary.md");
   });
 });
@@ -270,7 +276,7 @@ describe("launcher albums", () => {
     typeQuery("Urlaub");
     await expect
       .poll(() => document.querySelectorAll("[role=option]").length)
-      .toBe(3);
+      .toBe(4);
     const rows = [...document.querySelectorAll("[role=option]")];
     expect(rows[0]?.textContent.replaceAll(/\s+/g, " ").trim()).toBe(
       "Urlaub in Ligurien Album",
@@ -279,7 +285,7 @@ describe("launcher albums", () => {
       [...document.querySelectorAll(".section")].map((h) =>
         h.textContent.trim(),
       ),
-    ).toEqual(["Albums", "Results"]);
+    ).toEqual(["Albums", "Files", "Photos"]);
     await userEvent.keyboard("{Enter}");
     await expect
       .poll(() => shell.windows.deepLink())
@@ -291,7 +297,7 @@ describe("launcher albums", () => {
     typeQuery("Urlaub");
     await expect
       .poll(() => document.querySelectorAll("[role=option]").length)
-      .toBe(3);
+      .toBe(4);
     expect(document.body.textContent.split("Urlaub in Ligurien")).toHaveLength(
       2,
     );
@@ -306,7 +312,236 @@ describe("launcher albums", () => {
     typeQuery("Marienplatz");
     await expect
       .poll(() => document.querySelectorAll("[role=option]").length)
-      .toBe(2);
+      .toBe(3);
     expect(document.body.textContent).toContain("Itinerary.md");
+  });
+});
+
+const texts = (selector: string) =>
+  [...document.querySelectorAll(selector)].map((el) =>
+    el.textContent.replaceAll(/\s+/g, " ").trim(),
+  );
+
+const photosFixture = () => {
+  const files = filesFixture();
+  return {
+    ...files,
+    id: "photos",
+    surface: { ...files.surface, nav: { name: "Photos", icon: "photos" } },
+  };
+};
+const withModules = [filesFixture(), photosFixture()];
+
+describe("launcher panel", () => {
+  const found = async () => {
+    const shown = showLauncher(answer([album], trip), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => texts(".section"))
+      .toEqual(["Albums", "Files", "Photos"]);
+    return shown;
+  };
+
+  it("says_how_to_close_and_move", () => {
+    showLauncher();
+    expect(texts("dialog kbd")).toEqual(["Esc", "↑", "↓", "Enter", "Esc"]);
+  });
+
+  it("filters_by_the_apps_that_answered", async () => {
+    showLauncher();
+    expect(document.querySelector("[role=radiogroup]")).toBeNull();
+    document.body.replaceChildren();
+    await found();
+    expect(texts("[role=radiogroup] label")).toEqual([
+      "All",
+      "Files",
+      "Photos",
+    ]);
+    await userEvent.click(
+      page.getByRole("radiogroup").getByText("Photos", { exact: true }),
+    );
+    expect(texts(".section")).toEqual(["Albums", "Photos"]);
+    expect(document.body.textContent).not.toContain("Itinerary.md");
+    typeQuery("Marienplat");
+    await expect.poll(() => texts(".section")).toContain("Files");
+  });
+
+  it("show_all_opens_the_files_search_with_the_words", async () => {
+    const { shell } = await found();
+    const all = [
+      ...document.querySelectorAll<HTMLElement>("[role=option]"),
+    ].filter((o) => o.textContent.includes("Show all"));
+    expect(all).toHaveLength(1);
+    const [link] = all;
+    if (!link) throw new Error("no Show all");
+    await userEvent.click(link);
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app/files/search?q=Marienplatz");
+  });
+
+  it("clears_the_words_with_its_own_button_and_keeps_the_keyboard", async () => {
+    showLauncher();
+    expect(
+      page.getByRole("button", { name: "Clear search" }).query(),
+    ).toBeNull();
+    typeQuery("zzz");
+    await userEvent.click(page.getByRole("button", { name: "Clear search" }));
+    const input = document.querySelector<HTMLInputElement>("[role=combobox]");
+    expect(input?.value).toBe("");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("heads_the_albums_with_the_photos_icon", async () => {
+    await found();
+    expect(
+      [...document.querySelectorAll(".section")].map(
+        (heading) => heading.querySelectorAll("svg").length,
+      ),
+    ).toEqual([1, 1, 1]);
+  });
+
+  it("keeps_the_key_hints_in_view_below_a_long_list", async () => {
+    const many = Array.from({ length: 30 }, (_, n) => ({
+      ...trip[0],
+      id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+    }));
+    showLauncher(answer([], many), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBeGreaterThan(29);
+    const dialog = document.querySelector("dialog");
+    const hints = document.querySelector("dialog .keys");
+    if (!dialog || !hints) throw new Error("no hints");
+    expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
+    expect(hints.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      dialog.getBoundingClientRect().bottom,
+    );
+  });
+
+  it("fills_in_a_row_of_pictures_and_dates_without_moving_rows", async () => {
+    showLauncher((url) => {
+      if (url.includes("/assets/"))
+        return Promise.resolve(
+          Response.json({ taken_local: "2026-07-12T10:00:00Z" }),
+        );
+      return Promise.resolve(
+        Response.json({
+          items: url.includes("type=photos")
+            ? []
+            : [{ ...trip[0], subtitle: "Home › Trips" }, trip[1]],
+        }),
+      );
+    });
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(3);
+    const boxes = () =>
+      [...document.querySelectorAll("[role=option]")].map(
+        // Layout may differ in the last bits between two reads.
+        (o) => Math.round(o.getBoundingClientRect().height),
+      );
+    const before = boxes();
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Home › Trips");
+    await expect.poll(() => document.body.textContent).toContain("2026");
+    expect(boxes()).toEqual(before);
+    expect(document.querySelector("[role=option] .picture")).not.toBeNull();
+  });
+
+  it("has_no_axe_violations", async () => {
+    await found();
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+});
+
+const photos = (count: number) =>
+  Array.from({ length: count }, (_, n) => ({
+    ...trip[1],
+    id: `stube:photos:asset:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+  }));
+
+const at = (selector: string) => {
+  const found = document.querySelector<HTMLElement>(selector);
+  if (!found) throw new Error(`no ${selector}`);
+  return found;
+};
+
+describe("launcher panel pictures and paths", () => {
+  it("fills_the_row_with_equal_tiles", async () => {
+    showLauncher(answer([], photos(8)), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option].tile").length)
+      .toBe(8);
+    const tiles = [...document.querySelectorAll("[role=option].tile")].map(
+      (o) => o.getBoundingClientRect(),
+    );
+    const row = tiles.filter((box) => box.top === tiles[0]?.top);
+    const list = at("[role=listbox]");
+    const inner =
+      list.getBoundingClientRect().right -
+      parseFloat(getComputedStyle(list).paddingRight);
+    expect(new Set(row.map((box) => Math.round(box.width))).size).toBe(1);
+    expect(Math.abs((row.at(-1)?.right ?? 0) - inner)).toBeLessThan(2);
+  });
+
+  it("rings_the_chosen_picture_and_fills_a_chosen_row", async () => {
+    showLauncher(answer([], [...photos(2), trip[0]]), withModules);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelector("[role=option].tile"))
+      .not.toBeNull();
+    const filled = (option: HTMLElement) =>
+      getComputedStyle(option).backgroundColor !== "rgba(0, 0, 0, 0)";
+    const tile = at("[role=option].tile[aria-selected=true]");
+    expect(filled(tile)).toBe(false);
+    const picture = at("[aria-selected=true] .picture");
+    expect(getComputedStyle(picture).boxShadow).not.toBe("none");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(
+      filled(at("[role=option]:not(.tile, .card)[aria-selected=true]")),
+    ).toBe(true);
+  });
+
+  it("shortens_a_long_path_before_the_last_folder", async () => {
+    const above = Array.from({ length: 12 }, (_, n) => `Folder ${String(n)}`);
+    const subtitle = ["Home", ...above, "Wohnung"].join(" › ");
+    showLauncher(answer([], [{ ...trip[0], subtitle }]), withModules);
+    typeQuery("Marienplatz");
+    await expect.poll(() => document.body.textContent).toContain("Wohnung");
+    const last = at("[role=option] .last");
+    expect(last.textContent).toBe("Wohnung");
+    expect(last.scrollWidth).toBeLessThanOrEqual(last.clientWidth);
+    const rest = at("[role=option] .above");
+    expect(rest.scrollWidth).toBeGreaterThan(rest.clientWidth);
+    // The mark before the last folder is not cut away with the ones above it.
+    const mark = at("[role=option] .mark");
+    expect(mark.textContent).toBe(" › ");
+    expect(mark.scrollWidth).toBeLessThanOrEqual(mark.clientWidth);
+    // Spaces at the edges of the pieces are kept.
+    expect(getComputedStyle(at("[role=option] .found")).whiteSpace).toBe("pre");
+    expect(at("[role=option] .line").textContent).toBe(
+      `${subtitle} · Meet at Marienplatz`,
+    );
+  });
+
+  it("cuts_the_found_words_before_any_folder", async () => {
+    const snippet = "found word ".repeat(40);
+    showLauncher(
+      answer([], [{ ...trip[0], subtitle: "Home › Docs", snippet }]),
+      withModules,
+    );
+    typeQuery("Marienplatz");
+    await expect.poll(() => document.body.textContent).toContain("Docs");
+    const folder = at("[role=option] .above");
+    const text = document.createRange();
+    text.selectNodeContents(folder);
+    expect(folder.getBoundingClientRect().width).toBeGreaterThanOrEqual(
+      text.getBoundingClientRect().width - 0.01,
+    );
   });
 });

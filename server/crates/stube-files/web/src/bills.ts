@@ -1,6 +1,5 @@
 import type { ModuleContext } from "@stube/sdk";
 import { fileContent, listChildren, listSpaces, type FileNode } from "./api.ts";
-import { saveBlob } from "./save.ts";
 
 export interface Match {
   supplier: string;
@@ -104,6 +103,23 @@ export async function findBills(
   return { matches, incomplete };
 }
 
+function originalFile(match: Match, bytes: Uint8Array<ArrayBuffer>) {
+  const name = match.original.name.slice(0, -4);
+  return new File([bytes], name, {
+    type: name.endsWith(".png") ? "image/png" : "image/jpeg",
+  });
+}
+
+export function canExportCopy(match: Match) {
+  return (
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({
+      files: [originalFile(match, new Uint8Array([0]))],
+    })
+  );
+}
+
 export async function exportBill(
   ctx: ModuleContext,
   key: File,
@@ -115,5 +131,5 @@ export async function exportBill(
   if (!data) throw new Error("Oversized original");
   const image = await reader.decrypt(data);
   signal.throwIfAborted();
-  saveBlob(new Blob([new Uint8Array(image)]), match.original.name.slice(0, -4));
+  return originalFile(match, new Uint8Array(image));
 }

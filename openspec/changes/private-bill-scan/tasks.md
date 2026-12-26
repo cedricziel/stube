@@ -29,3 +29,8 @@
 
 - [x] 6.1 Start with `requires confirmation and reselection of a generated key` and `passes only the encrypted original ID to Hub`. Keep device-local keys out of the bridge.
 - [x] 6.2 Check the built bundle in the touch host, run focused checks and verify. Require CI and isolated review.
+
+## 7. Export the original inside Hub
+
+- [x] 7.1 Start with `shares only the original image inside Hub` and `refuses a revoked Hub export`. Verify exact bytes, cancellation, retry and denial without a bridge or browser fallback.
+- [x] 7.2 Verify Files, the built touch host, OpenSpec and a disposable server. Require isolated review and green CI. Track system sheet evidence on #1831.

@@ -42,3 +42,20 @@ Files SHALL support the same explicit rename policy on REST create and MCP write
 - **THEN** the tool refuses with HTTP 409 `urn:stube:problem:files:name-conflict`
 - **AND** `rename` combined with `private_home_only: true` returns HTTP 403 `urn:stube:problem:forbidden`
 - **AND** `replace` is outside the tool input schema and no existing bytes change
+
+### Requirement: End stale web access to notes
+
+The account menu SHALL warn that other tabs lose unsaved work and let the member cancel before a change. After a successful account-menu sign-out or household switch the web shell
+SHALL dismiss the previous session's desktop in other tabs sharing the
+same browser storage before letting the member use it again.
+
+#### Scenario: Another tab has an open note
+
+- **WHEN** a member signs out or changes households successfully from the web account menu
+- **THEN** other web desktops sharing the session hide the old content and restart at the site root
+- **AND** a page restored from browser history checks for intervening changes
+
+#### Scenario: Denied change
+
+- **WHEN** a switch is refused or sign-out fails
+- **THEN** other tabs keep the current desktop and unsaved edits

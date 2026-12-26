@@ -210,3 +210,74 @@ it("requires confirmation and reselection of a generated key", async () => {
       .disabled,
   ).toBe(true);
 });
+
+function systemSheet(supported = true) {
+  const share = vi
+    .fn<(data: ShareData) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  for (const [name, value] of Object.entries({
+    share,
+    canShare: () => supported,
+  })) {
+    Object.defineProperty(navigator, name, { configurable: true, value });
+    cleanup.push(() => Reflect.deleteProperty(navigator, name));
+  }
+  return share;
+}
+
+const decrypted = () =>
+  screen.findByRole("button", {
+    name: "Export decrypted original for Grid Co",
+  });
+
+it("shares only the original image inside Hub", async () => {
+  const share = systemSheet().mockRejectedValueOnce(
+    new DOMException("Dismissed", "AbortError"),
+  );
+  const save = vi.fn();
+  const read = await search({}, save);
+  const action = await decrypted();
+  expect(share).not.toHaveBeenCalled();
+  action.click();
+  await screen.findByText("Export cancelled.");
+  action.click();
+  await vi.waitFor(() => {
+    expect(share).toHaveBeenCalledTimes(2);
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  const data = share.mock.calls[1]?.[0];
+  if (!data) throw new Error("Missing share");
+  expect(Object.keys(data)).toEqual(["files"]);
+  expect(data.files).toHaveLength(1);
+  const image = data.files?.[0];
+  if (!image) throw new Error("Missing image");
+  expect(image.name).toBe("original.jpg");
+  expect(image.type).toBe("image/jpeg");
+  expect(new Uint8Array(await image.arrayBuffer())).toEqual(bytes);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("refuses a revoked Hub export", async () => {
+  const share = systemSheet();
+  const save = vi.fn();
+  await search({ denied: true }, save);
+  (await decrypted()).click();
+  await screen.findByRole("alert");
+  expect(document.body.textContent).not.toContain("Grid Co");
+  expect(share).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps encrypted save available without system file sharing", async () => {
+  const share = systemSheet(false);
+  const save = vi.fn().mockResolvedValue({ saved: true });
+  const read = await search({}, save);
+  const action = await screen.findByRole("button", {
+    name: "Save encrypted original for Grid Co",
+  });
+  expect(screen.queryByText("Export decrypted original")).toBeNull();
+  action.click();
+  await screen.findByText("Encrypted original saved.");
+  expect(share).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+});

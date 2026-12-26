@@ -70,7 +70,7 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 
 Build the server with `--features contacts` to register CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
 Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
-Expose /contacts/cards through ClientSurface and the same embedded module on web. Clear names, numbers and search input when access ends.
+Expose /contacts/cards through ClientSurface and the same embedded module on web and in Hub. Clear names, numbers and search input when access ends.
 Create via POST /cards or contacts_create_card. PUT /cards/phone and contacts_update_phone require the current revision. Preserve other vCard fields and require approval for overwrites. Recheck access on replay.
 
 For blind submissions, declare a link-only relation implying `submit` and use
