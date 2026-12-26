@@ -63,9 +63,9 @@ VERSIONS = {
     "torchvision": "0.28.0+cpu",
     "numpy": "2.1.3",
     "open_clip_torch": "2.32.0",
-    "transformers": "5.10.1",
-    "huggingface_hub": "1.9.2",
-    "tokenizers": "0.22.2",
+    "transformers": "5.25.0",
+    "huggingface_hub": "2.4.0",
+    "tokenizers": "0.23.3",
     "onnx": "1.22.0",
     "onnxruntime": "1.21.1",
 }

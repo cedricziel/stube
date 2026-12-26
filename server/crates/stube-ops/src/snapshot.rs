@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -95,7 +95,16 @@ async fn objects(conn: &mut PgConnection, set: &Path, previous: Option<&Path>) -
 
 pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBuf> {
     let lock = File::open(root())?;
-    lock.try_lock().map_err(|_| Error::Config)?;
+    lock.try_lock().map_err(|_| Error::Running)?;
+    let result = attempt(kind, previous)
+        .await
+        .map_err(|error| cause(error, None));
+    record(&root(), matches!(result, Err(Error::Full)));
+    result
+}
+
+/// One backup run; a failed one leaves no set behind.
+async fn attempt(kind: &str, previous: Option<&Path>) -> Result<PathBuf> {
     let (url, mut conn) = connect().await?;
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -120,6 +129,8 @@ pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBu
     directory(&set, false)?;
     let written = write(kind, &set, previous, now, &url, &snapshot, major, tx).await;
     if let Err(error) = written {
+        // Ask before removing the half-made set, which frees its space again.
+        let error = cause(error, free(&set));
         // The first failure is the one to report.
         let _ = fs::remove_dir_all(&set);
         return Err(error);
@@ -173,4 +184,117 @@ async fn write(
     fs::rename(tmp, set.join("manifest.json"))?;
     File::open(set)?.sync_all()?;
     Ok(())
+}
+
+/// Left on the destination while its last backup attempt failed because it was full.
+/// Empty, so it can be made when no data block is left; its time is when that happened.
+const FULL_MARK: &str = ".stube-backup-full";
+
+/// With less than this free, the write that failed cannot have had room.
+const NO_ROOM: u64 = 64 * 1024;
+
+/// The error to report for a failed run that left `free` bytes on the destination.
+fn cause(error: Error, free: Option<u64>) -> Error {
+    match error {
+        Error::Storage(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+            ) =>
+        {
+            Error::Full
+        }
+        // `pg_dump` only says that it failed.
+        Error::Database if free.is_some_and(|bytes| bytes < NO_ROOM) => Error::Full,
+        other => other,
+    }
+}
+
+/// The bytes this user can still write below `dir`, when the filesystem tells.
+fn free(dir: &Path) -> Option<u64> {
+    let stat = rustix::fs::statvfs(dir).ok()?;
+    Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+/// Records in the database how a run went, for the server to tell an admin. A run that
+/// found another one at work made no attempt. It never fails the run.
+pub(super) async fn report<T>(result: &Result<T>) {
+    let outcome = match result {
+        Ok(_) => "ok",
+        Err(Error::Running) => return,
+        Err(Error::Full) => "full",
+        Err(_) => "failed",
+    };
+    let recorded = async {
+        let (_, mut conn) = connect().await?;
+        sqlx::query("SELECT core.record_backup_outcome($1)")
+            .bind(outcome)
+            .execute(&mut conn)
+            .await?;
+        Result::Ok(())
+    };
+    if recorded.await.is_err() {
+        let _ = writeln!(
+            io::stderr(),
+            "stube: could not record the backup's outcome in the database, so the server \
+             does not show it"
+        );
+    }
+}
+
+/// Sets or clears the mark in `root`. It only informs, so failing to write it is logged.
+fn record(root: &Path, full: bool) {
+    let mark = root.join(FULL_MARK);
+    let done = if full {
+        File::create(&mark).map(drop)
+    } else {
+        match fs::remove_file(&mark) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    };
+    if let Err(error) = done {
+        let _ = writeln!(
+            io::stderr(),
+            "stube: could not update {}: {error}",
+            mark.display()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn a_full_destination_is_named_only_when_certain() {
+        let is_full = |error, free| matches!(cause(error, free), Error::Full);
+        for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            assert!(is_full(Error::Storage(kind.into()), None));
+        }
+        assert!(is_full(Error::Database, Some(0)));
+        // `pg_dump` can fail for any reason while there is room.
+        assert!(!is_full(Error::Database, Some(1 << 30)));
+        assert!(!is_full(Error::Database, None));
+        assert!(!is_full(
+            Error::Storage(ErrorKind::PermissionDenied.into()),
+            Some(0)
+        ));
+        assert!(!is_full(Error::Config, Some(0)));
+    }
+
+    #[test]
+    fn the_full_mark_follows_the_last_attempt() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mark = dir.path().join(".stube-backup-full");
+        record(dir.path(), false);
+        assert!(!mark.exists());
+        record(dir.path(), true);
+        record(dir.path(), true);
+        assert_eq!(fs::metadata(&mark)?.len(), 0);
+        record(dir.path(), false);
+        assert!(!mark.exists());
+        Ok(())
+    }
 }

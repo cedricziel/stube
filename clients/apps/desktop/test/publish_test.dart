@@ -142,7 +142,9 @@ void main() {
   test('concurrent_edits_keep_both_drafts', () async {
     body = 'bike';
     version++;
-    await pair.check();
+    final notices = <String>[];
+    await pair.check(report: notices.add);
+    expect(notices.single, contains('Stop and run compare'));
     expect(requests, isEmpty);
     final other = await pair.compare('Trip.txt');
     expect(other.readAsStringSync(), 'bike');

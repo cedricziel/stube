@@ -1,5 +1,5 @@
 import type { CollectionEvent } from "@stube/sdk";
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { collectionOf, followSpace } from "../src/live.ts";
@@ -171,6 +171,29 @@ describe("Files live updates", () => {
     expect(calls).toBe(2);
     await vi.advanceTimersByTimeAsync(2000);
     expect(names(el)).toEqual(["family.jpg"]);
+  });
+
+  it("resumes_local_note_after_revocation", async () => {
+    let revoked = false;
+    const { el, emit } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [nodePath(DOCS.id)]: () => revoked
+        ? problem(404, "urn:stube:problem:not-found", "Folder unavailable")
+        : Response.json(DOCS),
+    });
+    const ui = within(el);
+    fireEvent.click(await ui.findByRole("button", {name:"Upload"}));
+    fireEvent.click(await ui.findByText("Edit offline note"));
+    const note = new File(["# Bridge"], "directions.md");
+    fireEvent.change(await ui.findByLabelText("Markdown file"), {target:{files:[note]}});
+    const editor = await ui.findByDisplayValue("# Bridge");
+    fireEvent.input(editor, {target:{value:"# Detour"}});
+    fireEvent.click(ui.getByText("Close"));
+    revoked = true;
+    emit({ kind: "reset" });
+    expect(await ui.findByText("Folder unavailable")).toBeTruthy();
+    fireEvent.click(await ui.findByRole("button", {name:"Resume note"}));
+    expect(await ui.findByRole("textbox", {name:"Markdown"})).toHaveProperty("value", "# Detour");
   });
 
   it("revoked_space_rechecks_folder_access", async () => {

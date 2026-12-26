@@ -321,6 +321,80 @@ fn only_core_db_migration_one_is_trusted() {
     assert!(matches!(err, MigrateError::NotSchemaOnly { .. }), "{err}");
 }
 
+/// `core/db` as far as the pinned function, with `last` at `version` and nothing to
+/// refuse before it.
+fn ending_in(version: u32, last: Migration) -> &'static [Migration] {
+    let mut migrations: Vec<Migration> = (1..version)
+        .map(|version| Migration {
+            version,
+            name: "filler",
+            sql: "",
+        })
+        .collect();
+    migrations.push(Migration { version, ..last });
+    Vec::leak(migrations)
+}
+
+/// The version the schema-only check refuses, if it refuses one.
+fn refused(source: &MigrationSource) -> Option<u32> {
+    match source.validate() {
+        Ok(()) => None,
+        Err(MigrateError::NotSchemaOnly { version, .. }) => Some(version),
+        Err(other) => panic!("{other}"),
+    }
+}
+
+#[test]
+fn the_backup_recorder_is_trusted_by_source_version_and_exact_text() {
+    let pinned = crate::CORE_DB_0010;
+    assert_eq!(
+        refused(&MigrationSource::core("db", ending_in(10, pinned))),
+        None
+    );
+
+    assert!(pinned.sql.contains("'instance'"));
+    let edited = Migration {
+        sql: String::leak(pinned.sql.replacen("'instance'", "'instancf'", 1)),
+        ..pinned
+    };
+    assert_eq!(
+        refused(&MigrationSource::core("db", ending_in(10, edited))),
+        Some(10)
+    );
+    assert_eq!(
+        refused(&MigrationSource::core("db", ending_in(9, pinned))),
+        Some(9)
+    );
+    assert_eq!(
+        refused(&MigrationSource::core("identity", ending_in(10, pinned))),
+        Some(10)
+    );
+    assert_eq!(
+        refused(&MigrationSource::module("files", ending_in(10, pinned))),
+        Some(10)
+    );
+}
+
+#[test]
+fn a_module_may_still_not_elevate_a_function() {
+    for sql in [
+        "CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$",
+        "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = pg_catalog, pg_temp \
+         AS $$ SELECT 1 $$",
+    ] {
+        let migration = Migration {
+            version: 1,
+            name: "elevated",
+            sql,
+        };
+        assert_eq!(
+            refused(&MigrationSource::module("files", ending_in(1, migration))),
+            Some(1),
+            "{sql}"
+        );
+    }
+}
+
 #[test]
 fn alter_extension_is_rejected() {
     rejected(

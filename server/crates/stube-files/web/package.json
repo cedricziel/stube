@@ -8,9 +8,9 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@noble/hashes": "2.0.1",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
+    "@stube/upload": "workspace:*",
     "svelte": "catalog:"
   },
   "devDependencies": {
