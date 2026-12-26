@@ -49,4 +49,4 @@
 
 ## 12. Host Contacts inside Hub
 
-- [ ] 12.1 Start with `contacts_open_inside_hub` to verify the authenticated in-app view. Request Contacts scopes only on servers advertising the module.
+- [x] 12.1 Start with `contacts_open_inside_hub` to verify the authenticated in-app view. Request Contacts scopes only on servers advertising the module.

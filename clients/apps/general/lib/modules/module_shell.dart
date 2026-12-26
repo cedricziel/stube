@@ -135,7 +135,7 @@ const _settingsId = 'settings';
 const _filesId = 'files';
 
 /// The modules the app runs as web content; every other module is browser-only.
-const _webModules = {'files'};
+const _webModules = {'files', 'contacts'};
 
 class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
