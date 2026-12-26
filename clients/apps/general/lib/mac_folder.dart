@@ -80,7 +80,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   bool _busy = false, _stopping = false;
   String _message = '';
   @override
-  bool _active(int run) =>
+  bool _active(int run) => _currentRun(run) && _abort?.isCompleted != true;
+  bool _currentRun(int run) =>
       mounted &&
       run == _generation &&
       widget.isCurrent() &&
@@ -169,7 +170,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _consent = null;
     if (_recheck) {
       _recheck = false;
-      _receive();
+      unawaited(_receive());
       return;
     }
     unawaited(
@@ -278,8 +279,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _cancel();
     _abort = Completer<void>();
     await _exclusive(() async {
-      if (!_active(run)) return;
       try {
+        if (!_active(run)) return;
         final result = await task(_source(run), run);
         if (_active(run)) _message = result;
       } on Object catch (error) {
@@ -290,8 +291,9 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
               : 'Could not finish. Check your connection and private folder. Local edits are safe.';
         }
       } finally {
-        if (_active(run)) {
+        if (_currentRun(run)) {
           setState(() {
+            if (!_active(run)) _message = 'Check paused. Your files are safe.';
             _busy = false;
             _stopping = false;
           });
@@ -300,37 +302,35 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     });
   }
 
-  void _receive() => unawaited(
-    _run('Checking access…', (source, run) async {
-      final folder = _binding?['folder'] ?? _choice!.id;
-      final result = await _checkFolder(
-        source,
-        run,
-        folder,
-        create: _binding != null
-            ? null
-            : () async {
-                final saved = await _channel.invokeMapMethod<String, String>(
-                  'create',
-                  {'scope': _scope, 'folder': folder, 'source': _choice!.name},
-                );
-                if (saved == null) throw StateError('No destination');
-                if (_active(run)) {
-                  setState(() {
-                    _binding = saved;
-                    _choice = null;
-                  });
-                }
-              },
-        progress: (done, total) =>
-            setState(() => _message = 'Checked $done of $total items.'),
-      );
-      if (!_active(run)) return '';
-      return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
-          '${result.different > 0 ? "Local and server copies kept. " : ""}'
-          '${result.reported ? "" : "Status could not be shared."}';
-    }),
-  );
+  Future<void> _receive() => _run('Checking access…', (source, run) async {
+    final folder = _binding?['folder'] ?? _choice!.id;
+    final result = await _checkFolder(
+      source,
+      run,
+      folder,
+      create: _binding != null
+          ? null
+          : () async {
+              final saved = await _channel.invokeMapMethod<String, String>(
+                'create',
+                {'scope': _scope, 'folder': folder, 'source': _choice!.name},
+              );
+              if (saved == null) throw StateError('No destination');
+              if (_active(run)) {
+                setState(() {
+                  _binding = saved;
+                  _choice = null;
+                });
+              }
+            },
+      progress: (done, total) =>
+          setState(() => _message = 'Checked $done of $total items.'),
+    );
+    if (!_active(run)) return '';
+    return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
+        '${result.different > 0 ? "Local and server copies kept. " : ""}'
+        '${result.reported ? "" : "Status could not be shared."}';
+  });
 
   void _stop() {
     _stopping = true;
@@ -776,7 +776,24 @@ final class MacReconnect with _MacReceive {
 
   /// No automatic pairing, upload, or retry on denial.
   Future<void> check() {
-    if (_stopped || _pages.any((page) => page._journalKey == _journalKey)) {
+    if (_stopped || !_current() || _session.tokens.household != _household) {
+      return Future.value();
+    }
+    final pages = _pages.where((page) => page._journalKey == _journalKey);
+    if (pages.isNotEmpty) {
+      for (final page in pages) {
+        if (identical(page._session, _session) &&
+            page._visible &&
+            page._currentRun(page._generation) &&
+            page._binding != null &&
+            page._consent == null &&
+            !page._busy &&
+            !page._stopping) {
+          final pass = page._receive();
+          _abort = page._abort;
+          return pass;
+        }
+      }
       return Future.value();
     }
     if (_automatic.containsKey(_journalKey)) {

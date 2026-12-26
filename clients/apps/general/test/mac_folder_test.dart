@@ -638,6 +638,7 @@ void main() {
     'former_member_cannot_resume',
     'stop_during_reconnect',
     'manual_and_reconnect_coalesce',
+    'idle_page_receives_on_reconnect',
     'opening_page_aborts_stalled_reconnect',
   ]) {
     testWidgets(scenario, (t) async {
@@ -645,7 +646,8 @@ void main() {
       await tap(t, 'Trip');
       await tap(t, 'Create private copy');
       final manual = scenario.startsWith('manual');
-      if (!manual) await t.pumpWidget(const SizedBox());
+      final idle = scenario.startsWith('idle');
+      if (!manual && !idle) await t.pumpWidget(const SizedBox());
       remote = 'Plane';
       writes = 1;
       final pass = MacReconnect(
@@ -671,11 +673,13 @@ void main() {
         if (scenario == 'stop_during_reconnect') pass.stop();
         if (scenario.startsWith('opening')) await open(t);
       }
-      if (manual || scenario.startsWith('foreground')) download!.complete();
+      if (manual || idle || scenario.startsWith('foreground')) {
+        download!.complete();
+      }
       var done = false;
       unawaited(Future.wait([first, second]).then((_) => done = true));
       await settleOrFail(t, done: () => done, what: 'pass completion');
-      final success = scenario.startsWith('foreground') || manual;
+      final success = scenario.startsWith('foreground') || manual || idle;
       if (manual) {
         await settleOrFail(
           t,
