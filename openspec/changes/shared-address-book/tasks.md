@@ -45,7 +45,7 @@
 
 ## 11. Save a shared contact
 
-- [ ] 11.1 Start with `creates and corrects a shared number` for in-place forms, conflicts and denied saves. Document cross-client verification.
+- [x] 11.1 Start with `creates and corrects a shared number` for in-place forms, conflicts and denied saves. Document cross-client verification.
 
 ## 12. Host Contacts inside Hub
 

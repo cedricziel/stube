@@ -187,6 +187,13 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage` and the same locked `Pair` as the terminal. Keep consent, progress and disconnect in the window. Only system-browser PKCE leaves the app. Run `flutter test test/window_test.dart` from that package.
 
+## Household calendar
+
+Calendar runs the same bundle in the shell and Hub. Keep the module opt-in,
+use the host session, and clear the agenda on failed refresh or session end.
+Use each resource's VTIMEZONE for expansion before formatting device-local
+times. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+
 ## Household shopping
 
 The Tasks web window uses the shell session. Show one list at a time with quick and weekly tasks together. Select by stable list ID and preserve the original Shopping and Chores links after renames. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.

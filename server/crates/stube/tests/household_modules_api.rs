@@ -1706,6 +1706,9 @@ fn files_validators() -> Validators {
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
     validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
+    validators
 }
 
 /// The Files module's `ClientSurface` reaches the household listing unchanged, so the

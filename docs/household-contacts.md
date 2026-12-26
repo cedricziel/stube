@@ -17,6 +17,23 @@ For a cross-client check, repeat the search after step 2 below in two web sessio
 account to a guest and refresh both sessions. The previous results should
 disappear. Use a disposable household for this role change.
 
+## Share or correct a number
+
+Choose **New contact**, enter a name and a number, then choose **Share
+contact**. Use **Edit** beside a name and **Save number** to change its
+first number. If another member changed the card first, check the refreshed
+number before editing again. Use **Retry save** after a connection loss
+to repeat the same request safely. Use CardDAV for other fields, encoded
+numbers, import and export.
+
+On a separate trial, create **Shop test** on web, correct it on web as
+another member, then refresh web and export through CardDAV. Check for one
+corrected entry. The matching operations are GET and POST
+`/api/contacts/v1/cards` and PUT `/api/contacts/v1/cards/phone`, or
+`contacts_list_cards`, `contacts_create_card` and `contacts_update_phone`.
+Use the current `href` and `revision` from the list when correcting a number.
+Use one fresh idempotency key per change and keep it for retries.
+
 ## Connect
 
 1. On a test server built with `cargo build -p stube --features contacts`,
