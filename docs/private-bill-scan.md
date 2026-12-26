@@ -63,6 +63,12 @@ The Chromium touch-host test runs the built Files module, local recognition, sup
 
 ## API and MCP boundaries
 
-Files uses `GET /api/files/v1/spaces`, guarded node lookup, `POST /api/files/v1/folders`, resumable `/api/v1/uploads`, `POST /api/files/v1/files`, folder children and file content reads. The corresponding `files_create_folder`, `files_write` (up to 3 MiB) and `files_list` operations can work with opaque names and encrypted data. Use `private_home_only` on creates and reuse an idempotency key only for the same operation. Local recognition, decryption and phrase matching require a trusted client. Do not send identities, photos, transcripts or search phrases to a model. MCP original retrieval and full cross-client proof remain open.
+Files uses `GET /api/files/v1/spaces`, guarded node lookup, `POST /api/files/v1/folders`, resumable `/api/v1/uploads`, `POST /api/files/v1/files`, folder children and file content reads. The corresponding `files_create_folder`, `files_write` (up to 3 MiB) and `files_list` operations can work with opaque names and encrypted data. Use `private_home_only` on creates and reuse an idempotency key only for the same operation. Local recognition, decryption and phrase matching require a trusted client. Do not send identities, photos, transcripts or search phrases to a model. Full cross-client proof remains open in [#1831](https://github.com/cedricziel/stube/issues/1831).
 
-The planned Files read contract is pending. Once shipped, a trusted local client can request `files_read` with the global file ID (1 MiB maximum) or `resources/read` with that ID as the URI (4 MiB maximum). Decode binary results from base64 and compare the encrypted bytes’ BLAKE3 digest with `files_list` before local decryption. Larger encrypted files still need Files content download or the web export. Never send the key to MCP.
+## Check an encrypted download through MCP
+
+Keep your age key on your computer. Use a trusted local MCP client with Files read access to retrieve the encrypted copy. Never paste the key into a conversation or send it to an MCP tool.
+
+1. Approve **Read file** for the client. Use `files_list` on the bill folder and keep the original’s global file ID and `blake3` value.
+2. Up to 1 MiB, call `files_read` with that ID as `id`. Save the decoded `content_base64` or the exact UTF-8 bytes of `content`. Up to 4 MiB, use `resources/read` with the same ID as `uri` and decode the returned `blob` or save `text` as UTF-8. Preserve line endings. For larger files, download through Files.
+3. On your computer, compare the output of `b3sum original.jpg.age` with the listed hash. This checks the encrypted copy. If the hashes differ, get a fresh listing and download again. Only decrypt locally after the hashes agree, then compare the recovered image with your original as above.

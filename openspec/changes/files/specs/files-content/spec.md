@@ -190,6 +190,12 @@ Content above the MCP limits SHALL fail with problem type `urn:stube:problem:pay
 - **WHEN** an agent calls `files_read` on a 50 MiB video it can view
 - **THEN** the tool fails with problem type `urn:stube:problem:payload-too-large` (HTTP status 413) whose `detail` names `/api/files/v1/files/{id}/content`
 
+#### Scenario: Verify a larger original
+
+- **WHEN** a member with an approved Files read calls `resources/read` on a visible managed file up to 4 MiB
+- **THEN** its text or decoded blob equals the REST download, including opaque encrypted bytes. Over 4 MiB yields `-32602` with `urn:stube:problem:payload-too-large` (413) and the REST path.
+- **AND** access from another household or after revocation returns the same error as an invisible file
+
 #### Scenario: Resource of an invisible file
 
 - **WHEN** an agent reads the resource `stube:files:file:<uuid>` of a file its account cannot view

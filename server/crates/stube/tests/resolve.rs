@@ -336,6 +336,9 @@ async fn fixture() -> Fixture {
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     let collected = contributions::collect(&order, &validators).unwrap();
     let schema = Arc::new(
         stube_authz::schema::compile(collected.contributions.get::<AuthzTypeDef>()).unwrap(),
