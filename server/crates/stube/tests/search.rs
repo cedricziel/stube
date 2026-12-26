@@ -1152,6 +1152,112 @@ mod http {
         }
 
         #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_hit_is_placed_from_the_folders_the_person_may_view_and_a_trashed_one_is_gone() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let (token, root) = files_session(&f);
+            let trips = create_folder(&f, &token, &root, "Trips");
+            let shared = create_folder(&f, &token, &trips, "2026");
+            let kept = create_markdown(
+                &f,
+                &token,
+                &shared,
+                "Entwurf.md",
+                "die Kaution beträgt zwei Monate",
+            );
+            let gone = create_markdown(&f, &token, &shared, "Kaution alt.md", "alter Entwurf");
+            for (name, id) in [("kept", kept), ("gone", gone)] {
+                wait_for_document(&f, "files/file", id, true, name).await;
+            }
+            let trashed = f.rest(
+                &token,
+                "DELETE",
+                &format!("/api/files/v1/nodes/{gone}"),
+                None,
+            );
+            assert_eq!(trashed.status, 204, "{}", trashed.text);
+
+            // A hit found only by its text carries the text, with the marks around the words.
+            let response = f.rest(&token, "GET", "/api/files/v1/search?q=Kaution", None);
+            assert_eq!(response.status, 200, "{}", response.text);
+            let items = response.body["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1, "{}", response.text);
+            assert_eq!(items[0]["title"], "Entwurf.md");
+            assert!(
+                items[0]["snippet"]
+                    .as_str()
+                    .unwrap()
+                    .contains("<b>Kaution</b>"),
+                "{}",
+                response.text
+            );
+            // The trashed file is no hit, and its place is not found.
+            let path = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/nodes/{gone}/path"),
+                None,
+            );
+            assert_eq!(path.status, 404, "{}", path.text);
+
+            // The owner sees the whole chain, down to the file itself.
+            let path = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/nodes/{kept}/path"),
+                None,
+            );
+            assert_eq!(path.status, 200, "{}", path.text);
+            let names = |body: &Value| -> Vec<String> {
+                body["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["name"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            assert_eq!(names(&path.body), ["Home", "Trips", "2026", "Entwurf.md"]);
+
+            // A person who may view only `2026` gets a chain that starts there.
+            let trips_uuid = trips.rsplit(':').next().unwrap();
+            let shared_uuid = uuid::Uuid::parse_str(shared.rsplit(':').next().unwrap()).unwrap();
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query(
+                "DELETE FROM core.authz_tuples WHERE household_id = $1 AND object_type = 'files/folder' \
+                 AND object_id = $2 AND relation = 'owner'",
+            )
+            .bind(f.home)
+            .bind(uuid::Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.authz_tuples \
+                 (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+                 VALUES ($1, $2, 'files/folder', $3, 'viewer', 'core/account', $4, now())",
+            )
+            .bind(uuid::Uuid::now_v7())
+            .bind(f.home)
+            .bind(shared_uuid)
+            .bind(f.account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let path = f.rest(
+                &token,
+                "GET",
+                &format!("/api/files/v1/nodes/{kept}/path"),
+                None,
+            );
+            assert_eq!(path.status, 200, "{}", path.text);
+            assert_eq!(names(&path.body), ["2026", "Entwurf.md"]);
+            assert!(!path.text.contains("Trips"), "{}", path.text);
+            assert!(!path.text.contains(trips_uuid), "{}", path.text);
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
         /// Seeds `hits` matching documents outside the `scope` folder and returns the
         /// `truncated` flag of a search scoped to it. Nothing matches inside the folder, so
         /// the flag reports only whether the scan budget was reached.

@@ -57,3 +57,18 @@ The Files window SHALL show where a hit is from the folders the person may view:
 
 - **WHEN** der Ort eines Treffers nicht mehr zu finden ist, weil die Datei verschoben oder gelöscht wurde
 - **THEN** bleibt die Zeile ohne Ort sichtbar, und beim Öffnen erscheint die Meldung, dass sie nicht mehr da ist
+
+### Requirement: The folder under a search stays out of it
+
+While a search is open, the Files window SHALL NOT copy, cut, paste into, create a folder in, or upload into the folder underneath, and SHALL refuse a dropped file with a message. Closing the search SHALL return to the place it was opened from.
+
+#### Scenario: Cut with a hit focused
+
+- **WHEN** a member selects a file in a folder, opens the search, focuses a result and presses Ctrl+X, then drops a file on the results
+- **THEN** nothing is cut or uploaded, the drop shows "Close the search to add files to a folder.", and closing the search returns to the folder or to Shared with me, wherever it was opened
+
+#### Scenario: Auswahl im verdeckten Ordner
+
+- **WHEN** ein Mitglied bei geöffneter Suche ein Ergebnis fokussiert und Strg+X oder Strg+V drückt
+- **THEN** wird nichts ausgeschnitten, eingefügt oder hochgeladen, und im Suchfeld bleiben Kopieren und Einfügen von Text normal
+

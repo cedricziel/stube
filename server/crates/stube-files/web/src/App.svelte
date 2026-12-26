@@ -53,6 +53,15 @@
     sortNodes,
   } from "./format.ts";
   import Items from "./Items.svelte";
+  import SearchHeader from "./SearchHeader.svelte";
+  import SearchPane from "./SearchPane.svelte";
+  import {
+    FileSearch,
+    type Row,
+    type SearchState,
+    parseSearchRoute,
+    searchPath,
+  } from "./search.ts";
   import { followSpace } from "./live.ts";
   import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
   import {
@@ -101,8 +110,11 @@
   type Target =
     /** `id` null is the home folder. */
     | { readonly kind: "folder"; readonly id: string | null }
-    | { readonly kind: "place"; readonly place: PlaceTarget };
+    | { readonly kind: "place"; readonly place: PlaceTarget }
+    /** The search lists what it finds itself; the folder under it is left as it is. */
+    | { readonly kind: "search" };
   function targetOf(route: Route): Target {
+    if (parseSearchRoute(route)) return { kind: "search" };
     const place = placeOf(route.path);
     if (place) return { kind: "place", place };
     return {
@@ -113,6 +125,7 @@
   const admin = untrack(() => isAdmin(ctx.session));
   /** Lists `parent` again in place when it is the shown folder. */
   function refreshFolder(parent: string): void {
+    fileSearch.forgetPlaces();
     if (view.kind !== "folder" || view.folder.id !== parent) return;
     void listChildren(ctx.api, parent, ctx.signal)
       .then(({ items, state }) => {
@@ -250,6 +263,7 @@
   // Each target loads afresh; leaving it cancels its requests.
   $effect(() => {
     const { at } = target;
+    if (at.kind === "search") return;
     const leave = new AbortController();
     const { signal } = leave;
     const stop = (): void => {
@@ -273,6 +287,11 @@
         ctx.window.setTitle(
           next.kind === "folder" ? labelOf(next.folder) : next.title,
         );
+        // A hit shown in its folder is the selected one.
+        if (next.kind === "folder" && shownHit !== null) {
+          if (next.items.some((item) => item.id === shownHit)) selected = [shownHit];
+          shownHit = null;
+        }
         if (hadFocus) void tick().then(movedFocus);
       },
       (error: unknown) => {
@@ -310,6 +329,151 @@
     const ref = entry.opens;
     if (ref?.type === "files/folder") go(ref.id);
     else if (ref) openObject(ref.id, entry.name, ref.mime ?? null);
+  }
+
+  // Search: the query is in the route, so back from an opened file returns to it.
+  const searching = $derived(parseSearchRoute(route));
+  /** Stays the same while the query changes, so effects on it run only when the search opens or closes. */
+  const isSearching = $derived(searching !== null);
+  let found = $state.raw<SearchState>({
+    phase: "idle",
+    text: "",
+    folder: null,
+    rows: [],
+    more: false,
+    loadingMore: false,
+    moreFailed: false,
+    problem: null,
+    tryWholeWord: false,
+  });
+  const fileSearch = untrack(
+    () =>
+      new FileSearch({
+        api: ctx.api,
+        signal: ctx.signal,
+        spaces: () => spaces,
+        onChange: (state) => {
+          found = state;
+        },
+      }),
+  );
+  /** The text in the field; the route follows it, not the other way round. */
+  let draft = $state(untrack(() => parseSearchRoute(ctx.route)?.text ?? ""));
+  /** Texts put in the route by typing, whose echo must not rewrite the field. */
+  const typed: string[] = [];
+  /** The folder the search can be limited to: where it was opened, or the route's. */
+  let origin = $state<string | null>(
+    untrack(() => parseSearchRoute(ctx.route)?.folder ?? null),
+  );
+  let originName = $state<string | null>(null);
+  /** A hit shown in its folder, selected once the folder is listed. */
+  let shownHit: string | null = null;
+  let searchInput: HTMLInputElement | undefined = $state();
+
+  $effect(() => {
+    const text = searching?.text;
+    if (text === undefined) return;
+    // The route changed under the field (back, a link), not by typing.
+    const echo = typed.indexOf(text);
+    if (echo >= 0) {
+      // Routes can arrive coalesced: this echo also answers every text typed before it.
+      typed.splice(0, echo + 1);
+      return;
+    }
+    draft = text;
+  });
+  $effect(() => {
+    const scope = searching?.folder;
+    if (scope) origin = scope;
+  });
+  $effect(() => {
+    if (searching) fileSearch.query(draft, searching.folder);
+  });
+  // The name of the folder the search can be limited to.
+  $effect(() => {
+    const id = origin;
+    originName = null;
+    if (!searching || id === null) return;
+    if (view.kind === "folder" && view.folder.id === id) {
+      originName = labelOf(view.folder);
+      return;
+    }
+    const leave = new AbortController();
+    getNode(ctx.api, id, AbortSignal.any([ctx.signal, leave.signal])).then(
+      (node) => {
+        originName = labelOf(node);
+      },
+      () => undefined,
+    );
+    return () => {
+      leave.abort();
+    };
+  });
+  // Opening the search, or coming back to it, puts the cursor in the field; a new query does not.
+  $effect(() => {
+    if (isSearching) void tick().then(() => searchInput?.focus());
+  });
+  // What the folder underneath had open, such as its details, is not there to act on.
+  $effect(() => {
+    if (isSearching) details = false;
+  });
+
+  /** The place the search was opened from, where closing it returns. */
+  let returnTo: string | null = null;
+
+  function openSearch(): void {
+    origin = view.kind === "folder" ? view.folder.id : null;
+    returnTo = route.path;
+    ctx.navigate(searchPath(draft, null));
+  }
+
+  function closeSearch(): void {
+    draft = "";
+    typed.length = 0;
+    const back = returnTo ?? (origin ? fillRoute(FOLDER, { id: origin }) : "/");
+    returnTo = null;
+    ctx.navigate(back);
+  }
+
+  /** Down from the field goes to the first hit; false when there is none. */
+  function focusFirstHit(): boolean {
+    const first = filesEl?.querySelector<HTMLElement>(".search-results [data-open]");
+    first?.focus();
+    return first !== null && first !== undefined;
+  }
+
+  /** Enter in the field opens the first hit, once the hits are those of the text in the field. */
+  function openFirstHit(): void {
+    const row = found.rows[0];
+    if (
+      !row ||
+      found.phase !== "done" ||
+      found.text !== draft.trim() ||
+      found.folder !== (searching?.folder ?? null)
+    )
+      return;
+    openHit(row);
+  }
+
+  function typedText(text: string): void {
+    if (!searching) return;
+    typed.push(text);
+    ctx.navigate(searchPath(text, searching.folder), { replace: true });
+  }
+
+  function limitSearch(limited: boolean): void {
+    ctx.navigate(searchPath(draft, limited ? origin : null), { replace: true });
+  }
+
+  function openHit(row: Row): void {
+    if (row.kind === "folder") go(row.id);
+    else openObject(row.id, row.name, row.mime);
+  }
+
+  function showHit(row: Row): void {
+    shownHit = row.id;
+    if (row.parent) go(row.parent);
+    else ctx.navigate("/shared");
   }
 
   /** Back on one pane: closes the details, else goes up a folder. */
@@ -444,6 +608,7 @@
           throw error;
         }
         if (!signal.aborted) {
+          fileSearch.forgetPlaces();
           view = next;
           ctx.window.setTitle(labelOf(next.folder));
           const ids = new Set(next.items.map((i) => i.id));
@@ -543,6 +708,7 @@
         const skip = new Set([...ancestorsOf(folder), ...here]);
         void dropInto(ctx.api, folder, payload, effect, ctx.signal, skip).then(
           (failure) => {
+            fileSearch.forgetPlaces();
             if (failure) ctx.toast(failure, { kind: "error" });
           },
         );
@@ -632,6 +798,7 @@
     const item = renaming;
     if (!item || name === item.name) return;
     await renameNode(ctx.api, item.id, name, ctx.signal);
+    fileSearch.forgetPlaces();
     if (name.startsWith(".") && !settings.show_hidden)
       ctx.toast(`${name} is hidden now. Hidden items are not shown here.`);
     if (view.kind !== "folder") return;
@@ -654,6 +821,7 @@
       managed.filter((_, i) => results[i]?.status === "fulfilled").map((item) => item.id),
     );
     const failed = managed.length - gone.size;
+    if (gone.size > 0) fileSearch.forgetPlaces();
     if (view.kind === "folder")
       view = { ...view, items: view.items.filter((node) => !gone.has(node.id)) };
     selected = selected.filter((id) => !gone.has(id));
@@ -767,7 +935,8 @@
 
   /** The selected items a copy or cut here would keep; none when the browser's own copy applies. */
   function carried(event: Event): readonly FileNode[] {
-    if (view.kind !== "folder" || leaveClipboardToBrowser(event)) return [];
+    if (searching || view.kind !== "folder" || leaveClipboardToBrowser(event))
+      return [];
     // Selected text, such as in the details, is the browser's to copy.
     if (document.getSelection()?.toString()) return [];
     const chosen = new Set(selected);
@@ -879,7 +1048,8 @@
   /** Paste: files from outside Stube upload; a paste of Stube's own copy or cut moves or copies it here. */
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
-    if (!data || leaveClipboardToBrowser(event)) return;
+    // The folder under a search is not a place to paste into.
+    if (!data || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -896,6 +1066,8 @@
   const REGIONS = [
     "nav[aria-label=Places]",
     "nav[aria-label=Breadcrumb]",
+    ".search-bar",
+    ".search-results",
     ".content",
     "aside[aria-label=Details]",
   ];
@@ -905,12 +1077,14 @@
   /** Where focus lands in a region: the item list, the current place, else its first control. */
   const entryOf = (region: Element): HTMLElement | null =>
     region.querySelector<HTMLElement>(
-      '[role=listbox], button[aria-current="page"], a[aria-current="page"]',
+      '[role=listbox], button[aria-current="page"], a[aria-current="page"], input[type=search], [data-open]',
     ) ?? region.querySelector<HTMLElement>(FOCUSABLE);
 
   function cycleRegion(root: Element, from: EventTarget | null, step: 1 | -1): void {
     const regions = REGIONS.flatMap((selector) => {
       const region = root.querySelector(selector);
+      // The folder's own regions are hidden while a search is open.
+      if (region?.closest("[hidden]")) return [];
       const entry = region && entryOf(region);
       return region && entry ? [{ region, entry }] : [];
     });
@@ -970,15 +1144,28 @@
     if (!event.repeat) closePreview();
   }
 
+  /** Whether keys go to a text field, which then keeps `/` for itself. */
+  function typing(target: EventTarget | null): boolean {
+    return (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+    );
+  }
+
   /** Keys anywhere in the window. */
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
     if (naming || renameOpen || previewing) return;
     const mod = event.ctrlKey || event.metaKey;
-    if (event.key === "F6") {
+    if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
+      event.preventDefault();
+      if (searching) searchInput?.focus();
+      else openSearch();
+    } else if (event.key === "F6") {
       event.preventDefault();
       cycleRegion(event.currentTarget, event.target, event.shiftKey ? -1 : 1);
-    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n") {
+    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n" && !searching) {
       event.preventDefault();
       if (canCreate) naming = true;
     }
@@ -1118,6 +1305,10 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
+    if (searching) {
+      ctx.toast("Close the search to add files to a folder.", { kind: "error" });
+      return;
+    }
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
@@ -1132,7 +1323,7 @@
     }}
   />
   <section class="main">
-    <header class="bar">
+    <header class="bar" hidden={searching !== null}>
       <div class="location">
         {#if canGoBack}
           <span class="back">
@@ -1238,6 +1429,11 @@
       {/if}
       <Toolbar label="View">
         <IconButton
+          label="Search files"
+          icon="search"
+          onclick={openSearch}
+        />
+        <IconButton
           label={mode === "list" ? "Show as grid" : "Show as list"}
           icon={mode === "list" ? "grid" : "list"}
           onclick={() => {
@@ -1257,13 +1453,47 @@
         {/if}
       </Toolbar>
     </header>
-    <div>
+    <div hidden={searching !== null}>
       {#if view.kind === "folder"}
         <MountBanner {ctx} {trail} {labelOf} />
       {/if}
     </div>
+    {#if searching}
+      <div class="search-bar">
+        <SearchHeader
+          bind:input={searchInput}
+          bind:value={draft}
+          oninput={typedText}
+          onclose={closeSearch}
+          ondown={focusFirstHit}
+          onenter={openFirstHit}
+          scope={origin === null ? null : (originName ?? "this folder")}
+          scoped={searching.folder !== null}
+          onscope={limitSearch}
+        />
+      </div>
+      <div class="search-results">
+        <SearchPane
+          search={found}
+          {formats}
+          scope={searching.folder === null ? null : (originName ?? "this folder")}
+          onopen={openHit}
+          onfolder={showHit}
+          onup={() => {
+            searchInput?.focus();
+          }}
+          onmore={() => {
+            fileSearch.more();
+          }}
+          onretry={() => {
+            fileSearch.retry();
+          }}
+        />
+      </div>
+    {/if}
     <div
       class="content"
+      hidden={searching !== null}
       class:dropping
       {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
     >
@@ -1513,6 +1743,22 @@
 
   .content {
     min-block-size: 0;
+  }
+
+  /* A class' display would win over `hidden`; the search stands in for the folder. */
+  .bar[hidden],
+  .content[hidden] {
+    display: none;
+  }
+
+  .search-bar {
+    grid-row: 1;
+  }
+
+  .search-results {
+    grid-row: 3;
+    min-block-size: 0;
+    container: files-search / inline-size;
   }
 
   .content.dropping {
