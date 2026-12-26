@@ -20,6 +20,9 @@ pub const ACTIVITY: &str = "activity";
 /// Lists the caller's live links without bearer credentials.
 pub const LIST_MY_LINKS: &str = "list_my_links";
 
+/// Stops access through an existing link without handling its bearer.
+pub const REVOKE_SHARE_LINK: &str = "revoke_share_link";
+
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
 
@@ -149,6 +152,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
         links_tool(annotations)?,
+        revoke_link_tool()?,
         search_tool(annotations)?,
         activity_tool(annotations)?,
     ])
@@ -254,4 +258,26 @@ fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET", "/share-links")
         .build()
+}
+
+fn revoke_link_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        REVOKE_SHARE_LINK,
+        "Revoke share link",
+        "Stop guest access through one link. Use its ID from core_list_my_links, never a URL. Requires write access to the linked module.",
+    )
+    .input_schema(serde_json::json!({
+        "type":"object",
+        "properties":{"id":{"type":"string","pattern":"^stube:core:link:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}},
+        "required":["id"], "additionalProperties":false
+    }))
+    .output_schema(serde_json::json!({
+        "type":"object","properties":{"revoked":{"type":"boolean","const":true}},
+        "required":["revoked"],"additionalProperties":false
+    }))
+    .transactional_replay()
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("DELETE", "/share-links/{id}")
+    .build()
 }

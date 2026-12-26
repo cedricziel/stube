@@ -418,6 +418,17 @@ The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shar
 
 `core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
 
+#### Scenario: Stop guest access without revealing the link
+
+- **WHEN** an approved agent with `core:write` and write scope for the linked module calls `core_revoke_share_link` with the global link ID and an idempotency key
+- **THEN** the host applies its destructive-write confirmation policy, naming only the link ID, and the REST service checks creator or share authority before revocation or replay
+- **AND** success returns only `{"revoked":true}` and a retry does not repeat the audit entry
+
+#### Scenario: Revocation stays within approved modules
+
+- **WHEN** an agent lacks write scope for the linked module, even on a retry
+- **THEN** the call fails without changing guest access
+
 #### Scenario: Share awaits confirmation
 
 - **WHEN** an agent calls `core_share` on album A

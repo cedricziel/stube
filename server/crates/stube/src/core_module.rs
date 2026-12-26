@@ -149,6 +149,21 @@ impl CoreTools {
                         .map_err(|error| Problem::internal(&error))
                 }
                 stube_mcp::core_tools::LIST_MY_LINKS => self.my_links(principal, &args).await,
+                stube_mcp::core_tools::REVOKE_SHARE_LINK => {
+                    let context = self
+                        .context
+                        .get()
+                        .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+                    let id = args["id"]
+                        .as_str()
+                        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+                    let replay = ctx
+                        .replay()
+                        .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+                    self.authz
+                        .revoke_share_link(context, principal, id, replay)
+                        .await
+                }
                 stube_mcp::core_tools::SEARCH => {
                     let query = crate::search::parse_json(args)?;
                     let response =

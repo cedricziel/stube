@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use stube_sdk::LinkLookup;
 use stube_sdk::authz::{ObjectRef, SubjectRef, SubjectType, TupleKey};
 use stube_sdk::http::{HouseholdPrincipal, Json as Body};
+use stube_sdk::mcp::ToolReplay;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
@@ -460,6 +461,18 @@ pub async fn revoke(
     principal: &Principal,
     id: &str,
 ) -> Result<(), Problem> {
+    revoke_with_replay(ctx, api, principal, id, None)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn revoke_with_replay(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    id: &str,
+    replay: Option<&ToolReplay>,
+) -> Result<serde_json::Value, Problem> {
     crate::shares::refuse_link(principal)?;
     let household = principal
         .household_id()
@@ -467,6 +480,8 @@ pub async fn revoke(
     let link = parse_link_id(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
+    // Household lock before link row lock, the order a purge takes them in.
+    write::lock_household(tx.conn(), household).await?;
     let row: Option<LinkRow> = sqlx::query_as(
         "SELECT id, object_type, object_id, relation, password_hash IS NOT NULL AS has_password, \
                 expires_at, created_by, created_at \
@@ -481,6 +496,15 @@ pub async fn revoke(
         return Err(Problem::core(CoreProblem::NotFound));
     };
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
+    if replay.is_some() {
+        let (module, _) = object
+            .type_name
+            .split_once('/')
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        if !principal.scopes().has(&format!("{module}:write")) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+    }
     if !crate::shares::module_enabled(ctx, household, &object).await? {
         return Err(Problem::core(CoreProblem::NotFound));
     }
@@ -494,9 +518,11 @@ pub async fn revoke(
             .await?
             .require()?;
     }
-    // Household lock before link row lock, the order a purge takes them in.
-    write::lock_household(tx.conn(), household).await?;
-    sqlx::query(
+    if let Some(ToolReplay::Stored(value)) = replay {
+        tx.commit().await?;
+        return Ok(value.clone());
+    }
+    let changed = sqlx::query(
         "UPDATE core.share_links SET revoked_at = now() \
           WHERE household_id = $1 AND id = $2 AND revoked_at IS NULL",
     )
@@ -505,32 +531,38 @@ pub async fn revoke(
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let key = TupleKey::new(
-        object,
-        row.relation.clone(),
-        SubjectRef::new("core/link", link),
-    );
-    write::write(
-        &mut tx,
-        api.engine().schema(),
-        principal,
-        &[],
-        std::slice::from_ref(&key),
-    )
-    .await?;
-    write::audit(
-        tx.conn(),
-        household,
-        &write::AuditActor::of(principal),
-        &write::AuditEntry {
-            action: "link.revoked",
-            key: &key,
-            expires_at: Some(row.expires_at),
-        },
-    )
-    .await?;
+    if changed.rows_affected() != 0 {
+        let key = TupleKey::new(
+            object,
+            row.relation.clone(),
+            SubjectRef::new("core/link", link),
+        );
+        write::write(
+            &mut tx,
+            api.engine().schema(),
+            principal,
+            &[],
+            std::slice::from_ref(&key),
+        )
+        .await?;
+        write::audit(
+            tx.conn(),
+            household,
+            &write::AuditActor::of(principal),
+            &write::AuditEntry {
+                action: "link.revoked",
+                key: &key,
+                expires_at: Some(row.expires_at),
+            },
+        )
+        .await?;
+    }
+    let result = serde_json::json!({"revoked": true});
+    if let Some(replay) = replay {
+        replay.complete(&mut tx, &result).await?;
+    }
     tx.commit().await?;
-    Ok(())
+    Ok(result)
 }
 
 /// Whether the link is still redeemable: the row exists, is unrevoked and unexpired.

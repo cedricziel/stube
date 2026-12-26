@@ -162,3 +162,164 @@ async fn private_folder_editor_loses_access_on_revocation() {
     }
     f.stop().await;
 }
+
+fn upload_request(f: &Fixture, owner: &str) -> String {
+    let (folder, _) = home_copy(f, owner);
+    create(
+        f,
+        owner,
+        "/api/v1/share-links",
+        json!({"object":folder.to_string(),"role":"uploader"}),
+        "request",
+    )
+    .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoke_link_parity() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+    let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let id = upload_request(&f, &user);
+    let tool = "core_revoke_share_link";
+    let args = json!({"id":id,"idempotency_key":"stop"});
+    let scopes = "core:write files:write";
+    let owner = f.token("agent", scopes, "/mcp", f.home);
+    let restricted = f.token("agent", "core:write files:read", "/mcp", f.home);
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let other = f.token_for(member, "agent", scopes, "/mcp");
+    let hidden_link = f.rest_with_idempotency(
+        &f.token_for(member, "user", SCOPES, "/api"),
+        "DELETE",
+        &format!("/api/v1/share-links/{id}"),
+        None,
+        "denied",
+    );
+    hidden(&hidden_link);
+    assert_eq!(
+        f.mcp_call(
+            &f.token("agent", "core:read files:write", "/mcp", f.home),
+            tool,
+            &args
+        )
+        .status,
+        403
+    );
+    let missing = f.mcp_call(&owner, tool, &json!({"id":id}));
+    assert_eq!(
+        missing.tool_problem()["type"],
+        "urn:stube:problem:validation",
+        "{}",
+        missing.text
+    );
+    for (token, problem) in [
+        (&restricted, "urn:stube:problem:forbidden"),
+        (&other, hidden_link.problem()),
+    ] {
+        let denied = f.mcp_call(token, tool, &args);
+        assert_eq!(denied.tool_problem()["type"], problem, "{}", denied.text);
+    }
+    let listed = f.mcp_call(&owner, "core_list_my_links", &json!({}));
+    assert_eq!(listed.structured()["items"][0]["id"], id, "{}", listed.text);
+    let links = || {
+        f.rest(&user, "GET", "/api/v1/share-links?mine=true", None)
+            .body
+    };
+    assert_eq!(links()["items"][0]["id"], id);
+    for _ in 0..2 {
+        let result = f.mcp_call(&owner, tool, &args);
+        assert_eq!(
+            result.structured(),
+            &json!({"revoked":true}),
+            "{}",
+            result.text
+        );
+    }
+    assert_eq!(links()["items"], json!([]));
+    let denied = f.mcp_call(&restricted, tool, &args);
+    assert_eq!(
+        denied.tool_problem()["type"],
+        "urn:stube:problem:forbidden",
+        "{}",
+        denied.text
+    );
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "links.test"))
+        .await
+        .unwrap();
+    let count: i64 = stube_sdk::db::sqlx::query_scalar(
+        "SELECT count(*) FROM core.authz_audit WHERE action = 'link.revoked'",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+    tx.commit().await.unwrap();
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoke_link_confirmation() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+    let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let id = upload_request(&f, &user);
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "links.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.mcp_approvals SET unattended_writes = false WHERE household_id = $1",
+    )
+    .bind(f.home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let owner = f.token("agent", "core:write files:write", "/mcp", f.home);
+    let args = json!({"id":id,"idempotency_key":"stop"});
+    let tool = "core_revoke_share_link";
+    let refused = f.mcp_call(&owner, tool, &args);
+    assert_eq!(
+        refused.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-required",
+        "{}",
+        refused.text
+    );
+    let forms = json!({"elicitation":{"form":{}}});
+    let asked = f.mcp_call_as(&owner, tool, &args, &forms);
+    let question = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+    assert_eq!(
+        question,
+        &format!("Revoke share link: link {id}"),
+        "{}",
+        asked.text
+    );
+    assert_eq!(
+        f.rest(&user, "GET", "/api/v1/share-links?mine=true", None)
+            .body["items"][0]["id"],
+        id
+    );
+    let confirmed = f.mcp_call_params(
+        &owner,
+        tool,
+        json!({
+            "arguments":args,
+            "requestState":asked.body["result"]["requestState"],
+            "inputResponses":{"confirm":{"action":"accept","content":{"confirm":true}}}
+        }),
+        &forms,
+    );
+    assert_eq!(
+        confirmed.structured(),
+        &json!({"revoked":true}),
+        "{}",
+        confirmed.text
+    );
+    let retry = f.mcp_call(&owner, tool, &args);
+    assert_eq!(retry.structured(), confirmed.structured(), "{}", retry.text);
+    f.stop().await;
+}
