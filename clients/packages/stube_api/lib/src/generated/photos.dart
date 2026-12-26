@@ -174,6 +174,14 @@ class PhotosApi {
         PhotosLeftBehindAlbum.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listPhoneBackups
+  Future<PhotosPhoneBackups> listPhoneBackups() =>
+      _client.get<PhotosPhoneBackups>(
+        '/api/photos/v1/phone-backups',
+        decode: (json) =>
+            PhotosPhoneBackups.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listTimelineBuckets
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     String? view,
@@ -213,6 +221,10 @@ class PhotosApi {
     decode: (json) =>
         PhotosRemovedAssets.fromJson(json as Map<String, dynamic>),
   );
+
+  /// reportPhoneBackup
+  Future<void> reportPhoneBackup({required PhotosReportPhoneBackup body}) =>
+      _client.post<void>('/api/photos/v1/phone-backups', body: body.toJson());
 
   /// setAssetsState
   Future<PhotosSetStateResult> setAssetsState({
