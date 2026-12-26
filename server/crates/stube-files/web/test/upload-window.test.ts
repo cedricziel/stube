@@ -227,6 +227,17 @@ describe("Offline notes", () => {
     expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("# Café");
   });
 
+  it("never_uploads_maps_dropped_or_pasted_into_the_editor", async () => {
+    const {ui, server} = await edit();
+    const dialog = ui.getByRole("dialog");
+    const data = {items: [], files: [fileOf("map.png", 4)], types: ["Files"]};
+    fireEvent.drop(dialog, {dataTransfer: data});
+    fireEvent.paste(dialog, {clipboardData: data});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await uploads.idle();
+    expect(server.log).toEqual([]);
+  });
+
   it("allows_the_same_draft_after_cancelling", async () => {
     const {ui, el} = await edit();
     uploads.pause();

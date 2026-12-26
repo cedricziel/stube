@@ -42,6 +42,7 @@ const node = (nodeId: string, name: string, extra: Record<string, unknown> = {})
 const created: ReturnType<typeof node>[] = [];
 /** The size of each chunk the server received of the current upload. */
 const uploaded: number[] = [];
+let lastChunk = "";
 
 /** Synthetic household data in the shapes the Files spec describes. */
 const api: Api = ({ method, path, body, headers }) => {
@@ -96,6 +97,7 @@ const api: Api = ({ method, path, body, headers }) => {
   if (method === "PATCH" && pathname === "/api/v1/uploads/u1") {
     const offset = Number(headers["upload-offset"]);
     uploaded.push(body.length);
+    lastChunk = body;
     if (headers["upload-complete"] === "?1") return { status: 201, body: { blake3: "00".repeat(32) } };
     return { status: 204, headers: { "upload-offset": String(offset + body.length) } };
   }
@@ -469,11 +471,10 @@ describe("the real Files bundle in the host page", () => {
     } finally {
       await page.context().setOffline(false);
     }
-    const bytes = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith("/api/v1/uploads/u1"));
     const saved = page.waitForResponse((response) => response.url().endsWith("/api/files/v1/files") && response.status() === 201);
     await page.getByRole("button", { name: "Upload copy" }).click();
     expect((await saved).request().postDataJSON()).toMatchObject({ name: "directions.md", on_conflict: "rename" });
-    expect((await bytes).postDataBuffer()?.toString()).toBe("# Detour");
+    expect(lastChunk).toBe("# Detour");
     expect(errors).toEqual([]);
   });
 

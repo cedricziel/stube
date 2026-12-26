@@ -4,6 +4,8 @@
 
 - [x] 1.2 Fail `allows_the_same_draft_after_cancelling` and `resumes_local_note_after_revocation`. Recover the draft after cancellation and loss of folder access.
 
+- [x] 1.3 Fail `never_uploads_maps_dropped_or_pasted_into_the_editor`. Keep device attachments out of folder uploads while editing.
+
 ## 2. Open a managed note directly
 
 - [ ] 2.1 Fail `opens_managed_note` including denied reads. Load the selected note into the editor without leaving Files.

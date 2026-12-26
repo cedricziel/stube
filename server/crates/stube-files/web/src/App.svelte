@@ -1052,7 +1052,7 @@
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
     // The folder under a search is not a place to paste into.
-    if (!data || searching || leaveClipboardToBrowser(event)) return;
+    if (!data || editing || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1289,7 +1289,7 @@
   }}
   onpaste={pasted}
   ondragenter={(event: DragEvent) => {
-    if (!carriesFiles(event)) return;
+    if (editing || !carriesFiles(event)) return;
     depth += 1;
     dropping = uploadTarget.refusal === null;
   }}
@@ -1308,6 +1308,7 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
+    if (editing) return;
     if (searching) {
       ctx.toast("Close the search to add files to a folder.", { kind: "error" });
       return;
