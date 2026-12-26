@@ -68,7 +68,12 @@ original and avoid deleting fields to force an import.
 ## Import and export through the optional module
 
 Build the server with `cargo build -p stube --features calendar`. Enable
-Calendar for the test household. A member can PUT JSON with an `ical` string
+Calendar for the test household. GET `/api/calendar/v1/events` or call
+`calendar_list_events` with `{}` to find shared series with calendar:read.
+Both return `ids` in ascending UUID order. Use the full global ID for MCP
+and its last UUID segment for REST. Guests cannot list or open series.
+
+A member can PUT JSON with an `ical` string
 to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. Without an If-Match
 header this only creates. Keep the quoted `etag` from the response and send
 it as If-Match when replacing the series. Use a fresh Idempotency-Key for

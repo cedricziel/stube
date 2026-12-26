@@ -210,6 +210,37 @@ async fn calendar_report_hides_revoked_series() {
 
 const MOVED: &str = include_str!("../../../../docs/calendar/pickup-moved.ics");
 
+fn check_shared_listing(f: &Fixture) {
+    let list = "/api/calendar/v1/events";
+    let token = f.token("user", "core:read calendar:read", "/api", f.home);
+    let agent = f.token("agent", "core:read calendar:read", "/mcp", f.home);
+    let shared = f.rest(&token, "GET", list, None);
+    assert_eq!(shared.status, 200);
+    let tool = f.mcp_call(&agent, "calendar_list_events", &serde_json::json!({}));
+    assert_eq!(tool.structured(), &shared.body, "{}", tool.text);
+    let ids = shared.body["ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 1);
+    let id = ids[0]
+        .as_str()
+        .unwrap()
+        .strip_prefix("stube:calendar:event:")
+        .unwrap();
+    assert_eq!(
+        f.rest(&token, "GET", &format!("{list}/{id}"), None).body["ical"],
+        PICKUP
+    );
+    let restricted = f.token("user", "core:read calendar:write", "/api", f.home);
+    let denied = f.rest(&restricted, "GET", list, None);
+    assert_eq!(denied.status, 403);
+    assert_eq!(denied.problem(), "urn:stube:problem:forbidden");
+    assert!(!denied.text.contains(id));
+    let limited = f.token("agent", "core:read", "/mcp", f.home);
+    let hidden = f.mcp_call(&limited, "calendar_list_events", &serde_json::json!({}));
+    assert_eq!(hidden.status, 403);
+    assert_eq!(hidden.problem(), "urn:stube:problem:forbidden");
+    assert!(!hidden.text.contains(id));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn phone_put_moves_one_occurrence() {
     let f = enabled().await;
@@ -233,6 +264,7 @@ async fn phone_put_moves_one_occurrence() {
     let created = a.send("PUT", path, &create, PICKUP);
     assert_eq!(created.status, 201, "{}", created.text);
     assert_eq!(a.send("PUT", path, &create, PICKUP).status, 412);
+    check_shared_listing(&f);
     let before = b.send("GET", path, &[], "");
     assert_eq!(before.text, PICKUP);
     assert_eq!(before.headers["etag"], created.headers["etag"]);

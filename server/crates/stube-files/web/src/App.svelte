@@ -76,6 +76,7 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Bills from "./Bills.svelte";
   import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
@@ -770,6 +771,7 @@
   let naming = $state(false);
   let note = $state<{ parent: string; label: string } | null>(null);
   let editing = $state(false);
+  let bills = $state(false);
   let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
@@ -1417,6 +1419,12 @@
               },
             },
             {
+              id: "bills",
+              label: "Private bills",
+              icon: "search",
+              onselect: () => { bills = true; },
+            },
+            {
               id: "requests",
               label: "File requests",
               icon: "upload",
@@ -1696,6 +1704,17 @@
   </section>
 {/if}
 </div>
+
+<!-- Keep private inputs outside the folder's upload, paste and shortcut handlers. -->
+{#if bills}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <Bills {ctx} onclose={() => { bills = false; }} />
+  </div>
+{/if}
 
 <style>
   /* The window's width, not the screen's, decides the layout. */

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Behind the launch mark in Evening (docs/design/tokens.json dark "desktop"). -->
+    <color name="launch_background">#141210</color>
+</resources>

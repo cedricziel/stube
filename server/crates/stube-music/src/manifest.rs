@@ -65,6 +65,8 @@ mod tests {
         assert!(compatibility.matches(&stube_sdk::semver::Version::new(1, 7, 0)));
 
         let mut registry = stube_sdk::Registry::default();
-        registry.register(Box::new(crate::Music)).unwrap();
+        registry
+            .register(Box::new(crate::Music::default()))
+            .unwrap();
     }
 }

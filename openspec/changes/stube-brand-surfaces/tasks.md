@@ -21,9 +21,9 @@ Requires: stube-brand-surfaces group 1 ("Photos iOS identity (scope `app-photos`
 
 Requires: stube-brand-surfaces group 2 ("Photos Android identity (scope `app-photos`)").
 
-- [ ] 3.1 Add failing completeness checks for General iOS catalog slots and launch assets in `clients/apps/general/test/brand_assets_test.dart::general_ios_icon_slots_and_launch_sources_use_stube_mark`, then regenerate them from the canonical green mark.
-- [ ] 3.2 For the API 29+ app, add failing Android resource checks for API 29–30 branded launch drawable and day/night theme wiring, legacy density and adaptive resources, API 31+ splash, and API 33+ monochrome resources in `clients/apps/general/test/brand_assets_test.dart::general_android_legacy_launch_theme_adaptive_splash_and_monochrome_are_complete`, then generate them from the canonical Stube mark.
-- [ ] 3.3 Run this group’s focused asset checks, `openspec validate stube-brand-surfaces --strict`, and whitespace checks before its PR is complete.
+- [x] 3.1 Add failing completeness checks for General iOS catalog slots and launch assets in `clients/apps/general/test/brand_assets_test.dart::general_ios_icon_slots_and_launch_sources_use_stube_mark`, then regenerate them from the canonical green mark.
+- [x] 3.2 For the API 29+ app, add failing Android resource checks for API 29–30 branded launch drawable and day/night theme wiring, legacy density and adaptive resources, API 31+ splash, and API 33+ monochrome resources in `clients/apps/general/test/brand_assets_test.dart::general_android_legacy_launch_theme_adaptive_splash_and_monochrome_are_complete`, then generate them from the canonical Stube mark.
+- [x] 3.3 Run this group’s focused asset checks, `openspec validate stube-brand-surfaces --strict`, and whitespace checks before its PR is complete.
 
 ## 4. Web identity and startup (scope `ui`)
 
