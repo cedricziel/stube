@@ -70,7 +70,7 @@
   /** A short list shows what failed without scrolling to it. */
   const listed = $derived(
     collapsible
-      ? rows.toSorted(
+      ? [...rows].sort(
           (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
         )
       : rows,
