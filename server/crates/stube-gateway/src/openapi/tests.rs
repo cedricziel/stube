@@ -178,7 +178,8 @@ fn replay_authorized_key_description_names_the_authorization_recheck() {
     let authorized = key_description(&doc, "/api/files/v1/rescan");
     assert!(
         authorized.contains("only while the caller is still authorized")
-            && authorized.contains("403"),
+            && authorized.contains("403")
+            && authorized.contains("404"),
         "{authorized}"
     );
 }
