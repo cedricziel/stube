@@ -45,7 +45,7 @@ If Files changed again, repeat the comparison. Restart the regular command after
 
 ## Stop or recover
 
-Press Ctrl+C to pause. Run `dart run bin/stube.dart disconnect` to forget the pairing offline. Confirm only after saving any unsent work. This discards the queued upload snapshot. Both the local documents and the files on the server remain. Access revocation also leaves local copies on this computer.
+Press Ctrl+C to pause. Run `dart run bin/stube.dart disconnect` to forget the pairing offline. Confirm only after saving any unsent work. Any queued upload snapshots are saved in separate `Unsent-` folders under `~/.stube-linux`. Both the local documents and the files on the server remain. Access revocation also leaves local copies on this computer.
 
 After a remote update, check the printed `Previous-` folder for late saves from an editor that was already open. An interrupted exchange pauses that document. Copy both drafts somewhere safe, disconnect and pair again. Keep enough free space for snapshots and previous copies. Remove old comparison and previous copies manually only after closing editors and checking the contents.
 

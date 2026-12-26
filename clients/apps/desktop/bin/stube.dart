@@ -126,7 +126,7 @@ void _disconnect(Directory home) {
   final journal = File('${home.path}/pair.json');
   if (!journal.existsSync()) return;
   stdout.writeln(
-    'Both copies stay. Pending edits will no longer be sent. Type disconnect to confirm.',
+    'Both copies stay. Queued drafts are saved in Unsent- folders under ~/.stube-linux and will no longer be sent. Type disconnect to confirm.',
   );
   if (stdin.readLineSync() == 'disconnect') Pair.disconnect(home);
 }

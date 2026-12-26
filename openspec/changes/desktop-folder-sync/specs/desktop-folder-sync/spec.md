@@ -74,3 +74,15 @@ The Linux app SHALL let a member connect over HTTPS using the existing system br
 #### Scenario: Another Home
 - **WHEN** a different Home or server is connected
 - **THEN** the app neither reveals the previous journal nor transfers its contents
+
+### Requirement: Retain queued copies when transfers end
+
+The client SHALL stop the current pass on upload denial and preserve queued document bytes outside the pairing before disconnecting.
+
+#### Scenario: An upload is denied
+- **WHEN** an upload returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden`
+- **THEN** no further items transfer and the client keeps the pending snapshot
+
+#### Scenario: Disconnect after another edit
+- **WHEN** the local document has been edited again since an upload was queued
+- **THEN** disconnect leaves the newer local file in place and retains the queued version as a private ordinary file without contacting Files

@@ -18,6 +18,9 @@ void main() {
   final requests = <http.Request>[];
   final versions = <String, String>{};
   var lost = false;
+  var forbidden = false;
+  var checks = 0;
+  var second = false;
   var limited = false;
   var busy = false;
   var rateLimited = false;
@@ -47,6 +50,8 @@ void main() {
     versions.clear();
     version = 1;
     lost = false;
+    checks = 0;
+    forbidden = second = false;
     busy = rateLimited = race = false;
     body = 'train';
     client = StubeClient(
@@ -54,6 +59,8 @@ void main() {
       httpClient: MockClient((request) async {
         if (limited) return http.Response('{}', 429);
         if (request.url.path.endsWith('/check')) {
+          checks++;
+          if (forbidden) return http.Response('{}', 403);
           if (rateLimited) return http.Response('{}', 429);
           return json({
             'present': [
@@ -92,7 +99,15 @@ void main() {
         }
         if (request.url.path.contains('/nodes/')) return json(node());
         return json({
-          'items': [node()],
+          'items': [
+            node(),
+            if (second)
+              {
+                ...node(),
+                'id': '${id.substring(0, id.length - 1)}9',
+                'name': 'Map.txt',
+              },
+          ],
           'next_cursor': null,
         });
       }),
@@ -100,6 +115,35 @@ void main() {
     pair = Pair(home, client, owner);
     await pair.start(folder);
     draft = File('${pair.local.path}/Trip.txt')..writeAsStringSync('bus');
+  });
+  test('forbidden_upload_stops_the_pass', () async {
+    second = true;
+    Pair.disconnect(home);
+    pair = Pair(home, client, owner);
+    await pair.start(folder);
+    for (final name in ['Trip.txt', 'Map.txt']) {
+      File('${pair.local.path}/$name').writeAsStringSync('bus');
+    }
+    forbidden = true;
+    await expectLater(pair.check(), throwsA(isA<SignedOut>()));
+    expect(checks, 1);
+    expect(requests, isEmpty);
+  });
+  test('disconnect_retains_superseded_upload', () async {
+    lost = true;
+    await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
+    draft.writeAsStringSync('plane');
+    final before = requests.length;
+    Pair.disconnect(home);
+    expect(draft.readAsStringSync(), 'plane');
+    final saved = home
+        .listSync()
+        .whereType<Directory>()
+        .where((d) => d.path.contains('/Unsent-'))
+        .single;
+    expect(File('${saved.path}/Trip.txt').readAsStringSync(), 'bus');
+    expect(Pair(home, client, owner).folder, isNull);
+    expect(requests, hasLength(before));
   });
   test('replacement_checks_content_version_after_metadata_change', () async {
     await pair.check();
@@ -183,6 +227,8 @@ void main() {
     lost = true;
     await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
     lost = false;
+    checks = 0;
+    forbidden = second = false;
     busy = true;
     await pair.check();
     busy = false;

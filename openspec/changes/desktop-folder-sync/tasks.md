@@ -34,3 +34,7 @@
 ## 7. Launch the window from a Linux bundle
 
 - [x] 7.1 Start with `flutter build linux --debug` failing without a Linux target. Add the Flutter Linux runner for the tested window, document the bundle and check the build, focused tests and verify before PR. Require all applicable CI.
+
+## 8. Protect queued edits on revocation and disconnect
+
+- [x] 8.1 Fail `forbidden_upload_stops_the_pass` and `disconnect_retains_superseded_upload`. Stop checks on a denied upload. Preserve queued document snapshots outside the pairing before forgetting it. Run focused tests, verify and required CI.
