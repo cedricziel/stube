@@ -97,9 +97,19 @@ pub(crate) async fn passed(
     tx: &mut HouseholdTx,
     albums: &[Uuid],
 ) -> Result<HashMap<Uuid, Visible>, Problem> {
+    passed_of(tx, albums, None).await
+}
+
+/// [`passed`], of the photos somebody other than `besides` added when one is named.
+async fn passed_of(
+    tx: &mut HouseholdTx,
+    albums: &[Uuid],
+    besides: Option<Uuid>,
+) -> Result<HashMap<Uuid, Visible>, Problem> {
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(concat!(
         "SELECT i.album_id, a.id FROM (SELECT DISTINCT household_id, album_id, asset_id \
-                            FROM m_photos.album_items WHERE album_id = ANY($1)) i \
+                            FROM m_photos.album_items WHERE album_id = ANY($1) \
+                             AND ($2::uuid IS NULL OR added_by <> $2)) i \
          JOIN m_photos.albums al ON al.household_id = i.household_id AND al.id = i.album_id \
          JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
          JOIN m_photos.album_grants g ON g.household_id = i.household_id \
@@ -116,6 +126,7 @@ pub(crate) async fn passed(
                   a.taken_local DESC, a.id DESC"
     ))
     .bind(albums)
+    .bind(besides)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -143,7 +154,7 @@ async fn from_others_in(
     albums: &[Uuid],
     account: Uuid,
 ) -> Result<HashMap<Uuid, Vec<Uuid>>, Problem> {
-    let (of, ids): (Vec<Uuid>, Vec<Uuid>) = passed(tx, albums)
+    let (of, ids): (Vec<Uuid>, Vec<Uuid>) = passed_of(tx, albums, Some(account))
         .await?
         .into_iter()
         .flat_map(|(album, visible)| visible.ids.into_iter().map(move |id| (album, id)))
@@ -151,9 +162,7 @@ async fn from_others_in(
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT p.album_id, x.id FROM unnest($1::uuid[], $3::uuid[]) p (album_id, asset_id) \
            JOIN m_photos.assets x ON x.id = p.asset_id \
-          WHERE EXISTS (SELECT 1 FROM m_photos.album_items i \
-                        WHERE i.album_id = p.album_id AND i.asset_id = x.id AND i.added_by <> $2) \
-           AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+          WHERE NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
                  JOIN m_photos.assets h \
                    ON h.household_id = s.household_id AND h.id = s.asset_id \
                 WHERE s.household_id = x.household_id AND s.account_id = $2 AND s.hidden \
