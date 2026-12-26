@@ -162,7 +162,7 @@ export function open(desktop: Desktop, spec: AppSpec, id: string): OpenResult {
           width: Math.min(LARGE_SIZE.width, area.width - 2 * LARGE_MARGIN),
           height: Math.min(LARGE_SIZE.height, area.height - 2 * LARGE_MARGIN),
         }
-      : (asked ?? DEFAULT_SIZE),
+      : (asked ?? LARGE_SIZE),
     minSize,
     area,
   );
