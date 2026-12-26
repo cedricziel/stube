@@ -387,7 +387,12 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 
 ### Requirement: Send a photo copy from Hub
 
-Hub SHALL offer the Photos viewer's Send copy action for a loaded still. It SHALL show the metadata warning and optional JPEG metadata removal before downloading the original. Only confirmation may start the account-bound read. A refusal or a session that ends before handoff SHALL open no share sheet. Hub SHALL use the shared temporary-file cleanup and SHALL NOT request device library access.
+Hub SHALL offer the Photos viewer's Send copy action for a loaded still. It SHALL show the metadata warning and optional JPEG metadata removal before downloading the original. Only confirmation may start the account-bound read. A refusal or a session that ends before handoff SHALL open no share sheet. Hub SHALL use the shared temporary-file cleanup and SHALL NOT itself read or add to the device library. The iOS share sheet's own save actions add to it, so Hub SHALL declare the add-only usage text, and no read access.
+
+#### Scenario: Save from the iOS share sheet
+
+- **WHEN** a member picks the share sheet's save action for a copy on an iPhone
+- **THEN** iOS asks to add to Photos with Hub's reason, and Hub keeps running
 
 #### Scenario: Confirm before sending
 
