@@ -127,22 +127,20 @@ it("stops before the next read", async () => {
   unchanged();
 });
 
-it("never treats a drop on the preview as an upload", async () => {
+it("never treats a drop or paste on the preview as an upload", async () => {
   await preview(() => Promise.resolve(directory("Empty")));
   await ui.findByText("Empty");
   const files = vi.fn(() => [new File(["private"], "a.txt")]);
   const dialog = ui.getByRole("dialog");
-  expect(
-    fireEvent.drop(dialog, {
-      dataTransfer: {
-        types: ["Files"],
-        items: [],
-        get files() {
-          return files();
-        },
-      },
-    }),
-  ).toBe(false);
+  const data = {
+    types: ["Files"],
+    items: [],
+    get files() {
+      return files();
+    },
+  };
+  expect(fireEvent.drop(dialog, { dataTransfer: data })).toBe(false);
+  fireEvent.paste(dialog, { clipboardData: data });
   expect(files).not.toHaveBeenCalled();
   expect(
     fireEvent.keyDown(dialog, { ctrlKey: true, shiftKey: true, key: "n" }),
