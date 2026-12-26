@@ -1318,7 +1318,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             ) &&
             !_leaving)
           StubeBarAction(
-            label: 'Save ZIP to Files',
+            label: archiveAction(dialog),
             icon: const Icon(Icons.download_outlined),
             menuOnly: true,
             onPressed: _loading || _remaining != null

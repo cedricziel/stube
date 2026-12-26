@@ -1648,6 +1648,83 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   }
 
+  for (final (name, selection, result) in [
+    ('mac_save_complete_only', false, 'ZIP saved'),
+    ('mac_save_selection', true, 'ZIP saved'),
+    ('mac_save_cancel_and_revocation', false, 'Save cancelled'),
+    ('mac_save_denied', false, 'Could not save'),
+    ('mac_save_stale_session', false, 'retired'),
+  ]) {
+    testWidgets(name, (tester) async {
+      const channel = MethodChannel('dev.stube.general/photosArchive');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      File? staged;
+      final release = Completer<void>();
+      final authorized = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'save');
+        final file = staged = File(call.arguments! as String);
+        expect(file.readAsBytesSync(), NativeServer.zip);
+        if (result == 'Save cancelled') return false;
+        final other = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(const MethodCall('current', 'other')),
+          null,
+        );
+        expect(channel.codec.decodeEnvelope(other!), isFalse);
+        if (result == 'retired') await release.future;
+        final answer = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('current', file.path)),
+          null,
+        );
+        final current = channel.codec.decodeEnvelope(answer!) as bool;
+        authorized.add(current);
+        return current;
+      });
+      server.revokeDownload = name == 'mac_save_denied';
+      if (selection) {
+        server.downloadItems = 2;
+        await selectPhotos(tester, picker: const PlatformSaveDialog());
+      } else {
+        await openAlbums(tester);
+        await tester.tap(find.text('Hillside'));
+        await idle(tester);
+        await tester.tap(find.byTooltip('More actions'));
+        await idle(tester);
+      }
+      await tester.tap(find.text('Save ZIP…'));
+      await idle(tester);
+      expect(find.textContaining('location'), findsOneWidget);
+      await tester.tap(find.text('Prepare ZIP'));
+      if (result == 'retired') {
+        await settleOrFail(
+          tester,
+          done: () => staged != null,
+          what: 'pending panel',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        release.complete();
+        await settleOrFail(
+          tester,
+          done: () => !staged!.parent.existsSync(),
+          what: 'cleanup',
+        );
+        expect(authorized, [false]);
+        return;
+      }
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(authorized, result == 'ZIP saved' ? [true] : isEmpty);
+      expect(staged == null, server.revokeDownload);
+      expect(staged?.parent.existsSync(), isNot(true));
+      expect(launched, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
   Future<void> chooseDestination(WidgetTester tester) async {
     await tester.tap(find.text('Add to album'));
     await idle(tester);
