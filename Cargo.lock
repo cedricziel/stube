@@ -5636,6 +5636,7 @@ dependencies = [
  "stube-search",
  "stube-testkit",
  "stube-web",
+ "stube-web-embed",
  "tokio",
  "tracing",
  "unicode-normalization",

@@ -412,13 +412,11 @@ const WORLD_CAPABILITIES: [Capability; 8] = [
     Capability::Search,
 ];
 
-fn world_validators(production_files: bool) -> stube_sdk::contributions::Validators {
+fn world_validators() -> stube_sdk::contributions::Validators {
     let mut validators = stube_sdk::contributions::Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    if production_files {
-        stube_web::WebBundleValidator::register(&mut validators).unwrap();
-    }
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
@@ -442,7 +440,7 @@ fn world_with_file_module(
         registry.provide(capability);
     }
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
-    let validators = world_validators(production_files);
+    let validators = world_validators();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
