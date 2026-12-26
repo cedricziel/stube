@@ -1,0 +1,211 @@
+<script lang="ts">
+  import { Button, Dialog } from "@stube/ui";
+  import { previewOf } from "./open.ts";
+  import { uploads } from "./upload.ts";
+
+  let {
+    open = $bindable(),
+    parent,
+    label,
+    uploadSource,
+    discard,
+  }: {
+    open: boolean;
+    parent: string;
+    label: string;
+    uploadSource: symbol;
+    discard: () => void;
+  } = $props();
+
+  let name = $state("");
+  let text = $state("");
+  let pending = $state<string>();
+  $effect(() =>
+    uploads.subscribe(() => {
+      if (
+        pending &&
+        !uploads.items.some(
+          (item) => item.id === pending && item.state !== "cancelled",
+        )
+      ) {
+        pending = undefined;
+      }
+    }),
+  );
+  let error = $state("");
+  let confirming = $state(false);
+  let reading = $state(false);
+  let map = $state.raw<File>();
+  let url = $state("");
+  $effect(() => {
+    if (!map) return;
+    const source = URL.createObjectURL(map);
+    url = source;
+    return () => {
+      URL.revokeObjectURL(source);
+    };
+  });
+
+  async function read(file: File | undefined): Promise<void> {
+    if (!file) return;
+    error = "";
+    if (!/\.(md|markdown)$/i.test(file.name) || file.size > 1024 * 1024) {
+      error = "Choose a .md or .markdown file up to 1 MiB.";
+      return;
+    }
+    reading = true;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(
+        await file.arrayBuffer(),
+      );
+      name = file.name;
+    } catch {
+      error = "Could not read the file as UTF-8 Markdown.";
+    } finally {
+      reading = false;
+    }
+  }
+
+  function show(file: File | undefined): void {
+    if (!file) return;
+    error = "";
+    if (previewOf(file.type) !== "image" || file.size > 16 * 1024 * 1024) {
+      error = "Choose a PNG, JPEG, GIF, WebP or AVIF image up to 16 MiB.";
+      return;
+    }
+    map = file;
+  }
+
+  function upload(): void {
+    const file = new File([text], name, { type: "text/markdown" });
+    [pending] = uploads.add([{ parent, file }], uploadSource);
+    open = false;
+  }
+</script>
+
+<Dialog
+  onclose={() => {
+    confirming = false;
+    if (!name && !reading) discard();
+  }}
+  bind:open
+  title={name || "Edit offline note"}
+  fullscreen
+  fill
+>
+  <div class="editor">
+    {#if name}
+      <textarea aria-label="Markdown" bind:value={text}></textarea>
+      <label>
+        Map or photo<input
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+          onchange={(event) => {
+            show(event.currentTarget.files?.[0]);
+          }}
+        />
+      </label>
+      {#if map && url}
+        <img src={url} alt={map.name} />
+      {/if}
+    {:else}
+      <label>
+        Markdown file<input
+          type="file"
+          disabled={reading}
+          onchange={(event) => void read(event.currentTarget.files?.[0])}
+        />
+      </label>
+    {/if}
+    {#if error}<p role="alert">{error}</p>{/if}
+    <p>
+      Only the note will upload to {label} as a separate copy. Drafts last until you
+      close this Files window.
+    </p>
+    {#if pending !== undefined}<p role="status">
+        Copy queued. Check Uploads for progress or retry.
+      </p>{/if}
+    {#if name}
+      {#if confirming}
+        <p role="alert">Discard this draft? Your local file stays unchanged.</p>
+        <Button
+          onclick={() => {
+            confirming = false;
+          }}
+        >
+          Keep editing
+        </Button>
+        <Button
+          variant="danger"
+          onclick={() => {
+            open = false;
+            discard();
+          }}
+        >
+          Discard
+        </Button>
+      {:else}
+        <Button
+          variant="quiet"
+          onclick={() => {
+            confirming = true;
+          }}
+        >
+          Discard draft
+        </Button>
+      {/if}
+    {/if}
+  </div>
+  {#snippet actions()}
+    <Button
+      onclick={() => {
+        open = false;
+      }}
+    >
+      Close
+    </Button>
+    <Button
+      variant="primary"
+      disabled={!name || !text || pending !== undefined}
+      onclick={upload}
+    >
+      Upload copy
+    </Button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    block-size: 100%;
+  }
+  textarea {
+    flex: 1;
+    min-block-size: calc(var(--space-16) * 3);
+    font: var(--type-code);
+    padding: var(--space-2);
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line);
+  }
+  textarea:focus-visible,
+  input:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
+  input {
+    min-block-size: var(--touch-target);
+    display: block;
+    max-inline-size: 100%;
+  }
+  img {
+    max-inline-size: 100%;
+    align-self: center;
+    flex: none;
+  }
+  p {
+    margin: 0;
+    color: var(--ink-muted);
+  }
+</style>
