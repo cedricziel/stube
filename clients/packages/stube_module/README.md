@@ -59,7 +59,9 @@ it back. `appRoute` refuses paths with empty or dot segments.
 ## Saving a file
 
 `ObjectSaver` backs `ctx.objects.save` (web contract 1.2.0). The page gives a
-global id; the saver looks it up (`files/file` only), reads the content with the
+global id. The saver looks up the file or folder. Web contract 1.4.0 adds
+`ctx.objects.folderArchives` for hosts that accept folder IDs and save ZIPs.
+The saver reads the file content or folder archive with the
 account session into a scratch directory the `SaveDialog` provides, checks the
 mount is still current, shows the dialog and deletes the directory after every
 outcome. Cancel answers `saved: false`. `ModuleWebViewHost(saveObject:)` takes

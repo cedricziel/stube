@@ -158,12 +158,24 @@ export function createTransport(channel) {
 }
 
 /** `ctx.api` (design D16): same-origin requests with the session cookie, CSRF and idempotency. */
-export function createApi({ origin, fetch, csrfToken, newKey, onUnauthenticated }) {
+export function createApi({ origin, fetch, accountId, householdId, newKey, onUnauthenticated }) {
   async function send(path, init, method) {
     const unsafe = !SAFE_METHODS.has(method);
     const headers = new Headers(init.headers);
     if (unsafe) {
-      headers.set("X-Stube-CSRF", csrfToken());
+      // Another webview's handoff replaces the shared cookie. Bind this write to the
+      // current cookie only if it still represents the identity verified at mount.
+      const response = await fetch("/bff/session", { credentials: "same-origin", signal: init.signal });
+      if (!response.ok) return response;
+      const current = await response.json();
+      if (
+        current?.account_id !== accountId ||
+        current.household_id !== householdId ||
+        typeof current.csrf_token !== "string" ||
+        !current.csrf_token
+      )
+        throw new Error("The web session no longer matches this module");
+      headers.set("X-Stube-CSRF", current.csrf_token);
       if (!headers.has("Idempotency-Key")) headers.set("Idempotency-Key", newKey());
     }
     const request = { ...init, method, headers, credentials: "same-origin" };
@@ -307,6 +319,7 @@ export function createContext(deps) {
       resolve: (ids) => transport.send("objects.resolve", { ids: [...ids] }),
       // Only the id crosses: the app looks the object up, reads its bytes with its own session and
       // owns the dialog. A save asked without a tap or click is refused before it leaves the page.
+      folderArchives: deps.folderArchives === true,
       save: (idOrRef) => {
         if (globalThis.navigator?.userActivation?.isActive === false)
           return Promise.reject(Object.assign(new Error("A save needs a tap"), { code: "not-allowed" }));
@@ -499,7 +512,8 @@ export async function startHost(env) {
   const api = createApi({
     origin: env.origin ?? location.origin,
     fetch,
-    csrfToken: () => info.csrf_token,
+    accountId: info.account_id,
+    householdId: info.household_id,
     newKey: () => `"${crypto.randomUUID()}"`,
     onUnauthenticated: () => {
       transport.notify("unauthenticated");
@@ -510,6 +524,7 @@ export async function startHost(env) {
     signal: abort.signal,
     module: config.module,
     contractVersion: config.contractVersion,
+    folderArchives: config.folderArchives,
     windowId: `w_${crypto.randomUUID()}`,
     session: () => session,
     api,

@@ -73,7 +73,7 @@ impl Phone {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_accounts_share_one_number() {
-    let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts)]).await;
+    let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts::default())]).await;
     let second = f.new_member().await;
     let a = Phone::new(&f, f.account).await;
     let b = Phone::new(&f, second).await;
@@ -146,7 +146,7 @@ async fn two_accounts_share_one_number() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_card_with_an_embedded_photo_is_kept() {
-    let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts)]).await;
+    let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts::default())]).await;
     let phone = Phone::new(&f, f.account).await;
     let card_of = |bytes: usize| {
         let photo = format!(
@@ -164,4 +164,69 @@ async fn a_card_with_an_embedded_photo_is_kept() {
     let large = card_of(1024 * 1024);
     let refused = phone.send("PUT", "/dav/contacts/household/large.vcf", &create, &large);
     assert_eq!(refused.status, 413);
+}
+
+const LIST: &str = "/api/contacts/v1/cards";
+const READ: &str = "core:read contacts:read";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_directory_parity() {
+    use serde_json::json;
+    let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts::default())]).await;
+    let phone = Phone::new(&f, f.account).await;
+    let card = CARD
+        .replace("FN:Shop", "FN:Shop\\,\r\n  Café\r\nNOTE:private")
+        .replace("TEL:", "item.TEL;TYPE=WORK:");
+    assert_eq!(
+        phone
+            .send(
+                "PUT",
+                SHOP,
+                &[("If-None-Match", "*"), ("Content-Type", "text/vcard")],
+                &card
+            )
+            .status,
+        201
+    );
+    let second = f.other_member_token(READ, "/api").await;
+    let agent = f.token("agent", READ, "/mcp", f.home);
+    let page = f.rest(&second, "GET", LIST, None);
+    assert_eq!(page.status, 200, "{}", page.text);
+    let call = || f.mcp_call(&agent, "contacts_list_cards", &json!({}));
+    assert_eq!(call().structured(), &page.body);
+    assert_eq!(page.body["items"][0]["name"], "Shop, Café");
+    assert_eq!(page.body["items"][0]["phone"], "+12025550100");
+    assert!(!page.text.contains("private"));
+    let user = f.token("user", READ, "/api", f.home);
+    assert_eq!(f.rest(&user, "GET", LIST, None).body, page.body);
+    assert_eq!(
+        phone
+            .send(
+                "PUT",
+                &format!("{BOOK}z.vcf"),
+                &[("If-None-Match", "*"), ("Content-Type", "text/vcard")],
+                &CARD.replace("shop", "z")
+            )
+            .status,
+        201
+    );
+    let first = f.rest(&user, "GET", &format!("{LIST}?limit=1"), None);
+    assert_eq!(first.body["items"], page.body["items"]);
+    let cursor = first.body["next_cursor"].as_str().unwrap();
+    let next = format!("{LIST}?cursor={cursor}");
+    let last = f.rest(&user, "GET", &next, None);
+    assert_eq!(last.body["items"][0]["href"], "z.vcf");
+    assert!(last.body["next_cursor"].is_null());
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let denied = f.rest(&user, "GET", &next, None);
+    assert_eq!(denied.status, 403);
+    assert_eq!(call().tool_problem()["type"], denied.problem());
+    f.stop().await;
 }

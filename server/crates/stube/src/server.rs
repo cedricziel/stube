@@ -899,6 +899,7 @@ pub(crate) fn core_module(
             identity_api.clone(),
             objects.clone(),
             search.clone(),
+            household_jobs.clone(),
             activity_public_url,
         ))
 }

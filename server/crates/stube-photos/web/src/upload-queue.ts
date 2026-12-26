@@ -1,0 +1,525 @@
+/**
+ * The web upload queue of Photos (change `photos-web-upload`, design D2 to D6): check the
+ * destination once per batch, then per file hash, look up, upload, create and, for an album, add.
+ * It lives in module scope, so it goes on when every Photos window is closed.
+ */
+import { type ApiAccess, type ProgressState, ProblemError } from "@stube/sdk";
+import {
+  appendAll,
+  createUpload,
+  deleteUpload,
+  INSUFFICIENT_STORAGE,
+  send,
+  uploadOffset,
+} from "@stube/upload";
+import { addToAlbum, retriesWithSameKey } from "./albums.ts";
+import { accepted, findDestination } from "./upload-destination.ts";
+
+export type UploadState =
+  | "queued"
+  /** Waits for "Upload anyway": the home space is shared. */
+  | "held"
+  | "uploading"
+  | "adding"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export interface UploadItem {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  /** Bytes the server holds. */
+  readonly sent: number;
+  readonly state: UploadState;
+  /** Why it failed, or what is worth saying about a finished one. */
+  readonly note: string | null;
+  readonly retryable: boolean;
+}
+
+export interface UploadHost {
+  readonly api: ApiAccess;
+  progress(taskId: string, state: ProgressState | null): void;
+}
+
+export interface UploadOptions {
+  readonly hash: (file: File, signal: AbortSignal) => Promise<string | null>;
+  readonly now?: () => number;
+  readonly pause?: (ms: number, signal: AbortSignal) => Promise<void>;
+  readonly retryDelay?: (attempt: number) => number;
+}
+
+interface Batch {
+  readonly album: string | null;
+  /** The person said "Upload anyway". */
+  acknowledged: boolean;
+  /** The check's answer; dropped when it fails, so a retry asks again. */
+  folder: Promise<string | null> | null;
+}
+
+interface Item {
+  readonly id: string;
+  readonly file: File;
+  readonly batch: Batch;
+  sent: number;
+  state: UploadState;
+  note: string | null;
+  retryable: boolean;
+  controller: AbortController;
+  hash: string | null;
+  location: string | null;
+  blob: string | null;
+  /** The bytes are in the library; only an album step is left. */
+  saved: boolean;
+  createKey: string;
+  /** The folder `createKey` was sent with. */
+  parent: string | null;
+  addKey: string;
+}
+
+const TASK = "photos-upload";
+const PARALLEL = 3;
+const CHUNK = 8 * 1024 * 1024;
+/** How long an upload may take to show up in the library before the album step gives up. */
+const ASSET_WAIT = 2 * 60_000;
+const KNOWN = "Already in your library";
+
+/** A failure the queue words itself. */
+class Stop extends Error {
+  readonly retryable: boolean;
+  constructor(message: string, retryable = true) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
+
+const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const abort = (): void => {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+
+const full = (error: unknown): error is ProblemError =>
+  error instanceof ProblemError && error.type === INSUFFICIENT_STORAGE;
+
+function why(error: unknown): string {
+  if (error instanceof Stop) return error.message;
+  if (!(error instanceof ProblemError)) return "The connection was lost";
+  if (error.status === 413) return "Too large";
+  return error.title;
+}
+
+export class UploadQueue {
+  readonly #options: UploadOptions;
+  #host: UploadHost | null = null;
+  readonly #items: Item[] = [];
+  #running = 0;
+  #next = 0;
+  /** The hashes being uploaded now, so that a second copy waits for the first. */
+  readonly #sending = new Map<string, Promise<boolean>>();
+  #view: readonly UploadItem[] | null = null;
+  readonly #listeners = new Set<() => void>();
+  #idle: (() => void)[] = [];
+
+  constructor(options: UploadOptions) {
+    this.#options = options;
+  }
+
+  attach(host: UploadHost): void {
+    this.#host = host;
+  }
+
+  get items(): readonly UploadItem[] {
+    this.#view ??= this.#items.map((item) => ({
+      id: item.id,
+      name: item.file.name,
+      size: item.file.size,
+      sent: item.sent,
+      state: item.state,
+      note: item.note,
+      retryable: item.retryable,
+    }));
+    return this.#view;
+  }
+
+  /** Whether something would be lost by leaving the page. */
+  get busy(): boolean {
+    return this.#items.some((item) =>
+      ["queued", "held", "uploading", "adding"].includes(item.state),
+    );
+  }
+
+  subscribe(cb: () => void): () => void {
+    this.#listeners.add(cb);
+    return () => this.#listeners.delete(cb);
+  }
+
+  add(files: readonly File[], { album }: { album?: string } = {}): void {
+    // Finished rows make room for this batch; failed ones stay, with their Retry.
+    if (!this.busy)
+      this.#items.splice(
+        0,
+        this.#items.length,
+        ...this.#items.filter((item) => item.state === "failed"),
+      );
+    const batch: Batch = {
+      album: album ?? null,
+      acknowledged: false,
+      folder: null,
+    };
+    for (const file of files) {
+      const ok = accepted(file);
+      this.#next += 1;
+      this.#items.push({
+        id: `photo-${String(this.#next)}`,
+        file,
+        batch,
+        sent: 0,
+        state: ok ? "queued" : "failed",
+        note: ok ? null : "Not a photo or video that Photos can show",
+        retryable: ok,
+        controller: new AbortController(),
+        hash: null,
+        location: null,
+        blob: null,
+        saved: false,
+        createKey: `"${crypto.randomUUID()}"`,
+        parent: null,
+        addKey: crypto.randomUUID(),
+      });
+    }
+    this.#pump();
+  }
+
+  uploadAnyway(): void {
+    for (const item of this.#items) {
+      if (item.state !== "held") continue;
+      item.batch.acknowledged = true;
+      item.state = "queued";
+    }
+    this.#pump();
+  }
+
+  cancelHeld(): void {
+    for (const item of this.#items)
+      if (item.state === "held") item.state = "cancelled";
+    this.#pump();
+  }
+
+  retry(id: string): void {
+    const item = this.#items.find((i) => i.id === id);
+    if (item?.state !== "failed" || !item.retryable) return;
+    item.state = "queued";
+    item.note = null;
+    // The folder may have been shared since the batch's check, so a create asks again.
+    if (!item.saved) item.batch.folder = null;
+    item.controller = new AbortController();
+    this.#pump();
+  }
+
+  cancel(id: string): void {
+    const item = this.#items.find((i) => i.id === id);
+    if (!item || item.state === "done" || item.state === "cancelled") return;
+    item.state = "cancelled";
+    item.note = item.saved ? "In your library, not in the album" : null;
+    item.controller.abort();
+    const api = this.#host?.api;
+    if (api && item.location && !item.blob)
+      void deleteUpload(api, item.location).catch(() => undefined);
+    this.#pump();
+  }
+
+  /** Takes what is over off the list; failed uploads go too, with their Retry. */
+  clear(): void {
+    const api = this.#host?.api;
+    for (const item of this.#items)
+      if (api && item.state === "failed" && item.location && !item.blob)
+        void deleteUpload(api, item.location).catch(() => undefined);
+    this.#items.splice(
+      0,
+      this.#items.length,
+      ...this.#items.filter(
+        (item) => !["done", "failed", "cancelled"].includes(item.state),
+      ),
+    );
+    this.#pump();
+  }
+
+  /** Settles once nothing runs and nothing more starts by itself. */
+  idle(): Promise<void> {
+    if (this.#settled()) return Promise.resolve();
+    return new Promise((resolve) => this.#idle.push(resolve));
+  }
+
+  #settled(): boolean {
+    return this.#running === 0 && !this.#items.some((i) => i.state === "queued");
+  }
+
+  #pump(): void {
+    while (this.#running < PARALLEL) {
+      const item = this.#items.find((i) => i.state === "queued");
+      if (!item) break;
+      this.#running += 1;
+      item.state = "uploading";
+      void this.#run(item).finally(() => {
+        this.#running -= 1;
+        this.#pump();
+      });
+    }
+    this.#changed();
+    if (this.#settled())
+      for (const resolve of this.#idle.splice(0)) resolve();
+  }
+
+  #changed(): void {
+    this.#view = null;
+    const open = this.#items.filter(
+      (i) => !["cancelled", "failed", "held"].includes(i.state),
+    );
+    const left = open.filter((i) => i.state !== "done").length;
+    this.#host?.progress(
+      TASK,
+      left === 0
+        ? null
+        : {
+            label: `Uploading ${String(left)} ${left === 1 ? "photo" : "photos"}`,
+            done: open.reduce((sum, i) => sum + i.sent, 0),
+            total: open.reduce((sum, i) => sum + i.file.size, 0),
+          },
+    );
+    for (const cb of this.#listeners) cb();
+  }
+
+  async #run(item: Item): Promise<void> {
+    const { signal } = item.controller;
+    try {
+      const api = this.#host?.api;
+      if (!api) throw new Error("no host");
+      if (!item.saved) await this.#save(api, item, signal);
+      if (item.state === "held") return;
+      if (item.batch.album) await this.#addToAlbum(api, item, signal);
+      signal.throwIfAborted();
+      item.state = "done";
+      item.sent = item.file.size;
+    } catch (error) {
+      if (signal.aborted) return;
+      item.state = "failed";
+      item.note = why(error);
+      item.retryable = !(error instanceof Stop) || error.retryable;
+      // A full disk takes nothing else either: what still waits is not tried.
+      if (full(error))
+        for (const other of this.#items)
+          if (other.state === "queued") {
+            other.state = "failed";
+            other.note = why(error);
+          }
+    }
+  }
+
+  async #save(api: ApiAccess, item: Item, signal: AbortSignal): Promise<void> {
+    const parent = await this.#folder(api, item.batch);
+    signal.throwIfAborted();
+    if (parent === null) {
+      // The answer is the batch's: what still waits is held too, not checked again.
+      for (const other of this.#items)
+        if (other.batch === item.batch && other.state === "queued")
+          other.state = "held";
+      item.state = "held";
+      return;
+    }
+    item.hash ??= await this.#options.hash(item.file, signal);
+    const { hash } = item;
+    if (hash === null) {
+      await this.#send(api, item, parent, signal);
+      return;
+    }
+    for (let first; (first = this.#sending.get(hash)); ) {
+      if (await first) {
+        this.#known(item);
+        return;
+      }
+      signal.throwIfAborted();
+    }
+    let settle: (sent: boolean) => void = () => undefined;
+    this.#sending.set(
+      hash,
+      new Promise((resolve) => (settle = resolve)),
+    );
+    let sent = false;
+    try {
+      if (await this.#lookUp(api, hash, signal)) this.#known(item);
+      else await this.#send(api, item, parent, signal);
+      sent = true;
+    } finally {
+      this.#sending.delete(hash);
+      settle(sent);
+    }
+  }
+
+  #known(item: Item): void {
+    item.saved = true;
+    item.note = KNOWN;
+  }
+
+  /** The folder of the batch, checked once; null while the person has not agreed to it. */
+  #folder(
+    api: ApiAccess,
+    batch: Batch,
+  ): Promise<string | null> {
+    batch.folder ??= findDestination(api, {
+      acknowledged: batch.acknowledged,
+      // The batch's check outlives the file that happens to start it.
+      signal: new AbortController().signal,
+    }).then(
+      (found) => {
+        if (found === "shared_home") {
+          batch.folder = null;
+          return null;
+        }
+        if (found === "no_home") {
+          batch.folder = null;
+          throw new Stop("You have no home space to upload to", false);
+        }
+        return found.folder;
+      },
+      (error: unknown) => {
+        batch.folder = null;
+        throw error;
+      },
+    );
+    return batch.folder;
+  }
+
+  async #lookUp(
+    api: ApiAccess,
+    hash: string,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    const response = await send(api, "/api/photos/v1/assets/lookup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ blake3: [hash] }),
+      signal,
+    });
+    const { found } = (await response.json()) as {
+      found: Record<string, string>;
+    };
+    return found[hash] ?? null;
+  }
+
+  async #send(
+    api: ApiAccess,
+    item: Item,
+    parent: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { file } = item;
+    if (!item.blob) {
+      let offset = 0;
+      if (item.location)
+        offset = await uploadOffset(api, item.location, signal).catch(() => {
+          item.location = null;
+          return 0;
+        });
+      item.location ??= await createUpload(api, file.size, item.hash, signal);
+      item.blob = await appendAll(api, {
+        file,
+        location: item.location,
+        offset,
+        chunkSize: CHUNK,
+        retries: 8,
+        retryDelay:
+          this.#options.retryDelay ??
+          ((attempt) => Math.min(30_000, 1000 * 2 ** attempt)),
+        signal,
+        onOffset: (at) => {
+          item.sent = at;
+          this.#changed();
+        },
+        onGone: () => {
+          item.location = null;
+          item.sent = 0;
+        },
+      });
+    }
+    item.hash ??= item.blob;
+    // Another folder is another body, which may not go under the same key.
+    if (item.parent && item.parent !== parent)
+      item.createKey = `"${crypto.randomUUID()}"`;
+    item.parent = parent;
+    try {
+      await send(api, "/api/files/v1/files", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": item.createKey,
+        },
+        body: JSON.stringify({
+          parent,
+          name: file.name,
+          blob: item.blob,
+          ...(file.type ? { media_type: file.type } : {}),
+          on_conflict: "rename",
+          modified_at: new Date(file.lastModified).toISOString(),
+        }),
+        signal,
+      });
+    } catch (error) {
+      // The server stores a definite refusal under the key; only a new one asks again.
+      if (!retriesWithSameKey(error))
+        item.createKey = `"${crypto.randomUUID()}"`;
+      // The answer for a blob the server no longer holds: a retry sends the bytes again.
+      if (error instanceof ProblemError && error.status === 404) {
+        item.blob = null;
+        item.location = null;
+        item.sent = 0;
+      }
+      throw error;
+    }
+    item.saved = true;
+  }
+
+  async #addToAlbum(
+    api: ApiAccess,
+    item: Item,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const album = item.batch.album;
+    if (!album || !item.hash) return;
+    item.state = "adding";
+    this.#changed();
+    const now = this.#options.now ?? (() => Date.now());
+    const pause = this.#options.pause ?? sleep;
+    const deadline = now() + ASSET_WAIT;
+    let asset = await this.#lookUp(api, item.hash, signal);
+    for (let wait = 1000; !asset && now() < deadline; wait *= 2) {
+      await pause(Math.min(wait, 16_000), signal);
+      signal.throwIfAborted();
+      asset = await this.#lookUp(api, item.hash, signal);
+    }
+    if (!asset) throw new Stop("Uploaded, not yet in the album");
+    let skipped;
+    try {
+      ({ skipped } = await addToAlbum(api, album, [asset], item.addKey, signal));
+    } catch (error) {
+      if (!retriesWithSameKey(error)) item.addKey = crypto.randomUUID();
+      if (
+        error instanceof ProblemError &&
+        (error.status === 403 || error.status === 404)
+      )
+        throw new Stop("Uploaded, but you can’t add to this album");
+      throw error;
+    }
+    if (skipped.some((s) => s.reason !== "already-present")) {
+      item.addKey = crypto.randomUUID();
+      throw new Stop("Uploaded, but it could not be added to the album");
+    }
+  }
+}

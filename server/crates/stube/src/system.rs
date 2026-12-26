@@ -9,9 +9,8 @@ use axum::Json;
 use axum::http::Method;
 use axum::routing::get;
 use serde::Serialize;
-use stube_db::{Db, backups};
-use stube_identity::accounts::Accounts;
-use stube_identity::oauth::clients::WEB_CLIENT_ID;
+use stube_db::backups;
+use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, WEB_CLIENT_ID};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::{Components, Content, Ref};
@@ -101,39 +100,69 @@ fn rfc3339(at: OffsetDateTime) -> Result<String, Problem> {
         .map_err(|error| Problem::internal(&error))
 }
 
-/// Admits an instance admin in the web app. The account answers, as it is now: a web
-/// session belongs to a household and its token never carries `instance:admin`.
-async fn require_web_instance_admin(db: &Db, principal: &Principal) -> Result<(), Problem> {
-    let forbidden = || Problem::core(CoreProblem::Forbidden);
-    let web = principal.kind() == PrincipalKind::User
-        && principal
-            .client_id()
-            .is_some_and(|client| client.as_str() == WEB_CLIENT_ID);
-    let account = principal
-        .account_id()
-        .filter(|_| web)
-        .ok_or_else(forbidden)?;
-    let account = Accounts::new(db.clone())
-        .get(account)
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    if account.is_some_and(|account| account.instance_admin) {
-        Ok(())
-    } else {
-        Err(forbidden())
-    }
-}
-
 async fn read(
     Extension(handle): Extension<InstanceApiHandle>,
     principal: Principal,
 ) -> Result<Json<BackupReport>, Problem> {
+    report(&handle, &principal, PrincipalKind::User)
+        .await
+        .map(Json)
+}
+
+/// Only the first-party client for this transport may ask. Neither a household role
+/// nor a cached claim establishes that the account still administers the instance.
+pub(crate) async fn report(
+    handle: &InstanceApiHandle,
+    principal: &Principal,
+    kind: PrincipalKind,
+) -> Result<BackupReport, Problem> {
     let db = handle.db()?;
-    require_web_instance_admin(db, &principal).await?;
+    let forbidden = || Problem::core(CoreProblem::Forbidden);
+    if principal.kind() != kind {
+        return Err(forbidden());
+    }
+    let account = principal.account_id().ok_or_else(forbidden)?;
+    let sid = principal.session_id().ok_or_else(forbidden)?;
+    let client = principal.client_id().ok_or_else(forbidden)?;
+    if kind == PrincipalKind::Agent && client.as_str() != APP_CLIENT_ID {
+        return Err(forbidden());
+    }
     let mut tx = db
         .instance_tx()
         .await
         .map_err(|error| Problem::internal(&error))?;
+    // A public client id alone also covers desktop redirects. Identity keeps the
+    // consumed code through the family's lifetime, including for a web handoff.
+    let allowed: bool = stube_sdk::db::sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT FROM core.refresh_families f
+           JOIN core.accounts a ON a.id = f.account_id
+           WHERE f.id = $1 AND f.account_id = $2 AND f.client_id = $3
+             AND a.instance_admin AND f.revoked_at IS NULL AND f.absolute_expires_at > now()
+             AND (f.client_id = $4 AND f.parent_sid IS NULL
+               OR f.client_id IN ($4, $5) AND EXISTS (
+                 SELECT FROM core.authorization_codes c
+                 JOIN core.refresh_families app ON app.id = c.family_id
+                 WHERE app.id = COALESCE(f.parent_sid, f.id)
+                   AND app.account_id = a.id AND app.client_id = $5
+                   AND app.revoked_at IS NULL AND app.absolute_expires_at > now()
+                   AND c.account_id = a.id AND c.client_id = $5
+                   AND c.used_at IS NOT NULL AND c.redirect_uri = $6
+               ))
+         )",
+    )
+    .bind(sid)
+    .bind(account)
+    .bind(client.as_str())
+    .bind(WEB_CLIENT_ID)
+    .bind(APP_CLIENT_ID)
+    .bind(APP_GENERAL_CLAIMED_REDIRECT)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if !allowed {
+        return Err(forbidden());
+    }
     let status = backups::status(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -154,7 +183,7 @@ async fn read(
             last_outcome: outcome,
         });
     }
-    Ok(Json(report))
+    Ok(report)
 }
 
 fn route(handle: &InstanceApiHandle) -> RouteSpec {

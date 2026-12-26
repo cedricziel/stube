@@ -79,6 +79,8 @@ class NativeServer extends http.BaseClient {
   Completer<void>? holdAlbums;
   String? albumFilter;
   bool searchable = true;
+  List<Object>? tripHits;
+  int? searchFailure;
   bool denySearch = false;
   final searches = <Uri>[];
 
@@ -315,6 +317,14 @@ class NativeServer extends http.BaseClient {
       case '/api/v1/search':
         searches.add(request.url);
         if (denySearch) return _problem(403, request);
+        if (searchFailure case final status?) return _problem(status, request);
+        if (tripHits case final hits?) {
+          return _json({
+            'facets': <Object>[],
+            'facets_exact': true,
+            'items': hits,
+          }, request);
+        }
         return _json({
           'facets': <Object>[],
           'facets_exact': true,

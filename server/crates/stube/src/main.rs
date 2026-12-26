@@ -17,11 +17,11 @@ fn modules() -> Vec<Box<dyn Module>> {
         #[cfg(feature = "calendar")]
         Box::new(stube_calendar::Calendar::default()),
         #[cfg(feature = "contacts")]
-        Box::new(stube_contacts::Contacts),
+        Box::new(stube_contacts::Contacts::default()),
         #[cfg(feature = "files")]
         Box::new(stube_files::Files::default()),
         #[cfg(feature = "music")]
-        Box::new(stube_music::Music),
+        Box::new(stube_music::Music::default()),
         #[cfg(feature = "photos")]
         Box::new(stube_photos::Photos::default()),
         #[cfg(feature = "tasks")]

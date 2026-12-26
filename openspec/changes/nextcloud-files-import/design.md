@@ -70,3 +70,7 @@ the row version, so only this state establishes that publication is pending.
 The stored global ID and content version also match existing full replies.
 Reject a mismatched parent type before mutation and a replacement on retry.
 The locked content-write check excludes unpublished guarded rows for REST and WebDAV. Only the original private publication transaction records the settled version.
+
+## Browser source
+
+The shell allows same-origin connections only. Keep that restriction and use the File System Access API with read permission for one user-picked, fully synced directory. List entries including empty directories and inspect file metadata locally. Do not follow up with a server fetch, ask for credentials, persist handles or enqueue ordinary uploads. Only the local snapshot is observable. A missing remote item or sync exclusion cannot be detected. Say so before selection. Discard results on close and stop scanning on session teardown. A denied root or partial root listing cannot yield a preview. Discard partial child listings and name those gaps.

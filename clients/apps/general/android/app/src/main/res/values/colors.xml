@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The glazed-tile green of the Stube tile (docs/design/tokens.json "accent"). -->
+    <color name="ic_launcher_background">#1B6B62</color>
+    <!-- Behind the launch mark in Day. -->
+    <color name="launch_background">#1B6B62</color>
+</resources>
