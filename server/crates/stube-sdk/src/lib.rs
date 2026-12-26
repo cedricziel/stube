@@ -74,7 +74,7 @@ pub use authz::{
 pub use background_activity::{BackgroundActivityProvider, BackgroundActivitySnapshot};
 pub use blobs::{
     BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
-    QuotaScope,
+    QuotaScope, StorageSpace,
 };
 pub use changes::{
     AuthzChangeFilter, ChangeFilter, ChangeKind, ChangeSet, Changes, SyncPosition, SyncState,

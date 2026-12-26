@@ -1077,7 +1077,7 @@ async fn photos_set_state_needs_write_scope() {
 /// timestamps.
 fn without_identity(album: &Value) -> Value {
     let mut album = album.clone();
-    for field in ["id", "created_at", "updated_at"] {
+    for field in ["id", "created_at", "updated_at", "read_at"] {
         album.as_object_mut().unwrap().remove(field);
     }
     album
@@ -1245,8 +1245,14 @@ async fn photos_get_album_matches_rest() {
 
     assert_eq!(rest.status, 200, "{}", rest.text);
     assert_eq!(mcp.status, 200, "{}", mcp.text);
-    assert_eq!(mcp.structured(), &rest.body);
-    assert_eq!(rest.body, made.body);
+    // Each read says when it was, so that is the one field that differs.
+    let album = |body: &Value| {
+        let mut body = body.clone();
+        assert!(body.as_object_mut().unwrap().remove("read_at").is_some());
+        body
+    };
+    assert_eq!(album(mcp.structured()), album(&rest.body));
+    assert_eq!(album(&rest.body), album(&made.body));
     f.stop().await;
 }
 
@@ -2472,7 +2478,11 @@ async fn photos_update_album_noop_and_validation_match_rest() {
         &update_args(&album, 1, &same),
     );
     assert_eq!(rest.status, 200, "{}", rest.text);
-    assert_eq!(mcp.structured(), &rest.body);
+    // The read time differs between the two calls.
+    assert_eq!(
+        without_identity(mcp.structured()),
+        without_identity(&rest.body)
+    );
     assert_eq!(rest.body["revision"], 1);
     assert_eq!(rest.headers["etag"], "\"1\"");
 

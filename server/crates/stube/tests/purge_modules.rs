@@ -88,6 +88,9 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO home_spaces (household_id, space_id, account_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000001',
         '00000000-0000-7000-8000-000000000005');
+INSERT INTO album_visits (household_id, account_id, album_id, looked_at)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
+        '00000000-0000-7000-8000-000000000014', now());
 INSERT INTO left_albums (household_id, album_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000014');
 INSERT INTO left_album_photos (household_id, album_id, asset_id)
