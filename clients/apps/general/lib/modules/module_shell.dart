@@ -16,6 +16,7 @@ import 'package:stube_module/stube_module.dart'
     show ModuleHostRegistry, SaveDialog, UploadsHandoff;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../backup_health.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../household_search_page.dart';
@@ -1305,6 +1306,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                   : 'An app address',
               onTap: _openLink,
             ),
+          BackupHealth(
+            key: ValueKey(widget.session),
+            session: widget.session,
+            httpClient: widget.httpClient,
+            onAuthenticationFailure: _endSession,
+          ),
         ],
       ),
     );
