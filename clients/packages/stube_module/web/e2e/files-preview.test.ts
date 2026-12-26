@@ -330,6 +330,13 @@ describe("Space previews in the real Files bundle in the host page", () => {
   });
 });
 
+const PHONE = { width: 390, height: 844, hasTouch: true };
+
+async function enterReports() {
+  await option(REPORTS.name).tap();
+  await option(NOTES[0]!.name).waitFor();
+}
+
 it("hub_recovery", async () => {
   const api = world.api;
   const versions = `/api/files/v1/files/${local(NOTES[0]!.id)}/versions`;
@@ -352,18 +359,31 @@ it("hub_recovery", async () => {
       },
     };
   };
-  await openReports();
-  await page.setViewportSize({ width: 390, height: 844 });
-
-  await option(NOTES[0]!.name).click();
+  ({ page, errors } = await openFilesHost(browser, backend, PHONE));
+  await enterReports();
+  const row = option(NOTES[0]!.name);
+  const box = (await row.boundingBox())!;
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  const details = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Details" });
+  await details.waitFor();
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await details.tap();
   for (const name of [
-    "Details",
     "Restore previous save",
     "Restore",
     "Undo restore",
     "Restore",
   ])
-    await page.getByRole("button", { name, exact: true }).click();
+    await page.getByRole("button", { name, exact: true }).tap();
   await page.getByText("Restore undone.").waitFor();
   expect(version).toBe(3);
   expect(page.url()).toBe(backend.origin + "/__host");
@@ -371,21 +391,13 @@ it("hub_recovery", async () => {
 });
 
 it("hub_downloads_folder_by_id", async () => {
-  const host = await openFilesHost(
-    browser,
-    backend,
-    { width: 390, height: 844 },
-    (message) =>
-      message.method === "objects.save"
-        ? { result: { saved: true } }
-        : undefined,
+  const host = await openFilesHost(browser, backend, PHONE, (message) =>
+    message.method === "objects.save" ? { result: { saved: true } } : undefined,
   );
   page = host.page;
-  await option(REPORTS.name).click();
-  await page.getByRole("button", { name: "Details" }).click();
-  await page
-    .getByRole("button", { name: "Download ZIP" })
-    .click();
+  await enterReports();
+  await page.getByRole("button", { name: "Details" }).tap();
+  await page.getByRole("button", { name: "Download ZIP" }).tap();
   await expect
     .poll(() =>
       host.posted.filter((m) => m.method === "objects.save").map((m) => m.args),

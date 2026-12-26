@@ -28,7 +28,7 @@ export function filesHostPage(options: HostPageOptions = {}): string {
     bridge: hostScript(),
     importMap,
     config: {
-      contractVersion: options.contractVersion ?? "1.3.0",
+      contractVersion: options.contractVersion ?? "1.4.0",
       module: { id: "files", version: "0.1.0" },
       bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
       route: options.route ?? "/",

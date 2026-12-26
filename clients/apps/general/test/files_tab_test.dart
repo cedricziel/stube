@@ -1418,9 +1418,15 @@ void main() {
 
   const folderUuid = '0190aa00-0000-7000-8000-000000000008';
   const folderId = 'stube:files:folder:$folderUuid';
-  Future<void> saveFolder(WidgetTester tester) async {
+  Future<void> saveFolder(
+    WidgetTester tester, {
+    String title = 'Report',
+  }) async {
     server.objects[homeId] = {
-      folderId: objectSummary(folderId, type: 'files/folder', mime: ''),
+      folderId: {
+        ...objectSummary(folderId, type: 'files/folder', mime: ''),
+        'title': title,
+      },
     };
     await open(tester, saveDialog: saveSheet());
     await mountFiles(tester);
@@ -1445,6 +1451,14 @@ void main() {
     expect(saved, [(name: 'Report.zip', body: bytes)]);
     expect(replyTo(page(), 40), contains('"saved":true'));
     expect(page().scripts.join(), isNot(contains(bytes)));
+  });
+
+  testWidgets('hub_long_folder_zip', (tester) async {
+    server.contents[homeId] = {
+      folderUuid: [1],
+    };
+    await saveFolder(tester, title: '旅' * 85);
+    expect(saved.single.name, '${'旅' * 83}.zip');
   });
 
   testWidgets('hub_denied_folder_zip', (tester) async {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -79,13 +80,12 @@ final class ObjectSaver {
       _ => null,
     };
     if (open == null) throw ObjectNotSavable(id);
-    final name = _safeName(object.title);
+    final stem = _safeName(object.title);
+    final name = archive ? _archiveName(stem) : stem;
     final scratch = await dialog.createScratchDirectory();
     try {
       _stillCurrent();
-      final target = File(
-        '${scratch.path}${Platform.pathSeparator}$name${archive ? '.zip' : ''}',
-      );
+      final target = File('${scratch.path}${Platform.pathSeparator}$name');
       await _download(id, target, open);
       _stillCurrent();
       return await dialog.save(sourcePath: target.path);
@@ -126,6 +126,19 @@ final class ObjectSaver {
   void _stillCurrent() {
     if (!isCurrent()) throw StateError('The session or household changed');
   }
+}
+
+/// Leave room for the extension in a 255-byte cache filename.
+String _archiveName(String stem) {
+  final bytes = utf8.encode(stem);
+  var end = bytes.length;
+  if (end > 251) {
+    end = 251;
+    while ((bytes[end] & 0xc0) == 0x80) {
+      end--;
+    }
+  }
+  return '${utf8.decode(bytes.sublist(0, end))}.zip';
 }
 
 /// The last path segment of [title] without control characters, or `file`

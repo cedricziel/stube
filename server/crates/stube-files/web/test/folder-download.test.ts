@@ -25,6 +25,7 @@ afterEach(async () => {
 async function detailsFor(
   response: Response,
   save?: () => Promise<{ saved: boolean }>,
+  folderArchives = false,
 ) {
   const saved: string[] = [];
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
@@ -43,6 +44,7 @@ async function detailsFor(
       [archive]: () => response,
     },
   });
+  if (folderArchives) Object.assign(ctx.objects, { folderArchives: true });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   const ui = within(el);
@@ -99,6 +101,7 @@ it.each(["cancel", "denied"])(
         if (outcome === "denied") throw new Error("not-found");
         return { saved: false };
       },
+      true,
     );
     const button = await ui.findByRole("button", { name: "Download ZIP" });
     fireEvent.click(button);
@@ -120,3 +123,10 @@ it.each(["cancel", "denied"])(
     );
   },
 );
+
+it("file_only_host_hides_zip", async () => {
+  const { ui } = await detailsFor(new Response("PK"), () =>
+    Promise.resolve({ saved: true }),
+  );
+  expect(ui.queryByRole("button", { name: "Download ZIP" })).toBeNull();
+});

@@ -14,3 +14,13 @@ Hub SHALL offer Download ZIP in Details for an available managed folder. Files S
 
 - **WHEN** the archive returns HTTP 404 `urn:stube:problem:not-found` after lookup or the household changes before the dialog opens
 - **THEN** no dialog opens and no copy is offered through a browser
+
+#### Scenario: An older app saves individual files only
+
+- **WHEN** a host provides objects.save without declaring objects.folderArchives
+- **THEN** Files hides Download ZIP and still offers individual file saves
+
+#### Scenario: Long names
+
+- **WHEN** the archive name would exceed 255 UTF-8 bytes
+- **THEN** the app shortens the folder name at a character boundary and keeps the .zip extension

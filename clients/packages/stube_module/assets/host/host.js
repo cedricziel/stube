@@ -307,6 +307,7 @@ export function createContext(deps) {
       resolve: (ids) => transport.send("objects.resolve", { ids: [...ids] }),
       // Only the id crosses: the app looks the object up, reads its bytes with its own session and
       // owns the dialog. A save asked without a tap or click is refused before it leaves the page.
+      folderArchives: satisfiesContract("^1.4", contractVersion),
       save: (idOrRef) => {
         if (globalThis.navigator?.userActivation?.isActive === false)
           return Promise.reject(Object.assign(new Error("A save needs a tap"), { code: "not-allowed" }));
