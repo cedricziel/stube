@@ -1,6 +1,7 @@
 <script module lang="ts">
   // Fetch recovery support while Files still has a connection.
-  const recovery = import("./DraftCopy.svelte").catch(() => null);
+  const loadRecovery = () => import("./DraftCopy.svelte").catch(() => null);
+  let recovery = $state.raw(loadRecovery());
 </script>
 
 <script lang="ts">
@@ -199,7 +200,8 @@
             error = "";
           }} />
         {:else}
-          <p>Reconnect and reopen Files to enable device copies.</p>
+          <p>Reconnect to enable device copies.</p>
+          <Button onclick={() => { recovery = loadRecovery(); }}>Retry device storage</Button>
         {/if}
       {/await}
     {/if}

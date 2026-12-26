@@ -25,7 +25,7 @@ Choose **Keep on device**, enter a long passphrase different from your
 account password and choose **Lock draft**. Wait for confirmation before
 closing Files. This saves one snapshot per folder for your account and
 household. Later edits and the map are excluded. If the controls are
-unavailable, keep Files open and reconnect before leaving.
+unavailable, keep Files open, reconnect and choose **Retry device storage**.
 
 To recover, reopen the same folder online in the same browser or app.
 Choose **Upload → Edit offline note**, enter the passphrase and choose

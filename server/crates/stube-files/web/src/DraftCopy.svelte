@@ -86,7 +86,9 @@
       error =
         saved && !removing && !keeping
           ? "Could not unlock this draft. Check your passphrase and folder."
-          : "Could not change the device copy. Check storage and reopen the editor.";
+          : saved && keeping
+            ? "Replacement failed. Your previous copy and passphrase are unchanged."
+            : "Could not change the device copy. Check storage and reopen the editor.";
     } finally {
       phrase = "";
       busy = false;
@@ -176,7 +178,7 @@
 {/if}
 {#if busy}<p role="status">Working on device copy…</p>{/if}
 {#if removed}<p role="status">Locked copy removed.</p>{/if}
-{#if draft && snapshot !== undefined}
+{#if !error && draft && snapshot !== undefined}
   <p role="status">
     {text === snapshot.text
       ? "Locked copy saved on this device."
