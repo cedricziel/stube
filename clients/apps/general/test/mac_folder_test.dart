@@ -84,8 +84,9 @@ void main() {
             };
           case 'install':
             expect(args['name'], 'Trip: notes.txt');
-            if (local.isNotEmpty)
+            if (local.isNotEmpty) {
               return local == utf8.decode(args['bytes'] as Uint8List);
+            }
             local = utf8.decode(args['bytes'] as Uint8List);
             return true;
           case 'stop':
