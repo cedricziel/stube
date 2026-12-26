@@ -55,8 +55,8 @@ standard local blob store. It does not back up an S3 backend.
 
 Look for **verified scheduled backup** and a path. Confirm the same directory
 exists on the other device. Substitute its name for SET below. A directory
-without a complete manifest is unusable. The scheduler checks checksums and
-archive readability. Only a separate restore proves that you can recover.
+without a complete manifest is unusable. Both manual and scheduled runs check file hashes and
+archive readability before publishing the manifest. Only a separate restore proves that you can recover.
 
 ```sh
 copies exec -T backup stube backup verify /backups/scheduled/SET
@@ -73,6 +73,11 @@ You do not need to manage the household. Select **Check again** after a repair.
 Look for a new successful backup. A failed attempt can leave an older success on screen.
 Choose **How to recover** to review the offline steps before asking the host operator to proceed.
 A recorded success tells you when the backup was made. Only verification can tell you whether the set is still usable.
+If PostgreSQL was down, the attempt may appear only in `copies logs backup`.
+After PostgreSQL returns, check those logs for a new verified run and refresh
+the last good backup in Admin or Hub. For the last recorded attempt time,
+read `backup.last_attempt_at` from `GET /api/v1/system/backup` or MCP
+`core_backup_status` when `backup` is present.
 The web app also tells instance admins unasked when the destination is full or no good backup is recent.
 
 ## When the destination is full

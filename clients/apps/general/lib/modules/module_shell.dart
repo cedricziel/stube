@@ -1359,7 +1359,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(
-              icon: hostsFiles ? 'files' : 'grid',
+              icon: 'link',
               title: 'Open a link',
               value: hostsFiles
                   ? 'An app address, Files folder or file'

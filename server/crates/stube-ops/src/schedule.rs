@@ -86,10 +86,6 @@ fn last(interval: Duration) -> Result<Last> {
 /// A new set, complete only once it has been read back.
 async fn verified(previous: Option<&Path>) -> Result<PathBuf> {
     let path = snapshot::create("scheduled", previous).await?;
-    if let Err(error) = verify::inspect(&path).await {
-        fs::remove_file(path.join("manifest.json"))?;
-        return Err(error);
-    }
     destination(&root())?;
     Ok(path)
 }

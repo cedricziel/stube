@@ -42,6 +42,8 @@ export interface Page<T> extends Paged<T> {
 
 export {
   appendUpload,
+  send,
+  startUpload,
   createUpload,
   deleteUpload,
   uploadOffset,
@@ -77,7 +79,7 @@ async function get<T>(
   return (await (await send(api, path, { signal })).json()) as T;
 }
 
-async function post(
+export async function post(
   api: ApiAccess,
   path: string,
   body: unknown,
@@ -560,4 +562,25 @@ export async function restoreVersion(
     { "If-Match": tag, "Idempotency-Key": key },
   );
   return (await response.json()) as FileVersions;
+}
+
+export interface FolderSyncReport {
+  readonly state:
+    "unknown" | "checked" | "pending" | "conflict" | "disconnected";
+  readonly received_at: string | null;
+  readonly stale: boolean;
+}
+
+export async function syncReport(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<FolderSyncReport & {remaining:number}> {
+  const started = performance.now();
+  const response = await send(api, `${BASE}/folders/${pathId(id)}/sync-report`, {signal});
+  const report = (await response.json()) as FolderSyncReport;
+  // HTTP Date has second precision. Charge the full trip and round conservatively.
+  const serverTime = Date.parse(response.headers.get("Date") ?? "");
+  const remaining = Date.parse(report.received_at ?? "") + 120000 - serverTime - 1000 - (performance.now()-started);
+  return {...report, remaining: Number.isFinite(remaining) ? Math.min(120000,remaining) : 0};
 }

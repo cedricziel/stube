@@ -41,7 +41,7 @@ pub enum BackupAlert {
     Full,
     /// Attempts fail, and no backup was made for over two days.
     Failing,
-    /// No backup was made for over eight days, and nothing says why.
+    /// No backup was made for over eight days. The last outcome may explain why.
     Stopped,
 }
 
@@ -58,14 +58,15 @@ fn alert(
     now: OffsetDateTime,
 ) -> Option<BackupAlert> {
     let age = last_success.map(|at| now - at);
+    if age.is_some_and(|age| age > STOPPED_AFTER) {
+        return Some(BackupAlert::Stopped);
+    }
     match outcome {
         BackupOutcome::Full => Some(BackupAlert::Full),
         BackupOutcome::Failed if age.is_none_or(|age| age > FAILING_AFTER) => {
             Some(BackupAlert::Failing)
         }
-        _ => age
-            .is_some_and(|age| age > STOPPED_AFTER)
-            .then_some(BackupAlert::Stopped),
+        _ => None,
     }
 }
 
@@ -272,10 +273,16 @@ mod tests {
     fn eight_days_without_a_good_backup_means_they_stopped() {
         let edge = Duration::days(8);
         assert_eq!(at(BackupOutcome::Ok, edge), None);
-        assert_eq!(
-            at(BackupOutcome::Ok, edge + Duration::SECOND),
-            Some(BackupAlert::Stopped)
-        );
+        for outcome in [
+            BackupOutcome::Ok,
+            BackupOutcome::Full,
+            BackupOutcome::Failed,
+        ] {
+            assert_eq!(
+                at(outcome, edge + Duration::SECOND),
+                Some(BackupAlert::Stopped)
+            );
+        }
         assert_eq!(at(BackupOutcome::Ok, Duration::hours(49)), None);
     }
 }

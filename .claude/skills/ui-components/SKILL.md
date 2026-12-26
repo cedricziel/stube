@@ -39,6 +39,7 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | Layout | `Tabs`, `Toolbar`, `Breadcrumbs` | `Toolbar` is one tab stop; bulk actions live here. |
 | Collections | `Collection`, `ListView`, `GridView` | Virtualised, keyboard-driven, selection and drag built in. Plain Space toggles the focused item; an owner that previews passes `onpreview` to take Space on a selected item (Ctrl, Cmd or Shift+Space and Space during type-ahead still select or type). |
 | States | `EmptyState`, `ProblemView`, `Spinner`, `ProgressBar` | Every async screen renders all four states. |
+| Uploads | `UploadPanel` | The module keeps its queue and passes `UploadRow`s and callbacks; pause only when `onpause` is given. |
 | Missing, build here first | `Table`, `Stat`/`StatGrid`, column filters, export action | Do not build these inside a screen; see the contracts below. |
 
 ### Flutter (`stube_ui`)
@@ -66,7 +67,7 @@ Keep Photo info inside the Library still preview’s session and paint gate. Bot
 
 In Library selection mode, keep the count in one live region. Give each still its capture day, selected state and next action (Select photo or Deselect photo).
 
-Use `showStubeChoiceSheet` for saved servers and households. It keeps choices above the keyboard and filters three or more by the supplied label. Leave `filterLabel` out for short lists such as years and months.
+Use `showStubeChoiceSheet` for saved servers and households. Keep the scrollable All apps sheet owned by the scaffold so a refresh or loss of access can dismiss that route. Use the module’s advertised navigation icon in All apps and Send to, leaving unknown names to the shared fallback. It keeps choices above the keyboard and filters three or more by the supplied label. Leave `filterLabel` out for short lists such as years and months.
 
 Use `StubeFilterField` for local filtering of loaded lists. The list owns the controller and matching rules. The field handles Clear and Escape. Supply `onSubmitted` only when the current results support a Go action, as in Hub’s Modules filter and the Albums list. Keep Add to album explicit. Wrap the list in `StubeFilterField.withEscape` when Escape should also clear the filter from a result action.
 

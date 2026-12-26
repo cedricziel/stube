@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
@@ -8,6 +9,8 @@
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
+  import { uploading } from "./upload-context.ts";
+  import { uploads } from "./uploads.ts";
   import { callerId, memberNames } from "./members.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
@@ -62,6 +65,9 @@
   let album: AlbumDetailData | null = $state(null);
   let editing = $state(false);
   let adding = $state(false);
+  /** Files of the computer that wait in the Add photos dialog. */
+  let staged = $state.raw<readonly File[]>([]);
+  const canUpload = uploading();
   /** Counts the adds that worked: the photos are listed again, from the start. */
   let adds = $state(0);
   let problem: ProblemError | null = $state(null);
@@ -71,6 +77,36 @@
     album && album.role !== "owner" && album.owner ? (names?.get(album.owner) ?? null) : null,
   );
   const me = callerId();
+
+  /** A drop only stages: the dialog says who will see the photos before anything is sent. */
+  function drop(event: DragEvent): void {
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length === 0 || !canUpload() || !album || !offersAdding(album)) return;
+    event.preventDefault();
+    staged = [...staged, ...files];
+    adding = true;
+  }
+
+  /**
+   * Uploads into this album finish while the screen is up: once none of them is under way, the
+   * album is listed and read again.
+   */
+  const landed = new SvelteSet<string>();
+  $effect(() => {
+    // What landed before this screen opened is in what it reads anyway.
+    for (const item of uploads.items) if (item.state === "done") landed.add(item.id);
+    return uploads.subscribe(() => {
+      const mine = uploads.items.filter((item) => item.album !== null && item.album === album?.id);
+      const busy = mine.some((item) => ["queued", "uploading", "adding"].includes(item.state));
+      const fresh = mine.filter((item) => item.state === "done" && !landed.has(item.id));
+      if (busy || fresh.length === 0 || !album) return;
+      for (const item of fresh) landed.add(item.id);
+      onadded?.(album.id);
+      adds += 1;
+      onannounce(fresh.length === 1 ? "Added 1 photo." : `Added ${String(fresh.length)} photos.`);
+      void reread();
+    });
+  });
 
   /** Whether a photo is in the member's library; without a name to it, it is the album owner's. */
   const isOwn = (asset: TimelineAsset): boolean =>
@@ -251,6 +287,7 @@
   aria-label="Album"
   aria-busy={status === "loading" || undefined}
   data-album-detail
+  ondrop={drop}
 >
   <div class="head">
     <Button variant="quiet" onclick={onback}>Back to Albums</Button>
@@ -317,6 +354,7 @@
       {@const target = album.id}
       <AddPhotos
         bind:open={adding}
+        bind:staged
         {api}
         {signal}
         id={target}
