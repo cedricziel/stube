@@ -44,6 +44,12 @@ If your server lets others add, each person has a choice: **Can view** (the defa
 
 They see only photos that you can edit and have not hidden. The page says how many photos of the album are not shown to others.
 
+If backup on your phone adds photos to the album, the share page says so: new photos from that phone album are added and shared by themselves, with their location. The backup settings name the albums like this that are already shared. Only the phone that backs up an album can tell you; the web and your other devices cannot. The two renders below are of current main.
+
+![Synthetic share page of an album that backup fills, saying that new photos are shared by themselves](images/photos-getting-started/album-share-backup.png)
+
+![Synthetic backup settings naming a phone album that is shared with the household](images/photos-getting-started/backup-shared-albums.png)
+
 To stop sharing, open the same page and choose **Remove** beside the person or beside **Everyone in the household**, and confirm with **Stop sharing**. They lose the album, and the others no longer see what they added. Copies they saved before stay with them.
 
 ![Synthetic share page of an album, with the people who can see it and the people to share with](images/photos-getting-started/album-share.png)
