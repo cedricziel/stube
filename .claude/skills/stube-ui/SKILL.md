@@ -183,7 +183,7 @@ The Tasks web window uses the shell session. Show confirmed rows only, refresh o
 
 The Tasks Chores view reads eligible names from the authorized household roster. Keep full dates as calendar dates on the client and send the displayed date on completion. Use the same refresh and denial handling as Shopping.
 
-Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
+Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. Keep purchases and weekly chores in one list. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
 
 ## Hub account sessions
 
