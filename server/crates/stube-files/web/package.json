@@ -12,6 +12,7 @@
     "@stube/ui": "workspace:*",
     "@stube/upload": "workspace:*",
     "@zip.js/zip.js": "2.28.1",
+    "age-encryption": "0.4.0",
     "svelte": "catalog:",
     "unicode-case-folding": "2.1.0"
   },
