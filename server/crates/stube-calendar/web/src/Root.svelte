@@ -3,7 +3,36 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
   import { base, expand, request, type Pickup, type Series } from "./agenda.ts";
+  import Editor from "./Editor.svelte";
+  import type { write } from "./write.ts";
   let { ctx }: { ctx: ModuleContext } = $props();
+  type Write = ReturnType<typeof write>;
+  let editing = $state(false);
+  let saving = $state(false);
+  let retry = $state.raw<Write>();
+  async function save(change: Write) {
+    const current = ++generation;
+    editing = false;
+    retry = undefined;
+    saving = true;
+    try {
+      await request(ctx, change.path, change.init);
+    } catch (error) {
+      if (current !== generation) return;
+      if (
+        error instanceof ProblemError &&
+        error.status < 500 &&
+        error.status !== 409
+      ) {
+        rows = undefined;
+        problem = error;
+      } else retry = change;
+      return;
+    } finally {
+      if (current === generation) saving = false;
+    }
+    if (current === generation) await refresh();
+  }
   let rows = $state.raw<Pickup[]>();
   let problem = $state.raw<ProblemError>();
   let offset = $state(0);
@@ -26,6 +55,7 @@
 
   async function refresh(from = 0) {
     zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (saving || ctx.signal.aborted) return;
     const current = ++generation;
     rows = undefined;
     problem = undefined;
@@ -48,14 +78,20 @@
         rows = result.sort((a, b) => a.start.getTime() - b.start.getTime());
       }
     } catch (error) {
-      if (current === generation)
-        problem =
-          error instanceof ProblemError
-            ? error
-            : new ProblemError(
-                { title: "Could not load calendar" },
-                new Response(null, { status: 503 }),
-              );
+      if (current !== generation) return;
+      editing = false;
+      if (
+        error instanceof ProblemError &&
+        [401, 403, 404].includes(error.status)
+      )
+        retry = undefined;
+      problem =
+        error instanceof ProblemError
+          ? error
+          : new ProblemError(
+              { title: "Could not load calendar" },
+              new Response(null, { status: 503 }),
+            );
     }
   }
   onMount(() => {
@@ -66,6 +102,9 @@
     });
     function clear() {
       generation++;
+      retry = undefined;
+      editing = false;
+      saving = false;
       rows = undefined;
       count = 0;
       problem = undefined;
@@ -88,13 +127,43 @@
 <section aria-label="Household calendar">
   <header>
     <h2>Household</h2>
-    <Button onclick={() => void refresh()}>Refresh</Button>
+    {#if !editing && !saving && !retry}
+      {#if rows}<Button variant="primary" onclick={() => (editing = true)}>
+          New event
+        </Button>{/if}
+      {#if !rows}<Button onclick={() => void refresh()}>Refresh</Button>{/if}
+    {/if}
   </header>
-  {#if problem}
+  {#if editing}
+    <Editor
+      submit={(change: Write) => void save(change)}
+      cancel={() => (editing = false)}
+    />
+  {:else if saving}
+    <Spinner label="Saving event" />
+  {:else if retry}
+    {@const pending = retry}
+    <p role="alert">
+      Could not confirm the save. Check the calendar before starting over.
+    </p>
+    <Button onclick={() => void save(pending)}>Retry save</Button>
+    <Button
+      onclick={() => {
+        retry = undefined;
+        void refresh();
+      }}
+    >
+      Reload calendar
+    </Button>
+  {:else if problem}
     <ProblemView {problem} />
   {:else if !rows}
     <Spinner label="Loading calendar" />
   {:else}
+    <div class="summary">
+      <p>Local time · {zone}</p>
+      <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+    </div>
     {#if count > batch || offset}
       <nav aria-label="Shared series">
         <Button disabled={!offset} onclick={() => void refresh(offset - batch)}>
@@ -109,7 +178,6 @@
       </nav>
     {/if}
     {#if rows.length}
-      <p>Local time · {zone}</p>
       {#if rows.length > pageSize}
         <nav aria-label="Occurrences">
           <Button disabled={!first} onclick={() => (first -= pageSize)}>
@@ -154,6 +222,7 @@
     font: var(--type-body);
   }
   header,
+  .summary,
   nav {
     display: flex;
     align-items: center;
@@ -169,6 +238,7 @@
     margin-block: var(--space-3);
   }
   ol {
+    margin: 0;
     list-style: none;
     padding: 0;
   }
