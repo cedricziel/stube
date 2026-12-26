@@ -410,15 +410,19 @@ impl SearchService {
             .begin(&scope)
             .await
             .map_err(|p| format!("{p:?}"))?;
-        sqlx::query(
+        let kind: Option<Option<String>> = sqlx::query_scalar(
             "UPDATE core.search_reindex_runs SET state = 'failed', finished_at = now(), \
-             error = 'reindex failed' WHERE household_id = $1 AND id = $2 AND state <> 'completed'",
+             error = 'reindex failed' WHERE household_id = $1 AND id = $2 AND state <> 'completed' \
+             RETURNING kind",
         )
         .bind(tx.household())
         .bind(run_id)
-        .execute(tx.conn())
+        .fetch_optional(tx.conn())
         .await
         .map_err(|error| error.to_string())?;
+        if let Some(kind) = kind {
+            tracing::warn!(run = %run_id, kind = kind.as_deref().unwrap_or("*"), "search reindex gave up");
+        }
         tx.commit().await.map_err(|error| format!("{error:?}"))
     }
 

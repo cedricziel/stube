@@ -8,7 +8,7 @@ A household that upgrades finds its existing documents by the new words without 
 
 ### Requirement: A higher source version rebuilds that type once
 
-A search source SHALL declare the version of its documents. When a household has documents of a type and has recorded a lower version, the core SHALL start one reindex of that type, requested by nobody, and record the version in the same transaction. It SHALL NOT repeat after a restart or a failed run, SHALL rebuild no other type, SHALL start none for a household without documents of the type, and search SHALL keep answering during the run.
+A search source SHALL declare the version of its documents. When a household has documents of a type and has recorded a lower version, the core SHALL start one reindex of that type, requested by nobody, and record the version in the same transaction. It SHALL NOT repeat after a restart, SHALL rebuild no other type, SHALL start none for a household without documents of the type, and search SHALL keep answering during the run.
 
 #### Scenario: An old photo found by the German month
 
@@ -25,12 +25,21 @@ A search source SHALL declare the version of its documents. When a household has
 - **WHEN** two types raised their version and a third did not, and the job runs again after a restart
 - **THEN** one run exists for each raised type and none for the third
 
-#### Scenario: A failed run is not retried
-
-- **WHEN** the automatic run of a type failed
-- **THEN** no further run starts by itself; a manager can start one
-
 #### Scenario: Another household
 
 - **WHEN** one household's documents are rebuilt
 - **THEN** another household's index, records and runs are untouched
+
+### Requirement: A rebuild that gave up starts again, later each time
+
+When a run the core started for a version bump failed, or its job ended without finishing it, the core SHALL start the rebuild again once an hour has passed since it failed, doubling the wait for each failure in a row up to a day. A run a manager started SHALL be left to the manager, and runs of two types that finish together SHALL both complete.
+
+#### Scenario: A failed run starts again, later each time
+
+- **WHEN** the automatic run of a type failed, or its job ended without telling it
+- **THEN** one new run starts an hour after it failed, two hours after a second failure in a row, and so on up to a day, and a run a manager started and that failed is left to the manager
+
+#### Scenario: Two types rebuilt at once
+
+- **WHEN** the runs of two types finish at the same time
+- **THEN** both complete, without a lock conflict between them

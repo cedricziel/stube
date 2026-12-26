@@ -7,7 +7,7 @@ When an upgrade changes what a search document holds (new words in a photo's bod
 ## What Changes
 
 - A search source declares the version of its documents (`SearchSource::version`, default `1`). A household records, per type, the version its documents were built to (`core.search_source_versions`, migration 6).
-- The recurring per-household job `core.search-versions` (every five minutes) starts **one reindex of that type** for a household that has documents of it and holds a lower version, and records the new version in the same transaction. A restart, a later poll or a failed run never starts it again; a manager can still start a run by hand.
+- The recurring per-household job `core.search-versions` (every five minutes) starts **one reindex of that type** for a household that has documents of it and holds a lower version, and records the new version in the same transaction. A restart or a later poll never starts it again, and a manager can still start a run by hand. A run that gave up (or whose job ended without telling it) starts again an hour after it failed, with the wait doubling per failure in a row up to a day, because the record only says the rebuild was started; a run a manager started is theirs.
 - Only the type whose version rose is rebuilt: a photo change does not reread text files. Several raised versions give one run per type.
 - Search keeps answering from the old documents while the run rewrites them, as for any reindex.
 - A household without documents of the type (new, or the module just turned on) gets no run: it records the version and its first documents are written by the current code. A household with documents and no record is taken to hold version `1`.
