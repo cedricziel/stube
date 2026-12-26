@@ -156,7 +156,7 @@ The client SHALL show progress per file and overall, let the person cancel one f
 
 ### Requirement: Readable upload list
 
-The upload panel SHALL keep this in Photos and in Files. While a file is read before its first byte is sent, its row SHALL show "Preparing…" with the share read, SHALL announce this to a screen reader once and not at each step, and SHALL allow cancel, which stops the reading. When files failed, the overall line SHALL count them and SHALL NOT read "0 of 0 uploaded". A file name SHALL stay readable at phone width, with a row's message below it.
+The upload panel SHALL keep this in Photos and in Files. While a file is read before its first byte is sent, its row SHALL show "Preparing…" with the share read, SHALL announce this to a screen reader once and not at each step, and SHALL allow cancel, which stops the reading. When files failed, the overall line SHALL count them, and SHALL NOT read "0 of 0 uploaded", also when every file was cancelled. A file name SHALL stay readable at phone width, with a row's message below it.
 
 #### Scenario: Large video
 

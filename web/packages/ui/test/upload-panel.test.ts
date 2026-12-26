@@ -127,6 +127,11 @@ describe("UploadPanel's summary", () => {
     ]);
     expect(screen.getByText("2 of 5 uploaded, 3 failed")).toBeTruthy();
   });
+
+  it("counts_no_uploads_when_all_were_cancelled", () => {
+    panel([row({ id: "a", state: "cancelled" })]);
+    expect(screen.queryByText(/uploaded|failed/)).toBeNull();
+  });
 });
 
 describe("UploadPanel while a file is prepared", () => {

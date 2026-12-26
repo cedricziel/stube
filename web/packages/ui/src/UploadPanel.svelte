@@ -31,6 +31,8 @@
     rows.filter((row) => row.state !== "cancelled").length,
   );
   const summary = $derived.by(() => {
+    // Only cancelled rows are left: each says so, and there is nothing to count.
+    if (counted === 0) return "";
     if (failed > 0 && failed === counted)
       return failed === 1
         ? "Upload failed"
