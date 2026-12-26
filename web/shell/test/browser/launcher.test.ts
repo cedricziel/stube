@@ -440,7 +440,8 @@ describe("launcher panel", () => {
       .toBe(3);
     const boxes = () =>
       [...document.querySelectorAll("[role=option]")].map(
-        (o) => o.getBoundingClientRect().height,
+        // Layout may differ in the last bits between two reads.
+        (o) => Math.round(o.getBoundingClientRect().height),
       );
     const before = boxes();
     await expect
@@ -517,6 +518,12 @@ describe("launcher panel pictures and paths", () => {
     expect(last.scrollWidth).toBeLessThanOrEqual(last.clientWidth);
     const rest = at("[role=option] .above");
     expect(rest.scrollWidth).toBeGreaterThan(rest.clientWidth);
+    // The mark before the last folder is not cut away with the ones above it.
+    const mark = at("[role=option] .mark");
+    expect(mark.textContent).toBe(" › ");
+    expect(mark.scrollWidth).toBeLessThanOrEqual(mark.clientWidth);
+    // Spaces at the edges of the pieces are kept.
+    expect(getComputedStyle(at("[role=option] .found")).whiteSpace).toBe("pre");
     expect(at("[role=option] .line").textContent).toBe(
       `${subtitle} · Meet at Marienplatz`,
     );

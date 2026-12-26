@@ -359,11 +359,11 @@
             {:else if detail.line}
               {@const [above, last] = splitPath(detail.line)}
               <span class="snippet line">
-                {#if above}<span class="above">{above}</span>{/if}<span
-                  class="last"
-                >
-                  {last}
-                </span>{#if found}<span class="found">
+                {#if above}<span class="above">{above}</span><span class="mark">
+                    {" › "}
+                  </span>{/if}<span class="last">{last}</span>{#if found}<span
+                    class="found"
+                  >
                     {` · ${found}`}
                   </span>{/if}
               </span>
@@ -524,13 +524,17 @@
     display: flex;
   }
 
-  .line span {
+  .hit .line span {
     white-space: pre;
   }
 
   .line .above {
     flex: 0 1 auto;
     min-inline-size: 0;
+  }
+
+  .line .mark {
+    flex: none;
   }
 
   .line .last {
