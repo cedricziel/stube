@@ -734,5 +734,9 @@ async fn recovery_code_status_says_whether_one_is_left() {
     f.member(home, carol, "member").await;
     let other = f.principal(carol, Some((home, Role::Member)), &["openid", "core:read"]);
     let theirs = api.get(&other, "/me/recovery-codes").await;
-    assert_eq!(theirs.body, json!({ "unused": false }), "another account's codes");
+    assert_eq!(
+        theirs.body,
+        json!({ "unused": false }),
+        "another account's codes"
+    );
 }
