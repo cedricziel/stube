@@ -1,0 +1,79 @@
+# Design
+
+## Context
+
+Files has a resumable upload queue, BLAKE3 hashing in a worker and an upload panel (`server/crates/stube-files/web/src`). Photos can look up content hashes and add assets to albums. Photos makes an asset from a new file in the background, so the asset does not exist yet when the upload ends.
+
+The change owns no schema or table, has no migration, and adds no event. Files emits `file.created` as it does for any new file. The module contract is unchanged. Rollback is reverting the web client; uploaded files stay.
+
+## Decisions
+
+### D1: What is shared
+
+- `@stube/upload` (`web/packages/upload`) holds the resumable transport, its resume loop and BLAKE3 hashing. Group 1 only moves code: the existing Files tests pass unchanged.
+- Each module keeps its own queue. Files pauses its queue on a full quota and handles folder trees and claims. Photos needs lookup and album steps instead.
+- `UploadPanel` moves to `@stube/ui`, now that a second module needs it. It takes a list of rows and callbacks, not a queue class. Pause is optional, because Photos does not offer it.
+
+### D2: Steps per file
+
+1. Refuse a file Photos does not index (D4).
+2. Hash it in a worker. Files with the same hash in one batch share one upload.
+3. `POST /api/photos/v1/assets/lookup`. A hit shows "Already in your library" and goes to step 6.
+4. Upload through `/api/v1/uploads`.
+5. `POST /api/files/v1/files` with `on_conflict: "rename"` and `modified_at` from the file's last-modified time.
+6. For an album, wait for the asset by repeating the lookup with growing pauses, for at most 2 minutes. Then `POST /api/photos/v1/albums/{id}/assets`.
+
+If the browser cannot hash, step 3 is skipped and step 6 uses the hash the finished upload returns.
+
+A retry starts at the step that failed. The create and the album add each keep their `Idempotency-Key` when the answer was lost or may pass, by the rule in `retriesWithSameKey` (`albums.ts`). After any other refusal a retry takes a new key, because the server would replay the stored refusal.
+
+The album add can answer 200 and still list the asset under `skipped`. `already-present` counts as done. Any other reason is a failed album step.
+
+### D3: Destination
+
+The check runs at the start of every batch, before any byte is sent:
+
+1. Find the home space's root with `GET /api/files/v1/spaces`.
+2. Read `GET /api/v1/shares?object=` and `GET /api/v1/share-links?object=` for the root. These list direct grants only, so root and folder are read separately.
+3. Walk "Uploaded to Photos", "Uploaded to Photos (2)" and so on. Take the first name that is free or is a folder without a share or link. A file with that name counts as taken.
+
+A later batch walks the same names, so it reuses the newer folder and makes no folder per upload.
+
+| Result                      | What happens                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------- |
+| Root and folder are private | Upload starts.                                                                                  |
+| The folder has a grant      | The next name is tried.                                                                         |
+| The root has a grant        | The batch waits: other people can see these uploads. The person picks "Upload anyway" or Cancel. |
+| A read fails                | Nothing is sent. The reason is shown, without "Upload anyway".                                  |
+
+Another name does not help when the root is shared, because access flows down to every folder below it.
+
+`photos-share-import` D5 never reuses a folder by name, because it can remember folder ids. The browser keeps no such record, so here the check decides.
+
+### D4: Accepted files
+
+The list is the one in `media_kind` and `extension_kind` (`stube-photos/src/ingest.rs`). The browser's type decides. If it is empty or `application/octet-stream`, the extension does. An empty type is left out of the create, and Files derives it from the name.
+
+### D5: Failures
+
+| Answer                                         | Effect                                                                             |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 413 `urn:stube:problem:payload-too-large`      | That file fails, named as too large. Others continue.                              |
+| 507 `urn:stube:problem:insufficient-storage`   | That file and all still queued fail with this reason. Each can be retried.         |
+| Album add 403 or 404, or a skipped asset       | The file stays in the library. The row says so, and retry repeats only the add.    |
+| No asset after 2 minutes                       | "Uploaded, not yet in the album". Retry repeats only step 6.                       |
+
+### D6: Where it runs
+
+The queue lives in module scope, so it goes on when the Photos window closes, and reports through `ctx.progress`. A `beforeunload` warning is set only while something is queued or running.
+
+In an album, upload is part of the **Add photos** dialog, so the existing audience note is on screen first. Files dropped on the album open that dialog with the files staged. The control follows `offersAdding`, and so does the drop.
+
+## Portability
+
+Uploads are ordinary files with their original bytes in the member's home space.
+
+## Risks
+
+- A folder shared after the check is not noticed until the next batch.
+- Lookup leaves out photos the person has hidden. Such a photo is uploaded again, and its album step ends in "Uploaded, not yet in the album".
