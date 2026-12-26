@@ -500,27 +500,46 @@ async fn revoked_member_multiget() {
 }
 
 #[tokio::test]
-async fn multiget_refuses_more_than_it_can_hold() {
+async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
     let (db, ctx) = setup().await;
     let h = Households::new(db.db().clone())
         .create("Home")
         .await
         .unwrap()
         .id;
+    let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(100,199) AS i")
+        .bind(h.uuid()).bind(CARD.replace("unchanged", &"x".repeat(400_000)))
+        .execute(book.0.conn()).await.unwrap();
+    book.commit().await.unwrap();
     let phone = app(&ctx, user(h, Role::Member));
-    let large = CARD.replace("unchanged", &"x".repeat(1_000_000));
-    let mut hrefs = Vec::new();
-    for n in 0..9 {
-        let path = format!("/dav/contacts/household/{n}.vcf");
-        let card = large.replace("UID:shop", &format!("UID:{n}"));
-        let put = send(&phone, "PUT", &path, Some((IF_NONE_MATCH, "*")), &card).await;
-        assert_eq!(put.status(), 201);
-        hrefs.push(format!("<D:href>{path}</D:href>"));
+
+    let mut wanted: Vec<String> = (100..200).map(|i| i.to_string()).collect();
+    let mut answers = 0;
+    while !wanted.is_empty() {
+        let hrefs: Vec<_> = wanted
+            .iter()
+            .map(|name| format!("<D:href>/dav/contacts/household/{name}</D:href>"))
+            .collect();
+        let hrefs = hrefs.concat();
+        let query = format!(
+            r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><C:address-data/></D:prop>{hrefs}</C:addressbook-multiget>"#
+        );
+        let response = send(&phone, "REPORT", "/dav/contacts/household/", None, &query).await;
+        assert_eq!(response.status(), 207);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(body.len() < 18 << 20, "{}", body.len());
+        let body = String::from_utf8_lossy(&body);
+        let before = wanted.len();
+        wanted = body
+            .split("</D:response>")
+            .filter(|part| part.contains("507 Insufficient Storage"))
+            .filter_map(|part| part.split("/dav/contacts/household/").nth(1))
+            .filter_map(|rest| rest.split('<').next())
+            .map(str::to_owned)
+            .collect();
+        assert!(wanted.len() < before, "asking again brought nothing");
+        answers += 1;
     }
-    let hrefs = hrefs.concat();
-    let query = format!(
-        r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><C:address-data/></D:prop>{hrefs}</C:addressbook-multiget>"#
-    );
-    let response = send(&phone, "REPORT", "/dav/contacts/household/", None, &query).await;
-    assert_eq!(response.status(), 507);
+    assert_eq!(answers, 3);
 }

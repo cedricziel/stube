@@ -73,7 +73,7 @@ ETags, depth-one enumeration and addressbook-multiget.
 ### Requirement: Keep cards with an inline photo
 
 Contacts SHALL accept a card of up to 1 MiB, advertise that size and bound
-the card data of one addressbook-multiget to 8 MiB.
+the card data of one addressbook-multiget to 16 MiB.
 
 #### Scenario: Card with a photo
 - **WHEN** a phone uploads a card of 900 KiB with an embedded photo
@@ -83,6 +83,10 @@ the card data of one addressbook-multiget to 8 MiB.
 - **WHEN** a phone uploads a card over 1 MiB
 - **THEN** HTTP 413 stores nothing
 
-#### Scenario: Too much in one request
-- **WHEN** a multiget asks for more than 8 MiB of card data
-- **THEN** HTTP 507 refuses it
+#### Scenario: Batch above the bound
+- **WHEN** a multiget asks for more than 16 MiB of card data
+- **THEN** HTTP 207 returns the cards that fit and status 507 for each of the rest
+
+#### Scenario: Asking again
+- **WHEN** the client asks again for the cards answered with 507
+- **THEN** it receives them

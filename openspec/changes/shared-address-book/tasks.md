@@ -29,4 +29,4 @@
 
 ## 7. Photos
 
-- [x] 7.1 Accept cards of up to 1 MiB (migration 2 relaxes the size check) and bound multiget card data to 8 MiB; prove with `stube` `tests/contacts.rs::a_card_with_an_embedded_photo_is_kept` and `stube-contacts` `multiget_refuses_more_than_it_can_hold`
+- [x] 7.1 Accept cards of up to 1 MiB (migration 2 relaxes the size check) and bound multiget card data to 16 MiB; prove with `stube` `tests/contacts.rs::a_card_with_an_embedded_photo_is_kept` and `stube-contacts` `a_large_multiget_answers_what_fits_and_the_rest_on_asking_again`
