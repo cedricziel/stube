@@ -28,7 +28,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 16] = [
+const MIGRATIONS: [Migration; 17] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -108,6 +108,11 @@ const MIGRATIONS: [Migration; 16] = [
         version: 16,
         name: "memberships_signed_out_at",
         sql: include_str!("../migrations/0016_memberships_signed_out_at.sql"),
+    },
+    Migration {
+        version: 17,
+        name: "host_recovery_links",
+        sql: include_str!("../migrations/0017_host_recovery_links.sql"),
     },
 ];
 
@@ -206,6 +211,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/oauth/authorize",
     "/setup",
     "/invite/{*rest}",
+    "/recover/{*rest}",
     "/account/security",
     "/account/security/{*rest}",
     "/account/link/{*rest}",

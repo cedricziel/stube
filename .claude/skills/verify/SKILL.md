@@ -168,6 +168,8 @@ grep -q '^stube_build_info{version="' "$work/metrics"
 grep -q 'stube_http_server_request_duration_seconds_count{.*route="/.well-known/stube"' "$work/metrics"
 grep -q 'route="unmatched"' "$work/metrics"
 if grep -q 'does-not-exist' "$work/metrics"; then echo "raw path in metrics"; exit 1; fi
+# The offer to save recovery codes needs a session.
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$port/account/security/recovery-codes/offer" | grep -q '^303 .*/login$'
 # Identity: sign-in pages with a strict CSP, and the first-run setup token (0600)
 # that opens /setup while no admin exists.
 curl -sf -D "$work/login-headers" -o /dev/null "http://127.0.0.1:$port/login"
@@ -175,6 +177,11 @@ grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/login-header
 test -n "$(find "$work/data/setup-token" -perm 600)"
 curl -sf -o /dev/null "http://127.0.0.1:$port/setup?token=$(cat "$work/data/setup-token")"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/setup?token=wrong" | grep -q '^404$'
+# A recovery link comes only from `stube admin recovery-link`: an unknown one is a page,
+# never a cookie.
+curl -s -D "$work/recover-headers" -o /dev/null -X POST -H "Origin: http://127.0.0.1:$port" "http://127.0.0.1:$port/recover/wrong"
+head -n1 "$work/recover-headers" | grep -q ' 404'
+if grep -qi '^set-cookie:' "$work/recover-headers"; then echo "cookie set for an unknown recovery link"; exit 1; fi
 # Upstream sign-in: /login offers an enabled provider, one that cannot be reached leaves
 # the other ways, and an unknown one is not found. The issuer never resolves (RFC 6761).
 # Managing providers needs an instance admin; linking needs a session.

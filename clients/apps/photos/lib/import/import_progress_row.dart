@@ -468,6 +468,47 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     });
   }
 
+  // Asks once, then discards every file of the share that is held.
+  Future<bool> _discardHeld(ImportItemSource items) async {
+    final batch = widget.batchId;
+    final held = [
+      for (final line in await items.items(batch))
+        if (line.held && line.canDiscard) line,
+    ];
+    if (held.isEmpty) return false;
+    if (!mounted) return true;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Discard what did not finish?'),
+        content: Text(
+          'The copies Stube Photos kept are deleted. The originals stay where they are.'
+          '${held.any((l) => l.mayBeInFiles) ? ' Some may already be in your library.' : ''}',
+        ),
+        actions: <Widget>[
+          TextButton(
+            style: touchTarget(),
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: touchTarget(),
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !mounted || batch != widget.batchId) return true;
+    var all = true;
+    await _workWhile(() async {
+      for (final line in held) {
+        all = await items.discardItem(batch, line.id) && all;
+      }
+    });
+    return all;
+  }
+
   void _cancel() {
     if (_cancelling || _busy) return;
     final shown = _shown;
@@ -718,6 +759,30 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                         ),
                   child: Text(MobileDataWords.button(p)),
                 ),
+              // Held after its week: decided here, without opening the file list.
+              if (items != null &&
+                  p.phase == ImportPhase.paused &&
+                  p.pausedFor == 'unfinished') ...[
+                TextButton(
+                  key: const ValueKey('import-row-retry'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _decide(
+                          () async => await items.retryAll(widget.batchId) > 0,
+                          _notWaiting,
+                        ),
+                  child: const Text('Retry'),
+                ),
+                TextButton(
+                  key: const ValueKey('import-row-discard'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _decide(() => _discardHeld(items), _notWaiting),
+                  child: const Text('Discard'),
+                ),
+              ],
               if (p.phase == ImportPhase.paused &&
                   widget.source.canResume(widget.batchId))
                 TextButton(

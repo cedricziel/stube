@@ -13,6 +13,7 @@ mod authorize;
 pub mod csrf;
 mod federation;
 mod invite;
+mod resume;
 #[cfg(test)]
 mod tests;
 
@@ -21,7 +22,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{FromRequest, Query, Request, State};
+use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -58,6 +59,7 @@ const STYLESHEET: &str = concat!(
     include_str!("../../static/pages.css")
 );
 const WEBAUTHN_JS: &str = include_str!("../../static/webauthn.js");
+const CODES_JS: &str = include_str!("../../static/codes.js");
 
 /// Where the pages run and how they find the client IP.
 #[derive(Debug, Clone)]
@@ -237,6 +239,7 @@ impl Pages {
             .route("/logout", post(logout))
             .route("/setup", get(setup_page).post(setup_submit))
             .route("/invite/{token}", get(invite::page).post(invite::submit))
+            .route("/recover/{token}", get(recover_page).post(recover))
             .route("/account/security", get(account_security))
             .route(
                 "/account/security/passkeys/start",
@@ -261,14 +264,20 @@ impl Pages {
             .route("/account/security/password", post(password_set))
             .route("/account/security/recovery-codes", post(recovery_codes))
             .route(
+                "/account/security/recovery-codes/offer",
+                get(recovery_offer),
+            )
+            .route(
                 "/oauth/authorize",
                 get(authorize::authorize).post(authorize::decide),
             )
             .route("/static/stube.css", get(stylesheet))
             .route("/static/webauthn.js", get(script))
+            .route("/static/codes.js", get(codes_script))
             .fallback(page_not_found)
             .method_not_allowed_fallback(method_not_allowed)
             .layer(middleware::from_fn_with_state(self.clone(), session_gate))
+            .layer(middleware::from_fn(resume::forget_with_the_session))
             .layer(middleware::from_fn_with_state(self.clone(), origin_check))
             .layer(middleware::from_fn(security_headers))
             .with_state(self.clone())
@@ -510,6 +519,7 @@ struct LoginPage {
     passkeys: bool,
     providers: Vec<federation::ProviderLink>,
     next: String,
+    recovery_link: String,
 }
 
 #[derive(Template)]
@@ -526,6 +536,8 @@ struct PasswordPage {
 #[template(path = "login_recovery.html")]
 struct RecoveryPage {
     message: Option<String>,
+    login_link: String,
+    next: String,
 }
 
 struct PasskeyRow {
@@ -536,6 +548,10 @@ struct PasskeyRow {
     last_used: String,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag switches one part of the template"
+)]
 #[derive(Template)]
 #[template(path = "account_security.html")]
 struct AccountSecurityPage {
@@ -543,6 +559,7 @@ struct AccountSecurityPage {
     restricted: bool,
     message: Option<String>,
     passkeys: Vec<PasskeyRow>,
+    no_recovery_codes: bool,
     has_password: bool,
     linked: Vec<federation::LinkedRow>,
     linkable: Vec<federation::ProviderLink>,
@@ -561,6 +578,8 @@ struct AccountSecurityPage {
 #[template(path = "recovery_codes.html")]
 struct RecoveryCodesPage {
     codes: Vec<String>,
+    download: String,
+    next: String,
 }
 
 #[derive(Template)]
@@ -602,6 +621,11 @@ fn login_link(next: &str) -> String {
     format!("/login?{query}")
 }
 
+/// The link to `/login/recovery`, keeping `next`.
+fn recovery_link(next: &str) -> String {
+    login_link(next).replacen("/login", "/login/recovery", 1)
+}
+
 async fn login_page(
     State(pages): State<Pages>,
     query: Result<Query<NextQuery>, QueryRejection>,
@@ -621,6 +645,7 @@ async fn login_page_with(
             message: message.map(str::to_owned),
             passkeys: pages.0.passkeys.available(),
             providers: federation::provider_links(pages, &next).await,
+            recovery_link: recovery_link(&next),
             next,
         },
         status,
@@ -655,8 +680,19 @@ async fn password_page(
     )
 }
 
-async fn recovery_page() -> Response {
-    render(&RecoveryPage { message: None }, StatusCode::OK)
+async fn recovery_page(query: Result<Query<NextQuery>, QueryRejection>) -> Response {
+    recovery_page_with(None, query_next(query), StatusCode::OK)
+}
+
+fn recovery_page_with(message: Option<&str>, next: String, status: StatusCode) -> Response {
+    render(
+        &RecoveryPage {
+            message: message.map(str::to_owned),
+            login_link: login_link(&next),
+            next,
+        },
+        status,
+    )
 }
 
 fn asset(content_type: &'static str, body: &'static str) -> Response {
@@ -672,6 +708,10 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
 
 async fn stylesheet() -> Response {
     asset("text/css; charset=utf-8", STYLESHEET)
+}
+
+async fn codes_script() -> Response {
+    asset("text/javascript; charset=utf-8", CODES_JS)
 }
 
 async fn script() -> Response {
@@ -746,6 +786,8 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
 struct RecoveryForm {
     username: String,
     code: String,
+    #[serde(default)]
+    next: String,
 }
 
 async fn recovery_sign_in(State(pages): State<Pages>, request: Request) -> Response {
@@ -754,16 +796,12 @@ async fn recovery_sign_in(State(pages): State<Pages>, request: Request) -> Respo
     };
     let headers = request.headers().clone();
     let Ok(Form(form)) = Form::<RecoveryForm>::from_request(request, &()).await else {
-        return render(
-            &RecoveryPage {
-                message: Some(FAILED.into()),
-            },
-            StatusCode::BAD_REQUEST,
-        );
+        return recovery_page_with(Some(FAILED), String::new(), StatusCode::BAD_REQUEST);
     };
+    let next = authorize::valid_next(&form.next).unwrap_or_default();
     match pages.0.login.recovery(&form.username, &form.code, ip).await {
         Ok(account) => {
-            pages
+            let mut response = pages
                 .signed_in(
                     account,
                     vec![Amr::Rec],
@@ -772,14 +810,15 @@ async fn recovery_sign_in(State(pages): State<Pages>, request: Request) -> Respo
                     &headers,
                     "/account/security",
                 )
-                .await
+                .await;
+            if let Some(cookie) = resume::remember(pages.0.authorizer.as_ref(), next) {
+                response.headers_mut().append(header::SET_COOKIE, cookie);
+            }
+            response
         }
-        Err(LoginError::Failed) => render(
-            &RecoveryPage {
-                message: Some(FAILED.into()),
-            },
-            StatusCode::UNAUTHORIZED,
-        ),
+        Err(LoginError::Failed) => {
+            recovery_page_with(Some(FAILED), next.to_owned(), StatusCode::UNAUTHORIZED)
+        }
         Err(LoginError::RateLimited(limited)) => rate_limited(&limited),
         Err(error) => {
             tracing::error!(%error, "recovery sign-in failed");
@@ -1114,6 +1153,70 @@ async fn upgrade_if_restricted(pages: &Pages, session: &Session, amr: &[Amr]) ->
     }
 }
 
+const SECURITY: &str = "/account/security";
+const RECOVERY_OFFER: &str = "/account/security/recovery-codes/offer";
+
+/// Where a person goes after adding a sign-in method. One who had to add it, and has no
+/// recovery code left, is offered to save some first.
+async fn after_enrolment(pages: &Pages, session: &Session, headers: &HeaderMap) -> String {
+    if !session.restricted {
+        return SECURITY.into();
+    }
+    match pages
+        .0
+        .login
+        .recovery_codes()
+        .has_unused(session.account)
+        .await
+    {
+        Ok(false) => RECOVERY_OFFER.into(),
+        Ok(true) => resume::recall(headers).unwrap_or_else(|| SECURITY.into()),
+        Err(error) => {
+            tracing::error!(%error, "could not read the recovery codes");
+            SECURITY.into()
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "recovery_offer.html")]
+struct RecoveryOfferPage {
+    csrf: String,
+    next: String,
+}
+
+/// `GET`: offers recovery codes to somebody who has none, and creates nothing.
+async fn recovery_offer(State(pages): State<Pages>, headers: HeaderMap) -> Response {
+    let session = match require_session(&pages, &headers).await {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    let next = resume::recall(&headers).unwrap_or_else(|| SECURITY.into());
+    if session.restricted {
+        return Redirect::to(SECURITY).into_response();
+    }
+    match pages
+        .0
+        .login
+        .recovery_codes()
+        .has_unused(session.account)
+        .await
+    {
+        Ok(false) => render(
+            &RecoveryOfferPage {
+                csrf: csrf::token(session.csrf_secret(), "recovery-codes"),
+                next,
+            },
+            StatusCode::OK,
+        ),
+        Ok(true) => Redirect::to(&next).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "could not read the recovery codes");
+            unavailable()
+        }
+    }
+}
+
 /// The note when a credential was added but the session stayed restricted.
 const ADDED_SIGN_IN_AGAIN: &str = "Your new sign-in method was saved. Sign in with it to continue.";
 
@@ -1166,6 +1269,19 @@ async fn security_page(
             return unavailable();
         }
     };
+    let no_recovery_codes = match pages
+        .0
+        .login
+        .recovery_codes()
+        .has_unused(session.account)
+        .await
+    {
+        Ok(unused) => !unused && !session.restricted,
+        Err(error) => {
+            tracing::error!(%error, "could not read the recovery codes");
+            return unavailable();
+        }
+    };
     let Some((linked, linkable)) = federation::linked_section(pages, session.account).await else {
         return unavailable();
     };
@@ -1192,6 +1308,7 @@ async fn security_page(
                 })
                 .collect(),
             has_password,
+            no_recovery_codes,
             linked,
             linkable,
             csrf_identity_delete: secret_csrf(federation::UNLINK_FORM),
@@ -1283,7 +1400,8 @@ async fn passkey_register_finish(
     {
         Ok(_) => {
             if upgrade_if_restricted(&pages, &session, &[Amr::Hwk]).await {
-                Json(json!({ "redirect": "/account/security" })).into_response()
+                let next = after_enrolment(&pages, &session, &headers).await;
+                Json(json!({ "redirect": next })).into_response()
             } else {
                 json_error(StatusCode::SERVICE_UNAVAILABLE, ADDED_SIGN_IN_AGAIN)
             }
@@ -1313,7 +1431,7 @@ struct PasskeyPath {
 
 async fn passkey_delete(
     State(pages): State<Pages>,
-    axum::extract::Path(PasskeyPath { id }): axum::extract::Path<PasskeyPath>,
+    Path(PasskeyPath { id }): Path<PasskeyPath>,
     headers: HeaderMap,
     Form(form): Form<CsrfForm>,
 ) -> Response {
@@ -1404,7 +1522,8 @@ async fn password_set(
     {
         Ok(()) => {
             if upgrade_if_restricted(&pages, &session, &[Amr::Pwd, Amr::Otp]).await {
-                return Redirect::to("/account/security").into_response();
+                let next = after_enrolment(&pages, &session, &headers).await;
+                return Redirect::to(&next).into_response();
             }
             return message(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1456,15 +1575,25 @@ async fn recovery_codes(
         .regenerate(session.account)
         .await
     {
-        Ok(codes) => render(
-            &RecoveryCodesPage {
-                codes: codes
-                    .iter()
-                    .map(|c| crate::authn::recovery::display(c))
-                    .collect(),
-            },
-            StatusCode::OK,
-        ),
+        Ok(codes) => {
+            let codes: Vec<String> = codes
+                .iter()
+                .map(|c| crate::authn::recovery::display(c))
+                .collect();
+            // Codes hold only letters, digits and hyphens.
+            let download = format!("data:text/plain;charset=utf-8,{}", codes.join("%0A"));
+            let next = resume::recall(&headers).unwrap_or_else(|| SECURITY.into());
+            let page = RecoveryCodesPage {
+                codes,
+                download,
+                next,
+            };
+            let mut response = render(&page, StatusCode::OK);
+            response
+                .headers_mut()
+                .append(header::SET_COOKIE, resume::forget());
+            response
+        }
         Err(error) => {
             tracing::error!(%error, "could not generate recovery codes");
             unavailable()
@@ -1544,6 +1673,73 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
             unavailable()
         }
     }
+}
+
+#[derive(Template)]
+#[template(path = "recover.html")]
+struct RecoverPage;
+
+fn link_gone() -> Response {
+    message(
+        StatusCode::NOT_FOUND,
+        "This link does not work",
+        "It was used already, is older than an hour or was replaced by a newer one.",
+    )
+}
+
+/// `GET /recover/{token}`: changes nothing, so a link preview does not use the link up.
+async fn recover_page(State(pages): State<Pages>, Path(token): Path<RecoverPath>) -> Response {
+    let now = pages.0.clock.now();
+    match pages
+        .0
+        .bootstrap
+        .check_recovery_link(&token.token, now)
+        .await
+    {
+        Ok(true) => render(&RecoverPage, StatusCode::OK),
+        Ok(false) => link_gone(),
+        Err(error) => {
+            tracing::error!(%error, "could not check a recovery link");
+            unavailable()
+        }
+    }
+}
+
+/// `POST /recover/{token}`: a restricted session that continues on `/account/security`.
+async fn recover(
+    State(pages): State<Pages>,
+    Path(token): Path<RecoverPath>,
+    request: Request,
+) -> Response {
+    let Some(ip) = pages.request_ip(&request) else {
+        return unavailable();
+    };
+    let now = pages.0.clock.now();
+    match pages.0.bootstrap.use_recovery_link(&token.token, now).await {
+        Ok(Some(account)) => {
+            tracing::warn!(account = %account.uuid(), "a recovery link was used");
+            pages
+                .signed_in(
+                    account,
+                    vec![Amr::Rec],
+                    true,
+                    ip,
+                    request.headers(),
+                    "/account/security",
+                )
+                .await
+        }
+        Ok(None) => link_gone(),
+        Err(error) => {
+            tracing::error!(%error, "could not use a recovery link");
+            unavailable()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RecoverPath {
+    token: String,
 }
 
 #[derive(Deserialize)]

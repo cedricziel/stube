@@ -207,6 +207,10 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 - [ ] 30.2 Regenerate the Dart API client in `clients/` and update `stube_core` for the new paths; prove with `dart analyze --fatal-infos` and `stube_core` tests passing
 - [ ] 30.3 `stube_core` uses the claimed `https://stube.58lab.org/oauth/app-callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
 
+## 35. Offer recovery codes
+
+- [x] 35.1 After the first sign-in method, offer recovery codes (copy, download, "Later"), remind on `/account/security` while there are none, and resume the authorization request a recovery-code sign-in came with (marked, forgotten on any other session change); prove with `tests/pages.rs::a_first_sign_in_method_leads_to_saving_recovery_codes`, `a_recovery_code_sign_in_returns_to_the_app_that_asked`, `later_returns_to_the_app_after_the_last_recovery_code`, `only_a_marked_app_request_is_remembered`, `a_page_visit_while_held_back_changes_nothing_remembered`, `signing_out_and_signing_in_again_forget_the_remembered_place` and `the_recovery_code_page_says_what_to_do_without_a_code`
+
 ## 32. Former members
 
 - [x] 32.1 `GET /api/v1/household/former-members` for household owners, with a typed OpenAPI response and the regenerated Dart client; prove with `tests/api_household.rs::owner_lists_those_who_left_or_were_removed` and `only_an_owner_lists_former_members`
@@ -214,6 +218,10 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 ## 33. Use another account
 
 - [x] 33.1 "Use another account" on the "Continue as" and consent pages; prove with `tests/consent.rs::use_another_account_ends_the_session_and_resumes_the_same_request`, `another_session_cannot_switch_the_account` and `continue_as_page_offers_another_account`
+
+## 34. Host-issued recovery link
+
+- [x] 34.1 `stube admin recovery-link <username>` and `/recover/<token>`: one use, one hour, restricted session, earlier sessions ended, audited without an issuer (migration 17 makes `recovery_audit.issued_by` nullable); prove with `tests/recovery_link.rs::a_link_signs_in_once_to_add_a_method_and_ends_other_sessions`, `an_old_or_replaced_link_does_nothing`, `there_is_no_link_for_an_unknown_name`, `tests/api_household.rs::owner_sees_a_link_made_on_the_server_host` and `stube/tests/recovery_link_cli.rs`
 
 ## 31. Final verification
 
