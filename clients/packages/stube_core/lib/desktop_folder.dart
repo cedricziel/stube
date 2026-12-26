@@ -206,7 +206,12 @@ final class DesktopFolder {
   Future<bool> disconnected(String folder) => _report(folder, 'disconnected');
 
   Future<bool> _report(String folder, String state) async {
-    if (!_active()) return false;
+    if (!_active() ||
+        !RegExp(
+          r'^stube:files:folder:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
+        ).hasMatch(folder)) {
+      return false;
+    }
     try {
       await FilesApi(_client).reportFolderSync(
         id: folder.split(':').last,

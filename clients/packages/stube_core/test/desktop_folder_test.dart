@@ -101,6 +101,10 @@ void main() {
       expect(reports, ['checked']);
     });
   }
+  test('invalid_binding_cannot_report', () async {
+    expect(await source.disconnected('$folder/../other'), isFalse);
+    expect(reports, isEmpty);
+  });
   test('receive_verified_home', () async {
     expect((await source.folders()).single.name, 'Trip');
     expect((await run()).verified, 2);
