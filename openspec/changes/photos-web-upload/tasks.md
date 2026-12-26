@@ -6,8 +6,8 @@ One PR per group, in order. Tests are Vitest; each is written first and fails.
 
 Unblocks upload in Photos, which may not import from Files. Moves code only.
 
-- [ ] 1.1 Move the resumable transport, its resume loop and BLAKE3 hashing from Files to `@stube/upload`; prove with `web/packages/upload/test/upload.test.ts` (`sends_in_chunks_and_answers_the_blob`, `goes_on_from_the_server_offset_after_a_server_error`) and the existing Files tests, unchanged.
-- [ ] 1.2 Name `@stube/upload` in `.claude/skills/stube-ui/SKILL.md` as the way a module UI uploads; `make web-check` passes.
+- [x] 1.1 Move the resumable transport, its resume loop and BLAKE3 hashing from Files to `@stube/upload`; prove with `web/packages/upload/test/upload.test.ts` (`sends_in_chunks_and_answers_the_blob`, `goes_on_from_the_server_offset_after_a_server_error`) and the existing Files tests, unchanged.
+- [x] 1.2 Name `@stube/upload` in `.claude/skills/stube-ui/SKILL.md` as the way a module UI uploads; `make web-check` passes.
 
 ## 2. Photos upload queue (scope `photos`)
 
