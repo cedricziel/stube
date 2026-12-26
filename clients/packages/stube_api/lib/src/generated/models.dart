@@ -2451,6 +2451,7 @@ class PhotosAlbum {
     required this.id,
     this.notShownToOthers,
     this.owner,
+    this.readAt,
     required this.revision,
     required this.role,
     required this.sort,
@@ -2473,6 +2474,9 @@ class PhotosAlbum {
         ? null
         : json['not_shown_to_others'] as int,
     owner: json['owner'] == null ? null : json['owner'] as String,
+    readAt: json['read_at'] == null
+        ? null
+        : DateTime.parse(json['read_at'] as String),
     revision: json['revision'] as int,
     role: json['role'] as String,
     sort: json['sort'] as String,
@@ -2488,6 +2492,7 @@ class PhotosAlbum {
   final String id;
   final int? notShownToOthers;
   final String? owner;
+  final DateTime? readAt;
   final int revision;
   final String role;
   final String sort;
@@ -2502,6 +2507,7 @@ class PhotosAlbum {
     'id': id,
     if (notShownToOthers != null) 'not_shown_to_others': notShownToOthers!,
     if (owner != null) 'owner': owner!,
+    if (readAt != null) 'read_at': readAt!.toUtc().toIso8601String(),
     'revision': revision,
     'role': role,
     'sort': sort,
@@ -2581,6 +2587,19 @@ class PhotosAlbumPage {
   };
 }
 
+/// What `POST /albums/{id}/seen` takes.
+class PhotosAlbumSeen {
+  const PhotosAlbumSeen({required this.through});
+
+  factory PhotosAlbumSeen.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumSeen(through: DateTime.parse(json['through'] as String));
+
+  final DateTime through;
+  Map<String, dynamic> toJson() => {
+    'through': through.toUtc().toIso8601String(),
+  };
+}
+
 /// One album in a list.
 class PhotosAlbumSummary {
   const PhotosAlbumSummary({
@@ -2588,6 +2607,8 @@ class PhotosAlbumSummary {
     this.cover,
     required this.description,
     required this.id,
+    this.neverOpened,
+    this.newCount,
     this.owner,
     required this.role,
     required this.shared,
@@ -2601,6 +2622,10 @@ class PhotosAlbumSummary {
         cover: json['cover'] == null ? null : json['cover'] as String,
         description: json['description'] as String,
         id: json['id'] as String,
+        neverOpened: json['never_opened'] == null
+            ? null
+            : json['never_opened'] as bool,
+        newCount: json['new_count'] == null ? null : json['new_count'] as int,
         owner: json['owner'] == null ? null : json['owner'] as String,
         role: json['role'] as String,
         shared: json['shared'] as bool,
@@ -2612,6 +2637,8 @@ class PhotosAlbumSummary {
   final String? cover;
   final String description;
   final String id;
+  final bool? neverOpened;
+  final int? newCount;
   final String? owner;
   final String role;
   final bool shared;
@@ -2622,6 +2649,8 @@ class PhotosAlbumSummary {
     if (cover != null) 'cover': cover!,
     'description': description,
     'id': id,
+    if (neverOpened != null) 'never_opened': neverOpened!,
+    if (newCount != null) 'new_count': newCount!,
     if (owner != null) 'owner': owner!,
     'role': role,
     'shared': shared,

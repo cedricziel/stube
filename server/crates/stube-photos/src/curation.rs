@@ -471,6 +471,7 @@ pub(crate) async fn check_album(
         return Ok(0);
     };
     let authz = ctx.authz()?;
+    crate::album_visits::prune(tx, authz, album, owner).await?;
     let Change {
         mut remove,
         mut add,

@@ -1,0 +1,18 @@
+# Tasks
+
+## 1. The server knows what is new (scope `photos`)
+
+- [x] 1.1 Keep when each person last looked (`album_visits`, forced RLS) and answer `never_opened` and `new_count` on the album list; prove with `albums::tests::a_shared_album_is_new_until_opened_and_then_counts_what_others_add`, `a_photo_removed_hidden_or_trashed_before_looking_does_not_count`, `the_count_stops_at_a_hundred` and `migrations::tests::photos_tables_enforce_tenant_rls`.
+- [x] 1.2 `POST /albums/{id}/seen` with the album's `read_at`; forget a visit when access or the account ends; prove with `albums::tests::looking_never_moves_back_or_into_the_future`, `only_who_can_view_an_album_marks_it`, `an_album_shared_again_is_new_again`, `albums_rest::tests::seen_is_recorded_for_a_viewer_of_the_album_only` and `members::tests::deleted_contributor_leaves_no_row`.
+
+## 2. The web shows it (scope `photos`)
+
+Requires: 1.
+
+- [ ] 2.1 Mark albums in "My albums" and "Shared with me", count the new ones on the latter's switch, and mark an album seen once its photos are shown; prove with the module's web tests.
+
+## 3. The apps show it (scope `app-photos`)
+
+Requires: 1.
+
+- [ ] 3.1 The same in the Photos app and Hub; prove with widget tests in `clients/apps/photos`.
