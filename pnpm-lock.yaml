@@ -256,12 +256,18 @@ importers:
       '@stube/upload':
         specifier: workspace:*
         version: link:../../../../web/packages/upload
+      '@tesseract.js-data/eng':
+        specifier: 1.0.0
+        version: 1.0.0
       age-encryption:
         specifier: 0.4.0
         version: 0.4.0
       svelte:
         specifier: 'catalog:'
         version: 5.60.2(@typescript-eslint/types@8.74.0)
+      tesseract.js-core:
+        specifier: 6.1.2
+        version: 6.1.2
       unicode-case-folding:
         specifier: 2.1.0
         version: 2.1.0
@@ -842,6 +848,9 @@ packages:
     peerDependencies:
       svelte: ^5.46.4
       vite: ^8.0.0-beta.7 || ^8.0.0
+
+  '@tesseract.js-data/eng@1.0.0':
+    resolution: {integrity: sha512-mbTumm6KQPUHyzTPQaF3ObXYnx0SqqfV2nabqFVQBwD6Kl7PhGSLSzOlfFTWy0P3BjghaSKA2W9GB19Jk+ZcTg==}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -1642,6 +1651,9 @@ packages:
     resolution: {integrity: sha512-AlsscDbX17QNh1MV4ZO/7a8XpjDrWTDX8Wv3QjHzFATvC7NL+z/PRvu0poBAkVZe8dvpvieGBqcJio7aopkh0A==}
     engines: {node: '>=18'}
 
+  tesseract.js-core@6.1.2:
+    resolution: {integrity: sha512-pv4GjmramjdObhDyR1q85Td8X60Puu/lGQn7Kw2id05LLgHhAcWgnz6xSdMCSxBMWjQDmMyDXPTC2aqADdpiow==}
+
   thumbhash@0.1.1:
     resolution: {integrity: sha512-kH5pKeIIBPQXAOni2AiY/Cu/NKdkFREdpH+TLdM0g6WA7RriCv0kPLgP731ady67MhTAqrVG/4mnEeibVuCJcg==}
 
@@ -2081,6 +2093,8 @@ snapshots:
       svelte: 5.60.2(@typescript-eslint/types@8.74.0)
       vite: 8.4.1(@types/node@26.6.11)
       vitefu: 1.1.4(vite@8.4.1(@types/node@26.6.11))
+
+  '@tesseract.js-data/eng@1.0.0': {}
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -2900,6 +2914,8 @@ snapshots:
       zimmerframe: 1.1.5
     transitivePeerDependencies:
       - '@typescript-eslint/types'
+
+  tesseract.js-core@6.1.2: {}
 
   thumbhash@0.1.1: {}
 

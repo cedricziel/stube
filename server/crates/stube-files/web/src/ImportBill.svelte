@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
   import { fileBill } from "./file-bill.ts";
@@ -20,6 +21,50 @@
   let busy = $state(false);
   let error = $state("");
   let folder = $state("");
+  let reading = $state(false);
+  let worker: Worker | undefined;
+  let timer: number | undefined;
+  function stop() {
+    worker?.terminate();
+    worker = undefined;
+    window.clearTimeout(timer);
+    reading = false;
+  }
+  onDestroy(stop);
+  function failed() {
+    stop();
+    error =
+      "No text recognized. Try a clearer image or enter the words yourself.";
+  }
+  function recognize() {
+    if (!photo || reading || busy) return;
+    error = "";
+    reviewing = false;
+    if (photo.size > 20 * 1024 * 1024) {
+      error = "Choose a photo up to 20 MiB.";
+      return;
+    }
+    reading = true;
+    try {
+      worker = new Worker(new URL("./recognize.worker.ts", import.meta.url), {
+        type: "module",
+      });
+      worker.onmessage = (event: MessageEvent<string>) => {
+        if (!event.data) {
+          failed();
+          return;
+        }
+        text = event.data;
+        stop();
+      };
+      worker.onerror = failed;
+      worker.onmessageerror = failed;
+      timer = window.setTimeout(failed, 60000);
+      worker.postMessage(photo);
+    } catch {
+      failed();
+    }
+  }
   async function save() {
     if (!photo || busy || !reviewing) return;
     busy = true;
@@ -53,7 +98,7 @@
   <input
     type="file"
     accept="image/jpeg,image/png"
-    disabled={busy}
+    disabled={busy || reading}
     onchange={(event) => {
       photo = event.currentTarget.files?.[0];
       reviewing = false;
@@ -62,8 +107,14 @@
     }}
   />
 </label>
-Use a JPEG or PNG up to 20 MiB. Paste the words from your device’s offline scanner
-and correct any mistakes.
+Use a JPEG or PNG up to 20 MiB. Read English text locally or enter it below.
+{#if reading}
+  <Button onclick={stop}>Cancel recognition</Button>
+{:else if !text}
+  <Button disabled={!photo || busy} onclick={recognize}>
+    Recognize on this device
+  </Button>
+{/if}
 <label>
   Recognized text
   <textarea
@@ -71,7 +122,7 @@ and correct any mistakes.
     autocomplete="off"
     spellcheck={false}
     bind:value={text}
-    disabled={busy}
+    disabled={busy || reading}
     oninput={() => {
       reviewing = false;
       error = "";
