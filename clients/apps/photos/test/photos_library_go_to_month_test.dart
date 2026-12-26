@@ -12,6 +12,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 /// Go to month and the list's keys, on the real Library screen.
 void main() {
@@ -237,7 +238,7 @@ class _Rig {
 
   ScrollPosition get position => tester
       .state<ScrollableState>(
-        find.descendant(of: list, matching: find.byType(Scrollable)).first,
+        find.descendant(of: list, matching: verticalScrollable).first,
       )
       .position;
 
