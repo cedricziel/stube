@@ -21,9 +21,9 @@ Search matches words in what the server already knows about a photo or video:
 - the city, region and country of the place the photo shows, in German and in English: a photo taken in Munich is found by `München`, `Munich`, `Bayern`, `Bavaria`, `Deutschland` and `Germany`. The server finds the place from the photo's coordinates with place names built into it; no coordinate leaves your server. The names come from [GeoNames](https://www.geonames.org/) (see [third-party notices](third-party-notices.md)). A photo gets its place when it is added or when its location changes, and photos already in the library are filled in by themselves in the hours after an update.
 - the word `video`, for videos
 
-Albums are found by their own title and description, as results of their own that open the album, not as photos. The server checks again on every search that you may view the album: an album shared with you is found, and one that was shared and then ended no longer is. A photo is not found by the name of the album it is in.
+Albums are found by their own title and description, as results of their own that open the album, not as photos. The server checks again on every search that you may view the album: an album shared with you is found, and one that was shared and then ended no longer is. A photo is not found by the name of the album it is in. On the phone, up to three matching albums show above the photos as rows with a cover, the number of items and, for an album someone shared with you, who shared it; "Show all albums" lists the rest in place, and a tap opens the album, with Back returning to your results. A cover you may not see shows the photo icon instead.
 
-Search does not look at people or faces, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no counts and no "similar photos": it is a plain word search.
+Search does not look at people or faces, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no count of matching photos and no "similar photos": it is a plain word search.
 
 ## Whose photos it finds
 
@@ -144,7 +144,7 @@ Nothing in this change triggers a reindex, and the app cannot tell whether step 
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the repository root, on a Mac with the system Arial:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the repository root:
 
 ```sh
 cd clients/apps/photos
@@ -156,6 +156,6 @@ for state in idle results no-matches denied preview cannot-confirm turned-off no
 done
 ```
 
-The loop writes 27 PNGs into `/tmp/photos-search-captures`: every state at 390 by 844 and at 320 by 480 in the Day theme, and at 390 by 844 in the Evening theme. `TZ=UTC` makes the held time in the cannot-confirm capture read the same on every machine. Run the loop from `clients/apps/photos`, not from `clients/`: the screens use the app's own assets. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file; text widths differ slightly between fonts, so your render will not match the committed pixels there.
+The loop writes 27 PNGs into `/tmp/photos-search-captures`: every state at 390 by 844 and at 320 by 480 in the Day theme, and at 390 by 844 in the Evening theme. `TZ=UTC` makes the held time in the cannot-confirm capture read the same on every machine. Run the loop from `clients/apps/photos`, not from `clients/`: the screens use the app's own assets. A render draws text with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial, so your render will not match their pixels.
 
 `clients/apps/photos/test/photos_search_capture_test.dart` renders the same states in every normal test run. It checks the three-column grid at 390 dp and at 320 dp, the reachable Back button, that no control is inactive and every disabled field says why, that every string, id, word and request is synthetic, and that no permission or plugin call is made.

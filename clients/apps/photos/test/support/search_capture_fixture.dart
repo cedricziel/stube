@@ -17,6 +17,7 @@ import 'search_session.dart';
 enum SearchCaptureState {
   idle('idle'),
   results('results'),
+  albums('albums'),
   noMatches('no-matches'),
   denied('denied'),
   preview('preview'),
@@ -32,9 +33,21 @@ enum SearchCaptureState {
 
 /// One captured screen: a state at a size, in the Day or the Evening theme.
 class SearchCapture {
-  const SearchCapture(this.state, {this.compact = false, this.evening = false});
+  const SearchCapture(
+    this.state, {
+    this.compact = false,
+    this.evening = false,
+    this.largeText = false,
+  });
 
   final SearchCaptureState state;
+
+  /// 320 by 568 logical pixels at twice the text size; the narrowest phone with the largest
+  /// setting the layout is held to.
+  final bool largeText;
+
+  /// The text scale the capture is rendered at.
+  double get textScale => largeText ? 2 : 1;
 
   /// 320 by 480 logical pixels, a short phone; otherwise 390 by 844.
   final bool compact;
@@ -42,11 +55,16 @@ class SearchCapture {
   /// The dark theme; otherwise the light one.
   final bool evening;
 
-  Size get size => compact ? const Size(320, 480) : const Size(390, 844);
+  Size get size => largeText
+      ? const Size(320, 568)
+      : compact
+      ? const Size(320, 480)
+      : const Size(390, 844);
 
   /// The name the exporter takes and the image file carries.
   String get screen =>
       'search-${state.slug}${compact ? '-320-short' : ''}'
+      '${largeText ? '-320-large-text' : ''}'
       '${evening ? '-evening' : ''}';
 
   /// Every state at 390dp and at 320dp short, in Day, and at 390dp in Evening.
@@ -56,6 +74,12 @@ class SearchCapture {
       SearchCapture(state, compact: true),
       SearchCapture(state, evening: true),
     ],
+    const SearchCapture(SearchCaptureState.albums, largeText: true),
+    const SearchCapture(
+      SearchCaptureState.albums,
+      largeText: true,
+      evening: true,
+    ),
   ];
 
   static SearchCapture? named(String screen) {
@@ -73,7 +97,7 @@ const _heldSeconds = 600;
 final syntheticSearchAssets = {for (var n = 0; n < 6; n++) searchAssetUuid(n)};
 
 /// The words typed in a capture, all synthetic.
-const syntheticQueries = {'sunset', 'zebra'};
+const syntheticQueries = {'sunset', 'zebra', 'summer'};
 
 final _thumbs = <int, Uint8List>{};
 final _previews = <int, Uint8List>{};
@@ -114,7 +138,7 @@ class SearchCaptureScene {
     double pixelRatio = 1,
     Widget Function(Widget app)? wrap,
   }) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = capture.textScale;
     // The shipped app is the one on screen; only its debug-only banner is left out of a capture.
     WidgetsApp.debugAllowBannerOverride = false;
     addTearDown(() => WidgetsApp.debugAllowBannerOverride = true);
@@ -147,6 +171,7 @@ class SearchCaptureScene {
     net.thumbnailAnswer = (request) async => picture(_thumbs, request);
     net.previewAnswer = (request) async => picture(_previews, request);
     net.photosEnabled = capture.state != SearchCaptureState.turnedOff;
+    if (capture.state == SearchCaptureState.albums) _syntheticAlbums(net);
     app.clock = DateTime.utc(2026, 7, 5, 12);
     await app.open(
       tester,
@@ -161,6 +186,15 @@ class SearchCaptureScene {
         break;
       case SearchCaptureState.results:
         await _results(tester);
+      case SearchCaptureState.albums:
+        net.searchAnswer = (_) async => searchPage(0, 6);
+        await app.search(tester, 'summer');
+        await settle(
+          tester,
+          done: () =>
+              decodedPictures() >=
+              (capture.largeText || capture.compact ? 2 : 4),
+        );
       case SearchCaptureState.noMatches:
         net.searchAnswer = (_) async => searchPage(0, 0);
         await app.search(tester, 'zebra');
@@ -218,6 +252,19 @@ class SearchCaptureScene {
         expect(find.text('Results for “sunset”'), findsOneWidget);
         expect(find.byType(StubeMediaTile), findsNWidgets(6));
         expect(decodedPictures(), greaterThanOrEqualTo(3));
+      case SearchCaptureState.albums:
+        expect(find.text('Albums'), findsOneWidget);
+        expect(find.byType(PhotosAlbumRow), findsNWidgets(3));
+        expect(find.text('Show all albums (4)'), findsOneWidget);
+        // On a short screen, or at twice the text size, the albums fill it and the photos are
+        // below them.
+        if (!capture.largeText && !capture.compact) {
+          expect(find.byType(StubeMediaTile), findsWidgets);
+        }
+        expect(
+          decodedPictures(),
+          greaterThanOrEqualTo(capture.largeText || capture.compact ? 2 : 4),
+        );
       case SearchCaptureState.noMatches:
         expect(
           find.text('No photos found in these search results.'),
@@ -262,3 +309,93 @@ int decodedPictures() => find
     .evaluate()
     .where((element) => (element.widget as RawImage).image != null)
     .length;
+
+/// The synthetic albums of the albums capture: two with a cover, one without, one of them
+/// shared by Alex, and a fourth that stays behind `Show all albums`.
+const syntheticAlbumTitles = {
+  'Summer on the coast',
+  'Summer picnic',
+  'Summer birthday',
+  'Summer lights',
+};
+
+void _syntheticAlbums(SearchNet net) {
+  net.sources = const ['photos/asset', 'photos/album'];
+  const alex = 'stube:core:account:00000000-0000-7000-8000-00000000a1e3';
+  String album(int n) => '00000000-0000-7000-8000-0000000000a$n';
+  Map<String, Object?> summary(
+    int n,
+    String title,
+    int count, {
+    int? cover,
+    bool shared = false,
+  }) => {
+    'count': count,
+    'cover': ?(cover == null
+        ? null
+        : 'stube:photos:asset:${searchAssetUuid(cover)}'),
+    'description': '',
+    'id': album(n),
+    'owner': shared
+        ? alex
+        : 'stube:core:account:00000000-0000-7000-8000-0000000000b0',
+    'role': shared ? 'viewer' : 'owner',
+    'shared': shared,
+    'title': title,
+    'updated_at': '2026-07-01T00:00:00Z',
+  };
+  final owned = [
+    summary(1, 'Summer on the coast', 24, cover: 0),
+    summary(3, 'Summer birthday', 1),
+    summary(4, 'Summer lights', 5, cover: 2),
+  ];
+  final shared = [summary(2, 'Summer picnic', 8, cover: 1, shared: true)];
+  Map<String, Object?> hit(int n, String title) => {
+    'deep_link': '/photos/album/${album(n)}',
+    'icon': 'photos',
+    'id': 'stube:photos:album:${album(n)}',
+    'score': 1.0,
+    'snippet': '',
+    'title': title,
+    'type': 'photos/album',
+    'updated_at': '2026-07-01T00:00:00Z',
+  };
+  http.Response json(Object body) => http.Response(
+    jsonEncode(body),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+  net.albumsAnswer = (request) async {
+    switch (request.url.path) {
+      case '/api/photos/v1/albums':
+        return json({
+          'items': request.url.queryParameters['filter'] == 'shared'
+              ? shared
+              : owned,
+        });
+      case '/api/v1/household/members':
+        return json({
+          'items': [
+            {
+              'id': alex,
+              'username': 'alex',
+              'display_name': 'Alex',
+              'email': null,
+              'role': 'owner',
+            },
+          ],
+        });
+      default:
+        return json({
+          'facets': <Object?>[],
+          'facets_exact': true,
+          'items': [
+            hit(1, 'Summer on the coast'),
+            hit(2, 'Summer picnic'),
+            hit(3, 'Summer birthday'),
+            hit(4, 'Summer lights'),
+          ],
+        });
+    }
+  };
+}

@@ -41,11 +41,11 @@
 
 ## 10. Maintain a number
 
-- [ ] 10.1 Start with `shared_number_parity` for creation, conditional correction, retries, export and denial via REST and MCP.
+- [x] 10.1 Start with `shared_number_parity` for creation, conditional correction, retries, export and denial via REST and MCP.
 
 ## 11. Save a shared contact
 
-- [ ] 11.1 Start with `creates and corrects a shared number` for in-place forms, conflicts and denied saves. Document cross-client verification.
+- [x] 11.1 Start with `creates and corrects a shared number` for in-place forms, conflicts and denied saves. Document cross-client verification.
 
 ## 12. Host Contacts inside Hub
 

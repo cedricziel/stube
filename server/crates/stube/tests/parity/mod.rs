@@ -469,9 +469,18 @@ impl Fixture {
     }
 
     pub async fn approve_client(&self, account: AccountId, client: &str) {
+        self.approve_client_in(account, client, self.home).await;
+    }
+
+    pub async fn approve_client_in(
+        &self,
+        account: AccountId,
+        client: &str,
+        household: HouseholdId,
+    ) {
         let source = ModuleTxSource::core(self.db.db().clone());
         let mut tx = source
-            .begin(&TxScope::for_job(self.home, "parity"))
+            .begin(&TxScope::for_job(household, "parity"))
             .await
             .unwrap();
         sqlx::query(
@@ -481,7 +490,7 @@ impl Fixture {
              VALUES ($1, $2, $3, $4, $5, $6, true)",
         )
         .bind(Uuid::now_v7())
-        .bind(self.home)
+        .bind(household)
         .bind(account)
         .bind(client)
         .bind(vec![
@@ -496,6 +505,7 @@ impl Fixture {
             "files:write".to_owned(),
             "tasks:read".to_owned(),
             "contacts:read".to_owned(),
+            "contacts:write".to_owned(),
             "tasks:write".to_owned(),
             "music:read".to_owned(),
             "photos:read".to_owned(),
@@ -507,8 +517,14 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "calendar_list_events".to_owned(),
+                    "files_read".to_owned(),
                     "tasks_list_shopping".to_owned(),
+                    "tasks_list_lists".to_owned(),
+                    "tasks_create_list".to_owned(),
+                    "tasks_rename_list".to_owned(),
                     "contacts_list_cards".to_owned(),
+                    "contacts_create_card".to_owned(),
+                    "contacts_update_phone".to_owned(),
                     "tasks_list_chores".to_owned(),
                     "tasks_add_chore".to_owned(),
                     "tasks_complete_chore".to_owned(),
@@ -534,6 +550,7 @@ impl Fixture {
                     "photos_remove_from_album".to_owned(),
                     "photos_get_asset".to_owned(),
                     "photos_lookup".to_owned(),
+                    "photos_list_phone_backups".to_owned(),
                     "photos_set_state".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
@@ -693,18 +710,27 @@ impl Fixture {
         arguments: &Value,
         capabilities: &Value,
     ) -> Reply {
+        self.mcp_call_params(token, tool, json!({"arguments":arguments}), capabilities)
+    }
+
+    /// Send call parameters including a response to a server confirmation.
+    pub fn mcp_call_params(
+        &self,
+        token: &str,
+        tool: &str,
+        mut params: Value,
+        capabilities: &Value,
+    ) -> Reply {
+        params["name"] = json!(tool);
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
+        });
         let body = json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {
-                "name": tool,
-                "arguments": arguments,
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": capabilities,
-                },
-            },
+            "params": params,
         })
         .to_string();
         let headers = vec![
@@ -1094,6 +1120,8 @@ pub struct Reply {
     pub status: u16,
     /// The body, parsed as JSON (`Null` when empty).
     pub body: Value,
+    /// Original response bytes, including non-UTF-8 downloads.
+    pub bytes: Vec<u8>,
     /// The body as text.
     pub text: String,
     /// Response headers, lowercased by name.
@@ -1205,10 +1233,31 @@ pub fn request_bytes(
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
-    stream.write_all(body).unwrap();
+    let sent = stream.write_all(body);
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).unwrap();
-    split_response(&raw)
+    let received = stream.read_to_end(&mut raw);
+    // A server can reject an oversized upload and close while the client is
+    // still writing. Only a complete 413 can explain that early disconnect.
+    let reply = split_response(&raw);
+    for error in sent.err().into_iter().chain(received.err()) {
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ),
+            "HTTP exchange failed: {error}"
+        );
+        assert_eq!(reply.status, 413, "HTTP exchange failed: {error}");
+        assert_eq!(
+            reply
+                .headers
+                .get("content-length")
+                .and_then(|length| length.parse::<usize>().ok()),
+            Some(reply.bytes.len()),
+            "incomplete rejection: {error}"
+        );
+    }
+    reply
 }
 
 /// Splits a raw HTTP response into status, headers and body.
@@ -1228,8 +1277,8 @@ fn split_response(raw: &[u8]) -> Reply {
         .filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
         .collect();
-    let body = raw[end + 4..].to_vec();
-    let text = String::from_utf8_lossy(&body).into_owned();
+    let bytes = raw[end + 4..].to_vec();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let body = if text.is_empty() {
         Value::Null
     } else {
@@ -1238,6 +1287,7 @@ fn split_response(raw: &[u8]) -> Reply {
     Reply {
         status,
         body,
+        bytes,
         text,
         headers,
     }

@@ -122,6 +122,16 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
+## Check a phone backup
+
+In Stube Photos choose **Account → Backup → Phone backups**. On the web open **Photos → Phone backups**. Match the six characters next to **This phone** with the phone in the list. Only your account in the same household sees these reports. The first time, choose **Back up now** on the source phone and then **Refresh** on the other client.
+
+The report shows when the phone last checked in and when a scan last finished. A scan can finish with failed or skipped items. Counts cover only media the phone could access and you selected. A Live Photo can count as two resources. Reports contain no filenames, photos or permission settings.
+
+If no report arrived, a scan was interrupted or the last completed scan is 24 hours old, open **Backup** on that phone. Check photo access, the selected albums, network and charging requirements. Review **Not backed up**, use **Retry failed** for failed items, then choose **Back up now**. An offline phone cannot update its report. An older report does not verify what is on the server today.
+
+## Set up backup
+
 On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: on an iPhone **My albums**, **Shared** (your iCloud Shared Albums) and **Automatic** (groups the phone puts together, such as Videos or Favourites), where each appears only if it has albums; on Android the folders of your photos. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
 iCloud Shared Albums are backed up only if you tick them. They are never part of **All photos**, which means your own library; you can tick them under **All photos** too. iCloud may keep smaller copies there, and albums can contain other people’s photos. With access to selected photos only, shared albums aren’t listed. A shared photo that can’t be read from iCloud is tried again later. The Backup screen says how many couldn’t be read, and so does each shared album in the backup settings. This is not about the iCloud Shared Photo Library: the app reads your library as the iPhone gives it, without leaving those photos out.
@@ -164,7 +174,7 @@ Current `main`, unreleased: you can also add photos and videos from Photos on th
 
 1. Open the Photos timeline.
 2. Choose **Upload** and pick your files, or drop them on the page.
-3. Follow each file under **Uploads**. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
+3. Follow each file under **Uploads**. A large file shows **Preparing…** while the browser reads it, before anything is sent. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
 
 To upload into an album, open it, choose **Add photos**, then **Choose from your computer**, or drop the files on the album. Read who can see the album, then choose **Upload and add**. This works in your own albums and in shared albums you may add to.
 
@@ -178,7 +188,7 @@ You can close the Photos window in the web desktop while files upload, but keep 
 
 ## Regenerate the sample renders
 
-The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
+The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Icons come from the active Flutter SDK's cached Material Icons font; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
 From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 

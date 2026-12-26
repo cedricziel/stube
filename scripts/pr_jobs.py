@@ -19,8 +19,37 @@ def drills(path: str) -> bool:
     )
 
 
+def decodes(path: str) -> bool:
+    """Whether a change can alter what the decoder tests prove: the real media programs run
+    through the real sandbox launcher (`deploy/tests/decoder_tests.sh`). Not part of `ALL`: a
+    push to main does not run them, the daily schedule of `decoder-tests.yml` does."""
+    if path.endswith(".md"):
+        return False
+    return path.startswith(
+        (
+            "server/crates/stube-sandbox/",
+            "server/crates/stube-photos-sandbox/",
+            "server/crates/stube-photos/src/derive/",
+            "server/crates/stube-files/testdata/pdf/",
+        )
+    ) or path in {
+        "server/crates/stube-photos/src/derive.rs",
+        "server/crates/stube-photos/src/extract.rs",
+        "server/crates/stube-files/src/pdf_text.rs",
+        "server/crates/stube-files/src/content_text.rs",
+        "server/crates/stube-files/tests/pdf_text.rs",
+        "deploy/image/runtime-packages.txt",
+        "deploy/tests/decoder_tests.sh",
+        ".github/workflows/decoder-tests.yml",
+    }
+
+
 def affected(path: str) -> set[str]:
-    return jobs_for(path) | ({"restore-drill"} if drills(path) else set())
+    return (
+        jobs_for(path)
+        | ({"restore-drill"} if drills(path) else set())
+        | ({"decoder-tests"} if decodes(path) else set())
+    )
 
 
 def jobs_for(path: str) -> set[str]:

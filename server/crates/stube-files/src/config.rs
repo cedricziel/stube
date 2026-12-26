@@ -29,6 +29,12 @@ pub struct FilesConfig {
     pub max_text_index_bytes: u64,
     /// Folder copies above this many nodes run as a job.
     pub copy_sync_limit: u32,
+    /// The sandbox launcher that confines `pdftotext`; found beside the server by default.
+    pub sandbox_runner_path: Option<PathBuf>,
+    /// `pdftotext` (poppler); found in the usual places by default.
+    pub pdftotext_path: Option<PathBuf>,
+    /// Run `pdftotext` unconfined when the kernel cannot confine it (development only).
+    pub allow_weak_sandbox: bool,
 }
 
 impl Default for FilesConfig {
@@ -37,6 +43,9 @@ impl Default for FilesConfig {
             external_mounts: BTreeMap::new(),
             max_text_index_bytes: 1 << 20,
             copy_sync_limit: 500,
+            sandbox_runner_path: None,
+            pdftotext_path: None,
+            allow_weak_sandbox: false,
         }
     }
 }

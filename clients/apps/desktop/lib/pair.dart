@@ -30,6 +30,11 @@ final class Pair {
   final bool _terminal;
   final void Function(String) _report;
 
+  final _conflicts = <String>{};
+
+  /// Conflicts observed in the last authorized listing.
+  Iterable<String> get conflicts => _conflicts;
+
   /// Last pass where every paired file was verified.
   String? get lastCheck => _data['checked'] as String?;
 
@@ -47,8 +52,27 @@ final class Pair {
   /// Null until the first listing succeeds.
   String? get folder => _data['folder'] as String?;
 
-  /// Ordinary documents remain here after disconnect.
-  Directory get local => Directory(_data['path'] as String);
+  /// Original path for recovery, even when the folder has moved.
+  String get localPath => _data['path'] as String;
+
+  /// Refuse to adopt a different folder at the same path.
+  Directory get local {
+    final dir = Directory(localPath);
+    final expected = _data['directory'];
+    if (expected != null && _identity(dir) != expected) {
+      throw StateError('Local folder replaced');
+    }
+    return dir;
+  }
+
+  /// Open only the locally paired directory at the member's request.
+  Future<void> openLocal() async {
+    final dir = local;
+    _directory(dir);
+    final result = await Process.run('xdg-open', [dir.path]);
+    if (result.exitCode != 0) throw StateError('File manager unavailable');
+  }
+
   _Json get _entries => _data['entries'] as _Json;
 
   void _save() {
@@ -58,23 +82,43 @@ final class Pair {
     _flush(home);
   }
 
-  /// Forget this pairing, including any queued requests.
+  /// Forget queued requests only after saving their immutable drafts.
   static void disconnect(Directory home) {
+    final journal = File('${home.path}/pair.json');
+    final data = jsonDecode(journal.readAsStringSync()) as _Json;
+    void retain(String path, _Json pending) {
+      final bytes = base64Decode(pending['bytes'] as String);
+      final copy = home.createTempSync('Unsent-');
+      install(copy, path.split('/').last, bytes);
+    }
+
+    for (final entry in (data['entries'] as _Json).entries) {
+      final pending = (entry.value as _Json)['pending'] as _Json?;
+      if (pending != null) retain(entry.key, pending);
+    }
+    final creating = data['creating'] as _Json?;
+    if (creating != null && creating['bytes'] != null) {
+      retain(creating['path'] as String, creating);
+    }
+    _flush(home);
     final temp = File('${home.path}/pair.tmp');
     if (temp.existsSync()) temp.deleteSync();
-    File('${home.path}/pair.json').deleteSync();
+    journal.deleteSync();
     _flush(home);
   }
 
   /// Authorize before creating any local state.
-  Future<void> start(String id) async {
+  Future<void> start(String id, {String? localName}) async {
     if (folder != null) throw StateError('Already paired');
     final items = await children(FilesBackupClient(client), id);
-    final docs = home.createTempSync('Documents-');
+    final (docs, identity) = localName == null
+        ? (home.createTempSync('Documents-'), null)
+        : _newDestination(home, localName);
     _data = {
       'owner': owner,
       'folder': id,
       'path': docs.path,
+      'directory': ?identity,
       'entries': <String, dynamic>{},
     };
     for (final node in items) {
@@ -116,6 +160,7 @@ final class Pair {
 
   /// Reauthorize before examining any local edit.
   Future<void> check({void Function(String)? report}) async {
+    _conflicts.clear();
     if (_data['folders'] != null) return _treeCheck(report ?? _report);
     final items = await children(FilesBackupClient(client), folder!);
     await _receive(items, report ?? _report);
@@ -134,15 +179,14 @@ final class Pair {
           .singleOrNull;
       final result = node == null || !node.managed || node.blake3 == null
           ? 'Missing or moved in Files'
-          : await _sync(entry, node, local);
+          : await _sync(entry, node, local, name);
       if (result != null) complete = false;
       report('${result ?? "Verified"} ${jsonEncode(name)}');
     }
     for (final node in items.where((n) => !_entries.containsKey(n.name))) {
       report('Outside pairing in Files ${jsonEncode(node.name)}');
     }
-    for (final file in local.listSync(followLinks: false)) {
-      final name = file.path.split('/').last;
+    for (final name in _listNames(local)) {
       if (!_entries.containsKey(name)) {
         report('Outside pairing locally ${jsonEncode(name)}');
       }
@@ -153,15 +197,20 @@ final class Pair {
     }
   }
 
-  Future<String?> _sync(_Json entry, FilesNode node, Directory dir) async {
+  Future<String?> _sync(
+    _Json entry,
+    FilesNode node,
+    Directory dir,
+    String path,
+  ) async {
     final name = node.name;
     if ((node.size ?? 0) > 16 * 1024 * 1024) return 'Over 16 MiB in Files';
     final baseline = entry['hash'] as String?;
-    final bytes = _read(dir, name);
+    final bytes = _read(dir, name, pairing: this);
     if (entry['recovery'] != null) {
       return 'Review displaced draft in ${entry["recovery"]}';
     }
-    if (entry['conflict'] == true) return _conflict(entry);
+    if (entry['conflict'] == true) return _conflict(entry, path);
     if (entry['pending'] != null && bytes != null) {
       return _publish(entry, node, bytes, dir);
     }
@@ -172,22 +221,25 @@ final class Pair {
               FileSystemEntityType.notFound) {
         return 'Missing, moved, linked or too large locally';
       }
-      install(dir, name, await _download(node), staging: home);
+      final download = await _download(node);
+      _directory(local);
+      install(dir, name, download, staging: home, pairing: this);
     } else if (digest(bytes) != node.blake3) {
       if (digest(bytes) != baseline) {
         return node.blake3 == baseline
             ? await _publish(entry, node, bytes, dir)
-            : _conflict(entry);
+            : _conflict(entry, path);
       }
       final updated = await _download(node);
-      final latest = _read(dir, name);
+      _directory(local);
+      final latest = _read(dir, name, pairing: this);
       if (latest == null || digest(latest) != baseline) {
         return 'Edited during download, both drafts kept';
       }
       final displaced = home.createTempSync('Previous-');
       entry['recovery'] = displaced.path;
       _save();
-      install(dir, name, updated, recovery: displaced);
+      install(dir, name, updated, recovery: displaced, pairing: this);
       final old = _read(displaced, name);
       if (old == null || digest(old) != baseline) {
         return 'Review displaced draft in ${displaced.path}';

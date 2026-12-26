@@ -1,6 +1,12 @@
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files**, **Photos** and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **Calendar**, **Music** and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+
+To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes. On the web, open **Settings → Households** and choose **Members of** followed by the current household name.
+
+An assistant you approve for **List household members (includes email addresses if you manage members)** can also show the current roster. If you manage members, the assistant can see their email addresses.
+
+If you own or administer the household, choose **Invite a member**. Check the household name and choose **Create invitation**. Tap the share icon and choose the recipient privately. Anyone with the link can join once as a member within seven days. **Done** hides the link and leaves it valid. If Hub loses the response, choose **Retry invitation** to recover the same link.
 
 If someone just added you to a household, tap **Refresh households** beside your household name in Settings. You stay in your current household until you choose another one.
 
@@ -65,6 +71,12 @@ To check a shortcut before using it, paste it into **Settings → Open a link** 
 On iPhone and Android, you can also copy or share the web address of an enabled tab directly from **Open a link**. Paste the address or review a shortcut, then use the copy or share icon. Choose **Copy shortcut link** to save a shortcut instead. These actions leave you on the review screen and grant no access.
 
 In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub. If the message includes a title, choose **Use link only** to keep the single app address, then review it before choosing **Open**. A Photos address on your server opens the Photos tab, even on your first visit or when Files is turned off. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. You can also paste or share an app address when all your tabs open in the browser. Hub shows the app name and server. Check both, then choose **Open in browser**. You can leave the tab without opening the browser. If the app has no tab or Settings doesn’t offer **Open a link**, use **Settings → Modules → Open in browser**.
+
+## Find a track in Music
+
+Open **Music** in Hub or on the web. Choose **Artists** to browse an artist’s albums, then open an album and choose a track. To search by title, choose **Tracks**, enter part of the title and select **Find**. **Show more** loads the next page.
+
+To open the same track on your phone, copy its web address while viewing its details. In Hub, go to **Settings → Open a link**, paste `https://<your server>/app/music/track/stube:music:track:<uuid>` with the track’s actual ID and choose **Open**. Use the same server and household. The link gives nobody access. If the source file is no longer shared with you, the track is unavailable. If the connection fails, choose **Try again**.
 
 ## Open an album or photo link
 
@@ -308,7 +320,7 @@ Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in 
 
 ## Regenerate the sample renders
 
-From `clients/apps/general/` on a Mac with Arial installed (set `GENERAL_SCREEN_EXPORT_FONT` to another TrueType font elsewhere). Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
+From `clients/apps/general/`. Text is drawn with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial. Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
 
 ```sh
 for screen in files-page modules upload-progress; do

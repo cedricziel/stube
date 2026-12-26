@@ -20,6 +20,7 @@ import 'sharing/shared_uploads_host.dart';
 
 /// The Stube General app (mobile-apps design D1): the shell that hosts every module, natively or as web content. Its destinations arrive with the groups that add them; it starts with an account.
 void main() {
+  registerFontLicenses();
   runApp(
     StubeApp(
       loadHostPage: HostPageAssets.load,

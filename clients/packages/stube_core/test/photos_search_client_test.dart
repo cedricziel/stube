@@ -293,6 +293,116 @@ void main() {
     }
   });
 
+  group('album search', () {
+    const albumId = '018f0f3e-8b2a-7c11-9a4d-aaaaaaaaaaaa';
+
+    Map<String, Object?> albumItem(String id, String title) => {
+      'deep_link': '/photos/album/$albumId',
+      'icon': 'photos',
+      'id': id,
+      'score': 1.0,
+      'snippet': '',
+      'title': title,
+      'type': 'photos/album',
+      'updated_at': '2026-01-01T00:00:00Z',
+    };
+
+    void albumsAnswer(List<Map<String, Object?>> items) {
+      answer = (_) async =>
+          _json({'facets': <Object?>[], 'facets_exact': true, 'items': items});
+    }
+
+    void listed(List<Object?> types) {
+      snapshot = confirmedSnapshot(
+        account.identity,
+        capabilities: {
+          'search': {'source_types': types},
+        },
+      );
+    }
+
+    test('album_search_needs_the_album_source', () async {
+      expect(client().canSearchAlbums, isFalse);
+      listed(['photos/asset', 'photos/album']);
+      expect(client().canSearchAlbums, isTrue);
+      listed(['photos/album']);
+      expect(client().canSearchAlbums, isTrue);
+      listed(['photos/asset', 'photos/albums']);
+      expect(client().canSearchAlbums, isFalse);
+      seen.clear();
+      await expectLater(
+        client().searchAlbums(query: 'urlaub'),
+        throwsA(isA<PhotosSearchUnavailable>()),
+      );
+      expect(seen, isEmpty);
+    });
+
+    test('album_search_sends_the_album_type_and_returns_local_ids', () async {
+      listed(['photos/asset', 'photos/album']);
+      albumsAnswer([
+        albumItem('stube:photos:album:$albumId', 'Urlaub in Ligurien'),
+      ]);
+
+      final hits = await client().searchAlbums(query: '  urlaub ');
+
+      expect(seen.single.url.path, '/api/v1/search');
+      expect(seen.single.url.queryParameters, {
+        'query': 'urlaub',
+        'type': 'photos/album',
+        'mode': 'lexical',
+        'limit': '50',
+      });
+      expect(seen.single.headers['authorization'], 'Bearer active-token');
+      expect(hits.single.albumId, albumId);
+      expect(hits.single.title, 'Urlaub in Ligurien');
+    });
+
+    test('album_search_never_sends_an_empty_query_or_a_foreign_id', () async {
+      listed(['photos/asset', 'photos/album']);
+      await expectLater(
+        client().searchAlbums(query: '  '),
+        throwsArgumentError,
+      );
+      expect(seen, isEmpty);
+      for (final id in [
+        'stube:photos:asset:$albumId',
+        'stube:photos:album:not-a-uuid',
+        albumId,
+      ]) {
+        albumsAnswer([albumItem(id, 'x')]);
+        await expectLater(
+          client().searchAlbums(query: 'urlaub'),
+          throwsFormatException,
+          reason: id,
+        );
+      }
+    });
+
+    test('album_search_drops_a_stale_answer', () async {
+      listed(['photos/asset', 'photos/album']);
+      final gate = Completer<http.Response>();
+      answer = (_) => gate.future;
+      final call = client().searchAlbums(query: 'urlaub');
+      final outcome = expectLater(call, throwsA(isA<PhotosSearchStale>()));
+      generation = 2;
+      gate.complete(
+        _json({
+          'facets': <Object?>[],
+          'facets_exact': true,
+          'items': <Object?>[],
+        }),
+      );
+      await outcome;
+    });
+
+    test('album_search_classifies_a_failure_like_the_photo_search', () async {
+      listed(['photos/asset', 'photos/album']);
+      answer = (_) async => _problemResponse(503, _urn('unavailable'));
+      final failure = await _failureOf(client().searchAlbums(query: 'x'));
+      expect(failure.kind, PhotosSearchFailureKind.unavailable);
+    });
+  });
+
   test('search_rejects_non_account_sessions_without_requests', () async {
     await expectNotSent(client(unbound: true));
     await expectLater(

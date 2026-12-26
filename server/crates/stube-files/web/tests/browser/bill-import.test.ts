@@ -1,6 +1,6 @@
 import { userEvent } from "vitest/browser";
 import { fireEvent, screen } from "@testing-library/dom";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { Decrypter, generateIdentity } from "age-encryption";
 import { mount } from "../../src/index.ts";
 import { pathId } from "../../src/api.ts";
@@ -20,7 +20,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function review(shared = false) {
+async function selectPhoto(shared = false) {
   const key = await generateIdentity();
   const server = fakeServer();
   const home = node(HOME, "");
@@ -62,13 +62,42 @@ async function review(shared = false) {
   });
   input.dispatchEvent(drop);
   expect(drop.defaultPrevented).toBe(true);
-  const photo = await (
-    await fetch(document.createElement("canvas").toDataURL())
-  ).blob();
+  const canvas = document.createElement("canvas");
+  canvas.width = 800;
+  canvas.height = 250;
+  const pen = canvas.getContext("2d");
+  if (!pen) throw new Error("Missing canvas");
+  pen.fillStyle = "white";
+  pen.fillRect(0, 0, 800, 250);
+  pen.fillStyle = "black";
+  pen.font = "48px sans-serif";
+  pen.fillText("Meter service charge", 50, 120);
+  const photo = await (await fetch(canvas.toDataURL())).blob();
   await userEvent.upload(
     await screen.findByLabelText("Bill photo"),
     new File([photo], "private.png", { type: "image/png" }),
   );
+  return { server, key, photo };
+}
+
+it("recognizes a printed charge only on request", async () => {
+  const { server } = await selectPhoto();
+  const text = screen.getByLabelText<HTMLTextAreaElement>("Recognized text");
+  expect(text.value).toBe("");
+  (
+    await screen.findByRole("button", { name: "Recognize on this device" })
+  ).click();
+  await vi.waitFor(
+    () => {
+      expect(text.value).toContain("Meter service charge");
+    },
+    { timeout: 20000 },
+  );
+  expect(server.log).toEqual([]);
+}, 30000);
+
+async function review(shared = false) {
+  const { server, key, photo } = await selectPhoto(shared);
   fireEvent.input(screen.getByLabelText("Recognized text"), {
     target: { value: "Gr1d Co\nMeter service charge" },
   });

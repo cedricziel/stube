@@ -447,9 +447,9 @@ void main() {
       final firstSize = tester.getSize(first);
       expect(
         tester.getTopLeft(second).dx - firstTopLeft.dx - firstSize.width,
-        4,
+        2,
       );
-      expect(firstSize.width, closeTo(138, 0.1));
+      expect(firstSize.width, closeTo((320 - 2) / 2, 0.1));
       expect(firstSize.width, closeTo(firstSize.height, 0.01));
 
       final scrollable = find.descendant(

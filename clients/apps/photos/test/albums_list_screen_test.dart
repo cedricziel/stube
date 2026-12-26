@@ -445,8 +445,42 @@ void main() {
     await tapAndSettle(tester, find.byTooltip('Refresh albums'));
     expect(find.text('Family'), findsNothing);
     expect(find.text('Sign in required'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Sign out'),
+      -100,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Sign out'), findsOneWidget);
     tokenClient.close();
+    client.close();
+  });
+
+  testWidgets('sign_out_and_licences_are_reachable_on_a_small_phone_at_2x', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final client = MockClient((_) async => page([album('a1', 'Family')]));
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    final list = find.byType(Scrollable).first;
+
+    await tester.scrollUntilVisible(
+      find.text('Licences'),
+      200,
+      scrollable: list,
+    );
+    expect(find.text('Licences').hitTestable(), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Sign out'),
+      -200,
+      scrollable: list,
+    );
+    expect(find.text('Sign out').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
     client.close();
   });
 

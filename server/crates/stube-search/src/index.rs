@@ -1878,6 +1878,34 @@ impl SearchService {
         &self,
         tx: &mut stube_sdk::HouseholdTx,
     ) -> Result<(i64, String), sqlx::Error> {
+        self.read_settings(
+            tx,
+            "SELECT generation, lang::text FROM core.search_settings \
+             WHERE household_id = $1 FOR SHARE",
+        )
+        .await
+    }
+
+    /// The same read, holding the settings row exclusively. A transaction that needs the
+    /// row exclusively takes it so from the start: two that read it shared and then asked
+    /// for it exclusively would each wait for the other's share.
+    pub(crate) async fn generation_exclusive(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+    ) -> Result<(i64, String), sqlx::Error> {
+        self.read_settings(
+            tx,
+            "SELECT generation, lang::text FROM core.search_settings \
+             WHERE household_id = $1 FOR UPDATE",
+        )
+        .await
+    }
+
+    async fn read_settings(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        select: &'static str,
+    ) -> Result<(i64, String), sqlx::Error> {
         sqlx::query(
             "INSERT INTO core.search_settings (household_id) VALUES ($1) \
              ON CONFLICT (household_id) DO NOTHING",
@@ -1885,14 +1913,10 @@ impl SearchService {
         .bind(tx.household())
         .execute(tx.conn())
         .await?;
-        let (generation, lang): (i64, String) = sqlx::query_as(
-            "SELECT generation, lang::text FROM core.search_settings \
-             WHERE household_id = $1 FOR SHARE",
-        )
-        .bind(tx.household())
-        .fetch_one(tx.conn())
-        .await?;
-        Ok((generation, lang))
+        sqlx::query_as(select)
+            .bind(tx.household())
+            .fetch_one(tx.conn())
+            .await
     }
 
     /// The modules the household disabled: those off by default unless turned on, and
@@ -2889,6 +2913,20 @@ mod tests {
 
         let (revision, title, _) = fixture.document(object).await.unwrap();
         assert_eq!((revision, title.as_str()), (5, "new"));
+    }
+
+    #[tokio::test]
+    async fn a_refresh_never_lowers_a_revision() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+
+        fixture.submit(object, 5, "five", false).await.unwrap();
+        fixture.drain().await;
+        fixture.submit(object, 4, "four", true).await.unwrap();
+        fixture.drain().await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "five"));
     }
 
     #[tokio::test]

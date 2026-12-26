@@ -5,6 +5,7 @@ pub mod archive;
 pub mod authz;
 pub mod changes;
 pub mod config;
+pub mod content_text;
 pub mod copy;
 pub mod dav;
 pub mod download;
@@ -18,6 +19,7 @@ pub mod mounts;
 pub mod names;
 pub mod nodes;
 mod path_ids;
+pub mod pdf_text;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
@@ -111,6 +113,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "sync_reports",
         sql: include_str!("../migrations/0012_sync_reports.sql"),
     },
+    Migration {
+        version: 13,
+        name: "content_text",
+        sql: include_str!("../migrations/0013_content_text.sql"),
+    },
 ];
 
 /// The Files module.
@@ -118,6 +125,8 @@ pub const MIGRATIONS: &[Migration] = &[
 pub struct Files {
     /// This host's context, which the handlers contributed to the host read.
     context: jobs::Slot,
+    /// The PDFs read, by status, for `stube_files_pdf_text_total`.
+    pdf_counts: pdf_text::Counts,
 }
 
 impl Module for Files {
@@ -135,14 +144,13 @@ impl Module for Files {
                 Capability::Jobs,
                 Capability::Search,
                 Capability::Mcp,
+                Capability::Scratch,
             ])
             .protocols(&["webdav"])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
-        for tool in mcp::tools().map_err(|e| ModuleError(e.to_string()))? {
-            contributions.add(tool);
-        }
+        mcp::contribute(contributions).map_err(|error| ModuleError(error.to_string()))?;
         for def in authz::types() {
             contributions.add(def);
         }
@@ -228,18 +236,33 @@ impl Module for Files {
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
-        contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
-        contributions.add(JobKind::new(
-            purge::RETENTION_KIND,
-            Arc::new(purge::RetentionJob),
-        ));
-        contributions.add(
-            RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
-                .per_household(),
-        );
+        add_purge_jobs(contributions);
         add_mount_jobs(contributions);
         add_copy_and_lock_jobs(contributions);
+        pdf_text::contribute(contributions, &self.context, &self.pdf_counts);
         Ok(())
+    }
+
+    fn read_resource<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        id: stube_sdk::GlobalId,
+    ) -> BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, stube_sdk::Problem>> {
+        use stube_sdk::mcp::ResourceContents;
+
+        Box::pin(async move {
+            let module = self
+                .context
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            let (mime, bytes) =
+                download::bounded_content(module, ctx.principal(), &id, 4 * 1024 * 1024).await?;
+            let uri = id.to_string();
+            Ok(match String::from_utf8(bytes) {
+                Ok(text) => ResourceContents::text(uri, mime, text),
+                Err(binary) => ResourceContents::blob(uri, mime, binary.into_bytes()),
+            })
+        })
     }
 
     fn call_tool<'a>(
@@ -307,6 +330,18 @@ fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
     Ok(())
 }
 
+fn add_purge_jobs(contributions: &mut Contributions) {
+    contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
+    contributions.add(JobKind::new(
+        purge::RETENTION_KIND,
+        Arc::new(purge::RetentionJob),
+    ));
+    contributions.add(
+        RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
+            .per_household(),
+    );
+}
+
 fn add_mount_jobs(contributions: &mut Contributions) {
     contributions.add(mounts::recover_kind());
     contributions.add(JobKind::new(
@@ -342,6 +377,12 @@ impl Files {
         jobs::remember_context(ctx);
         copy::install(ctx);
         scan::install(ctx);
+        // Counted by whichever process runs the job: the server, or a worker.
+        ctx.metrics().register(
+            "pdf_text",
+            "PDFs read for their words, by how reading ended",
+            self.pdf_counts.clone(),
+        );
         let _ = self.context.set(ctx.clone());
     }
 }
@@ -368,6 +409,7 @@ mod tests {
                 Capability::Jobs,
                 Capability::Search,
                 Capability::Mcp,
+                Capability::Scratch,
             ]
         );
     }

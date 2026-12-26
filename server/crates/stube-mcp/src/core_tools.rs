@@ -11,6 +11,9 @@ pub const WHOAMI: &str = "whoami";
 /// The tool that lists the caller's households.
 pub const LIST_HOUSEHOLDS: &str = "list_households";
 
+/// Lists the current household's members and their household roles.
+pub const LIST_HOUSEHOLD_MEMBERS: &str = "list_household_members";
+
 /// The tool that resolves global IDs into summaries.
 pub const RESOLVE: &str = "resolve";
 
@@ -22,6 +25,12 @@ pub const ACTIVITY: &str = "activity";
 
 /// Lists the caller's live links without bearer credentials.
 pub const LIST_MY_LINKS: &str = "list_my_links";
+
+/// Stops access through an existing link without handling its bearer.
+pub const REVOKE_SHARE_LINK: &str = "revoke_share_link";
+
+/// Full name used by the consent page and the confirmation gate.
+pub(crate) const REVOKE_LINK_NAME: &str = "core_revoke_share_link";
 
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
@@ -151,11 +160,50 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
+        members_tool(annotations)?,
         backup_tool(annotations)?,
         links_tool(annotations)?,
+        revoke_link_tool()?,
         search_tool(annotations)?,
         activity_tool(annotations)?,
     ])
+}
+
+fn members_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        LIST_HOUSEHOLD_MEMBERS,
+        "List household members (includes email addresses if you manage members)",
+        "Lists members and roles in the current household. Only membership managers see email addresses.",
+    )
+    .input_schema(no_arguments())
+    .output_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "kind": {"type": "string"},
+                        "username": {"type": "string"},
+                        "display_name": {"type": "string"},
+                        "role": {"type": "string"},
+                        "email": {"type": ["string", "null"]}
+                    },
+                    "required": ["id", "kind", "username", "display_name", "role", "email"],
+                    "additionalProperties": false
+                }
+            },
+            "next_cursor": {"type": "null"}
+        },
+        "required": ["items", "next_cursor"],
+        "additionalProperties": false
+    }))
+    .annotations(annotations)
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/household/members")
+    .build()
 }
 
 fn activity_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
@@ -258,6 +306,28 @@ fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET", "/share-links")
         .build()
+}
+
+fn revoke_link_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        REVOKE_SHARE_LINK,
+        "Revoke share link",
+        "Stop guest access through one link. Use its ID from core_list_my_links, never a URL. Requires write access to the linked module.",
+    )
+    .input_schema(serde_json::json!({
+        "type":"object",
+        "properties":{"id":{"type":"string","pattern":"^stube:core:link:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}},
+        "required":["id"], "additionalProperties":false
+    }))
+    .output_schema(serde_json::json!({
+        "type":"object","properties":{"revoked":{"type":"boolean","const":true}},
+        "required":["revoked"],"additionalProperties":false
+    }))
+    .transactional_replay()
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("DELETE", "/share-links/{id}")
+    .build()
 }
 
 fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {

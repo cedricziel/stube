@@ -272,6 +272,10 @@ pub fn context_with_services(
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
+    .service::<dyn stube_sdk::scratch::Scratch>(
+        Capability::Scratch,
+        Arc::new(stube_testkit::fakes::TempScratch::new()),
+    )
     .service::<dyn Jobs>(Capability::Jobs, jobs)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -322,6 +326,10 @@ pub fn context_with_recorders(
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
+    .service::<dyn stube_sdk::scratch::Scratch>(
+        Capability::Scratch,
+        Arc::new(stube_testkit::fakes::TempScratch::new()),
+    )
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
@@ -1124,6 +1132,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1137,6 +1146,9 @@ pub fn app_with_authenticators(
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
         .unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
@@ -1221,6 +1233,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1234,6 +1247,9 @@ pub fn contributions() -> stube_sdk::AllContributions {
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
         .unwrap();
     stube_sdk::contributions::collect(&order, &validators)
         .unwrap()

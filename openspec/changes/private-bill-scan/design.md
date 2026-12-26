@@ -31,3 +31,11 @@ A member explicitly selects a dedicated age identity and starts a local search i
 ## Import from a device scanner
 
 Use the system photo picker and a user-edited transcript from offline recognition. The page never reads the clipboard itself. Make receipt of a scan separate from confirmation of the reviewed text. Require a dedicated key file, encrypt both parts before writing, check the private Home capability and send private_home_only on each creation. Use fresh idempotency keys and fail on conflict. Stop on any failure and report a potential partial folder. A new confirmation uses a fresh folder. No SDK, table or event changes.
+
+## On-device recognition
+
+Package English Tesseract and its language data in a same-origin Files worker. Start only after explicit consent, pass only the selected image, and terminate on completion, cancellation or timeout. Never send text, image, age identity or session material to a recognition service. Keep manual correction and import available if local recognition fails. No schema, events or contract changes.
+
+## Explicit local downloads
+
+A browser member opts into generating a key after a warning about the download destination. Require them to reselect that file before use. Hub uses its own ID-only save dialog for the encrypted original. Never upload decrypted bytes to enable native save or send a key to the bridge. Record denial or cancellation without reporting a successful download.

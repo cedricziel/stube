@@ -652,3 +652,59 @@ describe("a household switch under the queue", () => {
     expect(server.routes(ADD)).toEqual([]);
   });
 });
+
+describe("preparing a file", () => {
+  it("shows_the_read_fraction_until_the_first_byte_is_sent", async () => {
+    let finish: () => void = () => undefined;
+    let report: (fraction: number) => void = () => undefined;
+    const server = fakeServer();
+    const queue = new UploadQueue({
+      hash: (_file, _signal, onRead) =>
+        new Promise((resolve) => {
+          report = onRead ?? report;
+          finish = () => {
+            resolve(HASH);
+          };
+        }),
+    });
+    queue.attach({ api: server.api, progress: vi.fn() });
+    queue.usePageHome(ROOT);
+    queue.add([photo()]);
+    await vi.waitFor(() => {
+      expect(queue.items[0]?.preparing).toBe(0);
+    });
+    report(0.4);
+    expect(queue.items[0]).toMatchObject({ preparing: 0.4, sent: 0 });
+    finish();
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({ state: "done", preparing: null });
+  });
+
+  it("cancel_stops_the_reading", async () => {
+    let stopped = false;
+    const server = fakeServer();
+    const queue = new UploadQueue({
+      hash: (_file, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            stopped = true;
+            reject(signal.reason as Error);
+          });
+        }),
+    });
+    queue.attach({ api: server.api, progress: vi.fn() });
+    queue.usePageHome(ROOT);
+    queue.add([photo()]);
+    await vi.waitFor(() => {
+      expect(queue.items[0]?.preparing).toBe(0);
+    });
+    queue.cancel(queue.items[0]?.id ?? "");
+    await queue.idle();
+    expect(stopped).toBe(true);
+    expect(queue.items[0]).toMatchObject({
+      state: "cancelled",
+      preparing: null,
+    });
+    expect(server.routes(UPLOADS)).toEqual([]);
+  });
+});

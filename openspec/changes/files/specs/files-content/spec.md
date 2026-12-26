@@ -155,6 +155,12 @@ A content response SHALL be `inline` only when `?disposition=inline` is requeste
 - **WHEN** an agent calls `files_read` on a 2 KiB UTF-8 text file it can view
 - **THEN** the result contains the text, and equals the body of `GET /files/{id}/content` for the same principal
 
+#### Scenario: Verify an encrypted original
+
+- **WHEN** a member calls `files_read` with the global file `id` of an authorized binary original of at most 1 MiB
+- **THEN** decoding `content_base64` gives the same stored bytes as REST, with no decryption or key input. Valid UTF-8 bytes round-trip through `content`. The output is untrusted.
+- **AND** after revocation the same requests return `urn:stube:problem:not-found` (404), without content
+
 #### Scenario: Write over quota
 
 - **WHEN** an agent writes 2 MiB into a household whose quota has 1 MiB left
@@ -183,6 +189,12 @@ Content above the MCP limits SHALL fail with problem type `urn:stube:problem:pay
 
 - **WHEN** an agent calls `files_read` on a 50 MiB video it can view
 - **THEN** the tool fails with problem type `urn:stube:problem:payload-too-large` (HTTP status 413) whose `detail` names `/api/files/v1/files/{id}/content`
+
+#### Scenario: Verify a larger original
+
+- **WHEN** a member with an approved Files read calls `resources/read` on a visible managed file up to 4 MiB
+- **THEN** its text or decoded blob equals the REST download, including opaque encrypted bytes. Over 4 MiB yields `-32602` with `urn:stube:problem:payload-too-large` (413) and the REST path.
+- **AND** access from another household or after revocation returns the same error as an invisible file
 
 #### Scenario: Resource of an invisible file
 

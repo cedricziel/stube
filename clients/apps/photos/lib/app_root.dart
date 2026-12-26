@@ -3221,6 +3221,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             snapshots: view.snapshots,
             now: widget.now,
             gate: _searchGate,
+            albums: PhotosSearchAlbumsHost(
+              session: session,
+              httpClient: widget.httpClient,
+              isSessionActive: _isActiveSession,
+              onAuthenticationFailure: _authenticationFailure,
+              retryDeadline: _ownerAlbumRetryDeadline,
+              onRetryAfter: _rememberOwnerAlbumRetryDeadline,
+              copies: _sendCopy,
+              filledByBackup: (album) => _filledByBackup(session, album),
+              now: widget.now,
+            ),
             focusLoadingOnOpen: current.rebound,
             focusQueryOnOpen: focusQuery && !current.rebound,
             foregroundStarted: _foregroundStarted.stream,
@@ -3534,6 +3545,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.backup'),
       builder: (_) => PhotosBackupPage(
+        readReports: OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _isActiveSession(session),
+          onAuthenticationFailure: _authenticationFailure,
+        ).listPhoneBackups,
         key: ValueKey<String>(record.accountKey),
         resolve: () => resolveBackupEnrollment(
           durable: durable,

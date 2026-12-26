@@ -33,6 +33,7 @@ fn contributes_the_files_web_bundle() {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -45,6 +46,9 @@ fn contributes_the_files_web_bundle() {
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
         .unwrap();
     let collected = collect(&order, &validators).unwrap();
 
@@ -80,6 +84,7 @@ fn contributes_the_purge_and_retention_jobs() {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -91,6 +96,9 @@ fn contributes_the_purge_and_retention_jobs() {
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
         .unwrap();
     let collected = collect(&order, &validators).unwrap();
 

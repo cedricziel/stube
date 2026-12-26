@@ -16,9 +16,19 @@ use std::time::Duration;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
 use stube_sdk::problem::Problem;
 use stube_sdk::{BoxFuture, Contributions, HouseholdTx, TxSource};
+use uuid::Uuid;
 
 use crate::index::{ApiHandle, SearchService};
 use crate::reindex::SYSTEM_REQUESTER;
+
+/// How long after a run gave up the job starts the rebuild again; each failure in a row
+/// doubles it, up to a day.
+const FIRST_RETRY_WAIT: Duration = Duration::from_secs(3600);
+const LAST_RETRY_WAIT: Duration = Duration::from_secs(24 * 3600);
+
+/// How old a run without a job must be before it is failed: the run and its job are
+/// written in one transaction, so this only covers clocks and slow commits.
+const JOB_GRACE_MINUTES: i32 = 10;
 
 /// The recurring job kind that starts the reindexes a version bump asks for.
 pub(crate) const SEARCH_VERSIONS_JOB: &str = "core.search-versions";
@@ -95,6 +105,7 @@ impl SearchService {
             .begin(scope)
             .await
             .map_err(|problem| format!("{problem:?}"))?;
+        self.fail_runs_without_a_job(&mut tx).await?;
         let recorded: BTreeMap<String, i32> =
             sqlx::query_as("SELECT kind, version FROM core.search_source_versions")
                 .fetch_all(tx.conn())
@@ -138,6 +149,13 @@ impl SearchService {
                 if recorded.get(kind).is_none_or(|row| *row < declared) {
                     record(&mut tx, kind, declared).await?;
                 }
+                // The record only says the rebuild was started: one that gave up leaves
+                // old documents, so it starts again, later each time.
+                if self.rebuild_gave_up_and_is_due(&mut tx, kind).await? {
+                    self.start_kind_reindex(&mut tx, kind)
+                        .await
+                        .map_err(|problem| format!("{problem:?}"))?;
+                }
                 continue;
             }
             if indexed || unindexed {
@@ -155,6 +173,67 @@ impl SearchService {
             .await
             .map_err(|error| error.to_string())?;
         tx.commit().await.map_err(|problem| format!("{problem:?}"))
+    }
+
+    /// Fails the runs that are queued or running while their job is gone: a job whose
+    /// attempts were all used up by lost leases ends without telling its run, and a run
+    /// stuck so blocks every later run of its type, even a manager's. One warning each.
+    async fn fail_runs_without_a_job(&self, tx: &mut HouseholdTx) -> Result<(), String> {
+        let failed: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+            "UPDATE core.search_reindex_runs r SET state = 'failed', finished_at = now(), \
+                    error = 'reindex job ended' \
+             WHERE r.household_id = core.current_household() \
+               AND r.state IN ('queued', 'running') \
+               AND r.created_at < now() - make_interval(mins => $1) \
+               AND NOT EXISTS (SELECT 1 FROM core.jobs j \
+                               WHERE j.household_id = r.household_id AND j.kind = $2 \
+                                 AND j.payload ->> 'run_id' = r.id::text \
+                                 AND j.state IN ('scheduled', 'pending', 'running')) \
+             RETURNING r.id, r.kind",
+        )
+        .bind(JOB_GRACE_MINUTES)
+        .bind(crate::reindex::REINDEX_JOB)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| error.to_string())?;
+        for (run, kind) in failed {
+            tracing::warn!(%run, kind = kind.as_deref().unwrap_or("*"), "search reindex ended without finishing");
+        }
+        Ok(())
+    }
+
+    /// Whether the latest run of `kind` was started by this job and failed, and the wait
+    /// after it is over: an hour after the first failure, doubling with each failure in a
+    /// row up to a day, so a source that always fails is tried once a day at most. A run a
+    /// manager started is theirs to start again.
+    async fn rebuild_gave_up_and_is_due(
+        &self,
+        tx: &mut HouseholdTx,
+        kind: &str,
+    ) -> Result<bool, String> {
+        let latest: Vec<(bool, String, f64)> = sqlx::query_as(
+            "SELECT requested_by = $2, state, \
+                    extract(epoch FROM now() - coalesce(finished_at, created_at))::float8 \
+             FROM core.search_reindex_runs \
+             WHERE household_id = core.current_household() AND kind = $1 \
+             ORDER BY created_at DESC, id DESC LIMIT 12",
+        )
+        .bind(kind)
+        .bind(SYSTEM_REQUESTER)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| error.to_string())?;
+        let failures = latest
+            .iter()
+            .take_while(|(by_job, state, _)| *by_job && state == "failed")
+            .count();
+        let Some((_, _, age)) = latest.first().filter(|_| failures > 0) else {
+            return Ok(false);
+        };
+        let wait = (FIRST_RETRY_WAIT
+            * 2_u32.saturating_pow(u32::try_from(failures - 1).unwrap_or(u32::MAX)))
+        .min(LAST_RETRY_WAIT);
+        Ok(*age >= wait.as_secs_f64())
     }
 
     /// Whether the source of `kind` pages at least one document for the household, which
@@ -239,6 +318,8 @@ mod tests {
         Capability, HouseholdId, Manifest, Module, ModuleError, ModulesConfig, SharedMetrics,
         TxScope,
     };
+
+    use uuid::Uuid;
 
     use super::*;
     use crate::SearchConfig;
@@ -562,6 +643,74 @@ mod tests {
         }
     }
 
+    impl Fixture {
+        /// Marks every run of `kind` failed, `hours` hours ago.
+        async fn fail_runs(&self, household: HouseholdId, kind: &'static str, hours: i32) {
+            let mut tx = self.begin(household).await;
+            sqlx::query(
+                "UPDATE core.search_reindex_runs SET state = 'failed', \
+                 finished_at = now() - make_interval(hours => $3) \
+                 WHERE household_id = $1 AND kind = $2",
+            )
+            .bind(household)
+            .bind(kind)
+            .bind(hours)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// A failed run of `kind` that ended `hours` hours ago, started by `by`.
+        async fn failed_run(
+            &self,
+            household: HouseholdId,
+            kind: &'static str,
+            hours: i32,
+            by: Uuid,
+        ) {
+            let mut tx = self.begin(household).await;
+            sqlx::query(
+                "INSERT INTO core.search_reindex_runs \
+                   (id, household_id, kind, generation, state, requested_by, created_at, finished_at) \
+                 VALUES ($1, $2, $3, 2, 'failed', $4, \
+                         now() - make_interval(hours => $5 + 1), now() - make_interval(hours => $5))",
+            )
+            .bind(Uuid::now_v7())
+            .bind(household)
+            .bind(kind)
+            .bind(by)
+            .bind(hours)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Ends the reindex job of every run, as ten lost leases would, and ages the runs.
+        async fn orphan_runs(&self, household: HouseholdId, minutes: i32) {
+            let mut tx = self.begin(household).await;
+            sqlx::query(
+                "UPDATE core.jobs SET state = 'dead' WHERE household_id = $1 AND kind = $2",
+            )
+            .bind(household)
+            .bind(crate::reindex::REINDEX_JOB)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE core.search_reindex_runs SET state = 'running', \
+                 created_at = now() - make_interval(mins => $2) WHERE household_id = $1",
+            )
+            .bind(household)
+            .bind(minutes)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+    }
+
     fn run_of(kind: &str, state: &str) -> (Option<String>, bool, String) {
         (Some(kind.to_owned()), true, state.to_owned())
     }
@@ -588,13 +737,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_run_is_never_repeated_after_a_poll_a_restart_or_a_failed_run() {
+    async fn the_run_is_not_repeated_after_a_poll_a_restart_or_a_fresh_failure() {
         let f = Fixture::new().await;
         f.document(f.household, "notes/note").await;
 
         f.run(f.household).await;
         f.run(f.household).await;
-        // A failed run stays failed; a manager starts the next one.
+        // A run that failed just now is not started again at once.
         f.exec(
             f.household,
             "UPDATE core.search_reindex_runs SET state = 'failed' WHERE household_id = $1 AND kind = $2",
@@ -604,6 +753,130 @@ mod tests {
         f.run(f.household).await;
 
         assert_eq!(f.runs(f.household).await, [run_of("notes/note", "failed")]);
+    }
+
+    #[tokio::test]
+    async fn a_run_the_job_started_and_that_failed_starts_again_an_hour_later() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.run(f.household).await;
+        f.fail_runs(f.household, "notes/note", 2).await;
+
+        f.run(f.household).await;
+        f.run(f.household).await;
+
+        // One new run, however often the job polls.
+        assert_eq!(
+            f.runs(f.household).await,
+            [
+                run_of("notes/note", "failed"),
+                run_of("notes/note", "queued")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_wait_grows_with_each_failure() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.record(f.household, "notes/note", 2).await;
+        // Two failures in a row: two hours.
+        f.failed_run(f.household, "notes/note", 5, SYSTEM_REQUESTER)
+            .await;
+        f.failed_run(f.household, "notes/note", 1, SYSTEM_REQUESTER)
+            .await;
+        f.run(f.household).await;
+        assert_eq!(
+            f.runs(f.household).await.len(),
+            2,
+            "one hour after the second failure"
+        );
+
+        f.fail_runs(f.household, "notes/note", 3).await;
+        f.run(f.household).await;
+        assert_eq!(f.runs(f.household).await.len(), 3, "three hours after it");
+    }
+
+    #[tokio::test]
+    async fn a_source_that_always_fails_is_tried_once_a_day_at_most() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.record(f.household, "notes/note", 2).await;
+        for step in (0..8).rev() {
+            f.failed_run(f.household, "notes/note", 23 + 3 * step, SYSTEM_REQUESTER)
+                .await;
+        }
+
+        f.run(f.household).await;
+        assert_eq!(
+            f.runs(f.household).await.len(),
+            8,
+            "23 hours after the last of many"
+        );
+
+        f.fail_runs(f.household, "notes/note", 25).await;
+        f.run(f.household).await;
+        assert_eq!(f.runs(f.household).await.len(), 9, "25 hours after it");
+    }
+
+    /// A type an upgrade added has no document until its first run finishes.
+    #[tokio::test]
+    async fn a_failed_run_of_a_type_without_documents_starts_again_too() {
+        let f = Fixture::new().await;
+        f.record(f.household, "notes/note", 2).await;
+        f.failed_run(f.household, "notes/note", 2, SYSTEM_REQUESTER)
+            .await;
+
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_run_a_manager_started_and_that_failed_is_left_to_the_manager() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.record(f.household, "notes/note", 2).await;
+        f.failed_run(f.household, "notes/note", 30, Uuid::now_v7())
+            .await;
+
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_job_ended_is_failed_so_it_neither_blocks_nor_stays_running() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.run(f.household).await;
+        f.orphan_runs(f.household, 30).await;
+
+        f.run(f.household).await;
+        assert_eq!(f.runs(f.household).await, [run_of("notes/note", "failed")]);
+
+        // It then waits like any failed run, and starts again after the hour.
+        f.fail_runs(f.household, "notes/note", 2).await;
+        f.run(f.household).await;
+        assert_eq!(
+            f.runs(f.household).await,
+            [
+                run_of("notes/note", "failed"),
+                run_of("notes/note", "queued")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_just_started_is_not_taken_for_one_whose_job_ended() {
+        let f = Fixture::new().await;
+        f.document(f.household, "notes/note").await;
+        f.run(f.household).await;
+        f.orphan_runs(f.household, 0).await;
+
+        f.run(f.household).await;
+
+        assert_eq!(f.runs(f.household).await, [run_of("notes/note", "running")]);
     }
 
     #[tokio::test]

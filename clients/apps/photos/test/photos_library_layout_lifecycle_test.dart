@@ -31,14 +31,14 @@ void main() {
     final second = tester.getRect(tiles.at(1));
     final third = tester.getRect(tiles.at(2));
     final fourth = tester.getRect(tiles.at(3));
-    expect(first.left, 20);
-    expect(first.width, closeTo(114, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((390 - 2 * 2) / 3, 0.1));
     expect(first.width, closeTo(first.height, 0.01));
-    expect(second.left - first.right, closeTo(4, 0.01));
-    expect(third.left - second.right, closeTo(4, 0.01));
-    expect(third.right, closeTo(390 - 20, 0.01));
+    expect(second.left - first.right, closeTo(2, 0.01));
+    expect(third.left - second.right, closeTo(2, 0.01));
+    expect(third.right, closeTo(390, 0.01));
     expect(fourth.left, first.left);
-    expect(fourth.top - first.bottom, closeTo(4, 0.01));
+    expect(fourth.top - first.bottom, closeTo(2, 0.01));
     final data = tester.getSemantics(tiles.at(0)).getSemanticsData();
     expect(data.hasAction(SemanticsAction.tap), isFalse);
     semantics.dispose();
@@ -53,7 +53,7 @@ void main() {
       ];
       final semantics = tester.ensureSemantics();
 
-      await _pump(tester, const Size(320, 800), items);
+      await _pump(tester, const Size(320, 900), items);
       final theme = Theme.of(
         tester.element(find.byType(PhotosLibraryTimelineGrid)),
       ).textTheme;
@@ -61,14 +61,14 @@ void main() {
 
       final tiles = find.byType(StubeMediaTile);
       final rects = [for (var i = 0; i < 7; i++) tester.getRect(tiles.at(i))];
-      expect(rects[0].left, 20);
-      expect(rects[0].width, closeTo(138, 0.1));
+      expect(rects[0].left, 0);
+      expect(rects[0].width, closeTo((320 - 2) / 2, 0.1));
       expect(rects[0].width, closeTo(rects[0].height, 0.01));
-      expect(rects[1].left - rects[0].right, closeTo(4, 0.01));
-      expect(rects[1].right, closeTo(320 - 20, 0.01));
+      expect(rects[1].left - rects[0].right, closeTo(2, 0.01));
+      expect(rects[1].right, closeTo(320, 0.01));
       expect(rects[1].top, rects[0].top);
       expect(rects[2].left, rects[0].left);
-      expect(rects[2].top - rects[0].bottom, closeTo(4, 0.01));
+      expect(rects[2].top - rects[0].bottom, closeTo(2, 0.01));
 
       final month = tester.getRect(find.text('April 2026'));
       final friday = find.text('Fri 10 Apr');

@@ -19,6 +19,7 @@ import 'package:stube_ui/stube_ui.dart';
 import '../backup_health.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
+import '../household_members_page.dart';
 import '../household_search_page.dart';
 import '../household_switcher.dart';
 import '../incoming_links.dart';
@@ -49,8 +50,8 @@ import 'web_module_mount.dart';
 /// returns to the foreground and when the person retries, feeds the bar, each module's page and
 /// Settings → Modules, so they cannot disagree. Every refresh replaces it whole, so a module that
 /// is turned off, a denied list or another account leaves no page, row or link behind. Live
-/// module-state events are task 25.3. Files is hosted as web content (task 25.5, amendment A7) when
-/// [loadHostPage] is given; every other module's page offers Open in browser (amendment A5).
+/// module-state events are task 25.3. Files, Calendar and Music use the embedded web host when
+/// [loadHostPage] is given. Native modules use their registered pages.
 class ModuleShell extends StatefulWidget {
   /// Creates the shell for [session].
   const ModuleShell({
@@ -98,8 +99,7 @@ class ModuleShell extends StatefulWidget {
   /// shell signs the account out.
   final Future<void> Function(AccountSession session)? onAuthenticationFailure;
 
-  /// Reads the host page the app ships, which lets Files run as web content; null keeps every
-  /// module browser-only.
+  /// Reads the host page for embedded web modules. Null disables the web host.
   final Future<HostPageAssets> Function()? loadHostPage;
 
   /// Links that reach the app from outside (the iOS private-use link); the shell takes one only
@@ -136,14 +136,14 @@ class ModuleShell extends StatefulWidget {
 const _settingsId = 'settings';
 const _filesId = 'files';
 
-/// The modules the app runs as web content; every other module is browser-only.
-const _webModules = {'files'};
+/// Modules that can run in the embedded web host.
+const _webModules = {'files', 'calendar', 'music'};
 
 class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
-  Route<void>? _sessionsRoute;
+  Route<void>? _accountRoute;
   Route<void>? _modulesRoute;
   Route<void>? _linkRoute;
   NavigatorState? _navigator;
@@ -195,7 +195,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           : HostedUploadsHost(
               accountId: widget.session.record.accountId,
               registry: ModuleHostRegistry(const []),
-              hostedModules: _webModules,
+              hostedModules: const {_filesId},
               isCurrent: _isCurrentHousehold,
               deliver: _showUploads,
             ));
@@ -231,7 +231,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final navigator = _navigator;
     for (final route in [
       _modulesRoute,
-      _sessionsRoute,
+      _accountRoute,
       _linkRoute,
       _shareRoute,
     ]) {
@@ -352,7 +352,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                             !store.entries.contains(entry)) {
                           return;
                         }
-                        setState(() => _open = module.id);
+                        _selectDestination(module.id);
                       },
                     ),
               ],
@@ -433,37 +433,61 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
+  void _refreshOnEntry(String next) {
+    if (next == 'music' && next != _open) {
+      unawaited(_mounts[next]?.refreshRoute());
+    }
+  }
+
+  void _selectDestination(String next) {
+    _refreshOnEntry(next);
+    setState(() => _open = next);
+  }
+
   bool _selectTab(ModuleItem module) {
     if (moduleDestination(module) == null) return false;
-    setState(() => _open = module.id);
+    _selectDestination(module.id);
     return true;
   }
 
-  void _openSessions() {
-    if (_sessionsRoute != null) return;
+  void _openAccountPage({MyHousehold? household}) {
+    if (_accountRoute != null) return;
+    if (household != null && !_isCurrentHousehold(household.id)) return;
     final session = widget.session;
     final navigator = _navigator = Navigator.of(context);
     late final MaterialPageRoute<void> route;
+    bool current() =>
+        mounted &&
+        identical(widget.session, session) &&
+        _accountRoute == route &&
+        route.isCurrent &&
+        !_signingOut &&
+        _switching == null &&
+        (household == null || _isCurrentHousehold(household.id));
     route = MaterialPageRoute<void>(
-      builder: (context) => SessionsPage(
-        client: MySessionsClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: () =>
-              mounted &&
-              identical(widget.session, session) &&
-              _sessionsRoute == route &&
-              route.isCurrent &&
-              !_signingOut &&
-              _switching == null,
-          onAuthenticationFailure: _endSession,
-        ),
-      ),
+      builder: (context) => household == null
+          ? SessionsPage(
+              client: MySessionsClient(
+                session: session,
+                httpClient: widget.httpClient,
+                isCurrent: current,
+                onAuthenticationFailure: _endSession,
+              ),
+            )
+          : HouseholdMembersPage(
+              household: household,
+              client: HouseholdMembersClient(
+                session: session,
+                httpClient: widget.httpClient,
+                isCurrent: current,
+                onAuthenticationFailure: _endSession,
+              ),
+            ),
     );
-    _sessionsRoute = route;
+    _accountRoute = route;
     unawaited(
       navigator.push(route).whenComplete(() {
-        if (_sessionsRoute == route) _sessionsRoute = null;
+        if (_accountRoute == route) _accountRoute = null;
       }),
     );
   }
@@ -536,9 +560,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _closeModules() {
-    final sessions = _sessionsRoute;
-    if (sessions != null && sessions.isActive) {
-      _navigator?.removeRoute(sessions);
+    final account = _accountRoute;
+    if (account != null && account.isActive) {
+      _navigator?.removeRoute(account);
     }
     final route = _modulesRoute;
     if (route != null && route.isActive) _navigator?.removeRoute(route);
@@ -632,6 +656,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       builder: (context) => OpenLinkPage(
         hostsFiles: _hostsFiles,
         hostsPhotos: _hostsPhotos,
+        hostsMusic: _hostsMusic,
         appNameForAddress: (text) {
           final app = _appForAddress(text);
           return app == null ? null : moduleDestination(app)?.name;
@@ -654,6 +679,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             // A browser tab shows its own confirmation. Never launch the pasted URL.
             if (_selectTab(module)) return null;
             return 'That app has no tab in Hub. Check Settings → Modules.';
+          }
+          if (_musicPath(text) case final path?) {
+            if (await _showWebRoute('music', path)) return null;
+            return 'Music is unavailable in this household.';
           }
           if (_photosPath(text) case final path?) {
             // This page closes itself next; a page opened before that would close instead.
@@ -743,6 +772,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (current() && !_selectIncomingTab(module)) {
           message = 'That app has no tab in Hub. Check Settings → Modules.';
         }
+      } else if (musicTrackPath(web, widget.session.server.origin)
+          case final path?) {
+        if (current()) message = await _openIncomingTrack(path);
       } else if (_photosPath(web) case final path?) {
         if (current()) _showPhotos(path);
       } else if (widget.loadHostPage == null) {
@@ -786,6 +818,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
     final module = _appForAddress(link);
     if (module != null && current() && _selectIncomingTab(module)) return null;
+    if (musicTrackPath(link, widget.session.server.origin) case final path?) {
+      if (!current()) return null;
+      return _openIncomingTrack(path);
+    }
     if (_photosPath(link) case final path?) {
       if (current()) _showPhotos(path);
       return null;
@@ -903,6 +939,22 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _nativeMountFor(_photosId).openRoute(path);
   }
 
+  Future<String?> _openIncomingTrack(String path) async {
+    if (_hostsMusic) {
+      _closeModules();
+      if (await _showWebRoute('music', path)) return null;
+    }
+    return 'Music is unavailable in this household.';
+  }
+
+  bool get _hostsMusic =>
+      widget.loadHostPage != null &&
+      moduleDestinations(_modules.value ?? const <ModuleItem>[])
+          .any((m) => m.id == 'music');
+
+  String? _musicPath(String text) =>
+      _hostsMusic ? musicTrackPath(text, widget.session.server.origin) : null;
+
   bool get _hostsFiles =>
       widget.loadHostPage != null &&
       moduleDestinations(_modules.value ?? const <ModuleItem>[])
@@ -929,7 +981,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       final address = addressInMessage(text) ?? text;
       final app = _appForAddress(address);
       if ((app == null || moduleDestination(app) == null) &&
-          _photosPath(address) == null) {
+          _photosPath(address) == null &&
+          _musicPath(address) == null) {
         final earlier = _linkRoute;
         if (earlier != null && earlier.isActive) {
           _linkRun++;
@@ -1052,7 +1105,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final id = handoff.moduleId;
     if (!_isCurrentHousehold(handoff.householdId) ||
         widget.loadHostPage == null ||
-        !_webModules.contains(id) ||
+        id != _filesId ||
         !moduleDestinations(_modules.value ?? const <ModuleItem>[])
             .any((module) => module.id == id)) {
       return false;
@@ -1068,19 +1121,20 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
-  /// Shows [path] in the Files page and selects it; false when Files is no longer a destination
-  /// of this account's household or the account is being changed.
-  Future<bool> _showFilesRoute(String path) async {
+  Future<bool> _showFilesRoute(String path) => _showWebRoute(_filesId, path);
+
+  Future<bool> _showWebRoute(String id, String path) async {
     if (!mounted ||
         _signingOut ||
         _switching != null ||
         widget.loadHostPage == null ||
+        !_webModules.contains(id) ||
         !moduleDestinations(_modules.value ?? const <ModuleItem>[])
-            .any((module) => module.id == _filesId)) {
+            .any((module) => module.id == id)) {
       return false;
     }
-    final mount = _mountFor(_filesId);
-    setState(() => _open = _filesId);
+    final mount = _mountFor(id);
+    setState(() => _open = id);
     await mount.openRoute(path);
     return true;
   }
@@ -1088,6 +1142,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (_open == 'music') unawaited(_mounts[_open]?.refreshRoute());
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
     }
@@ -1237,6 +1292,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       },
       notify: false,
     );
+    _refreshOnEntry(open);
     setState(() {
       _problem = null;
       _open = open;
@@ -1311,6 +1367,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         session: widget.session,
         httpClient: widget.httpClient,
         switchTo: _switchHousehold,
+        openMembers: (household) => _openAccountPage(household: household),
         onSignInAgain: widget.onSignInAgain,
         onAuthenticationFailure: _endSession,
       ),
@@ -1340,7 +1397,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           StubeValueTile(
             title: 'Sessions and devices',
             value: 'Review sign-ins or sign out another device',
-            onTap: _openSessions,
+            onTap: _openAccountPage,
           ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(
@@ -1357,6 +1414,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             httpClient: widget.httpClient,
             onAuthenticationFailure: _endSession,
           ),
+          const StubeLicensesTile(appName: 'Stube Hub'),
         ],
       ),
     );
@@ -1426,7 +1484,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       StubeScaffold(
         destinations: destinations,
         current: current,
-        onSelected: (index) => setState(() => _open = ids[index]),
+        onSelected: (index) => _selectDestination(ids[index]),
         aboveNavigation: _progressTray(modules),
       ),
     );

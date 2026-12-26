@@ -14,6 +14,7 @@ import 'package:stube_module/module_web_view.dart';
 import 'package:stube_ui/stube_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'support/bundled_font.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
@@ -22,23 +23,14 @@ import 'support/webview_platform.dart';
 const _screens = {'files-page', 'modules', 'upload-progress'};
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
-const _fontFamily = 'Atkinson Hyperlegible Next';
 const _key = ValueKey('general-screen-capture');
 
 void main() {
   final output = Platform.environment['GENERAL_SCREEN_EXPORT_DIR'];
   const screen = String.fromEnvironment('GENERAL_SCREEN');
-  final fontPath =
-      Platform.environment['GENERAL_SCREEN_EXPORT_FONT'] ??
-      '/System/Library/Fonts/Supplemental/Arial.ttf';
 
   setUp(() async {
-    final font = await File(fontPath).readAsBytes();
-    for (final family in [_fontFamily, 'Roboto']) {
-      await (FontLoader(
-        family,
-      )..addFont(Future.value(ByteData.sublistView(font)))).load();
-    }
+    await loadBundledFont();
     final flutterRoot = Platform.environment['FLUTTER_ROOT'];
     if (flutterRoot == null) {
       fail('Run this exporter through flutter so FLUTTER_ROOT is set.');

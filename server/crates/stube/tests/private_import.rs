@@ -428,3 +428,315 @@ async fn sync_report_rejects_former_member() {
     );
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_renames_on_request() {
+    let (f, user, agent, root) = setup().await;
+    let original = json!({"parent":root,"name":"Route.md","content":"online"});
+    let write = |token: &str, args: &Value| f.mcp_call(token, "files_write", args);
+    let first = write(&agent, &original);
+    assert_eq!(first.structured()["name"], "Route.md", "{}", first.text);
+    let problem = |value: &Value, status: u16, kind: &str| {
+        assert_eq!(value["status"], status);
+        assert_eq!(value["type"], format!("urn:stube:problem:{kind}"));
+    };
+    let mut fail = original.clone();
+    fail["on_conflict"] = json!("fail");
+    for input in [&original, &fail] {
+        problem(
+            write(&agent, input).tool_problem(),
+            409,
+            "files:name-conflict",
+        );
+    }
+
+    let mut overwrite = original.clone();
+    overwrite["on_conflict"] = json!("replace");
+    overwrite["content"] = json!("must not overwrite");
+    problem(write(&agent, &overwrite).tool_problem(), 400, "validation");
+
+    let mut args = json!({"parent":root,"name":"Route.md","content":"offline","on_conflict":"rename","idempotency_key":"copy-mcp"});
+    let sibling = write(&agent, &args);
+    assert_eq!(
+        sibling.structured()["name"],
+        "Route (1).md",
+        "{}",
+        sibling.text
+    );
+    assert_eq!(write(&agent, &args).structured(), sibling.structured());
+
+    let upload = f.rest_with_headers(
+        &user,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", "4".to_owned()),
+            ("Content-Type", "text/plain".to_owned()),
+        ],
+        Some("rest"),
+    );
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let request = json!({"parent":root,"name":"Route.md","blob":upload.body["blake3"],"on_conflict":"rename"});
+    let create = |token: &str, key: &str| {
+        f.rest_with_idempotency(
+            token,
+            "POST",
+            "/api/files/v1/files",
+            Some(request.clone()),
+            key,
+        )
+    };
+    let third = create(&user, "copy-rest");
+    assert_eq!(third.status, 201, "{}", third.text);
+    assert_eq!(third.body["name"], "Route (2).md");
+    assert_eq!(create(&user, "copy-rest").body, third.body);
+
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let outsider = f.token_for(other, "agent", SCOPES, "/mcp");
+    args["idempotency_key"] = json!("denied");
+    problem(write(&outsider, &args).tool_problem(), 404, "not-found");
+    let denied = create(&f.token_for(other, "user", SCOPES, "/api"), "denied-rest");
+    assert_eq!(denied.status, 404);
+    problem(&denied.body, 404, "not-found");
+    args["private_home_only"] = json!(true);
+    args["idempotency_key"] = json!("private");
+    problem(write(&agent, &args).tool_problem(), 403, "forbidden");
+
+    for (item, expected) in [
+        (first.structured(), "online"),
+        (sibling.structured(), "offline"),
+        (&third.body, "rest"),
+    ] {
+        let uuid = item["id"].as_str().unwrap().rsplit(':').next().unwrap();
+        let reply = f.rest(
+            &user,
+            "GET",
+            &format!("/api/files/v1/files/{uuid}/content"),
+            None,
+        );
+        assert_eq!(reply.text, expected);
+    }
+    let listing = f.mcp_call(&agent, "files_list", &json!({"folder":root}));
+    assert_eq!(listing.structured()["items"].as_array().unwrap().len(), 3);
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+fn stored_file(f: &Fixture, agent: &str, parent: &str, name: &str, bytes: &[u8]) -> Value {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let made = f.mcp_call(
+        agent,
+        "files_write",
+        &json!({
+            "parent":parent,"name":name,"content_base64":encoded,"idempotency_key":name
+        }),
+    );
+    assert!(made.structured()["id"].is_string(), "{}", made.text);
+    made.structured().clone()
+}
+
+fn download_path(id: &Value) -> String {
+    let file: stube_sdk::GlobalId = id.as_str().unwrap().parse().unwrap();
+    format!("/api/files/v1/files/{}/content", file.uuid())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_read_text_matches_rest_download() {
+    use base64::Engine as _;
+    let (f, owner, agent, root) = setup().await;
+    let text = stored_file(&f, &agent, &root, "note.txt", "Résumé\n".as_bytes());
+    let read = |token: &str, id: &Value| f.mcp_call(token, "files_read", &json!({"id":id}));
+    let reply = read(&agent, &text["id"]);
+    let rest = f.rest(&owner, "GET", &download_path(&text["id"]), None);
+    assert_eq!(rest.status, 200);
+    assert_eq!(reply.structured()["content"], rest.text, "{}", reply.text);
+    assert_eq!(
+        reply.body["result"]["_meta"]["dev.stube/provenance"],
+        json!({"trust":"untrusted","sources":[text["id"]]})
+    );
+    let limited = f.token("agent", "core:read", "/mcp", f.home);
+    assert_eq!(read(&limited, &text["id"]).status, 403);
+
+    let opaque = vec![0xfe; 1024 * 1024];
+    let file = stored_file(&f, &agent, &root, "scan.enc", &opaque);
+    let id = &file["id"];
+    let path = download_path(id);
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let user = f.token_for(member, "user", "files:read", "/api");
+    let reader = f.token_for(member, "agent", "files:read", "/mcp");
+    let share = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object":id,"subject":format!("stube:core:account:{}",member.uuid()),"role":"viewer"
+        })),
+        "invite",
+    );
+    assert_eq!(share.status, 201, "{}", share.text);
+    let rest = f.rest(&user, "GET", &path, None);
+    assert_eq!(rest.status, 200);
+    let result = read(&reader, id);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(result.structured()["content_base64"].as_str().unwrap())
+        .unwrap();
+    assert!(bytes == rest.bytes && bytes == opaque);
+    let response = resource(&f, &reader, id);
+    let blob = &response.body["result"]["contents"][0]["blob"];
+    assert_eq!(blob, &result.structured()["content_base64"]);
+    assert_eq!(
+        blake3::hash(&bytes).to_hex().as_str(),
+        file["blake3"].as_str().unwrap()
+    );
+    let revoke = format!("/api/v1/shares/{}", share.body["id"].as_str().unwrap());
+    assert_eq!(
+        f.rest_with_idempotency(&owner, "DELETE", &revoke, None, "remove")
+            .status,
+        204
+    );
+    assert_eq!(f.rest(&user, "GET", &path, None).status, 404);
+    assert_eq!(
+        resource(&f, &reader, id).body["error"]["data"]["type"],
+        "urn:stube:problem:not-found"
+    );
+    assert_eq!(
+        read(&reader, id).tool_problem()["type"],
+        "urn:stube:problem:not-found"
+    );
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_read_over_limit_is_payload_too_large() {
+    let (f, _, agent, root) = setup().await;
+    let file = stored_file(&f, &agent, &root, "large", &vec![0; 1024 * 1024 + 1]);
+    let read = f.mcp_call(&agent, "files_read", &json!({"id":file["id"]}));
+    assert_eq!(read.tool_problem()["status"], 413, "{}", read.text);
+    assert_eq!(
+        read.tool_problem()["type"],
+        "urn:stube:problem:payload-too-large"
+    );
+    assert!(
+        read.tool_problem()["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&download_path(&file["id"]))
+    );
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+fn resource(f: &Fixture, token: &str, id: &Value) -> parity::Reply {
+    let uri = id.as_str().unwrap();
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"resources/read",
+      "params":{"uri":uri,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities":{}}}})
+    .to_string();
+    parity::request(
+        &f.addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization".to_owned(), format!("Bearer {token}")),
+            ("Content-Type".to_owned(), "application/json".to_owned()),
+            (
+                "Accept".to_owned(),
+                "application/json, text/event-stream".to_owned(),
+            ),
+            ("MCP-Protocol-Version".to_owned(), "2026-07-28".to_owned()),
+            ("Mcp-Method".to_owned(), "resources/read".to_owned()),
+            ("Mcp-Name".to_owned(), uri.to_owned()),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ],
+        Some(&body),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resource_read_matches_rest_download() {
+    let (f, owner, agent, root) = setup().await;
+    let file = stored_file(&f, &agent, &root, "note", b"start");
+    let id = &file["id"];
+    let path = download_path(id);
+    for size in [4 * 1024 * 1024, 4 * 1024 * 1024 + 1] {
+        let text = "x".repeat(size);
+        let upload = f.rest_with_headers(
+            &owner,
+            "POST",
+            "/api/v1/uploads",
+            &[
+                ("Upload-Complete", "?1".to_owned()),
+                ("Upload-Length", size.to_string()),
+                ("Content-Type", "text/plain".to_owned()),
+            ],
+            Some(&text),
+        );
+        assert_eq!(upload.status, 201, "{}", upload.text);
+        let save = f.rest(
+            &owner,
+            "PUT",
+            &path,
+            Some(json!({"blob":upload.body["blake3"]})),
+        );
+        assert_eq!(save.status, 200, "{}", save.text);
+        let reply = resource(&f, &agent, id);
+        if size == 4 * 1024 * 1024 {
+            let rest = f.rest(&owner, "GET", &path, None);
+            assert_eq!(rest.status, 200);
+            let block = &reply.body["result"]["contents"][0];
+            assert_eq!(block["uri"], *id);
+            assert!(block["text"] == rest.text && rest.text == text);
+        } else {
+            assert_eq!(reply.body["error"]["code"], -32602);
+            assert_eq!(
+                reply.body["error"]["data"]["type"],
+                "urn:stube:problem:payload-too-large"
+            );
+            assert!(
+                reply.body["error"]["data"]["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&path)
+            );
+        }
+    }
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resource_read_without_view_is_invalid_params_not_found() {
+    let (f, _, agent, root) = setup().await;
+    let file = stored_file(&f, &agent, &root, "hidden", b"private");
+    let id = &file["id"];
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    f.join_other().await;
+    f.approve_client_in(f.account, parity::CLIENT, f.other)
+        .await;
+    for (user, reader) in [
+        (
+            f.token_for(other, "user", SCOPES, "/api"),
+            f.token_for(other, "agent", SCOPES, "/mcp"),
+        ),
+        (
+            f.token("user", SCOPES, "/api", f.other),
+            f.token("agent", SCOPES, "/mcp", f.other),
+        ),
+    ] {
+        assert_eq!(f.rest(&user, "GET", &download_path(id), None).status, 404);
+        let reply = resource(&f, &reader, id);
+        assert_eq!(reply.body["error"]["code"], -32602, "{}", reply.text);
+        assert_eq!(
+            reply.body["error"]["data"]["type"],
+            "urn:stube:problem:not-found"
+        );
+        assert_eq!(
+            f.mcp_call(&reader, "files_read", &json!({"id":id}))
+                .tool_problem()["status"],
+            404
+        );
+    }
+    Arc::into_inner(f).unwrap().stop().await;
+}
