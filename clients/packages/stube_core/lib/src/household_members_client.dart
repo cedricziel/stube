@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
@@ -47,7 +48,8 @@ final class HouseholdMembersClient {
       _api.listFormerHouseholdMembersAll().toList();
 
   /// Starts one single-use member invitation. Reuse it for retries.
-  MemberInvitation inviteMember() => MemberInvitation._(this);
+  MemberInvitation inviteMember({DateTime Function()? now}) =>
+      MemberInvitation._(this, now ?? DateTime.now);
 
   CoreApi get _api => CoreApi(_client);
 
@@ -64,8 +66,18 @@ final class HouseholdMembersClient {
 
 /// A confirmed member invitation bound to its original household and retry key.
 final class MemberInvitation {
-  MemberInvitation._(this._members)
-    : _household = _members.session.tokens.household;
+  MemberInvitation._(this._members, this._now)
+    : _started = _now(),
+      _household = _members.session.tokens.household;
+
+  final DateTime Function() _now;
+  final DateTime _started;
+
+  /// Allow a margin for transport and clock drift before gateway keys expire at 24 hours.
+  bool get expired {
+    final age = _now().difference(_started);
+    return age.isNegative || age >= const Duration(hours: 23);
+  }
 
   final HouseholdMembersClient _members;
   final String? _household;
@@ -87,6 +99,7 @@ final class MemberInvitation {
   /// Creates or recovers the same private link. Never log the result.
   Future<String> create() async {
     if (!_active) throw StateError('Household changed');
+    if (expired) throw TimeoutException('Invitation retry window ended');
     final response = await _members._client.post<Object?>(
       '/api/v1/household/invitations',
       body: {'role': 'member', 'max_uses': 1, 'expires_in_days': 7},

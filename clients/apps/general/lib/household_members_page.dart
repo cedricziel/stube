@@ -86,6 +86,14 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         TextButton(onPressed: _dismiss, child: const Text('Done')),
       ];
     }
+    if (_attempt?.expired == true) {
+      return [
+        const Text(
+          'Too late to retry safely. The first invitation may still be valid.',
+        ),
+        TextButton(onPressed: _dismiss, child: const Text('Done')),
+      ];
+    }
     if (_confirming) {
       return [
         Text('Invite a member to ${widget.household.name}?'),

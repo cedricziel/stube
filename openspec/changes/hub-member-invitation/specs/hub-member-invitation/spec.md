@@ -19,3 +19,7 @@ Hub SHALL offer the current household's owners and admins a confirmed member inv
 #### Scenario: Invalid response
 - **WHEN** the returned invitation points to another origin
 - **THEN** Hub withholds the share action
+
+#### Scenario: Retry window elapsed
+- **WHEN** a manager retries after the gateway's 24-hour replay window
+- **THEN** Hub sends no request under the expired key and requires separate confirmation for a new invitation
