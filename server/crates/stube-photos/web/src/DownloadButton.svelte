@@ -19,7 +19,7 @@
     api: ApiAccess;
     signal: AbortSignal;
     target: Target;
-    locale?: string;
+    locale?: string | undefined;
   } = $props();
 
   type Note = Outcome;

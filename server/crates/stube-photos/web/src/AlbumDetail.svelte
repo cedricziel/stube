@@ -4,11 +4,10 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
-  import DownloadButton from "./DownloadButton.svelte";
-  import { offersDownload } from "./download.ts";
-  import AddPhotos from "./AddPhotos.svelte";
+  import Download from "./Download.svelte";
+  import { offersDownload } from "./save-original.ts";
+  import Lazy from "./Lazy.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
-  import EditAlbumDialog from "./EditAlbumDialog.svelte";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
   import { uploading } from "./upload-context.ts";
@@ -355,7 +354,7 @@
     {/if}
     <!-- Last, so that it moves none of the buttons when the photos arrive. -->
     {#if status === "ready" && album && photos > 0 && offersDownload(ctx)}
-      <DownloadButton {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
+      <Download {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
     {/if}
   </div>
   {#if status === "loading"}
@@ -364,34 +363,58 @@
     <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
     {#if album.role !== "owner" && ownerName}<p class="owner">Shared by {ownerName}</p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
-    <EditAlbumDialog
-      bind:open={editing}
-      {api}
-      {signal}
-      {album}
-      onsaved={saved}
-      onrefresh={reread}
-    />
+    {@const opened = album}
+    <Lazy
+      load={() => import("./EditAlbumDialog.svelte")}
+      wanted={editing}
+      reload={staged.length === 0}
+      onfailed={() => {
+        editing = false;
+      }}
+    >
+      {#snippet children({ default: EditAlbumDialog })}
+        <EditAlbumDialog
+          bind:open={editing}
+          {api}
+          {signal}
+          album={album ?? opened}
+          onsaved={saved}
+          onrefresh={reread}
+        />
+      {/snippet}
+    </Lazy>
     {#if offersAdding(album)}
       {@const target = album.id}
-      <AddPhotos
-        bind:open={adding}
-        bind:staged
-        {api}
-        {signal}
-        id={target}
-        title={album.title}
-        onadded={(message: string) => {
-          onadded?.(target);
-          if (album?.id !== target) return;
-          adds += 1;
-          onannounce(message);
-          void reread();
+      {@const name = album.title}
+      <Lazy
+        load={() => import("./AddPhotos.svelte")}
+        wanted={adding}
+        reload={staged.length === 0}
+        onfailed={() => {
+          adding = false;
         }}
-        onrefused={() => {
-          if (album?.id === target) void load(target);
-        }}
-      />
+      >
+        {#snippet children({ default: AddPhotos })}
+          <AddPhotos
+            bind:open={adding}
+            bind:staged
+            {api}
+            {signal}
+            id={target}
+            title={name}
+            onadded={(message: string) => {
+              onadded?.(target);
+              if (album?.id !== target) return;
+              adds += 1;
+              onannounce(message);
+              void reread();
+            }}
+            onrefused={() => {
+              if (album?.id === target) void load(target);
+            }}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
     {#key `${album.id}:${album.sort}:${String(adds)}`}
       <AlbumPhotos

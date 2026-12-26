@@ -25,11 +25,11 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 
 ### 4.2 Read the exact Mac entry
 
-- [ ] 4.2 Fail `same_bytes_do_not_hide_atomic_replacement` and `case_and_unicode_aliases_are_unavailable`. Read identity and bytes together from the sandboxed folder.
+- [x] 4.2 Fail `same_bytes_do_not_hide_atomic_replacement` and `case_and_unicode_aliases_are_unavailable`. Read identity and bytes together from the sandboxed folder.
 
 ### 4.3 Transfer once and stop promptly
 
-- [ ] 4.3 Fail `resume_requires_fresh_204_and_final_guard`, `interrupted_append_needs_new_consent_and_check_before_head` and `stop_during_check_returns_before_late_response`. Report confirmed offsets and stop without automatically resending bytes.
+- [x] 4.3 Fail `resume_requires_fresh_204_and_final_guard`, `interrupted_append_needs_new_consent_and_check_before_head` and `stop_during_check_returns_before_late_response`. Report confirmed offsets and stop without automatically resending bytes.
 
 ### 4.4 Show the consent decision
 

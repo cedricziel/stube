@@ -22,9 +22,9 @@
   } from "./albums.ts";
   import AlbumDetailScreen from "./AlbumDetail.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
+  import Lazy from "./Lazy.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
-  import LeftBehindAlbums from "./LeftBehindAlbums.svelte";
   import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
 
   let {
@@ -599,17 +599,21 @@
   aria-busy={status === "loading" || undefined}
 >
   {#if listing === "left"}
-    <LeftBehindAlbums
-      {api}
-      signal={controller.signal}
-      albums={leftBehind}
-      names={formers}
-      onback={backFromLeftBehind}
-      ondeleted={(id: string) => {
-        leftBehind = leftBehind.filter((album) => album.id !== id);
-      }}
-      {onannounce}
-    />
+    <Lazy load={() => import("./LeftBehindAlbums.svelte")} onback={backFromLeftBehind}>
+      {#snippet children({ default: LeftBehindAlbums })}
+      <LeftBehindAlbums
+        {api}
+        signal={controller.signal}
+        albums={leftBehind}
+        names={formers}
+        onback={backFromLeftBehind}
+        ondeleted={(id: string) => {
+          leftBehind = leftBehind.filter((album) => album.id !== id);
+        }}
+        {onannounce}
+      />
+      {/snippet}
+    </Lazy>
   {:else}
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>

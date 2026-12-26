@@ -23,7 +23,7 @@
     type TimelineAsset,
   } from "./timeline.ts";
   import { swipeStep, type Point } from "./swipe.ts";
-  import { saveOriginal } from "./download.ts";
+  import { saveOriginal } from "./save-original.ts";
   import { knownValue, leavesView, type StateFlag } from "./state.ts";
 
   let {

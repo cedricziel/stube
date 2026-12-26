@@ -330,6 +330,7 @@ describe("Download on the album screen", () => {
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
     await screen.findByText("Photos added to it show up here.");
 
+    await vi.dynamicImportSettled();
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
   });
 
@@ -342,6 +343,7 @@ describe("Download on the album screen", () => {
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
     await screen.findByRole("button", { name: /Edit/ });
 
+    await vi.dynamicImportSettled();
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
   });
 });
@@ -369,7 +371,7 @@ describe("Download on the timeline", () => {
     const bar = await selectJuly();
 
     expect(
-      within(bar).getByRole("button", { name: "Download" }),
+      await within(bar).findByRole("button", { name: "Download" }),
     ).not.toBeNull();
   });
 
@@ -388,7 +390,7 @@ describe("Download on the timeline", () => {
     const bar = await selectJuly();
 
     await fireEvent.click(
-      within(bar).getByRole("button", { name: "Download" }),
+      await within(bar).findByRole("button", { name: "Download" }),
     );
 
     await waitFor(() => {
@@ -402,6 +404,7 @@ describe("Download on the timeline", () => {
 
     const bar = await selectJuly();
 
+    await vi.dynamicImportSettled();
     expect(within(bar).queryByRole("button", { name: "Download" })).toBeNull();
   });
 });

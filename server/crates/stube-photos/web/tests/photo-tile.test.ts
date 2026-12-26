@@ -75,4 +75,18 @@ describe("PhotoTile", () => {
     render(PhotoTile, { asset, api, failed, ...place });
     expect(tile().textContent).toContain("Preview unavailable");
   });
+
+  it("marks_a_video_and_a_favourite", () => {
+    render(PhotoTile, {
+      asset: { ...asset, kind: "video", duration_ms: 65_000, favourite: true },
+      api,
+      failed: new SvelteSet<string>(),
+      ...place,
+    });
+
+    expect(tile().querySelector(".badge.video")?.textContent.trim()).toBe("1:05");
+    expect(tile().querySelector(".badge.favourite")).not.toBeNull();
+    expect(tile().getAttribute("aria-label")).toContain(", 1:05, favourite");
+  });
 });
+

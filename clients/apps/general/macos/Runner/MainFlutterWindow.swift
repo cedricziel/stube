@@ -110,13 +110,22 @@ private enum OfflineCopy {
     case "open":
       NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(name)])
       return nil
-    case "inspect", "install":
+    case "inspect", "reviewSnapshot", "install":
       guard let file = args["name"] as? String, !file.isEmpty, !file.hasPrefix("."),
         !file.contains("/"), !file.contains("\0")
       else { throw Failure.unavailable }
+      if call.method == "reviewSnapshot" {
+        guard args["identity"] as? String == identity,
+          let snapshot = try OfflineSnapshot.read(directory, file)
+        else { return nil }
+        return [
+          "name": snapshot.name, "identity": snapshot.identity,
+          "bytes": FlutterStandardTypedData(bytes: snapshot.data)
+        ] as [String: Any]
+      }
       if call.method == "inspect" {
-        guard let data = try snapshot(directory, file) else { return nil }
-        return FlutterStandardTypedData(bytes: data)
+        guard let snapshot = try OfflineSnapshot.read(directory, file) else { return nil }
+        return FlutterStandardTypedData(bytes: snapshot.data)
       }
       guard let bytes = args["bytes"] as? FlutterStandardTypedData, bytes.data.count <= 16 * 1024 * 1024
       else { throw Failure.unavailable }
@@ -146,34 +155,6 @@ private enum OfflineCopy {
     guard fsync(output) == 0 else { throw Failure.unavailable }
     if linkat(parent, temporary, directory, file, 0) == 0 { return true }
     guard errno == EEXIST else { throw Failure.unavailable }
-    return try snapshot(directory, file) == data
-  }
-
-  // Reject links and files replaced or changed while the descriptor was open.
-  static func snapshot(_ directory: Int32, _ file: String) throws -> Data? {
-    let existing = openat(directory, file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    guard existing >= 0 else { return nil }
-    defer { Darwin.close(existing) }
-    var info = stat()
-    guard fstat(existing, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-      info.st_nlink == 1, info.st_size >= 0, info.st_size <= 16 * 1024 * 1024
-    else { return nil }
-    // APFS can open a different spelling of the requested entry.
-    var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-    guard fcntl(existing, F_GETPATH, &path) == 0,
-      let actual = String(validatingUTF8: path)?.split(separator: "/").last,
-      actual.utf8.elementsEqual(file.utf8)
-    else { return nil }
-    let handle = FileHandle(fileDescriptor: existing, closeOnDealloc: false)
-    let data = try handle.read(upToCount: Int(info.st_size) + 1) ?? Data()
-    var after = stat()
-    guard data.count == Int(info.st_size),
-      fstatat(directory, file, &after, AT_SYMLINK_NOFOLLOW) == 0,
-      after.st_dev == info.st_dev, after.st_ino == info.st_ino, after.st_nlink == 1,
-      after.st_size == info.st_size,
-      after.st_ctimespec.tv_sec == info.st_ctimespec.tv_sec,
-      after.st_ctimespec.tv_nsec == info.st_ctimespec.tv_nsec
-    else { return nil }
-    return data
+    return try OfflineSnapshot.read(directory, file)?.data == data
   }
 }

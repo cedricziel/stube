@@ -54,9 +54,9 @@
   /** What can be said of the phones without opening the list; "Phone backups" when nothing can. */
   let summary = $state(untrack(() => last?.summary ?? "Phone backups"));
   let attention = $state(untrack(() => last?.attention ?? false));
-  // A change can move the line, which would close its open list; it is told after closing.
   /** Whether the line has had an answer; it is not shown before, so it never moves under a finger. */
   let known = $state(untrack(() => last !== undefined));
+  // A change can move the line, which would close its open list; it is told after closing.
   $effect(() => {
     if (known && !open) onstatus?.({ summary, attention });
   });
