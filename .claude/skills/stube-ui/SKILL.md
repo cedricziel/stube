@@ -184,3 +184,7 @@ The Tasks web window uses the shell session. Show confirmed rows only, refresh o
 The Tasks Chores view reads eligible names from the authorized household roster. Keep full dates as calendar dates on the client and send the displayed date on completion. Use the same refresh and denial handling as Shopping.
 
 Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
+
+### Photos phone reports
+
+In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.

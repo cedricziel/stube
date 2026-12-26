@@ -259,6 +259,28 @@ class OwnerAlbumContentsClient {
   /// Library reads disable this and return the 401 to their scoped caller.
   final bool endSessionOnAuthenticationFailure;
 
+  /// The latest ledger observation from each phone in this account and household.
+  Future<List<PhotosPhoneBackup>> listPhoneBackups() async {
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final page = await api.listPhoneBackups();
+    _checkCurrent();
+    return page.reports;
+  }
+
+  /// Publishes counts only in the household that owns the upload ledger.
+  Future<void> reportPhoneBackup(
+    String household,
+    PhotosPhoneBackup report,
+  ) async {
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    await api.reportPhoneBackup(
+      body: PhotosReportPhoneBackup(household: household, report: report),
+    );
+    _checkCurrent();
+  }
+
   /// Reads the photo or video a link names, as a Library item without its thumbnail version.
   Future<PhotosTimelineBucketItem> linkedPhoto(String assetId) async {
     final id = _localId(assetId, 'asset');

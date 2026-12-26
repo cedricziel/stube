@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart' show PhotosPhoneBackup;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_enrollment.dart';
@@ -15,6 +16,7 @@ import 'backup/foreground_run.dart';
 import 'backup/pending_continue.dart';
 import 'backup/restore_check.dart';
 import 'backup/screen_awake.dart';
+import 'phone_reports.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
@@ -45,6 +47,7 @@ class PhotosBackupPage extends StatefulWidget {
   const PhotosBackupPage({
     required this.resolve,
     this.backup,
+    this.readReports,
     this.now = DateTime.now,
     this.overdueNotice,
     super.key,
@@ -57,6 +60,9 @@ class PhotosBackupPage extends StatefulWidget {
   /// The account's backup, which the page sets up and starts; none shows the state only. The
   /// caller owns it: the page never closes it.
   final PhotosBackup? backup;
+
+  /// Account-bound reports are available even before this phone is enrolled.
+  final Future<List<PhotosPhoneBackup>> Function()? readReports;
 
   /// Keeps the screen on for a run on Android.
   final ScreenAwake screen;
@@ -598,8 +604,21 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final found = _found;
     final controller = _controller;
     final backup = widget.backup;
+    final actions = <Widget>[
+      if (widget.readReports case final read?)
+        TextButton(
+          onPressed: () => _openOver(
+            name: 'photos.backup.reports',
+            title: 'Phone backups',
+            body: (_) =>
+                PhoneReports(read: read, now: widget.now, localId: _deviceId),
+          ),
+          child: const Text('Phone backups'),
+        ),
+    ];
     if (found is BackupEnrolled && controller != null) {
       return PhotosBackupStatusScreen(
+        actions: actions,
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
@@ -650,7 +669,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Backup')),
+      appBar: AppBar(title: const Text('Backup'), actions: actions),
       body: SafeArea(
         child: switch (found) {
           null || BackupEnrolled() => const StubeLoading(

@@ -7,11 +7,13 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
 
+import '../import/landing_files_adapter.dart' show LandingGuard;
 import 'automatic_backup.dart';
 import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_news.dart';
 import 'backup_policy.dart';
+import 'backup_status_reader.dart';
 import 'current_household.dart';
 import 'existing_device_folders.dart';
 import 'files_target.dart';
@@ -487,6 +489,7 @@ final class ForegroundBackup {
       ),
       observer: tellingBackupNews(observer, session.record.accountKey),
       lockSteps: _thenPhoneAlbums(
+        origin,
         ledger,
         deviceId,
         () => _checkRestore(ledger, deviceId, files),
@@ -500,6 +503,7 @@ final class ForegroundBackup {
   // under the run's lock so that one run at a time writes their record. What fails is tried
   // again after a later run; the backup itself does not depend on it.
   RunLockSteps _thenPhoneAlbums(
+    RunOrigin origin,
     BackupLedger ledger,
     String deviceId,
     Future<void> Function() checkRestore,
@@ -538,6 +542,22 @@ final class ForegroundBackup {
           withVideos: withVideos,
           stopped: stopped,
         );
+        // A refused destination or session must not cause a network request.
+        // Publish only completed scans and known interruptions during scanning.
+        final reportable = switch (ended.stopReason) {
+          null ||
+          'no-library-access' ||
+          'library-scan-failed' ||
+          'waiting-for-original' ||
+          'waiting-for-location' ||
+          'waiting-for-space' ||
+          'cannot-open' ||
+          'system-full' => true,
+          _ => false,
+        };
+        if (reportable && !stopped() && isCurrent()) {
+          await _report(origin, ledger, deviceId, stopped);
+        }
         if (ended.stopReason != null || stopped()) return;
         bool over() => stopped() || !isCurrent();
         try {
@@ -582,6 +602,60 @@ final class ForegroundBackup {
         }
       },
     );
+  }
+
+  Future<void> _report(
+    RunOrigin origin,
+    BackupLedger ledger,
+    String deviceId,
+    bool Function() stopped,
+  ) async {
+    bool current() => !stopped() && isCurrent();
+    try {
+      final device = (await ledger.devices()).singleWhere(
+        (d) => d.id == deviceId,
+      );
+      final status = await ledger.readStatus(deviceId, listLimit: 0);
+      if (origin == RunOrigin.scheduled &&
+          !await AutomaticBackupSwitch(
+            durable,
+            backupScopeFor(session.record.server, session.record.accountId),
+          ).isOn()) {
+        return;
+      }
+      final saved = savedPolicy;
+      final rules = saved == null ? policy() : await saved();
+      if (rules == null ||
+          rules.decide('photo', await conditions(), origin: origin) !=
+              BackupDecision.proceed) {
+        return;
+      }
+      final client = OwnerAlbumContentsClient(
+        session: session,
+        httpClient: LandingGuard(
+          isCurrent: current,
+          timeout: const Duration(seconds: 3),
+        ).wrap(httpClient),
+        isCurrent: current,
+        onAuthenticationFailure: onAuthenticationFailure,
+      );
+      await client.reportPhoneBackup(
+        device.household,
+        PhotosPhoneBackup(
+          deviceId: deviceId,
+          observedMs: (clock ?? DateTime.now)().millisecondsSinceEpoch,
+          lastCompletedMs: status.lastCompletedRun?.millisecondsSinceEpoch,
+          completed: status.lastRunCompleted,
+          done: status.done,
+          failed: status.failed,
+          queued: status.queued,
+          skipped: status.leftOut,
+          unreadShared: status.unreadShared,
+        ),
+      );
+    } on Object {
+      // The next run sends a fresh snapshot, even after an offline run or an older server.
+    }
   }
 
   // Under the run's lock, so one check of the account runs at a time.
