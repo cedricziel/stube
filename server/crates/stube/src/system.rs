@@ -59,6 +59,9 @@ pub enum UpdateOutcome {
     /// A destination is configured but could not take the copy, and the update went on
     /// because the administrator allowed it.
     WithoutCopy,
+    /// The update reached the server without `stube upgrade` having run for it (old Compose
+    /// files with a new image, a single container), so no copy was made. The server says so.
+    NoStep,
 }
 
 /// The record `stube upgrade` left, or `None` when there is none or it cannot be read.

@@ -339,3 +339,30 @@ async fn an_update_without_a_copy_is_reported() {
     let said = f.mcp_call(&agent, "core_backup_status", &serde_json::json!({}));
     assert_eq!(said.structured()["last_update"]["outcome"], "without_copy");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_without_the_step_is_reported() {
+    let f = fixture().await;
+    let file = f.data_dir().join("update.json");
+    set_instance_admin(&f, true).await;
+    let token = web(&f, f.account).await;
+    let record =
+        serde_json::json!({"at": "2026-12-26T10:30:00Z", "outcome": "no_step", "reason": null});
+    // While a start is still migrating the record carries a mark that the API never returns.
+    let mut marked = record.clone();
+    marked["in_progress"] = true.into();
+    std::fs::write(&file, marked.to_string()).unwrap();
+
+    let reply = f.rest(&token, "GET", PATH, None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(
+        serde_json::from_str::<Value>(&reply.text).unwrap()["last_update"],
+        record
+    );
+
+    // MCP gives the same answer, and its output schema admits the value.
+    f.approve_client(f.account, "stube-app").await;
+    let agent = session(&f, f.account, "stube-app", true, None).await.0;
+    let said = f.mcp_call(&agent, "core_backup_status", &serde_json::json!({}));
+    assert_eq!(said.structured()["last_update"], record);
+}
