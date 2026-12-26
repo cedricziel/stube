@@ -28,7 +28,17 @@ class _Tasks extends StatefulWidget {
   State<_Tasks> createState() => _TasksState();
 }
 
+typedef _ListInfo = ({String id, String name, int revision});
+
+enum _Edit { create, rename }
+
 class _TasksState extends State<_Tasks> {
+  final listName = TextEditingController();
+  List<_ListInfo> lists = [];
+  bool originalApi = false;
+  String? selected;
+  _Edit? editing;
+  _ListInfo? original;
   final label = TextEditingController();
   final due = TextEditingController();
   bool weekly = false, visible = false, busy = false, denied = false;
@@ -61,15 +71,57 @@ class _TasksState extends State<_Tasks> {
   @override
   void dispose() {
     lifecycle.dispose();
+    listName.dispose();
     label.dispose();
     due.dispose();
     super.dispose();
   }
 
   void clearDraft() {
+    weekly = false;
     label.clear();
     due.clear();
     assignee = null;
+  }
+
+  Future<void> discoverLists() async {
+    if (originalApi) return;
+    final available = <_ListInfo>[];
+    try {
+      await widget.api
+          .pages(
+            '/api/tasks/v1/lists',
+            item: (value) {
+              final row = value as Map<String, dynamic>;
+              return (
+                id: row['id'] as String,
+                name: row['name'] as String,
+                revision: row['revision'] as int,
+              );
+            },
+          )
+          .forEach(available.add);
+    } on StubeProblem catch (e) {
+      // Never redirect a selected list or its retry to the original defaults.
+      if (selected != null ||
+          available.isNotEmpty ||
+          e.status != 404 ||
+          e.type != 'urn:stube:problem:not-found') {
+        rethrow;
+      }
+      originalApi = true;
+      return;
+    }
+    if (!mounted) return;
+    final id = selected ?? available.first.id;
+    final current = available.singleWhere((row) => row.id == id);
+    lists = available;
+    selected = id;
+    if (original != null && current.revision != original!.revision) {
+      endEdit();
+      retry = null;
+      notice = 'The list changed. Check it again.';
+    }
   }
 
   Future<void> refresh({String? message}) async {
@@ -85,10 +137,24 @@ class _TasksState extends State<_Tasks> {
       notice = message;
     });
     try {
-      final api = TasksApi(widget.api);
-      final items = await api.listShoppingAll().toList();
+      await discoverLists();
       if (!mounted) return;
-      final weeklyRows = await api.listChoresAll().toList();
+      final query = {'list_id': selected};
+      final items = await widget.api
+          .pages(
+            '/api/tasks/v1/shopping',
+            query: query,
+            item: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+          )
+          .toList();
+      if (!mounted) return;
+      final weeklyRows = await widget.api
+          .pages(
+            '/api/tasks/v1/chores',
+            query: query,
+            item: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
+          )
+          .toList();
       if (!mounted) return;
       final roster = await widget.api.get<HouseholdMembers>(
         '/api/v1/household/members',
@@ -141,6 +207,9 @@ class _TasksState extends State<_Tasks> {
       return false;
     }
     denied = true;
+    lists = [];
+    selected = null;
+    endEdit();
     shopping = null;
     chores = [];
     names = {};
@@ -153,6 +222,7 @@ class _TasksState extends State<_Tasks> {
     String path,
     Map<String, Object> body, {
     bool add = false,
+    _Edit? edit,
     ShoppingItem? item,
     WeeklyChore? chore,
   }) {
@@ -163,7 +233,7 @@ class _TasksState extends State<_Tasks> {
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
     final started = DateTime.now();
-    final send = item != null
+    final send = item != null || edit == _Edit.rename
         ? widget.api.put<Object?>
         : widget.api.post<Object?>;
     Future<void> save() async {
@@ -176,6 +246,7 @@ class _TasksState extends State<_Tasks> {
       if (DateTime.now().difference(started) >= const Duration(hours: 24)) {
         busy = false;
         clearDraft();
+        endEdit();
         await refresh(
           message: 'Retry expired. Check the list before trying again.',
         );
@@ -183,8 +254,17 @@ class _TasksState extends State<_Tasks> {
       }
       String? message;
       try {
-        await send('/api/tasks/v1/$path', body: body, idempotencyKey: key);
+        final result = await send(
+          '/api/tasks/v1/$path',
+          body: body,
+          idempotencyKey: key,
+        );
         if (!mounted) return;
+        if (edit != null) {
+          selected = (result as Map<String, dynamic>)['id'] as String;
+          if (edit == _Edit.create) clearDraft();
+          endEdit();
+        }
         if (add) clearDraft();
       } catch (e) {
         if (!mounted) return;
@@ -224,25 +304,56 @@ class _TasksState extends State<_Tasks> {
     unawaited(save());
   }
 
+  void endEdit() {
+    original = null;
+    editing = null;
+    listName.clear();
+  }
+
+  void beginEdit(_Edit mode) {
+    setState(() {
+      editing = mode;
+      notice = null;
+      original = mode == _Edit.rename
+          ? lists.singleWhere((row) => row.id == selected)
+          : null;
+      listName.text = original?.name ?? '';
+    });
+  }
+
+  void saveName() {
+    final name = listName.text.trim();
+    if (name.isEmpty || name.runes.length > 80) {
+      setState(() => notice = 'Enter a list name of 1–80 characters.');
+      return;
+    }
+    final row = original;
+    write(row == null ? 'lists' : 'lists/${row.id}', {
+      'name': name,
+      if (row != null) 'revision': row.revision,
+    }, edit: editing);
+  }
+
   void add() {
     final text = label.text.trim();
     final date = due.text.trim();
     if (text.isEmpty || weekly && (assignee == null || date.isEmpty)) {
       setState(
         () => notice = weekly
-            ? 'Enter a chore, date and assignee.'
-            : 'Enter an item.',
+            ? 'Enter a task, date and assignee.'
+            : 'Enter a task.',
       );
       return;
     }
     if (weekly) {
       write('chores', {
+        'list_id': ?selected,
         'title': text,
         'due_on': date,
         'assignee': assignee!,
       }, add: true);
     } else {
-      write('shopping', {'label': text}, add: true);
+      write('shopping', {'label': text, 'list_id': ?selected}, add: true);
     }
   }
 
@@ -260,25 +371,54 @@ class _TasksState extends State<_Tasks> {
     }
     final enabled = !busy && retry == null;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    Widget itemTile(ShoppingItem item) => ListTile(
+      title: Text(item.label),
+      trailing: TextButton(
+        onPressed: enabled
+            ? () => write('shopping/${item.id}/checked', {
+                'checked': !item.checked,
+                'revision': item.revision,
+              }, item: item)
+            : null,
+        child: Text(item.checked ? 'Undo' : 'Done'),
+      ),
+    );
+
     return ListView(
       padding: EdgeInsets.all(tokens.space4),
       children: [
+        if (items != null && !originalApi && editing == null)
+          DropdownButton<String>(
+            icon: const StubeIcon('chevron-down'),
+            value: selected,
+            itemHeight: null,
+            isExpanded: true,
+            items: [
+              for (final row in lists)
+                DropdownMenuItem(value: row.id, child: Text(row.name)),
+            ],
+            onChanged: enabled
+                ? (id) {
+                    if (id == null || id == selected) return;
+                    selected = id;
+                    clearDraft();
+                    unawaited(refresh());
+                  }
+                : null,
+          ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
-          spacing: tokens.space2,
           children: [
-            if (items != null)
-              ChoiceChip(
-                label: const Text('Weekly chore'),
-                selected: weekly,
-                onSelected: enabled
-                    ? (value) => setState(() {
-                        weekly = value;
-                        clearDraft();
-                        notice = null;
-                      })
-                    : null,
+            if (items != null && !originalApi && editing == null) ...[
+              TextButton(
+                onPressed: enabled ? () => beginEdit(_Edit.create) : null,
+                child: const Text('New list'),
               ),
+              TextButton(
+                onPressed: enabled ? () => beginEdit(_Edit.rename) : null,
+                child: const Text('Rename'),
+              ),
+            ],
             TextButton(
               onPressed: busy ? null : refresh,
               child: const Text('Refresh'),
@@ -288,11 +428,46 @@ class _TasksState extends State<_Tasks> {
         if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
         if (retry != null)
           FilledButton(onPressed: retry, child: const Text('Retry')),
-        if (items != null) ...[
+        if (items != null && editing != null) ...[
+          TextField(
+            controller: listName,
+            enabled: enabled,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'List name'),
+            onSubmitted: enabled ? (_) => saveName() : null,
+          ),
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: enabled
+                    ? () => setState(() {
+                        endEdit();
+                        notice = null;
+                      })
+                    : null,
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: enabled ? saveName : null,
+                child: Text(editing == _Edit.create ? 'Create' : 'Save'),
+              ),
+            ],
+          ),
+        ] else if (items != null) ...[
           TextField(
             controller: label,
             enabled: enabled,
-            decoration: InputDecoration(labelText: weekly ? 'Chore' : 'Item'),
+            decoration: const InputDecoration(labelText: 'Task'),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ChoiceChip(
+              label: const Text('Repeat weekly'),
+              selected: weekly,
+              onSelected: enabled
+                  ? (value) => setState(() => weekly = value)
+                  : null,
+            ),
           ),
           if (weekly) ...[
             TextField(
@@ -303,6 +478,7 @@ class _TasksState extends State<_Tasks> {
               ),
             ),
             DropdownButton<String>(
+              icon: const StubeIcon('chevron-down'),
               value: assignee,
               hint: const Text('Assigned to'),
               isExpanded: true,
@@ -321,22 +497,10 @@ class _TasksState extends State<_Tasks> {
           SizedBox(height: tokens.space2),
           FilledButton(
             onPressed: enabled ? add : null,
-            child: Text(weekly ? 'Assign weekly' : 'Add'),
+            child: const Text('Add'),
           ),
           for (final item in items)
-            ListTile(
-              title: Text(item.label),
-              subtitle: item.checked ? const Text('Bought') : null,
-              trailing: TextButton(
-                onPressed: enabled
-                    ? () => write('shopping/${item.id}/checked', {
-                        'checked': !item.checked,
-                        'revision': item.revision,
-                      }, item: item)
-                    : null,
-                child: Text(item.checked ? 'Undo' : 'Buy'),
-              ),
-            ),
+            if (!item.checked) itemTile(item),
           for (final chore in chores)
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -362,6 +526,25 @@ class _TasksState extends State<_Tasks> {
                 ),
               ],
             ),
+          if (items.any((item) => item.checked)) ...[
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                tokens.space4,
+                tokens.space4,
+                tokens.space4,
+                tokens.space2,
+              ),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  'Completed',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ),
+            for (final item in items)
+              if (item.checked) itemTile(item),
+          ],
         ],
       ],
     );
