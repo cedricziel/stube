@@ -22,7 +22,7 @@ On the sign-in screen, tap **Use a different address** and then **Saved servers*
 
 Files keeps one previous distinct save for files in your Home. It counts toward storage. Another change replaces that save, even if an editor or an autosave made it. Copies start without history. Moving a file out of Home or permanently deleting it removes its history. Keep a separate backup for older versions.
 
-To recover a file such as a household budget, select it in **Home** and open **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
+To recover a file such as a household budget, press and hold it in **Home**, then tap **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
 
 If someone saved another change while you were deciding, choose **Refresh history** and check the new details. After a restore, **Undo restore** lets you bring back the contents you just replaced until someone saves another change.
 
@@ -39,6 +39,8 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
 To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
+
+To save a managed folder, open it with no file selected and choose **Details → Download ZIP**. Pick a private destination outside any synced folders. Extract the ZIP and open the files with your usual apps. See [Take directions offline](offline-directions.md) for a practice run. A ZIP saves a copy without the desktop export’s automatic checksum comparison.
 
 While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs. Tap the arrow beside the progress bar (**Return to Files**) to go back to the same folder without reloading Files. The row disappears when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
 
