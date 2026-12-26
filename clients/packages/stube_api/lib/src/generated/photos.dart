@@ -194,6 +194,15 @@ class PhotosApi {
     decode: (json) => PhotosLookupResult.fromJson(json as Map<String, dynamic>),
   );
 
+  /// markAlbumSeen
+  Future<void> markAlbumSeen({
+    required String id,
+    required PhotosAlbumSeen body,
+  }) => _client.post<void>(
+    '/api/photos/v1/albums/${id}/seen',
+    body: body.toJson(),
+  );
+
   /// removeAlbumAssets
   Future<PhotosRemovedAssets> removeAlbumAssets({
     required String id,

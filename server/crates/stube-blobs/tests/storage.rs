@@ -15,6 +15,7 @@ use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
+use stube_sdk::Blobs as _;
 use stube_sdk::authz::Authz;
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
@@ -689,4 +690,124 @@ async fn stale_instance_admin_is_step_up_required() {
 
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["type"], "urn:stube:problem:step-up-required");
+}
+
+const GIB: u64 = 1 << 30;
+
+/// The blob store as a module sees it for one household's people, on a disk with
+/// `free` bytes.
+struct Spaces {
+    world: World,
+    free: Arc<std::sync::atomic::AtomicU64>,
+    blobs: stube_blobs::handle::ModuleBlobs,
+    _staging: tempfile::TempDir,
+}
+
+impl Spaces {
+    async fn new(free: u64) -> Self {
+        let world = World::new().await;
+        let staging = tempfile::tempdir().unwrap();
+        let free = Arc::new(std::sync::atomic::AtomicU64::new(free));
+        let store = BlobStore::new(
+            world.test_db.db().clone(),
+            Backend::in_memory(staging.path().to_path_buf()).with_free_space(Arc::clone(&free)),
+            StoreSettings::from(&BlobsConfig::default()),
+        );
+        let builtins = stube_authz::builtins::builtins();
+        let schema =
+            stube_authz::schema::compile(builtins.iter().map(|def| ("core", def))).unwrap();
+        let authz: Arc<dyn Authz> = Arc::new(stube_authz::engine::Engine::new(Arc::new(schema)));
+        let blobs = store.for_module("files", authz);
+        Self {
+            world,
+            free,
+            blobs,
+            _staging: staging,
+        }
+    }
+
+    fn scope(&self, account: AccountId, role: Role) -> stube_sdk::TxScope {
+        let principal = self.world.principal(account, role, &["core:write"]);
+        stube_sdk::TxScope::from_principal(&principal).unwrap()
+    }
+
+    /// Used and available as `account` is told them.
+    async fn told(&self, account: AccountId, role: Role) -> (u64, u64) {
+        let scope = self.scope(account, role);
+        let space = self.blobs.space(&scope).await.unwrap().unwrap();
+        (space.used, space.available)
+    }
+
+    async fn put(&self, account: AccountId, role: Role, content: &'static [u8]) {
+        let scope = self.scope(account, role);
+        let body: stube_sdk::ByteStream = Box::pin(futures_util::stream::once(async move {
+            Ok(bytes::Bytes::from_static(content))
+        }));
+        self.blobs.put(&scope, body, None, None).await.unwrap();
+    }
+
+    async fn quota(&self, account: Option<AccountId>, limit: i64) {
+        let mut tx = self.world.tx().await;
+        sqlx::query(
+            "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+             VALUES ($1, $2, $3, gen_random_uuid())",
+        )
+        .bind(self.world.household.uuid())
+        .bind(account.map(|a| a.uuid()))
+        .bind(limit)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_member_is_told_nothing_that_depends_on_what_others_hold() {
+    let spaces = Spaces::new(5 * GIB + 123).await;
+    let (owner, member) = (spaces.world.owner, spaces.world.member);
+    spaces.quota(None, 100).await;
+    spaces.put(owner, Role::Owner, b"held by the owner").await;
+
+    // The owner manages the household and sees what is left of its quota.
+    assert_eq!(spaces.told(owner, Role::Owner).await, (17, 83));
+    let start = spaces.told(member, Role::Member).await;
+    assert_eq!(start, (0, 5 * GIB), "no household figure for a member");
+
+    // The same figures change for bytes the household already has as for new ones.
+    spaces.put(member, Role::Member, b"held by the owner").await;
+    let duplicate = spaces.told(member, Role::Member).await;
+    spaces.put(member, Role::Member, b"seventeen other b").await;
+    let new = spaces.told(member, Role::Member).await;
+    assert_eq!(
+        (duplicate.0 - start.0, start.1 - duplicate.1),
+        (new.0 - duplicate.0, duplicate.1 - new.1)
+    );
+
+    // Their own quota is theirs to see.
+    spaces.quota(Some(member), 50).await;
+    assert_eq!(spaces.told(member, Role::Member).await, (34, 16));
+}
+
+#[tokio::test]
+async fn only_a_manager_is_told_the_free_disk_to_the_byte() {
+    let spaces = Spaces::new(5 * GIB + 123).await;
+    let (owner, member) = (spaces.world.owner, spaces.world.member);
+
+    assert_eq!(spaces.told(owner, Role::Owner).await.1, 5 * GIB + 123);
+    assert_eq!(spaces.told(member, Role::Member).await.1, 5 * GIB);
+
+    spaces
+        .free
+        .store(GIB - 1, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(spaces.told(owner, Role::Owner).await.1, GIB - 1);
+    assert_eq!(spaces.told(member, Role::Member).await.1, 0);
+}
+
+#[tokio::test]
+async fn nobody_acting_is_told_no_figures() {
+    let spaces = Spaces::new(GIB).await;
+    let scope = stube_sdk::TxScope::for_job(spaces.world.household, "files.test");
+
+    assert_eq!(spaces.blobs.space(&scope).await.unwrap(), None);
 }

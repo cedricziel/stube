@@ -500,6 +500,16 @@ When a person who had to add a sign-in method has added it and has no unused rec
 - **WHEN** a person who has unused codes adds a method
 - **THEN** there is no offer
 
+#### Scenario: Web settings
+
+- **WHEN** an account with no unused code opens security settings in the web client
+- **THEN** it is told so, and creating a set asks for no confirmation
+
+#### Scenario: Old codes
+
+- **WHEN** a new set replaces no unused code
+- **THEN** neither the pages nor the web client say that old codes stop working
+
 #### Scenario: No code at hand
 
 - **WHEN** a person opens the recovery-code sign-in page

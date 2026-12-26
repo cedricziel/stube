@@ -587,6 +587,8 @@ struct RecoveryCodesPage {
     codes: Vec<String>,
     download: String,
     next: String,
+    /// Whether this set replaced codes that still worked.
+    replaced: bool,
 }
 
 #[derive(Template)]
@@ -1576,13 +1578,15 @@ async fn recovery_codes(
         Ok(session) => session,
         Err(refused) => return refused,
     };
-    match pages
-        .0
-        .login
-        .recovery_codes()
-        .regenerate(session.account)
-        .await
-    {
+    let recovery = pages.0.login.recovery_codes();
+    let replaced = match recovery.has_unused(session.account).await {
+        Ok(unused) => unused,
+        Err(error) => {
+            tracing::error!(%error, "could not look for recovery codes");
+            return unavailable();
+        }
+    };
+    match recovery.regenerate(session.account).await {
         Ok(codes) => {
             let codes: Vec<String> = codes
                 .iter()
@@ -1595,6 +1599,7 @@ async fn recovery_codes(
                 codes,
                 download,
                 next,
+                replaced,
             };
             let mut response = render(&page, StatusCode::OK);
             response

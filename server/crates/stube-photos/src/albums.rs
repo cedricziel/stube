@@ -75,6 +75,11 @@ pub(crate) struct Album {
     /// The owner, `stube:core:account:<uuid>`; their name is in the household's member list.
     /// Optional for clients, which may meet a server that does not send it yet.
     pub(crate) owner: Option<String>,
+    /// The server's time of this read, what `POST …/seen` takes once the album was shown.
+    /// Optional for clients, which may meet a server that does not send it yet.
+    #[serde(with = "stube_sdk::time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(crate) read_at: Option<OffsetDateTime>,
     /// Who can view the album, told to whoever may add to it, so that they know whom they
     /// add for. Absent for everyone else.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,6 +257,7 @@ pub(crate) async fn create(
             accounts: Vec::new(),
         }),
         not_shown_to_others: None,
+        read_at: Some(created_at),
         created_at,
         updated_at,
     })
@@ -271,7 +277,7 @@ pub(crate) async fn get(
     }
     let readable = readable_album(ctx, tx, principal, id, false).await?;
     let row: AlbumRow = sqlx::query_as(
-        "SELECT title, description, sort, revision, created_at, updated_at \
+        "SELECT title, description, sort, revision, created_at, updated_at, now() AS read_at \
          FROM albums WHERE id = $1",
     )
     .bind(id)
@@ -304,6 +310,7 @@ pub(crate) async fn get(
             _ => Some(audience(ctx, tx, id, account).await?),
         },
         not_shown_to_others,
+        read_at: Some(row.read_at),
         created_at: row.created_at,
         updated_at: row.updated_at,
     })
@@ -595,6 +602,12 @@ pub(crate) struct PhotosAlbumSummary {
     pub(crate) owner: Option<String>,
     /// Whether anyone but the owner can see the album.
     pub(crate) shared: bool,
+    /// Whether an album shared with the caller was never opened by them.
+    /// Optional for clients, as on [`Album::owner`].
+    pub(crate) never_opened: Option<bool>,
+    /// How many photos others added that the caller has not seen, up to 100. Optional for
+    /// clients, as on [`Album::owner`].
+    pub(crate) new_count: Option<i64>,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub(crate) updated_at: OffsetDateTime,
@@ -731,10 +744,13 @@ async fn summaries_of(
         let held = held_items(tx, &reads, account, &listed).await?;
         (Some(listed), held)
     };
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let visits = crate::album_visits::visits(tx, account, &ids).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let mine = row.owner_account == account;
-        let (held, shared) = if reads.contains(&row.id) {
+        let looked_at = visits.get(&row.id).copied();
+        let (held, shared, others) = if reads.contains(&row.id) {
             let own = held.remove(&row.id).unwrap_or_default();
             let shown = album_viewer::shown_to(tx, row.id, account, listed.as_deref()).await?;
             let others = &shown.ids[shown.own..];
@@ -742,7 +758,7 @@ async fn summaries_of(
             let count = i64::try_from(shown.ids.len()).unwrap_or(i64::MAX);
             let shared = !mine
                 || crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
-            (Held { count, cover }, shared)
+            (Held { count, cover }, shared, others.to_vec())
         } else {
             let granted = album_viewer::granted(tx, row.id).await?;
             let visible = album_viewer::visible(tx, row.id, &granted).await?;
@@ -750,7 +766,13 @@ async fn summaries_of(
                 count: visible.count(),
                 cover: visible.cover(),
             };
-            (held, true)
+            (held, true, visible.ids)
+        };
+        let never_opened = !mine && looked_at.is_none();
+        let new_count = if never_opened || !shared {
+            0
+        } else {
+            crate::album_visits::added_since(tx, row.id, account, looked_at, &others).await?
         };
         items.push(PhotosAlbumSummary {
             id: global_id(row.id)?.to_string(),
@@ -761,6 +783,8 @@ async fn summaries_of(
             role: role(ctx, tx, principal, row.id, account, row.owner_account).await?,
             owner: Some(account_id(row.owner_account)?),
             shared,
+            never_opened: Some(never_opened),
+            new_count: Some(new_count),
             updated_at: row.updated_at,
         });
     }
@@ -1002,6 +1026,7 @@ struct AlbumRow {
     revision: i64,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
+    read_at: OffsetDateTime,
 }
 
 pub(crate) fn global_id(id: Uuid) -> Result<GlobalId, Problem> {
@@ -2926,6 +2951,9 @@ pub(crate) mod tests {
                 SubjectRef::new("photos/album", album),
             )));
         }
+        crate::album_visits::first_shown(tx, album, passed)
+            .await
+            .unwrap();
         crate::test_support::engine()
             .write(tx, owner, &add, &[])
             .await
@@ -3185,6 +3213,12 @@ pub(crate) mod tests {
         }
     }
 
+    /// An album without the time of the read, which no two reads share.
+    fn without_read_time(mut album: serde_json::Value) -> serde_json::Value {
+        assert!(album.as_object_mut().unwrap().remove("read_at").is_some());
+        album
+    }
+
     /// The album as `who` reads it: itself, its card in the list, and `(id, added_by)` of
     /// each photo.
     async fn read_as(
@@ -3377,7 +3411,8 @@ pub(crate) mod tests {
         };
 
         let (rest, _, items) = read_as(&w, &w.bob).await;
-        assert_eq!(tool(&w.bob, "get_album", id.clone()).await.unwrap(), rest);
+        let read = tool(&w.bob, "get_album", id.clone()).await.unwrap();
+        assert_eq!(without_read_time(read), without_read_time(rest));
         let listed = tool(&w.bob, "list_album_assets", id.clone()).await.unwrap();
         let listed: Vec<(String, String)> = listed["items"]
             .as_array()
@@ -3451,7 +3486,8 @@ pub(crate) mod tests {
         let tool = crate::albums_mcp::call_tool(&h.ctx, &call(&bob), "get_album", id.clone())
             .await
             .unwrap();
-        assert_eq!(tool, serde_json::to_value(&rest).unwrap());
+        let rest = serde_json::to_value(&rest).unwrap();
+        assert_eq!(without_read_time(tool), without_read_time(rest));
         let items =
             crate::albums_mcp::call_tool(&h.ctx, &call(&bob), "list_album_assets", id.clone())
                 .await
@@ -3503,5 +3539,215 @@ pub(crate) mod tests {
 
         assert_eq!(unshared.not_shown_to_others, None);
         assert_eq!(shared.not_shown_to_others, Some(1));
+    }
+
+    async fn seen(w: &Contributed, who: &Principal, through: time::OffsetDateTime) {
+        let scope = TxScope::for_job(w.home, "test");
+        crate::album_visits::mark_seen_in_own_tx(&w.h.ctx, &scope, who, w.album, through)
+            .await
+            .unwrap();
+    }
+
+    /// `(never_opened, new_count)` of the album on `who`'s list.
+    async fn marker(w: &Contributed, who: &Principal) -> (bool, i64) {
+        let (_, card, _) = read_as(w, who).await;
+        (
+            card["never_opened"].as_bool().unwrap(),
+            card["new_count"].as_i64().unwrap(),
+        )
+    }
+
+    fn later() -> time::OffsetDateTime {
+        time::OffsetDateTime::now_utc() + time::Duration::days(1)
+    }
+
+    /// The owner adds `count` new photos, which the album passes on.
+    async fn owner_adds(w: &Contributed, count: usize) -> Vec<Uuid> {
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let mut added = Vec::new();
+        for _ in 0..count {
+            added.push(held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await);
+        }
+        share_album(&mut tx, &w.owner, w.album, &w.carol, &added).await;
+        tx.commit().await.unwrap();
+        added
+    }
+
+    #[tokio::test]
+    async fn a_shared_album_is_new_until_opened_and_then_counts_what_others_add() {
+        let w = contributed().await;
+
+        assert_eq!(marker(&w, &w.carol).await, (true, 0));
+        // The owner has nothing to open: what Bob added and the album shows is new to them.
+        assert_eq!(marker(&w, &w.owner).await, (false, 1));
+
+        seen(&w, &w.carol, later()).await;
+        seen(&w, &w.owner, later()).await;
+        seen(&w, &w.bob, later()).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+        assert_eq!(marker(&w, &w.owner).await, (false, 0));
+
+        owner_adds(&w, 2).await;
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 2));
+        assert_eq!(marker(&w, &w.bob).await, (false, 2));
+        assert_eq!(marker(&w, &w.owner).await, (false, 0), "their own");
+    }
+
+    #[tokio::test]
+    async fn a_photo_removed_hidden_or_trashed_before_looking_does_not_count() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        let added = owner_adds(&w, 4).await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(added[0])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        hide(&mut tx, added[1], &w.carol).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(added[2])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 1));
+    }
+
+    #[tokio::test]
+    async fn the_count_stops_at_a_hundred() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        owner_adds(&w, 103).await;
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 100));
+    }
+
+    async fn check(w: &Contributed) {
+        let scope = TxScope::for_job(w.home, "test");
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::curation::check_album(&w.h.ctx, &mut tx, &scope, w.album, 1000)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Lets the owner pass `photo` on, as the curation check asks.
+    async fn may_pass_on(w: &Contributed, tx: &mut HouseholdTx, photo: Uuid) {
+        let file: Uuid = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+            .bind(photo)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        let editor = TupleKey::new(
+            ObjectRef::new("files/file", file),
+            "editor",
+            SubjectRef::new("core/account", w.owner.account_id().unwrap().uuid()),
+        );
+        crate::test_support::engine()
+            .write(tx, &w.owner, &[TupleWrite::permanent(editor)], &[])
+            .await
+            .unwrap();
+    }
+
+    async fn granted_to_viewers(w: &Contributed) -> Vec<Uuid> {
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::album_viewer::granted(&mut tx, w.album)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_photo_shown_only_after_the_look_counts() {
+        let w = contributed().await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let photo = held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await;
+        may_pass_on(&w, &mut tx, photo).await;
+        tx.commit().await.unwrap();
+        // Carol looks before the curation check passes the photo on.
+        seen(&w, &w.carol, later()).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+
+        check(&w).await;
+
+        assert!(granted_to_viewers(&w).await.contains(&photo));
+        assert_eq!(marker(&w, &w.carol).await, (false, 1));
+    }
+
+    #[tokio::test]
+    async fn a_seen_photo_passed_on_again_is_not_new() {
+        let w = contributed().await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        may_pass_on(&w, &mut tx, w.owners).await;
+        tx.commit().await.unwrap();
+        check(&w).await;
+        seen(&w, &w.carol, later()).await;
+        for trashed in [true, false] {
+            let mut tx = begin(w.test_db.db(), w.home).await;
+            sqlx::query(
+                "UPDATE m_photos.assets SET trashed_at = CASE WHEN $2 THEN now() END WHERE id = $1",
+            )
+            .bind(w.owners)
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            check(&w).await;
+            assert_eq!(granted_to_viewers(&w).await.contains(&w.owners), !trashed);
+        }
+
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+    }
+
+    #[tokio::test]
+    async fn looking_never_moves_back_or_into_the_future() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        // Clamped to now, so what comes next is still new; an older view changes nothing.
+        owner_adds(&w, 1).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 1));
+        seen(&w, &w.carol, later()).await;
+        seen(&w, &w.carol, time::OffsetDateTime::UNIX_EPOCH).await;
+        assert_eq!(marker(&w, &w.carol).await, (false, 0));
+    }
+
+    #[tokio::test]
+    async fn only_who_can_view_an_album_marks_it() {
+        let w = contributed().await;
+        let outsider = member(w.test_db.db(), w.home, "member").await;
+        let scope = TxScope::for_job(w.home, "test");
+
+        let refused =
+            crate::album_visits::mark_seen_in_own_tx(&w.h.ctx, &scope, &outsider, w.album, later())
+                .await;
+
+        assert_eq!(refused.unwrap_err().status(), http::StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn an_album_shared_again_is_new_again() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        let viewer = TupleKey::new(
+            ObjectRef::new("photos/album", w.album),
+            "viewer",
+            SubjectRef::new("core/account", w.carol.account_id().unwrap().uuid()),
+        );
+        let scope = TxScope::for_job(w.home, "test");
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        crate::test_support::engine()
+            .write(&mut tx, &w.owner, &[], std::slice::from_ref(&viewer))
+            .await
+            .unwrap();
+        crate::curation::check_album(&w.h.ctx, &mut tx, &scope, w.album, 1000)
+            .await
+            .unwrap();
+        share_album(&mut tx, &w.owner, w.album, &w.carol, &[w.owners]).await;
+        tx.commit().await.unwrap();
+
+        assert_eq!(marker(&w, &w.carol).await, (true, 0));
     }
 }

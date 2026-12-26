@@ -2580,6 +2580,14 @@
               "null"
             ]
           },
+          "read_at": {
+            "description": "The server's time of this read, what `POST …/seen` takes once the album was shown.\nOptional for clients, which may meet a server that does not send it yet.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "revision": {
             "description": "Counts every change to the album.",
             "format": "int64",
@@ -2680,6 +2688,21 @@
         ],
         "type": "object"
       },
+      "PhotosAlbumSeen": {
+        "additionalProperties": false,
+        "description": "What `POST /albums/{id}/seen` takes.",
+        "properties": {
+          "through": {
+            "description": "The `read_at` of the album read whose photos were shown.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "through"
+        ],
+        "type": "object"
+      },
       "PhotosAlbumSummary": {
         "description": "One album in a list.",
         "properties": {
@@ -2701,6 +2724,21 @@
           "id": {
             "description": "The global album id, `stube:photos:album:<uuid>`.",
             "type": "string"
+          },
+          "never_opened": {
+            "description": "Whether an album shared with the caller was never opened by them.\nOptional for clients, as on [`Album::owner`].",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "new_count": {
+            "description": "How many photos others added that the caller has not seen, up to 100. Optional for\nclients, as on [`Album::owner`].",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "owner": {
             "description": "The owner, `stube:core:account:<uuid>`; optional as on [`Album`].",
@@ -3551,6 +3589,18 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "type": "object"
+      },
+      "RecoveryCodeStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "unused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "unused"
         ],
         "type": "object"
       },
@@ -9002,6 +9052,117 @@
               }
             },
             "description": "`conflict`: a request with the same `Idempotency-Key` is still running"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/albums/{id}/seen": {
+      "post": {
+        "description": "Records that the caller saw the album's photos as of `through`, which ends its `never_opened` and `new_count` up to then. It never moves back or past now, and only the caller is told. There is no MCP tool: an agent reading an album is not the person looking at it.",
+        "operationId": "markAlbumSeen",
+        "parameters": [
+          {
+            "description": "The local Photos album UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosAlbumSeen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: no valid `through`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: there is no such album for the caller"
           },
           "422": {
             "content": {
@@ -15079,6 +15240,61 @@
       }
     },
     "/api/v1/me/recovery-codes": {
+      "get": {
+        "operationId": "getRecoveryCodeStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodeStatus"
+                }
+              }
+            },
+            "description": "Whether a recovery code is left to use"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      },
       "post": {
         "operationId": "generateRecoveryCodes",
         "parameters": [
