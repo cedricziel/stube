@@ -65,7 +65,8 @@ struct OfflineSnapshot {
     guard renameatx_np(directory, file, recovery, file, UInt32(RENAME_SWAP)) == 0
     else { return false }
     let displaced = try? read(recovery, file)
-    guard exactName(output, file) != nil, let displaced else {
+    let actual = spellingOf(directory, stagedInfo)
+    guard actual?.utf8.elementsEqual(file.utf8) == true, let displaced else {
       // Preserve spelling even if Finder renames again during rollback.
       // Keep both paths populated throughout, including on read failure.
       func occupies(_ parent: Int32, _ name: String, _ expected: stat) -> Bool {
@@ -74,12 +75,16 @@ struct OfflineSnapshot {
           info.st_dev == expected.st_dev && info.st_ino == expected.st_ino
       }
       var originalInfo = stat()
-      guard let spelling = entryName(output), occupies(directory, spelling, stagedInfo),
+      guard let spelling = actual, occupies(directory, spelling, stagedInfo),
         fstatat(recovery, file, &originalInfo, AT_SYMLINK_NOFOLLOW) == 0
       else { return false }
       try beforeRestore()
-      guard renameatx_np(directory, spelling, recovery, file, UInt32(RENAME_SWAP)) == 0
-      else { return false }
+      if renameatx_np(directory, spelling, recovery, file, UInt32(RENAME_SWAP)) != 0 {
+        guard errno == ENOENT, let renamed = spellingOf(directory, stagedInfo),
+          renamed.lowercased() == spelling.lowercased(),
+          renameatx_np(directory, renamed, recovery, file, UInt32(RENAME_SWAP)) == 0
+        else { return false }
+      }
       // If the swap caught an editor save instead of the unchanged candidate,
       // return that save unless another editor already replaced the alias.
       if !occupies(recovery, file, stagedInfo) || (try? read(recovery, file))?.data != incoming {
@@ -93,6 +98,26 @@ struct OfflineSnapshot {
       installed.data == incoming
     else { return false }
     return displaced.identity == entry && displaced.data == original
+  }
+
+  // Verify post-swap spelling independently of F_GETPATH. Read the actual
+  // directory record of the staged inode using a private directory offset.
+  private static func spellingOf(_ directory: Int32, _ item: stat) -> String? {
+    let fd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    guard fd >= 0 else { return nil }
+    guard let stream = fdopendir(fd) else {
+      Darwin.close(fd)
+      return nil
+    }
+    defer { closedir(stream) }
+    while let record = readdir(stream) {
+      if record.pointee.d_ino != item.st_ino { continue }
+      let length = Int(record.pointee.d_namlen)
+      return withUnsafeBytes(of: record.pointee.d_name) {
+        String(bytes: $0.prefix(length), encoding: .utf8)
+      }
+    }
+    return nil
   }
 
   // Swift String equality accepts canonical equivalents. Consent requires exact bytes.
