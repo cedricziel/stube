@@ -217,8 +217,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   bool _checking = false;
   bool _checkPending = false;
 
-  void _stopChecks() {
-    _checkPending = false;
+  void _stopChecks({bool keepPending = false}) {
+    if (!keepPending) _checkPending = false;
     _reconnect?.stop();
     _reconnect = null;
   }
@@ -1321,7 +1321,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
-    _stopChecks();
+    _stopChecks(keepPending: true);
     _dropAccountWork();
     _generation++;
     _retireMounts(notify: false);
