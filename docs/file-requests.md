@@ -30,6 +30,6 @@ It leaves received files in the destination folder.
 An approved MCP app can also stop a request. Give it write access to Files and
 the core account tools only if you trust it to make changes. Ask it to list
 your active links with `core_list_my_links`, then use the matching link ID
-with `core_revoke_share_link`. Check the ID before confirming. If you allowed
-unattended destructive changes, the app can revoke without asking again.
+with `core_revoke_share_link`. Check the ID before confirming. Revoking a link always
+asks for confirmation, even when you allow unattended changes.
 Keep the upload URL private. The app only needs the ID.

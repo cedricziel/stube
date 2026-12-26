@@ -306,7 +306,7 @@ pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
             .to_owned()
-    } else if role == Some(Role::Guest) {
+    } else if role == Some(Role::Guest) || tool.action == crate::core_tools::REVOKE_SHARE_LINK {
         "It needs an app that can ask.".to_owned()
     } else {
         format!("To allow it, connect the app to Stube again and tick \"{UNATTENDED_LABEL}\".")
@@ -639,7 +639,10 @@ impl Confirm {
             .principal
             .membership_role()
             .is_some_and(|role| role != Role::Guest);
+        // A core grant alone cannot authorize an unattended change in a
+        // linked module. Its identity is only known inside the transaction.
         if !exposes(tool)
+            && request.name != crate::core_tools::REVOKE_LINK_NAME
             && approval.unattended_writes
             && may_leave_unwatched
             && approval.scopes.contains(&write)

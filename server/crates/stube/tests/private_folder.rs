@@ -175,6 +175,34 @@ fn upload_request(f: &Fixture, owner: &str) -> String {
     .to_string()
 }
 
+fn accept_revoke(f: &Fixture, owner: &str, args: &Value, asked: &Reply) -> Reply {
+    assert_eq!(
+        asked.body["result"]["resultType"], "input_required",
+        "{}",
+        asked.text
+    );
+    f.mcp_call_params(
+        owner,
+        "core_revoke_share_link",
+        json!({
+            "arguments":args,
+            "requestState":asked.body["result"]["requestState"],
+            "inputResponses":{"confirm":{"action":"accept","content":{"confirm":true}}}
+        }),
+        &json!({"elicitation":{"form":{}}}),
+    )
+}
+
+fn confirmed_revoke(f: &Fixture, owner: &str, args: &Value) -> Reply {
+    let asked = f.mcp_call_as(
+        owner,
+        "core_revoke_share_link",
+        args,
+        &json!({"elicitation":{"form":{}}}),
+    );
+    accept_revoke(f, owner, args, &asked)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn revoke_link_parity() {
     use stube_db::ModuleTxSource;
@@ -201,9 +229,9 @@ async fn revoke_link_parity() {
     let limited = f.token_for(member, "agent", "core:write files:read", "/mcp");
     let unknown = format!("stube:core:link:{}", uuid::Uuid::now_v7());
     for candidate in [&id, &unknown] {
-        let reply = f.mcp_call(
+        let reply = confirmed_revoke(
+            &f,
             &limited,
-            tool,
             &json!({"id":candidate,"idempotency_key":candidate}),
         );
         assert_eq!(
@@ -213,15 +241,8 @@ async fn revoke_link_parity() {
             reply.text
         );
     }
-    assert_eq!(
-        f.mcp_call(
-            &f.token("agent", "core:read files:write", "/mcp", f.home),
-            tool,
-            &args
-        )
-        .status,
-        403
-    );
+    let read = f.token("agent", "core:read files:write", "/mcp", f.home);
+    assert_eq!(f.mcp_call(&read, tool, &args).status, 403);
     let missing = f.mcp_call(&owner, tool, &json!({"id":id}));
     assert_eq!(
         missing.tool_problem()["type"],
@@ -233,7 +254,7 @@ async fn revoke_link_parity() {
         (&restricted, "urn:stube:problem:forbidden"),
         (&other, hidden_link.problem()),
     ] {
-        let denied = f.mcp_call(token, tool, &args);
+        let denied = confirmed_revoke(&f, token, &args);
         assert_eq!(denied.tool_problem()["type"], problem, "{}", denied.text);
     }
     let listed = f.mcp_call(&owner, "core_list_my_links", &json!({}));
@@ -243,15 +264,13 @@ async fn revoke_link_parity() {
             .body
     };
     assert_eq!(links()["items"][0]["id"], id);
-    for _ in 0..2 {
-        let result = f.mcp_call(&owner, tool, &args);
-        assert_eq!(
-            result.structured(),
-            &json!({"revoked":true}),
-            "{}",
-            result.text
-        );
-    }
+    let result = confirmed_revoke(&f, &owner, &args);
+    assert_eq!(
+        result.structured(),
+        &json!({"revoked":true}),
+        "{}",
+        result.text
+    );
     assert_eq!(links()["items"], json!([]));
     let denied = f.mcp_call(&restricted, tool, &args);
     assert_eq!(
@@ -277,23 +296,10 @@ async fn revoke_link_parity() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn revoke_link_confirmation() {
-    use stube_db::ModuleTxSource;
-    use stube_sdk::scope::{TxScope, TxSource as _};
     let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
     let user = f.token("user", SCOPES, "/api", f.home);
     let id = upload_request(&f, &user);
-    let mut tx = ModuleTxSource::core(f.db().clone())
-        .begin(&TxScope::for_job(f.home, "links.test"))
-        .await
-        .unwrap();
-    stube_sdk::db::sqlx::query(
-        "UPDATE core.mcp_approvals SET unattended_writes = false WHERE household_id = $1",
-    )
-    .bind(f.home)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    // The fixture grants unattended writes. Link revocation must still ask.
     let owner = f.token("agent", "core:write files:write", "/mcp", f.home);
     let args = json!({"id":id,"idempotency_key":"stop"});
     let tool = "core_revoke_share_link";
@@ -330,16 +336,7 @@ async fn revoke_link_confirmation() {
             .body["items"][0]["id"],
         id
     );
-    let confirmed = f.mcp_call_params(
-        &owner,
-        tool,
-        json!({
-            "arguments":args,
-            "requestState":asked.body["result"]["requestState"],
-            "inputResponses":{"confirm":{"action":"accept","content":{"confirm":true}}}
-        }),
-        &forms,
-    );
+    let confirmed = accept_revoke(&f, &owner, &args, &asked);
     assert_eq!(
         confirmed.structured(),
         &json!({"revoked":true}),
@@ -371,7 +368,7 @@ async fn revoke_link_after_approval_narrows() {
         "previous",
     );
     let replay = json!({"id":previous.to_string(),"idempotency_key":"previous-stop"});
-    let first = f.mcp_call(&agent, tool, &replay);
+    let first = confirmed_revoke(&f, &agent, &replay);
     assert_eq!(
         first.structured(),
         &json!({"revoked":true}),
@@ -392,7 +389,7 @@ async fn revoke_link_after_approval_narrows() {
         "{}",
         retried.text
     );
-    let denied = f.mcp_call(&agent, tool, &args);
+    let denied = confirmed_revoke(&f, &agent, &args);
     assert_eq!(
         denied.tool_problem()["type"],
         "urn:stube:problem:forbidden",

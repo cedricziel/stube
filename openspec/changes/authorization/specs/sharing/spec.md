@@ -421,7 +421,7 @@ The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shar
 #### Scenario: Stop guest access without revealing the link
 
 - **WHEN** an approved agent with `core:write` and write scope for the linked module calls `core_revoke_share_link` with the global link ID and an idempotency key
-- **THEN** the host applies its destructive-write confirmation policy, naming only the link ID, and the REST service checks creator or share authority before revocation or replay
+- **THEN** the host asks for confirmation of each new revocation even with unattended writes enabled, naming only the link ID, and the REST service checks creator or share authority before revocation or replay
 - **AND** success returns only `{"revoked":true}` and a retry does not repeat the audit entry
 
 #### Scenario: Revocation stays within approved modules

@@ -23,6 +23,9 @@ pub const LIST_MY_LINKS: &str = "list_my_links";
 /// Stops access through an existing link without handling its bearer.
 pub const REVOKE_SHARE_LINK: &str = "revoke_share_link";
 
+/// Full name used by the consent page and the confirmation gate.
+pub(crate) const REVOKE_LINK_NAME: &str = "core_revoke_share_link";
+
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
 
