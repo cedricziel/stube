@@ -1,8 +1,24 @@
 # Take directions offline
 
-## Edit inside Files
+## Start from a shared note
 
-In a web browser or the General app, open the shared **Trip** folder while
+In Files on the web or in Hub, open the shared folder while online.
+Select a `.md` or `.markdown` file and choose **Edit note**. On iPhone
+or iPad, touch and hold the row to find **Edit note**. The editor reads
+UTF-8 Markdown up to 1 MiB from managed storage. External disks stay read-only.
+
+Wait for the text to appear before disconnecting. You can add a downloaded
+map for reference using **Map or photo**. Keep the window open. On reconnect,
+check the destination and choose **Upload copy**. Files keeps the original
+even when nobody else edited it. Compare the returned copy with the original.
+
+Each Files window holds one draft. **Resume note** brings it back even when
+you select another note. To start another, first check your upload, then
+choose **Discard draft** and confirm. This clears only the local draft.
+
+## Open downloaded directions while offline
+
+In a web browser or Hub, open the shared **Trip** folder while
 online. Open `directions.md` and choose **Download**, then do the same for
 `map.png`. Save both on the device where you can find them without network
 access. Keep the originals together so relative links still work.
@@ -25,9 +41,9 @@ access. Keep the originals together so relative links still work.
    choose **Resume note** above the error to copy your draft. Delete device
    copies when finished.
 
-The hosted Chromium test exercises the General host page with a simulated
-device picker and API. Run `make web` then
-`pnpm exec vitest run clients/packages/stube_module/web/e2e/files.test.ts`.
+The Chromium tests exercise the Hub host page with a simulated device picker,
+touch input at phone and tablet widths, and a synthetic API. Run `make web` then
+`pnpm exec vitest run clients/packages/stube_module/web/e2e/{files,files-link}.test.ts`.
 Physical phone picker and app suspension checks remain outstanding.
 
 ## Take a ZIP for use with another editor

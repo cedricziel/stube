@@ -30,10 +30,13 @@ const HOME = node(id("folder", 1), "Home");
 const REPORTS = node(id("folder", 2), "Reports");
 const MINE = node(id("file", 10), "Mine.pdf");
 const OTHER = node(id("file", 11), "Other.pdf");
-const NODES = [HOME, REPORTS, MINE, OTHER];
+const NOTE = { ...node(id("file", 12), "Trip.md"), media_type: "text/markdown" };
+const NODES = [HOME, REPORTS, MINE, OTHER, NOTE];
 
 const api: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
+  if (pathname === `/api/files/v1/files/${local(NOTE.id)}/content`)
+    return { type: "text/markdown", body: "# Route" };
   if (pathname === "/api/files/v1/spaces")
     return { body: { items: [{ id: "sp_home", kind: "home", name: null, root: HOME.id, state: "s1" }] } };
   const stat = /^\/api\/files\/v1\/nodes\/([^/]+)(\/path)?$/.exec(pathname);
@@ -45,7 +48,7 @@ const api: Api = ({ path }) => {
   const children = /^\/api\/files\/v1\/folders\/([^/]+)\/children$/.exec(pathname);
   if (children) {
     const folder = NODES.find((n) => local(n.id) === children[1]);
-    const items = folder === HOME ? [REPORTS] : folder === REPORTS ? [MINE, OTHER] : [];
+    const items = folder === HOME ? [REPORTS] : folder === REPORTS ? [MINE, OTHER, NOTE] : [];
     return { body: { items, next_cursor: null, state: "s1" } };
   }
   if (pathname === "/api/v1/settings/files") return { body: { account: {} } };
@@ -132,9 +135,8 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     expect(errors).toEqual([]);
   });
 
-  it("phone_actions_details_copy_link", async () => {
-    await openReports(COMPACT);
-    const row = option(MINE.name);
+  async function actions(name: string) {
+    const row = option(name);
     await row.evaluate((el) => {
       const target = el.querySelector("[data-node]") ?? el;
       const box = target.getBoundingClientRect();
@@ -149,6 +151,38 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
         new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }),
       );
     });
+    return sheet;
+  }
+
+  it.each([COMPACT, {width: 820, height: 1180, hasTouch: true}])("edits a shared note by touch at $width", async (size) => {
+    await openReports(size);
+    const sheet = await actions(NOTE.name);
+    await sheet.getByRole("button", {name: "Edit note"}).tap();
+    const editor = page.getByRole("textbox", {name: "Markdown"});
+    await editor.waitFor();
+    expect(await editor.inputValue()).toBe("# Route");
+    await page.context().setOffline(true);
+    await editor.fill("# Detour");
+    await page.getByRole("button", {name:"Close", exact:true}).tap();
+    await page.getByRole("button", {name:"Resume note", exact:true}).tap();
+    expect(await editor.inputValue()).toBe("# Detour");
+    const box = (await editor.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    expect(errors).toEqual([]);
+  });
+
+  it("dismisses_note_actions_when_hub_changes_folders", async () => {
+    await openReports(COMPACT);
+    const sheet = await actions(NOTE.name);
+    await page.evaluate((path) => (window as any).__stubeBridgePush("route", { path }), `/folder/${HOME.id}`);
+    await page.locator(`[data-node="${REPORTS.id}"]`).waitFor();
+    expect(await sheet.count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it("phone_actions_details_copy_link", async () => {
+    await openReports(COMPACT);
+    const sheet = await actions(MINE.name);
     await sheet.getByRole("button", { name: "Details" }).tap();
     const copy = detailsPane().getByRole("button", { name: "Copy link" });
     await copy.scrollIntoViewIfNeeded();

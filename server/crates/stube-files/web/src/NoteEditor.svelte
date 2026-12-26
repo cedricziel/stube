@@ -1,16 +1,23 @@
 <script lang="ts">
-  import { Button, Dialog } from "@stube/ui";
+  import { onMount } from "svelte";
+  import type { ModuleContext, ProblemError } from "@stube/sdk";
+  import { fileContent, toProblem, type FileNode } from "./api.ts";
+  import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
   import { previewOf } from "./open.ts";
   import { uploads } from "./upload.ts";
 
   let {
     open = $bindable(),
+    ctx,
+    source,
     parent,
     label,
     uploadSource,
     discard,
   }: {
     open: boolean;
+    ctx: ModuleContext;
+    source?: FileNode;
     parent: string;
     label: string;
     uploadSource: symbol;
@@ -46,10 +53,54 @@
     };
   });
 
+  const limit = 1024 * 1024;
+  let problem = $state.raw<ProblemError>();
+
+  onMount(() => {
+    if (!source) return;
+    const leave = new AbortController();
+    void load(source, AbortSignal.any([ctx.signal, leave.signal]));
+    return () => {
+      leave.abort();
+    };
+  });
+
+  async function load(item: FileNode, signal: AbortSignal): Promise<void> {
+    reading = true;
+    try {
+      if ((item.size ?? 0) > limit) {
+        error = "This note exceeds 1 MiB.";
+        return;
+      }
+      const response = await fileContent(ctx.api, item.id, false, signal);
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("Missing file body");
+      // A newer version may be larger than the one in the folder listing.
+      const bytes = new Uint8Array(limit);
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (size + value.byteLength > limit) {
+          error = "This note exceeds 1 MiB.";
+          await reader.cancel();
+          return;
+        }
+        bytes.set(value, size);
+        size += value.byteLength;
+      }
+      if (!signal.aborted) await read(new File([bytes.subarray(0, size)], item.name));
+    } catch (failure) {
+      if (!signal.aborted) problem = toProblem(failure);
+    } finally {
+      reading = false;
+    }
+  }
+
   async function read(file: File | undefined): Promise<void> {
     if (!file) return;
     error = "";
-    if (!/\.(md|markdown)$/i.test(file.name) || file.size > 1024 * 1024) {
+    if (!/\.(md|markdown)$/i.test(file.name) || file.size > limit) {
       error = "Choose a .md or .markdown file up to 1 MiB.";
       return;
     }
@@ -86,10 +137,10 @@
 <Dialog
   onclose={() => {
     confirming = false;
-    if (!name && !reading) discard();
+    if (!name && (source || !reading)) discard();
   }}
   bind:open
-  title={name || "Edit offline note"}
+  title={source?.name ?? (name || "Edit offline note")}
   fullscreen
   fill
 >
@@ -108,6 +159,12 @@
       {#if map && url}
         <img src={url} alt={map.name} />
       {/if}
+    {:else if source}
+      {#if reading}
+        <Spinner label="Opening note" />
+      {:else if problem}
+        <ProblemView {problem} />
+      {/if}
     {:else}
       <label>
         Markdown file<input
@@ -118,10 +175,12 @@
       </label>
     {/if}
     {#if error}<p role="alert">{error}</p>{/if}
-    <p>
-      Only the note will upload to {label} as a separate copy. Drafts last until you
-      close this Files window.
-    </p>
+    {#if !source || name}
+      <p>
+        Only the note will upload to {label} as a separate copy. Drafts last until
+        you close this Files window.
+      </p>
+    {/if}
     {#if pending !== undefined}<p role="status">
         Copy queued. Check Uploads for progress or retry.
       </p>{/if}
