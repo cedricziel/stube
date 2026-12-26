@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:stube_ui/stube_ui.dart';
+
+import 'photos_choice_pills.dart';
 
 /// What of the Library is shown. The server does the filtering.
 enum PhotosLibraryFilter {
@@ -51,44 +52,14 @@ class PhotosLibraryFilterChips extends StatelessWidget {
   final ValueChanged<PhotosLibraryFilter>? onSelected;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = theme.extension<StubeTokens>()!;
-    final scheme = theme.colorScheme;
-    return SingleChildScrollView(
-      // Without a key of its own, the grid below would restore this row's offset.
-      key: const PageStorageKey('photos-library-filters'),
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.symmetric(horizontal: tokens.space5),
-      child: Row(
-        children: [
-          for (final (i, filter) in PhotosLibraryFilter.values.indexed) ...[
-            if (i > 0) SizedBox(width: tokens.space2),
-            ChoiceChip(
-              label: Text(filter.label),
-              avatar: filter == PhotosLibraryFilter.favourites
-                  ? const StubeIcon('favourite')
-                  : null,
-              selected: filter == selected,
-              showCheckmark: false,
-              // A slim pill; the tap target around it stays full size.
-              shape: const StadiumBorder(),
-              padding: EdgeInsets.symmetric(horizontal: tokens.space2),
-              // The soft accent of the bar's chosen place.
-              selectedColor: scheme.primaryContainer,
-              labelStyle: theme.textTheme.labelLarge?.copyWith(
-                color: filter == selected
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurface,
-              ),
-              materialTapTargetSize: MaterialTapTargetSize.padded,
-              onSelected: onSelected == null
-                  ? null
-                  : (_) => onSelected!(filter),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => PhotosChoicePills<PhotosLibraryFilter>(
+    // Without a key of its own, the grid below would restore this row's offset.
+    key: const PageStorageKey('photos-library-filters'),
+    choices: PhotosLibraryFilter.values,
+    selected: selected,
+    label: (filter) => filter.label,
+    icon: (filter) =>
+        filter == PhotosLibraryFilter.favourites ? 'favourite' : null,
+    onSelected: onSelected,
+  );
 }
