@@ -11,6 +11,7 @@
   import Uploads from "./Uploads.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
+  import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, canUseAlbums, parseAlbumRoute } from "./albums.ts";
   import { parseAssetRoute } from "./routes.ts";
@@ -89,6 +90,7 @@
   });
   /** A link, and a person without a home space, have nowhere to upload to. */
   let canUpload = $state(false);
+  provideUploading(() => canUpload);
   let picker: HTMLInputElement | undefined = $state();
   async function checkHome(): Promise<void> {
     if (canUpload || ctx.session.kind === "link") return;

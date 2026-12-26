@@ -13,6 +13,9 @@
   } from "./albums.ts";
   import AudienceNote from "./AudienceNote.svelte";
   import PhotoTile from "./PhotoTile.svelte";
+  import { ACCEPT } from "./upload-destination.ts";
+  import { uploading } from "./upload-context.ts";
+  import { uploads } from "./uploads.ts";
   import { empty, extend, SELECTION_CAP, toggle, type Change, type Selection } from "./selection.ts";
   import {
     fetchBucketContents,
@@ -26,6 +29,7 @@
   /** Chooses photos of the member's own library, newest month first, for an album of theirs or shared with them. */
   let {
     open = $bindable(false),
+    staged = $bindable([]),
     api,
     signal,
     id,
@@ -34,6 +38,8 @@
     onrefused,
   }: {
     open?: boolean;
+    /** Files of the computer that wait to be uploaded into the album; a drop puts them here. */
+    staged?: readonly File[];
     api: ApiAccess;
     signal: AbortSignal;
     /** The global album id. */
@@ -68,6 +74,18 @@
   const keys = createAddKeyHolder();
   let opening = new AbortController();
 
+  const canUpload = uploading();
+  let picker: HTMLInputElement | undefined = $state();
+
+  /** Only now is anything sent: the note on who sees it has been on screen. */
+  function upload(): void {
+    if (!known || refused || staged.length === 0) return;
+    uploads.add(staged, { album: id });
+    staged = [];
+    // What was chosen from the library still waits for its own button.
+    if (selection.ids.size === 0) open = false;
+  }
+
   const activeAsset = $derived(items[active]);
   const geometry = $derived(gridGeometry(width || 960, 192));
 
@@ -85,6 +103,7 @@
     });
     return () => {
       opening.abort();
+      staged = [];
       if (untrack(() => refused)) onrefused();
     };
   });
@@ -232,6 +251,38 @@
 <Dialog bind:open fullscreen title={`Add photos to “${title}”`}>
   <div class="add">
     <AudienceNote {api} {signal} {id} bind:ready={known} />
+    {#if canUpload()}
+      <div class="computer">
+        <Button onclick={() => picker?.click()}>Choose from your computer</Button>
+        <input
+          bind:this={picker}
+          type="file"
+          multiple
+          accept={ACCEPT}
+          hidden
+          onchange={(event) => {
+            staged = [...staged, ...(event.currentTarget.files ?? [])];
+            event.currentTarget.value = "";
+          }}
+        />
+        {#if staged.length > 0}
+          <Button variant="primary" disabled={!known || refused} onclick={upload}
+            >Upload and add {staged.length}</Button
+          >
+          <Button
+            variant="quiet"
+            onclick={() => {
+              staged = [];
+            }}>Clear</Button
+          >
+          <ul aria-label="Files to upload">
+            {#each staged as file, index (index)}
+              <li>{file.name}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
     <div class="photos">
     {#if status === "loading"}
       <div class="state"><Spinner label="Loading your photos" /></div>
@@ -309,6 +360,23 @@
     flex-direction: column;
     gap: var(--space-4);
     block-size: calc(100dvh - var(--space-16) - var(--space-8));
+  }
+  .computer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  .computer ul {
+    flex-basis: 100%;
+    max-block-size: 6rem;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+    overflow-wrap: anywhere;
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
   }
   .photos {
     flex: 1;
