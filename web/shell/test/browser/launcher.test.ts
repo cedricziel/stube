@@ -147,10 +147,11 @@ describe("launcher results", () => {
     await vi.advanceTimersByTimeAsync(199);
     expect(fetch).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    // The albums are asked for on their own, once.
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/v1/search?query=Marienplatz+%26+train&limit=8",
-      expect.anything(),
-    );
+      "/api/v1/search?query=Marienplatz+%26+train&type=photos%2Falbum&limit=4",
+    ]);
   });
 
   it("aborts_previous_request", async () => {
@@ -244,5 +245,68 @@ describe("launcher results", () => {
     expect(document.body.textContent).not.toContain("Itinerary.md");
     await expect.poll(() => document.body.textContent).toContain("Munich");
     expect(document.body.textContent).not.toContain("Itinerary.md");
+  });
+});
+
+const album = {
+  id: "stube:photos:album:0190aa00-0000-7000-8000-000000000005",
+  type: "photos/album",
+  title: "Urlaub in Ligurien",
+  icon: "photos",
+  snippet: "",
+  deep_link:
+    "/photos/album/stube:photos:album:0190aa00-0000-7000-8000-000000000005",
+};
+
+/** Answers the album request with `albums` and every other with `items`. */
+const answer = (albums: unknown[], items: unknown[]) => (url: string) =>
+  Promise.resolve(
+    Response.json({ items: url.includes("type=photos") ? albums : items }),
+  );
+
+describe("launcher albums", () => {
+  it("shows_matching_albums_first_as_title_and_album_and_opens_one_in_one_step", async () => {
+    const { shell } = showLauncher(answer([album], trip));
+    typeQuery("Urlaub");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(3);
+    const rows = [...document.querySelectorAll("[role=option]")];
+    expect(rows[0]?.textContent.replaceAll(/\s+/g, " ").trim()).toBe(
+      "Urlaub in Ligurien Album",
+    );
+    expect(
+      [...document.querySelectorAll(".section")].map((h) =>
+        h.textContent.trim(),
+      ),
+    ).toEqual(["Albums", "Results"]);
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + album.deep_link);
+  });
+
+  it("an_album_in_the_general_results_is_shown_once", async () => {
+    showLauncher(answer([album], [album, ...trip]));
+    typeQuery("Urlaub");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(3);
+    expect(document.body.textContent.split("Urlaub in Ligurien")).toHaveLength(
+      2,
+    );
+  });
+
+  it("a_failing_album_request_keeps_the_other_results", async () => {
+    showLauncher((url) =>
+      url.includes("type=photos")
+        ? Promise.resolve(new Response("{}", { status: 400 }))
+        : Promise.resolve(Response.json({ items: trip })),
+    );
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(2);
+    expect(document.body.textContent).toContain("Itinerary.md");
   });
 });
