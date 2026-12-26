@@ -30,6 +30,12 @@ pub(crate) fn find(latitude: f64, longitude: f64) -> Stored {
     }
 }
 
+/// The English name of the country of the place stored with a photo, from the shipped data.
+pub(crate) fn country_name(geoname: Option<i32>) -> Option<String> {
+    let place = stube_geo::shared()?.resolve(u32::try_from(geoname?).ok()?)?;
+    Some(place.country?.names.en.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
