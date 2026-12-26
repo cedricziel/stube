@@ -175,10 +175,12 @@ image. With a backup destination, the update makes that copy for you.
 Update like this, with the Compose files of the new version in place:
 
 ```sh
-docker compose pull
-docker compose run --rm --no-deps upgrade
+docker compose pull &&
+docker compose run --rm --no-deps upgrade &&
 docker compose up -d
 ```
+
+Keep the `&&`: a block pasted without it runs `up -d` even when the step failed.
 
 The second command is the `upgrade` step on its own. It looks at the database
 before anything else changes. If the new version changes the database, it writes
@@ -227,8 +229,12 @@ files, and blob clean-up deletes nothing unless you set `blobs.gc_delete`. If
 you set it, a file deleted after the copy may be gone from the file store when
 you go back; the restore lists such files.
 
-The old server keeps running while the copy is made. What people add between
-the copy and the switch to the new version is not in the copy.
+The step run on its own makes its copy while the old server still runs, so what
+people add during it is not in that copy. The copy that counts is the one `up -d`
+makes: when the image changes, Compose stopped the old server before it started
+the step (in a real update it stopped 0.7 s after `up -d` began, and the step
+started at 1.0 s), so that copy holds what people added since the first one. A change made after the server
+stopped is not in either.
 
 ### Go back
 
@@ -246,10 +252,10 @@ keeps running).
    keep `STUBE_IMAGE` on the newer image, and run:
 
    ```sh
-   docker compose up -d --wait db
-   docker compose run --rm --no-deps upgrade
    recover() { docker compose -f compose.yaml -f compose.recovery.yaml run --rm -T --no-deps --entrypoint stube upgrade "$@"; }
-   recover backup verify /recovery/pre-upgrade/SET --deep
+   docker compose up -d --wait db &&
+   docker compose run --rm --no-deps upgrade &&
+   recover backup verify /recovery/pre-upgrade/SET --deep &&
    recover restore --from /recovery/pre-upgrade/SET --keep-files
    ```
 
