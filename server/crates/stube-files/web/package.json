@@ -11,6 +11,7 @@
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
     "@stube/upload": "workspace:*",
+    "age-encryption": "0.4.0",
     "svelte": "catalog:",
     "unicode-case-folding": "2.1.0"
   },

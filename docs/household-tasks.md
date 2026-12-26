@@ -19,3 +19,12 @@ In **Tasks**, choose **Chores**. Enter the chore, choose the first due date and 
 Tap **Complete** when the work is done. The due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the chore says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you. Refresh on the other phone to confirm.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
+
+## Use Tasks in Stube Hub
+
+Sign in on a server with Tasks enabled. If you signed in before Hub supported Tasks, sign out and sign back in to request access. Select **Tasks** in Hub.
+
+- Enter an item and tap **Add**. Use **Buy** or **Undo** beside the item.
+- Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
+
+For a device check, use distinct members on two phones. Add Milk on one and buy it on the other. Refresh the first and confirm **Undo**. Remove the second account’s access and refresh there. Check that items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.

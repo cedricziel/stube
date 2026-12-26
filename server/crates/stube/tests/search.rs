@@ -2129,7 +2129,7 @@ mod http {
         async fn invalid_music_sort_is_a_validation_problem() {
             let f = Fixture::with_modules(vec![
                 Box::new(stube_files::Files::default()),
-                Box::new(stube_music::Music),
+                Box::new(stube_music::Music::default()),
             ])
             .await;
             let token = f.token("user", "core:read music:read", "/api", f.home);
@@ -2154,7 +2154,7 @@ mod http {
             let f = Fixture::with_modules_and_env(
                 vec![
                     Box::new(stube_files::Files::default()),
-                    Box::new(stube_music::Music),
+                    Box::new(stube_music::Music::default()),
                 ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
@@ -2183,7 +2183,7 @@ mod http {
             let f = Fixture::with_modules_and_env(
                 vec![
                     Box::new(stube_files::Files::default()),
-                    Box::new(stube_music::Music),
+                    Box::new(stube_music::Music::default()),
                 ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )
@@ -2279,7 +2279,7 @@ mod http {
             let f = Fixture::with_modules_and_env(
                 vec![
                     Box::new(stube_files::Files::default()),
-                    Box::new(stube_music::Music),
+                    Box::new(stube_music::Music::default()),
                 ],
                 &[("STUBE_JOBS__QUEUES__MEDIA__RUN_IN", "worker")],
             )

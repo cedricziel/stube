@@ -1,6 +1,6 @@
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files** and **Photos** open inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files**, **Photos** and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
 
 If someone just added you to a household, tap **Refresh households** beside your household name in Settings. You stay in your current household until you choose another one.
 
@@ -17,6 +17,12 @@ In **Settings**, tap **Share server address** beside the address under your name
 ## Return to a saved server
 
 On the sign-in screen, tap **Use a different address** and then **Saved servers**. If you have three or more saved servers, type part of the address in **Filter servers** to narrow the list. Choose an address to fill the field. You can edit it before tapping **Connect**. To use the address in another app, tap the copy icon beside it. Hub keeps whatever you typed in the field. Neither action contacts the server.
+
+## Find a trip in Files and Photos
+
+In Hub, go to **Settings → Search household**. Enter a trip name and tap the magnifying glass. Choose a file to read it in Files or a photo to see it in Photos. Return to **Settings → Search household** to check the same search again. Hub keeps the submitted words until you edit them, switch households or leave the session. Tap **Next results** for another page.
+
+To check sharing on a phone, use a test account with access to a shared itinerary and photo that match the same word. Open both, then have the owner withdraw each share in turn. Search again after each change. Only the remaining shared item should appear, then neither. If the connection fails, use **Retry**.
 
 ## Use Files in Hub
 

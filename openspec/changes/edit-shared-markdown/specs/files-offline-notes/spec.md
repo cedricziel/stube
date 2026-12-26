@@ -1,0 +1,30 @@
+## ADDED Requirements
+
+### Requirement: Edit directions within Files
+
+Signed-in Files on web and in General SHALL let a member edit a managed
+Markdown note or open a local Markdown copy and raster map without network
+access in an already open folder. Files SHALL treat text as inert, leave
+originals intact and upload only on explicit request.
+
+#### Scenario: Take a map out of coverage
+
+- **WHEN** a member downloads the originals, disconnects, opens both local files and edits the note
+- **THEN** the map and source remain readable and no transfer starts
+- **AND** a denied server read returns HTTP 404 `urn:stube:problem:not-found` without exposing bytes
+
+#### Scenario: Return to the shared folder
+
+- **WHEN** a member requests a copy after someone else edited the note
+- **THEN** Files queues the edit in the original folder and reports the assigned name on collision
+- **AND** after revocation HTTP 404 `urn:stube:problem:not-found` creates no file and the edit remains available
+
+### Requirement: Request a sibling via MCP
+
+Files SHALL support the same explicit rename policy on REST create and MCP write.
+
+#### Scenario: Retry a note copy
+
+- **WHEN** an editor asks either surface to rename on conflict and repeats the same Idempotency-Key
+- **THEN** each operation returns its assigned name without creating another sibling or replacing the original
+- **AND** an unreadable parent returns HTTP 404 `urn:stube:problem:not-found` on either surface
