@@ -175,7 +175,9 @@ final class DesktopFolder {
         current() == scope &&
         _session?.record.accountKey == scope.account &&
         _session?.tokens.household == scope.household &&
-        scope.binding.isNotEmpty;
+        scope.binding.isNotEmpty &&
+        _session!.tokens.hasScope('files:write') &&
+        _session.tokens.hasScope('core:write');
     final expected = approved.review;
     return ReviewedEdit(
       client: _client,
