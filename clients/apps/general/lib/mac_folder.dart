@@ -199,6 +199,21 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     }
   }
 
+  @override
+  void initState() {
+    super.initState();
+    _pages.add(this);
+    _automatic[_journalKey]?._cancel();
+  }
+
+  @override
+  void dispose() {
+    _pages.remove(this);
+    _attempt?.stop();
+    _cancel();
+    super.dispose();
+  }
+
   bool _visible = false;
   @override
   void didChangeDependencies() {
@@ -206,6 +221,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     final visible = ModalRoute.isCurrentOf(context) == true;
     if (_visible == visible) return;
     _visible = visible;
+    _cancel();
     _generation++;
     _attempt?.stop();
     _recheck = false;
@@ -245,6 +261,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   DesktopFolder _source(int run) => DesktopFolder.forSession(
     widget.session,
     httpClient: widget.httpClient,
+    abortTrigger: _abort?.future,
     isCurrent: () => _active(run),
     onAuthenticationFailure: widget.onAuthenticationFailure,
   );
@@ -258,25 +275,29 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       _busy = true;
       _message = message;
     });
-    final source = _source(run);
-    try {
-      final result = await task(source, run);
-      if (_active(run)) _message = result;
-    } on Object catch (error) {
-      if (_active(run)) {
-        _message =
-            error is StubeProblem && [401, 403, 404].contains(error.status)
-            ? 'Access denied or folder unavailable. Your local files remain here.'
-            : 'Could not finish. Check your connection and private folder. Local edits are safe.';
+    _cancel();
+    _abort = Completer<void>();
+    await _exclusive(() async {
+      if (!_active(run)) return;
+      try {
+        final result = await task(_source(run), run);
+        if (_active(run)) _message = result;
+      } on Object catch (error) {
+        if (_active(run)) {
+          _message =
+              error is StubeProblem && [401, 403, 404].contains(error.status)
+              ? 'Access denied or folder unavailable. Your local files remain here.'
+              : 'Could not finish. Check your connection and private folder. Local edits are safe.';
+        }
+      } finally {
+        if (_active(run)) {
+          setState(() {
+            _busy = false;
+            _stopping = false;
+          });
+        }
       }
-    } finally {
-      if (_active(run)) {
-        setState(() {
-          _busy = false;
-          _stopping = false;
-        });
-      }
-    }
+    });
   }
 
   void _receive() => unawaited(
@@ -368,7 +389,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
             : null,
         close: _closeReview,
         stop: () => _attempt?.stop(),
-        send: (approved, progress) => _sending = _send(approved, progress),
+        send: (approved, progress) =>
+            _sending = _exclusive(() => _send(approved, progress)),
       );
     }
     return _folderPage(context);
@@ -475,13 +497,40 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
 
 const _channel = MethodChannel('dev.stube.general/offline');
 
+// One journal per account and household. The page owns it throughout review,
+// including while another route covers it. Drain cancelled native work before
+// letting a new owner open the journal.
+final _pages = <_MacFolderState>{};
+final _automatic = <String, MacReconnect>{};
+final _draining = <String, Completer<void>>{};
+
 mixin _MacReceive {
+  Completer<void>? _abort;
+  void _cancel() {
+    final abort = _abort;
+    if (abort != null && !abort.isCompleted) abort.complete();
+  }
+
+  Future<T> _exclusive<T>(Future<T> Function() task) async {
+    final previous = _draining[_journalKey];
+    final done = Completer<void>();
+    _draining[_journalKey] = done;
+    try {
+      if (previous != null) await previous.future;
+      return await task();
+    } finally {
+      if (_draining[_journalKey] == done) _draining.remove(_journalKey);
+      done.complete();
+    }
+  }
+
   AccountSession get _session;
   String get _household;
   Directory get _storage;
   bool _active(int run);
   void _describe(DateTime? checked, DraftCounts counts) {}
 
+  late final _journalKey = '${_storage.absolute.path}/$_scope';
   late final _scope = digest(
     utf8.encode(jsonEncode([_session.record.accountKey, _household])),
   );
@@ -710,20 +759,38 @@ final class MacReconnect with _MacReceive {
   final bool Function() _current;
   final http.Client _httpClient;
   final Future<void> Function(AccountSession) _failure;
-  Future<void>? _running;
   bool _stopped = false;
 
   @override
   bool _active(int run) =>
-      !_stopped && _current() && _session.tokens.household == _household;
+      !_stopped &&
+      _abort?.isCompleted == false &&
+      _current() &&
+      _session.tokens.household == _household;
 
   /// Cancel queued work and prevent any further installation or report.
-  void stop() => _stopped = true;
+  void stop() {
+    _stopped = true;
+    _cancel();
+  }
 
   /// No automatic pairing, upload, or retry on denial.
-  Future<void> check() =>
-      _running ??= Future<void>.microtask(_check)
-          .whenComplete(() => _running = null);
+  Future<void> check() {
+    if (_stopped || _pages.any((page) => page._journalKey == _journalKey)) {
+      return Future.value();
+    }
+    if (_automatic.containsKey(_journalKey))
+      return _draining[_journalKey]!.future;
+    _automatic[_journalKey] = this;
+    _abort = Completer<void>();
+    return _exclusive(() async {
+      try {
+        await Future<void>.microtask(_check);
+      } finally {
+        _automatic.remove(_journalKey);
+      }
+    });
+  }
 
   Future<void> _check() async {
     if (!_active(0)) return;
@@ -736,6 +803,7 @@ final class MacReconnect with _MacReceive {
       final source = DesktopFolder.forSession(
         _session,
         httpClient: _httpClient,
+        abortTrigger: _abort!.future,
         isCurrent: () => _active(0),
         onAuthenticationFailure: _failure,
       );

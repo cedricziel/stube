@@ -117,12 +117,14 @@ final class DesktopFolder {
   DesktopFolder({
     required Uri baseUrl,
     required http.Client httpClient,
+    Future<void>? abortTrigger,
     required bool Function() isCurrent,
     AccountSessionAuthHandler? auth,
   }) : _session = auth?.session,
        _active = isCurrent,
        _client = StubeClient(
          baseUrl: baseUrl,
+         defaultAbortTrigger: abortTrigger,
          httpClient: _ActiveTransport(httpClient, isCurrent),
          auth: auth,
        );
@@ -131,10 +133,12 @@ final class DesktopFolder {
   DesktopFolder.forSession(
     AccountSession session, {
     required http.Client httpClient,
+    Future<void>? abortTrigger,
     required bool Function() isCurrent,
     required Future<void> Function(AccountSession) onAuthenticationFailure,
   }) : this(
          baseUrl: session.server.origin,
+         abortTrigger: abortTrigger,
          httpClient: httpClient,
          auth: AccountSessionAuthHandler(
            session,

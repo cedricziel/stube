@@ -54,6 +54,24 @@ void main() {
     expect(transport.dropped, 1);
   });
 
+  test('aborting_a_client_does_not_retry_a_stalled_report', () async {
+    final transport = _Transport();
+    final abort = Completer<void>();
+    final client = StubeClient(
+      baseUrl: Uri.parse('https://stube.test'),
+      httpClient: transport,
+      defaultAbortTrigger: abort.future,
+    );
+    final outcome = expectLater(
+      client.post<void>('/report'),
+      throwsA(isA<http.RequestAbortedException>()),
+    );
+    abort.complete();
+    await outcome;
+    expect(transport.requests, hasLength(1));
+    expect(transport.dropped, 1);
+  });
+
   test('a_get_without_a_trigger_is_an_ordinary_request', () async {
     final transport = _Transport()..gate.complete();
     final body = await clientOver(transport).get<Object?>('/api/v1/search');

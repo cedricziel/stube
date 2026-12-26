@@ -40,7 +40,7 @@ void main() {
   late String local;
   late FakeUploadServer uploads;
   late http.Client transport;
-  late int downloads;
+  late int downloads, lookups;
   late bool refuseWrite, loseReply;
   late String remote;
   String? recovered;
@@ -54,7 +54,7 @@ void main() {
     remote = 'Train';
     recovered = null;
     race = opened = false;
-    downloads = writes = checks = 0;
+    lookups = downloads = writes = checks = 0;
     denied = false;
     download = null;
     binding = null;
@@ -70,6 +70,7 @@ void main() {
         expect(args['scope'], matches(RegExp(r'^[0-9a-f]{64}$')));
         switch (call.method) {
           case 'current':
+            lookups++;
             return binding;
           case 'reviewSnapshot':
             expect(args['identity'], binding!['identity']);
@@ -224,6 +225,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Looking for your offline folder…').evaluate().isEmpty,
+      what: 'initial folder inspection',
+    );
   }
 
   Future<void> tap(WidgetTester t, String label) async {
@@ -630,12 +637,15 @@ void main() {
     'stop_cancels_queued_pass',
     'former_member_cannot_resume',
     'stop_during_reconnect',
+    'manual_and_reconnect_coalesce',
+    'opening_page_aborts_stalled_reconnect',
   ]) {
     testWidgets(scenario, (t) async {
       await open(t);
       await tap(t, 'Trip');
       await tap(t, 'Create private copy');
-      await t.pumpWidget(const SizedBox());
+      final manual = scenario.startsWith('manual');
+      if (!manual) await t.pumpWidget(const SizedBox());
       remote = 'Plane';
       writes = 1;
       final pass = MacReconnect(
@@ -648,6 +658,7 @@ void main() {
       );
       denied = scenario.startsWith('former');
       download = Completer<void>();
+      if (manual) await tap(t, 'Check now');
       final first = pass.check();
       final second = pass.check();
       if (scenario == 'stop_cancels_queued_pass') pass.stop();
@@ -658,15 +669,27 @@ void main() {
           what: 'one automatic download',
         );
         if (scenario == 'stop_during_reconnect') pass.stop();
+        if (scenario.startsWith('opening')) await open(t);
       }
-      download!.complete();
+      if (manual || scenario.startsWith('foreground')) download!.complete();
       var done = false;
       unawaited(Future.wait([first, second]).then((_) => done = true));
       await settleOrFail(t, done: () => done, what: 'pass completion');
-      final success = scenario.startsWith('foreground');
+      final success = scenario.startsWith('foreground') || manual;
+      if (manual) {
+        await settleOrFail(
+          t,
+          done: () => reports.length == 2,
+          what: 'manual check',
+        );
+        expect(lookups, 2);
+      }
       expect(reports, success ? ['checked', 'checked'] : ['checked']);
       expect(local, success ? 'Plane' : 'Train');
-      expect(downloads, success || scenario == 'stop_during_reconnect' ? 2 : 1);
+      expect(
+        downloads,
+        denied || scenario == 'stop_cancels_queued_pass' ? 1 : 2,
+      );
       expect(uploads.seen, isEmpty);
       expect(checks, 0);
     });
