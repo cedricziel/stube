@@ -3380,7 +3380,8 @@ void main() {
     expect(manifest, isNot(contains('READ_MEDIA')));
     expect(manifest, isNot(contains('STORAGE')));
     expect(manifest, isNot(contains('ACCESS_MEDIA_LOCATION')));
-    expect(plist, isNot(contains('NSPhotoLibrary')));
+    // Reading the library stays out; adding to it (saving a video) is declared.
+    expect(plist, isNot(contains('NSPhotoLibraryUsageDescription')));
   });
 
   testWidgets('photos_tab_reads_no_device_library_and_starts_no_backup', (
