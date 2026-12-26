@@ -5,6 +5,8 @@ export 'package:stube_api/stube_api.dart'
     show
         BlobUploadCompletion,
         HouseholdMember,
+        ShoppingItem,
+        TasksApi,
         ModuleItem,
         ModulesPage,
         MyHousehold,
