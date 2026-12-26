@@ -16,7 +16,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
 ## Steps
 
 1. **Propose before coding.** New behaviour starts as an OpenSpec change (the `openspec-propose` skill). `openspec/config.yaml` lists what each artifact must contain.
-2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature.
+2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature. A module that must run a program over an untrusted file (an image or video decoder, a document text extractor) never does it in its own process: it starts it through the helper crate `stube-sandbox`, whose launcher confines the program (Landlock, seccomp, resource limits), and lists the program's Debian package in `deploy/image/runtime-packages.txt`.
 3. **Write the manifest.** Choose an id (lowercase, no reserved core ids), the contract range, and declare every capability the module uses (`db`, `blobs`, `search`, `activity`, `jobs`, `events`, `mcp`, `authz`, …). An undeclared capability's `ModuleCtx` accessor returns an error.
 4. **Own your data.** Tables live in the module's own schema (`m_<module>`), every tenant row carries `household_id` under row-level security, and migrations are forward-only and schema-only. Open transactions with `ctx.begin(&TxScope::from_principal(&principal))`; never build a scope from a raw household id.
 5. **Contribute, don't call.** Register everything through `contribute()`:
