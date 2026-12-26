@@ -47,10 +47,13 @@ void main() {
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(scale)),
             child: MacEditPage(
-              review: review,
-              destination: destination,
+              consent: (
+                review: review,
+                destination: destination,
+                scope: (account: 'alex', household: 'home', binding: 'dir'),
+              ),
               send: (approved, report) {
-                sent.add(approved);
+                sent.add(approved.review);
                 result = Completer();
                 progress = report;
                 return result.future;

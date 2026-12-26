@@ -37,7 +37,7 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 
 ### 4.5 Bind the decision to the current account and destination
 
-- [ ] 4.5 Fail `mac_consent_to_controller_household`, `mac_consent_to_controller_rename`, `mac_consent_to_controller_stop` and `mac_consent_to_controller_send`. Exercise the real controller through the screen and recheck the Home listing. Verify success, move and permission loss against the disposable gateway.
+- [x] 4.5 Fail `mac_consent_to_controller_household`, `mac_consent_to_controller_rename`, `mac_consent_to_controller_stop` and `mac_consent_to_controller_send`. Exercise the real controller through the screen and recheck the Home listing. Verify success, move and permission loss against the disposable gateway.
 
 ### 4.6 Open the reviewed edit from Hub
 

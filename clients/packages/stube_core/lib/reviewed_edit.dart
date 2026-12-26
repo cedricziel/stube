@@ -26,6 +26,16 @@ typedef EditReview = ({
   String hash,
 });
 
+/// The signed-in server account, household and native directory identity.
+typedef EditScope = ({String account, String household, String binding});
+
+/// The complete decision displayed before a single foreground attempt.
+typedef EditConsent = ({
+  EditScope scope,
+  String destination,
+  EditReview review,
+});
+
 /// A failed or ambiguous response does not imply publication.
 enum EditOutcome {
   /// Both the local and freshly read remote document match.
@@ -57,11 +67,13 @@ final class ReviewedEdit {
     required this._confirm,
     required this._store,
     this._onProgress,
+    required this._destination,
   }) : _isCurrent = active;
 
   final StubeClient _client;
   final Directory _base;
   final String _folder;
+  final String _destination;
   final VerifiedDocument _document;
   final bool Function() _isCurrent;
   final Future<LocalEdit?> Function() _read;
@@ -100,6 +112,20 @@ final class ReviewedEdit {
     return item != null &&
         item.identity == review.identity &&
         digest(item.bytes) == review.hash;
+  }
+
+  Future<bool> _approved(EditReview review) async {
+    if (!await _confirm(review) || !_active()) return false;
+    if (!safeName(_destination)) return false;
+    final listing = await choices(
+      _client,
+      abortTrigger: _stopped.future,
+      guard: () {
+        if (!_active()) throw const HttpException('Review stopped');
+      },
+    );
+    final folder = listing.where((node) => node.id == _folder).singleOrNull;
+    return _active() && folder?.name == _destination;
   }
 
   /// A retry uses fresh local consent, fresh Files metadata and a new check.
@@ -144,7 +170,9 @@ final class ReviewedEdit {
         identity: local.identity,
         hash: hash,
       );
-      if (!_active() || !await _confirm(review)) return EditOutcome.retained;
+      if (!_active() || await _untilStopped(_approved(review)) != true) {
+        return EditOutcome.retained;
+      }
       if (!await _unchanged(review) || !_active()) return EditOutcome.review;
       final draft =
           pending ??

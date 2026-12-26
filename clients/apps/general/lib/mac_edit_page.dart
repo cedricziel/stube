@@ -10,22 +10,18 @@ import 'package:stube_ui/stube_ui.dart';
 class MacEditPage extends StatefulWidget {
   /// Show a single reviewed document from the selected Home folder.
   const MacEditPage({
-    required this.review,
-    required this.destination,
+    required this.consent,
     required this.send,
     required this.stop,
     required this.close,
     super.key,
   });
 
-  /// Exact local identity, bytes and remote revision under review.
-  final EditReview review;
-
-  /// Display name of the verified direct child of Home.
-  final String destination;
+  /// The destination, account scope and exact document shown for approval.
+  final EditConsent consent;
 
   /// Start one foreground attempt and report server-confirmed offsets.
-  final Future<EditOutcome> Function(EditReview, ValueChanged<int>) send;
+  final Future<EditOutcome> Function(EditConsent, ValueChanged<int>) send;
 
   /// Cancel the current attempt, keeping any uncertain draft.
   final VoidCallback stop;
@@ -54,8 +50,7 @@ class _MacEditPageState extends State<MacEditPage> {
   @override
   void didUpdateWidget(MacEditPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.review != oldWidget.review ||
-        widget.destination != oldWidget.destination) {
+    if (widget.consent != oldWidget.consent) {
       _invalidate();
       _revision++;
       _bytes = 0;
@@ -75,7 +70,7 @@ class _MacEditPageState extends State<MacEditPage> {
     setState(() => _cancel = widget.stop);
     var outcome = EditOutcome.retained;
     try {
-      outcome = await widget.send(widget.review, (bytes) {
+      outcome = await widget.send(widget.consent, (bytes) {
         if (attempt == _generation && _cancel != null) {
           setState(() => _bytes = bytes);
         }
@@ -121,12 +116,12 @@ class _MacEditPageState extends State<MacEditPage> {
             Semantics(
               header: true,
               child: Text(
-                widget.review.document.name,
+                widget.consent.review.document.name,
                 style: theme.textTheme.titleLarge,
               ),
             ),
             Text(
-              'Home / ${widget.destination}',
+              'Home / ${widget.consent.destination}',
               style: theme.textTheme.titleMedium,
             ),
             Semantics(liveRegion: true, child: Text(_message)),
