@@ -50,6 +50,22 @@
   let creating = $state(false);
   /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
   let listing: "mine" | "shared" | "left" = $state("mine");
+  /** The member picked a list; where they start is then no longer decided for them. */
+  let chosen = false;
+
+  /**
+   * Whether a member without an album of their own has one shared with them, which is what they
+   * came for. A failure says nothing, and they stay.
+   */
+  async function onlyShared(): Promise<boolean> {
+    try {
+      const found = await listAlbums(api, null, controller.signal, "shared");
+      // Not once they picked a list while this was read.
+      return found.items.length > 0 && !chosen;
+    } catch {
+      return false;
+    }
+  }
 
   /** Shared albums of people who left; only a household owner asks, and only they can end them. */
   const householdOwner = untrack(
@@ -167,6 +183,7 @@
       items = page.items;
       nextCursor = page.nextCursor;
       pagesLoaded = 1;
+      if (page.items.length === 0 && !chosen && (await onlyShared())) listing = "shared";
       status = "ready";
       distrust(page.items, sentAt);
     } catch (error) {
@@ -488,6 +505,7 @@
       variant={listing === "mine" ? "secondary" : "quiet"}
       aria-pressed={listing === "mine"}
       onclick={() => {
+        chosen = true;
         listing = "mine";
       }}>{MY_ALBUMS}</Button
     >
@@ -495,6 +513,7 @@
       variant={listing === "shared" ? "secondary" : "quiet"}
       aria-pressed={listing === "shared"}
       onclick={() => {
+        chosen = true;
         listing = "shared";
       }}>{SHARED_WITH_ME}</Button
     >

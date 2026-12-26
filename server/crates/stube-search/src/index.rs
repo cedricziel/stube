@@ -48,7 +48,7 @@ const RANKED_SHOWN_CAP: usize = 200;
 
 /// The body length the drain retries with when PostgreSQL refuses the whole text as a
 /// `tsvector` (1 MiB).
-const TRUNCATED_BODY: usize = 64 * 1024;
+pub(crate) const TRUNCATED_BODY: usize = 64 * 1024;
 
 /// The handle the drain job and the core's services share; it is filled once the core
 /// started, like the other core handles.
@@ -586,8 +586,14 @@ impl SearchService {
     async fn execute_query(
         &self,
         principal: &Principal,
-        query: SearchQuery,
+        mut query: SearchQuery,
     ) -> Result<SearchPage, Problem> {
+        query.text = crate::document::storable(&query.text);
+        for filter in &mut query.facet_filters {
+            for value in &mut filter.values {
+                *value = crate::document::storable(value);
+            }
+        }
         let runtime = self
             .query_runtime
             .get()
@@ -1954,17 +1960,14 @@ async fn apply_upsert(
     sqlx::query(
         "INSERT INTO core.search_documents \
            (household_id, object_id, kind, revision, title, body, lang, facets, created_at, \
-            updated_at, generation, tsv) \
+            updated_at, generation, tsv, fold) \
          VALUES ($1, $2, $3, $4, $5, $6, $7::regconfig, $8::jsonb, $9, $10, $11, \
-           setweight(to_tsvector($7::regconfig, $5), 'A') \
-           || setweight(to_tsvector($7::regconfig, $6), 'C') \
-           || setweight(to_tsvector('simple', $5), 'B') \
-           || setweight(to_tsvector('simple', $6), 'D')) \
+           core.search_tsv($7::regconfig, $5, $6), 2) \
          ON CONFLICT (household_id, object_id) DO UPDATE SET \
            kind = excluded.kind, revision = excluded.revision, title = excluded.title, \
            body = excluded.body, lang = excluded.lang, facets = excluded.facets, \
            created_at = excluded.created_at, updated_at = excluded.updated_at, \
-           generation = excluded.generation, tsv = excluded.tsv",
+           generation = excluded.generation, tsv = excluded.tsv, fold = excluded.fold",
     )
     .bind(household)
     .bind(row.object_id)
@@ -2072,6 +2075,7 @@ pub fn contribute(
         crate::activity::contribute(contributions);
         crate::lifecycle::contribute(&handle, contributions);
         crate::delete::contribute(&handle, contributions);
+        crate::refold::contribute(&handle, contributions);
         crate::purge::contribute(&handle, contributions);
         crate::reindex::contribute(&handle, contributions);
         Ok(())
@@ -2112,7 +2116,7 @@ fn global_id(candidate: &Candidate) -> Option<GlobalId> {
 }
 
 /// Whether PostgreSQL refused a text value as too large for a `tsvector`.
-fn too_big(error: &sqlx::Error) -> bool {
+pub(crate) fn too_big(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
         .and_then(sqlx::error::DatabaseError::code)

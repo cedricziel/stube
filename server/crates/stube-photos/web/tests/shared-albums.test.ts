@@ -87,4 +87,21 @@ describe("Shared with me", () => {
         .getAttribute("aria-pressed"),
     ).toBe("true");
   });
+
+  it("a_member_with_no_album_of_their_own_starts_on_shared_with_me", async () => {
+    server([shared(2)], []);
+
+    expect(await screen.findByRole("button", { name: /Album 2/ })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Shared with me" }).getAttribute("aria-pressed")).toBe("true");
+
+    await choose("My albums");
+    expect(await screen.findByText("No albums yet")).not.toBeNull();
+  });
+
+  it("with_nothing_shared_an_empty_member_stays_on_my_albums", async () => {
+    server([], []);
+
+    expect(await screen.findByText("No albums yet")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "My albums" }).getAttribute("aria-pressed")).toBe("true");
+  });
 });

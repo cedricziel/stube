@@ -35,6 +35,7 @@ class AlbumShareView extends StatefulWidget {
     this.enabled = true,
     this.fillsPage = false,
     this.sharing,
+    this.filledByBackup,
     super.key,
   });
 
@@ -71,9 +72,14 @@ class AlbumShareView extends StatefulWidget {
   /// Where the shares are read and changed; the session's server when null.
   final AlbumSharing? sharing;
 
+  /// Whether this device's backup puts new photos into an album; null where there is none.
+  final Future<bool> Function(String album)? filledByBackup;
+
   @override
   State<AlbumShareView> createState() => _AlbumShareViewState();
 }
+
+enum _BackupCheck { checking, failed, fills, clear }
 
 class _AlbumShareViewState extends State<AlbumShareView> {
   static const _everyone = 'Everyone in the household';
@@ -114,10 +120,31 @@ class _AlbumShareViewState extends State<AlbumShareView> {
 
   bool get _adding => _sharing?.adding ?? false;
 
+  _BackupCheck _backup = _BackupCheck.checking;
+
   @override
   void initState() {
     super.initState();
+    unawaited(_askBackup());
     unawaited(_run(() async {}, failure: _loadFailure));
+  }
+
+  Future<void> _askBackup() async {
+    final lookup = widget.filledByBackup;
+    if (lookup == null) {
+      _backup = _BackupCheck.clear;
+      return;
+    }
+    try {
+      final fills = await lookup(widget.album.id);
+      if (_current) {
+        setState(
+          () => _backup = fills ? _BackupCheck.fills : _BackupCheck.clear,
+        );
+      }
+    } on Object {
+      if (_current) setState(() => _backup = _BackupCheck.failed);
+    }
   }
 
   @override
@@ -225,15 +252,57 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     );
   }
 
-  void _remove(AlbumShare share, String name) => unawaited(
-    _run(
+  Future<void> _remove(AlbumShare share, String name) async {
+    final stop = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          _isHousehold(share.subject)
+              ? 'Stop sharing with everyone in the household?'
+              : 'Stop sharing with $name?',
+        ),
+        content: Text(_afterStopping(share)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Stop sharing'),
+          ),
+        ],
+      ),
+    );
+    if (!_current || stop != true) return;
+    await _run(
       () => _repository.end(share.id),
       failure: 'Could not remove access.',
       done: () => _removed(share.subject, name),
-    ),
-  );
+    );
+  }
 
   /// What to say once the share with [subject] is gone.
+  /// Who keeps the album once [share] is gone, so the question claims no more than happens.
+  String _afterStopping(AlbumShare share) {
+    final shares = _sharing?.shares ?? const <AlbumShare>[];
+    if (_stillCovered(share.subject)) {
+      final everyone = shares.firstWhere((s) => _isHousehold(s.subject));
+      final losesAdding =
+          share.role == AlbumRole.add && everyone.role == AlbumRole.view;
+      return 'They can still see the album through “$_everyone”.'
+          '${losesAdding ? ' They can no longer add to it.' : ''}';
+    }
+    if (_isHousehold(share.subject) &&
+        shares.any((s) => !_isHousehold(s.subject))) {
+      return 'People you chose by name keep the album. The others lose it, '
+          'and what they added is no longer shown. Copies they saved stay '
+          'with them.';
+    }
+    return 'They lose the album, and the others no longer see what they '
+        'added. Copies they saved stay with them.';
+  }
+
   String _removed(String subject, String name) => _stillCovered(subject)
       ? '$name can still see this album through “$_everyone”.'
       : 'The album is no longer shared with $name.';
@@ -339,6 +408,58 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             if (_notice case final notice?
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),
+            // Known from this phone, so said even when who has access could not be read.
+            if (_backup == _BackupCheck.clear)
+              Padding(
+                padding: inset.add(
+                  EdgeInsets.only(
+                    top: Theme.of(context).extension<StubeTokens>()!.space3,
+                  ),
+                ),
+                child: Text(
+                  'If a phone’s backup fills this album, new photos are added '
+                  'and shared too, with their location.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (_backup == _BackupCheck.checking && sharing != null)
+              _message(
+                'Checking whether backup adds photos to this album…',
+                error: false,
+              ),
+            if (_backup == _BackupCheck.failed) ...[
+              _message(
+                'Could not check whether backup adds photos to this album. '
+                'Check again before sharing with anyone new.',
+                error: true,
+              ),
+              TextButton(
+                onPressed: () {
+                  setState(() => _backup = _BackupCheck.checking);
+                  unawaited(_askBackup());
+                },
+                child: const Text('Retry backup check'),
+              ),
+            ],
+            if (_backup == _BackupCheck.fills)
+              Padding(
+                padding: inset.add(
+                  EdgeInsets.only(
+                    top: Theme.of(context).extension<StubeTokens>()!.space3,
+                  ),
+                ),
+                child: Semantics(
+                  liveRegion: true,
+                  child: const StubeMessageBlock.info(
+                    message:
+                        'Backup adds new photos from your phone’s album to this '
+                        'album. Everyone it is shared with sees them, with the '
+                        'location they carry.',
+                  ),
+                ),
+              ),
             if (_busy && _changing == null)
               const StubeLoading(label: 'Updating who can see it'),
             if (sharing != null)
@@ -415,7 +536,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           padding: _inset,
           child: StubeMessageBlock.info(message: _notShown(sharing.notShown)),
         ),
-      if (offerEveryone || (offerPeople && others.isNotEmpty))
+      if ((_backup == _BackupCheck.clear || _backup == _BackupCheck.fills) &&
+          (offerEveryone || (offerPeople && others.isNotEmpty)))
         StubeSettingsGroup(
           title: 'Share with',
           children: [
@@ -442,7 +564,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           name: name,
           everyone: _isHousehold(share.subject),
           action: 'Remove',
-          onPressed: (name) => _remove(share, name),
+          onPressed: (name) => unawaited(_remove(share, name)),
         ),
         if (_adding)
           if (share.role case final role?)

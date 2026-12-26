@@ -572,6 +572,53 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 - **WHEN** an uploaded photo is not yet in the Stube library
 - **THEN** a later run adds it, and the backup of the file does not wait for this
 
+### Requirement: The person is told when backup shares photos
+
+While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with their location. With a backup lookup, new recipients SHALL wait for its result; removing access stays available. A phone SHALL state this only of albums its own backup fills, not of one from an iCloud Shared Album no longer ticked. Other share screens, the web's included, SHALL say quietly that a phone's backup may fill the album.
+
+#### Scenario: Sharing an album that backup fills
+
+- **WHEN** the person opens the share screen of an album this phone's backup fills, shared or not
+- **THEN** the screen says that backup adds new photos from the phone's album and that everyone the album is shared with sees them, with the location they carry
+
+#### Scenario: Backup is slower than the share list
+
+- **WHEN** the share list is ready and the phone is still checking backup
+- **THEN** the owner can remove access but cannot grant a person or the household access
+- **AND** the screen does not yet say that a phone's backup may fill the album
+- **AND** if backup fills this album, the warning appears before the new recipient actions in reading order when they become available
+
+#### Scenario: Backup cannot be checked
+
+- **WHEN** the phone cannot read its backup record
+- **THEN** the owner sees that the check failed and can retry or remove access, without new recipients being offered until the check succeeds
+- **AND** that error stands alone, without the quiet line about a phone's backup
+
+#### Scenario: Who has access cannot be read
+
+- **WHEN** the share screen of an album this phone fills cannot load who has access
+- **THEN** it says what backup does all the same
+
+#### Scenario: The choice changes
+
+- **WHEN** the person saves the backup settings or turns backup on there
+- **THEN** the settings ask again who sees the albums backup fills
+
+#### Scenario: Another album
+
+- **WHEN** backup is off, the phone albums setting is off, the phone album is not covered, or this phone did not make the album
+- **THEN** the share screen says nothing about this phone's backup, only that if a phone's backup fills the album, new photos are added and shared too, with their location
+
+#### Scenario: A shared album in the backup settings
+
+- **WHEN** the person opens the backup settings and an album backup fills is shared
+- **THEN** the settings name it with "your household" or the number of people, and say that new photos are shared by themselves, with the location they carry
+
+#### Scenario: Who sees it cannot be read
+
+- **WHEN** the server cannot be asked
+- **THEN** the settings say that the app could not check whether the albums are shared
+
 ### Requirement: A restored server is checked before anything is called backed up
 
 When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, at the start of a run before it uploads, and SHALL not say anything is backed up until it was answered for. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.

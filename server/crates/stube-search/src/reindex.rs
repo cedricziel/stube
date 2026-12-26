@@ -80,21 +80,36 @@ impl SearchService {
                 return Err(Problem::core(CoreProblem::NotFound));
             }
         }
-        let generation: i64 = sqlx::query_scalar(
-            "INSERT INTO core.search_settings (household_id, generation) VALUES ($1, 2) \
-             ON CONFLICT (household_id) DO UPDATE \
-                SET generation = core.search_settings.generation + 1, updated_at = now() \
-             RETURNING generation",
-        )
-        .bind(scope.household())
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|error| reindex_write_problem(&error))?;
+        let generation = next_generation(&mut tx).await?;
         let run = self
             .enqueue_reindex(&mut tx, requester.uuid(), generation, kind)
             .await?;
         tx.commit().await?;
         Ok(run)
+    }
+
+    /// Starts one run over every source for `household`, requested by nobody, unless
+    /// one is already queued or running. The refold job uses it once after an upgrade
+    /// (`SYSTEM_REQUESTER`); returns whether it started one.
+    pub(crate) async fn start_system_reindex(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+    ) -> Result<bool, Problem> {
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.search_reindex_runs \
+                            WHERE household_id = core.current_household() AND kind IS NULL \
+                              AND state IN ('queued', 'running'))",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        if blocked {
+            return Ok(false);
+        }
+        let generation = next_generation(tx).await?;
+        self.enqueue_reindex(tx, SYSTEM_REQUESTER, generation, None)
+            .await?;
+        Ok(true)
     }
 
     /// Reads a run after checking `manage` in the same household transaction.
@@ -526,6 +541,23 @@ struct ReindexJob(ApiHandle);
 #[derive(Deserialize)]
 struct RunPayload {
     run_id: Uuid,
+}
+
+/// The `requested_by` of a run no person asked for.
+pub(crate) const SYSTEM_REQUESTER: Uuid = Uuid::nil();
+
+/// Moves the household's index generation on, creating its settings row on first use.
+async fn next_generation(tx: &mut stube_sdk::HouseholdTx) -> Result<i64, Problem> {
+    sqlx::query_scalar(
+        "INSERT INTO core.search_settings (household_id, generation) VALUES ($1, 2) \
+         ON CONFLICT (household_id) DO UPDATE \
+            SET generation = core.search_settings.generation + 1, updated_at = now() \
+         RETURNING generation",
+    )
+    .bind(tx.household())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| reindex_write_problem(&error))
 }
 
 fn module_of(kind: &str) -> &str {
@@ -1158,6 +1190,24 @@ mod tests {
         assert!(matches!(fixture.run(run).await, JobOutcome::Done));
 
         assert_eq!(fixture.document(id).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_document_with_a_nul_character_does_not_stop_a_reindex() {
+        let fixture = Fixture::new().await;
+        let plain = Uuid::now_v7();
+        let nul = Uuid::now_v7();
+        let mut broken = note(nul, 1, "Mietvertrag.txt");
+        broken.body = "M\0i\0e\0t\0e".to_owned();
+        fixture
+            .source
+            .replace(vec![note(plain, 1, "plain"), broken]);
+
+        let run = fixture.start().await;
+        assert!(matches!(fixture.run(run).await, JobOutcome::Done));
+
+        assert_eq!(fixture.document(plain).await.unwrap().0, "plain");
+        assert_eq!(fixture.document(nul).await.unwrap().0, "Mietvertrag.txt");
     }
 
     #[tokio::test]
