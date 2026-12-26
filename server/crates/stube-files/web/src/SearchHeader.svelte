@@ -5,6 +5,8 @@
     value = $bindable(""),
     oninput,
     onclose,
+    ondown,
+    onenter,
     scope = null,
     scoped = false,
     onscope,
@@ -16,6 +18,10 @@
     oninput: (text: string) => void;
     /** Back out of the search (the button, and Escape in the field). */
     onclose: () => void;
+    /** Down moves to the first hit; true when there was one. */
+    ondown: () => boolean;
+    /** Enter opens the first hit. */
+    onenter: () => void;
     /** What the search can be limited to, such as `Docs`; null when it cannot be limited. */
     scope?: string | null;
     scoped?: boolean;
@@ -47,9 +53,16 @@
           oninput(event.currentTarget.value);
         }}
         onkeydown={(event: KeyboardEvent) => {
-          if (event.key !== "Escape" || event.isComposing) return;
-          event.preventDefault();
-          onclose();
+          if (event.isComposing) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onclose();
+          } else if (event.key === "ArrowDown") {
+            if (ondown()) event.preventDefault();
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            onenter();
+          }
         }}
       />
     </div>

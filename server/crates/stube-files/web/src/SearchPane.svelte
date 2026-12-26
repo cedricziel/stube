@@ -16,6 +16,7 @@
     scope = null,
     onopen,
     onfolder,
+    onup,
     onmore,
     onretry,
   }: {
@@ -27,6 +28,8 @@
     onopen: (row: Row) => void;
     /** Shows a hit in the folder that holds it. */
     onfolder: (row: Row) => void;
+    /** Up from the first hit goes back to the field. */
+    onup: () => void;
     onmore: () => void;
     onretry: () => void;
   } = $props();
@@ -62,6 +65,11 @@
     if (!keys.includes(event.key) || !list) return;
     const buttons = [...list.querySelectorAll<HTMLElement>("[data-open]")];
     const at = buttons.indexOf(event.currentTarget as HTMLElement);
+    if (event.key === "ArrowUp" && at === 0) {
+      event.preventDefault();
+      onup();
+      return;
+    }
     const to =
       event.key === "Home"
         ? 0

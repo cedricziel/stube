@@ -435,3 +435,304 @@ describe("Files search window", () => {
     expect(await axeViolations(el)).toEqual([]);
   });
 });
+
+const MARKER = "application/x-stube-files-clip";
+
+/** A clipboard as the browser hands one to a copy, cut or paste event. */
+function clipboard(data: Record<string, string> = {}, files: File[] = []) {
+  const held = new Map(Object.entries(data));
+  return {
+    files,
+    items: [],
+    get types() {
+      return [...held.keys()];
+    },
+    setData: (type: string, value: string) => {
+      held.set(type, value);
+    },
+    getData: (type: string) => held.get(type) ?? "",
+    held,
+  };
+}
+
+/** What the window sent besides reads. */
+const writes = (ctx: ReturnType<typeof open>["ctx"]): string[] =>
+  ctx.calls.api.filter((key) => !key.startsWith("GET "));
+
+/** The window on Docs with `tax.pdf` selected and the search open on "tax", its hit shown. */
+async function searchingFromDocs() {
+  const win = open(`/folder/${DOCS.id}`, {
+    [searchKey({ q: "tax" })]: page([TAX_HIT, searchHit(NOTE.id, "Entwurf.txt")]),
+    [searchKey({ q: "tax", folder: DOCS.id })]: page([TAX_HIT]),
+  });
+  const list = await waitFor(() => {
+    const found = win.el.querySelector<HTMLElement>("[role=listbox]");
+    if (!found?.querySelector(`[data-node="${TAX.id}"]`))
+      throw new Error("no list");
+    return found;
+  });
+  const row = one(list, `[data-node="${TAX.id}"]`).closest<HTMLElement>(
+    "[role=option]",
+  );
+  if (!row) throw new Error("no row");
+  fireEvent.click(row, { ctrlKey: true });
+  return win;
+}
+
+const firstHit = (el: HTMLElement): Promise<HTMLElement> =>
+  waitFor(() => one(el, "[data-open]"));
+
+describe("Files search window: the folder under the search stays out of it", () => {
+  it.each(["cut", "copy"] as const)(
+    "%s_with_a_hit_focused_keeps_nothing_of_the_hidden_selection",
+    async (kind) => {
+      const { el, ctx } = await searchingFromDocs();
+      fireEvent.click(button(el, "Search files"));
+      type(await field(el), "tax");
+      const hit = await firstHit(el);
+      const data = clipboard();
+      const proceeded =
+        kind === "cut"
+          ? fireEvent.cut(hit, { clipboardData: data })
+          : fireEvent.copy(hit, { clipboardData: data });
+      expect(proceeded).toBe(true);
+      expect(data.held.get(MARKER)).toBeUndefined();
+      expect(ctx.calls.toast).toEqual([]);
+    },
+  );
+
+  it("paste_while_searching_moves_nothing_and_uploads_nothing", async () => {
+    const { el, ctx } = await searchingFromDocs();
+    // Something of Stube's own on the clipboard, and then a file from outside.
+    const own = clipboard();
+    const list = one(el, "[role=listbox]");
+    fireEvent.copy(list, { clipboardData: own });
+    expect(own.held.get(MARKER)).toBeTruthy();
+    ctx.calls.toast.length = 0;
+    fireEvent.click(button(el, "Search files"));
+    type(await field(el), "tax");
+    const hit = await firstHit(el);
+    expect(fireEvent.paste(hit, { clipboardData: own })).toBe(true);
+    const outside = clipboard({}, [new File(["x"], "scan.pdf")]);
+    expect(fireEvent.paste(hit, { clipboardData: outside })).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes(ctx)).toEqual([]);
+    expect(ctx.calls.toast).toEqual([]);
+  });
+
+  it("text_in_the_field_is_still_copied_and_pasted_normally", async () => {
+    const { el, ctx } = await searchingFromDocs();
+    fireEvent.click(button(el, "Search files"));
+    const input = await field(el);
+    const data = clipboard({ "text/plain": "tax" });
+    expect(fireEvent.paste(input, { clipboardData: data })).toBe(true);
+    expect(fireEvent.copy(input, { clipboardData: data })).toBe(true);
+    expect(data.held.get(MARKER)).toBeUndefined();
+    expect(writes(ctx)).toEqual([]);
+  });
+
+  it("ctrl_shift_n_opens_no_new_folder_dialog_while_searching", async () => {
+    const { el } = await searchingFromDocs();
+    fireEvent.click(button(el, "Search files"));
+    type(await field(el), "tax");
+    const hit = await firstHit(el);
+    const event = new KeyboardEvent("keydown", {
+      key: "N",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    hit.dispatchEvent(event);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.querySelector("[role=dialog], dialog[open]")).toBeNull();
+  });
+
+  it("a_file_dropped_while_searching_is_refused_with_a_message", async () => {
+    const { el, ctx } = await searchingFromDocs();
+    fireEvent.click(button(el, "Search files"));
+    type(await field(el), "tax");
+    await firstHit(el);
+    const target = one(el, ".search-results");
+    const dataTransfer = {
+      items: [],
+      files: [new File(["x"], "scan.pdf")],
+      types: ["Files"],
+    };
+    // The browser must not open the file in place of the app.
+    expect(fireEvent.dragOver(target, { dataTransfer })).toBe(false);
+    expect(fireEvent.drop(target, { dataTransfer })).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes(ctx)).toEqual([]);
+    expect(ctx.calls.toast).toContainEqual({
+      message: "Close the search to add files to a folder.",
+      opts: { kind: "error" },
+    });
+  });
+
+  it("the_details_of_a_hidden_item_close_when_the_search_opens", async () => {
+    const { el } = await searchingFromDocs();
+    fireEvent.click(button(el, "Details"));
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).not.toBeNull();
+    });
+    fireEvent.click(button(el, "Search files"));
+    await field(el);
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).toBeNull();
+    });
+  });
+});
+
+describe("Files search window: keyboard and focus", () => {
+  it("switching_the_limit_keeps_the_focus_on_the_switch", async () => {
+    const { el } = open(`/folder/${DOCS.id}`, {
+      [searchKey({ q: "tax" })]: page([TAX_HIT]),
+      [searchKey({ q: "tax", folder: DOCS.id })]: page([]),
+    });
+    await waitFor(() => {
+      expect(el.querySelector("[role=listbox]")).not.toBeNull();
+    });
+    fireEvent.click(button(el, "Search files"));
+    type(await field(el), "tax");
+    const toggle = one(el, "[role=switch]");
+    toggle.focus();
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("coming_back_to_the_search_puts_the_cursor_in_the_field_again", async () => {
+    const { el, ctx } = open("/search?q=tax", {
+      [searchKey({ q: "tax" })]: page([TAX_HIT]),
+    });
+    const input = await field(el);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(input);
+    });
+    ctx.navigate(`/folder/${DOCS.id}`);
+    await waitFor(() => {
+      expect(el.querySelector("input[type=search]")).toBeNull();
+    });
+    ctx.navigate("/search?q=tax");
+    const again = await field(el);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(again);
+    });
+  });
+
+  it("arrow_down_goes_to_the_first_hit_and_arrow_up_on_it_back_to_the_field", async () => {
+    const { el } = open("/search", {
+      [searchKey({ q: "tax" })]: page([TAX_HIT, NOTE_HIT]),
+    });
+    const input = await field(el);
+    type(input, "tax");
+    const first = await firstHit(el);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("enter_in_the_field_opens_the_first_hit_of_the_text_in_the_field", async () => {
+    const { el, ctx } = open("/search", {
+      [searchKey({ q: "tax" })]: page([TAX_HIT, NOTE_HIT]),
+    });
+    const input = await field(el);
+    type(input, "tax");
+    await firstHit(el);
+    await waitFor(() => {
+      expect(names(el)).toEqual(["tax.pdf", "Entwurf.txt"]);
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ctx.calls.objects).toEqual([TAX.id]);
+  });
+
+  it("enter_does_nothing_while_the_answer_is_not_there_yet_or_is_for_other_text", async () => {
+    const { el, ctx } = open("/search", {
+      [searchKey({ q: "tax" })]: page([TAX_HIT]),
+      [searchKey({ q: "taxes" })]: page([]),
+    });
+    const input = await field(el);
+    type(input, "tax");
+    // Still waiting for the first answer.
+    fireEvent.keyDown(input, { key: "Enter" });
+    await firstHit(el);
+    // The hits belong to "tax", the field now says "taxes".
+    type(input, "taxes");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ctx.calls.objects).toEqual([]);
+  });
+
+  it("enter_while_composing_text_is_not_an_open", async () => {
+    const { el, ctx } = open("/search", {
+      [searchKey({ q: "tax" })]: page([TAX_HIT]),
+    });
+    const input = await field(el);
+    type(input, "tax");
+    await firstHit(el);
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(ctx.calls.objects).toEqual([]);
+  });
+
+  it("closing_a_search_opened_from_shared_with_me_returns_there", async () => {
+    const { el, ctx } = open("/shared", {
+      "GET /api/files/v1/shared": page([]),
+    });
+    await waitFor(() => {
+      expect(button(el, "Search files")).not.toBeNull();
+    });
+    fireEvent.click(button(el, "Search files"));
+    fireEvent.click(button(await waitFor(() => el), "Close search"));
+    expect(ctx.calls.navigate.at(-1)?.path).toBe("/shared");
+  });
+
+  it("f6_reaches_the_search_header_and_the_results_while_searching", async () => {
+    const { el } = open("/search", {
+      [searchKey({ q: "tax" })]: page([TAX_HIT]),
+    });
+    const input = await field(el);
+    type(input, "tax");
+    const first = await firstHit(el);
+    const root = one(el, ".files");
+    // Places, the field, the results, round to Places.
+    input.focus();
+    fireEvent.keyDown(input, { key: "F6" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "F6" });
+    expect(document.activeElement?.closest("nav[aria-label=Places]")).not.toBeNull();
+    fireEvent.keyDown(document.activeElement ?? root, { key: "F6" });
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "F6", shiftKey: true });
+    expect(document.activeElement?.closest("nav[aria-label=Places]")).not.toBeNull();
+  });
+
+  it("a_route_back_to_a_text_typed_earlier_is_not_swallowed_by_a_coalesced_echo", async () => {
+    const { el, ctx } = open("/search", {
+      [searchKey({ q: "ab" })]: page([]),
+      [searchKey({ q: "abc" })]: page([]),
+    });
+    const input = await field(el);
+    // The host answers navigations late and tells the window only the last route.
+    const real = ctx.navigate.bind(ctx);
+    const held: [string, { replace?: boolean } | undefined][] = [];
+    ctx.navigate = (path, opts) => {
+      held.push([path, opts]);
+    };
+    type(input, "ab");
+    type(input, "abc");
+    ctx.navigate = real;
+    const last = held.at(-1);
+    if (!last) throw new Error("nothing navigated");
+    real(...last);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(input.value).toBe("abc");
+    ctx.navigate("/search?q=ab");
+    await waitFor(() => {
+      expect(input.value).toBe("ab");
+    });
+  });
+});

@@ -333,6 +333,8 @@
 
   // Search: the query is in the route, so back from an opened file returns to it.
   const searching = $derived(parseSearchRoute(route));
+  /** Stays the same while the query changes, so effects on it run only when the search opens or closes. */
+  const isSearching = $derived(searching !== null);
   let found = $state.raw<SearchState>({
     phase: "idle",
     text: "",
@@ -374,7 +376,8 @@
     // The route changed under the field (back, a link), not by typing.
     const echo = typed.indexOf(text);
     if (echo >= 0) {
-      typed.splice(echo, 1);
+      // Routes can arrive coalesced: this echo also answers every text typed before it.
+      typed.splice(0, echo + 1);
       return;
     }
     draft = text;
@@ -406,20 +409,50 @@
       leave.abort();
     };
   });
-  // Opening the search puts the cursor in the field.
+  // Opening the search, or coming back to it, puts the cursor in the field; a new query does not.
   $effect(() => {
-    if (searching) void tick().then(() => searchInput?.focus());
+    if (isSearching) void tick().then(() => searchInput?.focus());
   });
+  // What the folder underneath had open, such as its details, is not there to act on.
+  $effect(() => {
+    if (isSearching) details = false;
+  });
+
+  /** The place the search was opened from, where closing it returns. */
+  let returnTo: string | null = null;
 
   function openSearch(): void {
     origin = view.kind === "folder" ? view.folder.id : null;
+    returnTo = route.path;
     ctx.navigate(searchPath(draft, null));
   }
 
   function closeSearch(): void {
     draft = "";
     typed.length = 0;
-    ctx.navigate(origin ? fillRoute(FOLDER, { id: origin }) : "/");
+    const back = returnTo ?? (origin ? fillRoute(FOLDER, { id: origin }) : "/");
+    returnTo = null;
+    ctx.navigate(back);
+  }
+
+  /** Down from the field goes to the first hit; false when there is none. */
+  function focusFirstHit(): boolean {
+    const first = filesEl?.querySelector<HTMLElement>(".search-results [data-open]");
+    first?.focus();
+    return first !== null && first !== undefined;
+  }
+
+  /** Enter in the field opens the first hit, once the hits are those of the text in the field. */
+  function openFirstHit(): void {
+    const row = found.rows[0];
+    if (
+      !row ||
+      found.phase !== "done" ||
+      found.text !== draft.trim() ||
+      found.folder !== (searching?.folder ?? null)
+    )
+      return;
+    openHit(row);
   }
 
   function typedText(text: string): void {
@@ -902,7 +935,8 @@
 
   /** The selected items a copy or cut here would keep; none when the browser's own copy applies. */
   function carried(event: Event): readonly FileNode[] {
-    if (view.kind !== "folder" || leaveClipboardToBrowser(event)) return [];
+    if (searching || view.kind !== "folder" || leaveClipboardToBrowser(event))
+      return [];
     // Selected text, such as in the details, is the browser's to copy.
     if (document.getSelection()?.toString()) return [];
     const chosen = new Set(selected);
@@ -1014,7 +1048,8 @@
   /** Paste: files from outside Stube upload; a paste of Stube's own copy or cut moves or copies it here. */
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
-    if (!data || leaveClipboardToBrowser(event)) return;
+    // The folder under a search is not a place to paste into.
+    if (!data || searching || leaveClipboardToBrowser(event)) return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1031,6 +1066,8 @@
   const REGIONS = [
     "nav[aria-label=Places]",
     "nav[aria-label=Breadcrumb]",
+    ".search-bar",
+    ".search-results",
     ".content",
     "aside[aria-label=Details]",
   ];
@@ -1040,12 +1077,14 @@
   /** Where focus lands in a region: the item list, the current place, else its first control. */
   const entryOf = (region: Element): HTMLElement | null =>
     region.querySelector<HTMLElement>(
-      '[role=listbox], button[aria-current="page"], a[aria-current="page"]',
+      '[role=listbox], button[aria-current="page"], a[aria-current="page"], input[type=search], [data-open]',
     ) ?? region.querySelector<HTMLElement>(FOCUSABLE);
 
   function cycleRegion(root: Element, from: EventTarget | null, step: 1 | -1): void {
     const regions = REGIONS.flatMap((selector) => {
       const region = root.querySelector(selector);
+      // The folder's own regions are hidden while a search is open.
+      if (region?.closest("[hidden]")) return [];
       const entry = region && entryOf(region);
       return region && entry ? [{ region, entry }] : [];
     });
@@ -1126,7 +1165,7 @@
     } else if (event.key === "F6") {
       event.preventDefault();
       cycleRegion(event.currentTarget, event.target, event.shiftKey ? -1 : 1);
-    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n") {
+    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n" && !searching) {
       event.preventDefault();
       if (canCreate) naming = true;
     }
@@ -1266,6 +1305,10 @@
     const data = event.dataTransfer;
     if (!data || !carriesFiles(event)) return;
     event.preventDefault();
+    if (searching) {
+      ctx.toast("Close the search to add files to a folder.", { kind: "error" });
+      return;
+    }
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
@@ -1422,6 +1465,8 @@
           bind:value={draft}
           oninput={typedText}
           onclose={closeSearch}
+          ondown={focusFirstHit}
+          onenter={openFirstHit}
           scope={origin === null ? null : (originName ?? "this folder")}
           scoped={searching.folder !== null}
           onscope={limitSearch}
@@ -1434,6 +1479,9 @@
           scope={searching.folder === null ? null : (originName ?? "this folder")}
           onopen={openHit}
           onfolder={showHit}
+          onup={() => {
+            searchInput?.focus();
+          }}
           onmore={() => {
             fileSearch.more();
           }}
