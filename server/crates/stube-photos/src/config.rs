@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
+use stube_sandbox::{executable, executable_file};
 use stube_sdk::ModuleError;
 
 /// The key prefix every error and warning names.
@@ -321,53 +322,8 @@ pub(crate) fn resolve_tool_path(configured: Option<&Path>, tool: &str) -> Option
         .filter(|path| executable_file(path))
 }
 
-fn executable_file(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|metadata| metadata.is_file() && executable(&metadata))
-}
-
 pub(crate) fn resolve_sandbox_runner(configured: Option<&Path>) -> Option<PathBuf> {
-    if let Some(path) = configured {
-        return path
-            .canonicalize()
-            .ok()
-            .filter(|path| executable_file(path));
-    }
-    if let Some(path) = std::env::var_os("STUBE_PHOTOS_SANDBOX") {
-        return PathBuf::from(path)
-            .canonicalize()
-            .ok()
-            .filter(|path| executable_file(path));
-    }
-    let executable = std::env::current_exe().ok()?;
-    let parent = executable.parent()?;
-    let candidates = [
-        parent.join("stube-photos-sandbox"),
-        parent
-            .parent()
-            .map(|path| path.join("stube-photos-sandbox"))
-            .unwrap_or_default(),
-    ];
-    candidates
-        .into_iter()
-        .find(|path| executable_file(path))?
-        .canonicalize()
-        .ok()
-        .filter(|path| executable_file(path))
-}
-
-/// Whether `metadata` describes a file this process may execute.
-fn executable(metadata: &std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        true
-    }
+    stube_sandbox::resolve_runner(configured)
 }
 
 /// A duration written as `<integer><unit>` with `s`, `m`, `h` or `d`.
