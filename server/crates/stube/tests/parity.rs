@@ -30,6 +30,7 @@ const CASES: &[&str] = &[
     "core_search",
     "core_activity",
     "core_list_my_links",
+    "core_revoke_share_link",
 ];
 
 /// The tools covered by another case or by `tests/api_*` instead.

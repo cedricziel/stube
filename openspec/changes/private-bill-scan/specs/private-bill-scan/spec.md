@@ -92,3 +92,17 @@ Files SHALL accept a JPEG or PNG and text from the device's offline text recogni
 - **WHEN** a guarded write fails or access is revoked
 - **THEN** Files stops and identifies the potentially incomplete folder
 - **AND** a replay with the same Idempotency-Key uses Files replay and a fresh attempt creates a new folder without overwriting the first
+
+### Requirement: Recognize the selected image on this device
+
+Files SHALL start English OCR only on explicit request and present editable results before saving.
+
+#### Scenario: Consent and review
+
+- **WHEN** a member selects a clear English image and requests local recognition
+- **THEN** the recognized words are editable before supplier review, with no scan upload
+
+#### Scenario: Recognition is unavailable or cancelled
+
+- **WHEN** local recognition fails or the dialog closes
+- **THEN** no image or text is uploaded and recognition stops

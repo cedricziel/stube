@@ -30,6 +30,8 @@ export interface AssetDetails {
     readonly city: string | null;
     readonly region: string | null;
     readonly country: string | null;
+    /** The country by its name, for people; absent when the server has none. */
+    readonly country_name?: string;
   };
   readonly file_path?: string;
   /** Present only when the caller has library access through the source file. */
@@ -80,7 +82,7 @@ export function detailRows(details: AssetDetails): readonly (readonly [string, s
     ["Camera", join(" ", camera.make, camera.model)],
     ["Lens", camera.lens],
     ["Settings", join(", ", ...settings)],
-    ["Place", place && join(", ", place.city, place.region, place.country)],
+    ["Place", place && join(", ", place.city, place.region, place.country_name ?? place.country)],
     ["Coordinates", location && `${String(location.latitude)}, ${String(location.longitude)}`],
     ["Description", details.description],
     ["Size", join(", ", size, details.kind === "video" ? seconds : null)],

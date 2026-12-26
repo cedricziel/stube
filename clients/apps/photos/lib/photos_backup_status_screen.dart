@@ -26,6 +26,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     required this.status,
     required this.onRetryFailed,
     this.onReload,
+    this.actions,
     this.bottom,
     this.start = const BackupStartsAllTime(),
     this.selection,
@@ -45,6 +46,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// The person asked to read the backup state again; offered only when it could not be read.
   final VoidCallback? onReload;
+
+  /// Account-wide actions available from Backup.
+  final List<Widget>? actions;
 
   /// What the caller keeps under the list, such as the "Back up now" bar; none by default.
   final Widget? bottom;
@@ -73,7 +77,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Backup')),
+    appBar: AppBar(title: const Text('Backup'), actions: actions),
     bottomNavigationBar: bottom,
     body: SafeArea(
       child: ValueListenableBuilder<PhotosBackupStatus?>(

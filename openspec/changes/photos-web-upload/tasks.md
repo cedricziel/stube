@@ -23,18 +23,18 @@ Unblocks groups 3 and 4. Tests in `server/crates/stube-photos/web/tests/`: `uplo
 
 A member uploads from the timeline page. Tests in `server/crates/stube-photos/web/tests/upload-timeline.test.ts` unless named.
 
-- [ ] 3.1 Promote `UploadPanel` to `@stube/ui` and use it in Files; prove with `web/packages/ui/test/upload-panel.test.ts` (`rows_show_progress_and_failures`, `pause_is_optional`) and the existing Files tests. Add it to `stube-ui` (the `lists_every_component` test requires it) and `ui-components`.
-- [ ] 3.2 Add the button, drop and panel; prove with `button_uploads_chosen_files`, `drop_uploads_files`, `no_home_space_no_upload`, `shared_home_asks_first`.
-- [ ] 3.3 Report to the tray and warn on leaving; prove with `closed_window_keeps_uploading`, `leaving_warns_only_while_uploading`.
-- [ ] 3.4 Check keyboard use and phone width in headless Chromium; prove with `tests/browser/upload.browser.test.ts`.
-- [ ] 3.5 Add "Upload from your computer" to `docs/photos-getting-started.md`.
+- [x] 3.1 Promote `UploadPanel` to `@stube/ui` and use it in Files; prove with `web/packages/ui/test/upload-panel.test.ts` (`rows_show_progress_and_failures`, `pause_is_optional`) and the existing Files tests. Add it to `stube-ui` (the `lists_every_component` test requires it) and `ui-components`.
+- [x] 3.2 Add the button, drop and panel; prove with `button_uploads_chosen_files`, `drop_uploads_files`, `no_home_space_no_upload`, `shared_home_asks_first`, `finished_upload_appears_on_the_open_timeline`, `timeline_is_read_only_once_the_asset_exists`, `landed_upload_keeps_scroll_and_selection`, `clear_list_takes_the_panel_away`.
+- [x] 3.3 Report to the tray and warn on leaving; prove with `closed_window_keeps_uploading`, `leaving_warns_only_while_uploading`.
+- [x] 3.4 Check keyboard use and phone width in headless Chromium; prove with `tests/browser/upload.browser.test.ts`.
+- [x] 3.5 Add "Upload from your computer" to `docs/photos-getting-started.md`.
 
 ## 4. Upload into an album (scope `photos`)
 
 A member uploads straight into an album. Tests in `server/crates/stube-photos/web/tests/upload-album.test.ts`.
 
-- [ ] 4.1 Add upload to the Add photos dialog, after the audience note; prove with `contributor_uploads_into_a_shared_album`, `nothing_is_sent_before_the_note`.
-- [ ] 4.2 Stage dropped files in the dialog; prove with `drop_opens_the_dialog_and_waits`, `viewer_has_no_control_and_no_drop`.
-- [ ] 4.3 Show the album step's result and its retry; prove with `denied_add_is_told_and_retried_alone`.
-- [ ] 4.4 Add albums to the guide section from 3.5.
+- [x] 4.1 Add upload to the Add photos dialog, after the audience note; prove with `contributor_uploads_into_a_shared_album`, `nothing_is_sent_before_the_note`.
+- [x] 4.2 Stage dropped files in the dialog; prove with `drop_opens_the_dialog_and_waits`, `viewer_has_no_control_and_no_drop`.
+- [x] 4.3 Show the album step's result and its retry; prove with `denied_add_is_told_and_retried_alone`.
+- [x] 4.4 Add albums to the guide section from 3.5.
 - [ ] 4.5 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes. The `verify` skill needs no update, because no endpoint is added.
