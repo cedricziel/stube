@@ -47,11 +47,18 @@ struct OfflineSnapshotTest {
     precondition(saved.contains(edit) && saved.contains(bytes))
 
     let beforeCase = try OfflineSnapshot.read(directory, name)!
+    let previousSlots = Set(try FileManager.default.contentsOfDirectory(atPath: archiveURL.path))
     let changedCase = try OfflineSnapshot.update(directory, archive, name, beforeCase.identity, bytes, incoming) {
       precondition(renameat(directory, name, directory, "trip.txt") == 0)
     }
     let lower = try OfflineSnapshot.read(directory, "trip.txt")
-    precondition(!changedCase && lower?.identity == beforeCase.identity)
+    precondition(!changedCase && lower?.identity == beforeCase.identity && lower?.data == bytes)
+    let slots = Set(try FileManager.default.contentsOfDirectory(atPath: archiveURL.path))
+    let newSlots = slots.subtracting(previousSlots)
+    precondition(newSlots.count == 1)
+    let stagedURL = archiveURL.appendingPathComponent(newSlots.first!).appendingPathComponent(name)
+    let retained = try Data(contentsOf: stagedURL)
+    precondition(retained == incoming)
     precondition(renameat(directory, "trip.txt", directory, name) == 0)
 
     let beforeLink = try OfflineSnapshot.read(directory, name)!
@@ -64,6 +71,15 @@ struct OfflineSnapshotTest {
     precondition(target == "other")
     try FileManager.default.removeItem(at: path)
     try bytes.write(to: path)
+
+    let beforeHardLink = try OfflineSnapshot.read(directory, name)!
+    let hardLinked = try OfflineSnapshot.update(directory, archive, name, beforeHardLink.identity, bytes, incoming) {
+      precondition(linkat(directory, name, directory, "late-link", 0) == 0)
+    }
+    precondition(!hardLinked)
+    let stillOriginal = try Data(contentsOf: path)
+    precondition(stillOriginal == bytes)
+    precondition(unlinkat(directory, "late-link", 0) == 0)
 
     let composed = "Caf\u{e9}.txt"
     let decomposed = "Cafe\u{301}.txt"
