@@ -67,11 +67,12 @@ void main() {
           .allMatches(text)
           .map((m) => m.group(1)!)
           .toList();
-      expect(links.toSet(), hasLength(6));
+      expect(links.toSet(), hasLength(8));
       for (final state in [
         'share-sheet',
         'share-sheet-mobile-data',
         'share-sheet-left-out',
+        'share-sheet-shared-album',
       ]) {
         expect(links, contains('images/photos-share-import/$state.png'));
         expect(
