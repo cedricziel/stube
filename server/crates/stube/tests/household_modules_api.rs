@@ -1758,6 +1758,7 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Search);
     registry.provide(stube_sdk::Capability::Scratch);
     registry.provide(stube_sdk::Capability::Mcp);
+    registry.provide(stube_sdk::Capability::Thumbnails);
     registry
         .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
