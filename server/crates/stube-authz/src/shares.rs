@@ -157,7 +157,7 @@ pub struct SharesPage {
 pub struct ShareQuery {
     /// The object whose shares to list; needs `share` on it.
     pub object: Option<String>,
-    /// Several objects at once, as comma-separated global IDs, at most [`MAX_OBJECTS`]. One
+    /// Several objects at once, as comma-separated global IDs, at most 100. One
     /// without `share` is left out, like one that does not exist.
     pub objects: Option<String>,
     /// `me`: the shares naming the caller.
@@ -302,7 +302,7 @@ pub async fn create(
 ///
 /// `forbidden` for a share-link principal or without `share` on the object;
 /// `not-found` for an object the caller cannot see; `validation` for a malformed
-/// object or cursor, or more than [`MAX_OBJECTS`] objects; and `internal` when the database fails.
+/// object or cursor, or more than 100 objects; and `internal` when the database fails.
 pub async fn list(
     ctx: &ModuleCtx,
     api: &Api,
