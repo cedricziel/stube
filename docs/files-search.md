@@ -30,12 +30,12 @@ The two programs add about 61 MiB to the server image. Reading takes one page at
 
 A household owner or admin turns reading off by sending `{"read_scans": false}` to `/api/v1/settings/files/household` with the `PATCH` method. New scans are then not read. Words that were already read stay searchable.
 
-The `stube_files_scan_text_total{status}` counter on the metrics listener counts the scans by outcome: `read`, `partial` (more pages or text than the limits), `no-words`, `failed`, `later` (to be tried again) and `off` (erased). The counter carries no household label.
+The `stube_files_scan_text_total{status}` counter on the metrics listener counts the scans by outcome: `read`, `partial` (more pages or text than the limits), `no-words`, `protected` (encrypted), `failed`, `later` (to be tried again) and `off` (erased). The counter carries no household label.
 
 ## What is not read
 
 - **Photographs of paper.** Only PDFs are read, so a picture of a letter is found by its name.
-- **Protected PDFs.** A PDF that needs a password to open is not read, and Stube never asks for the password. An encrypted file or a PDF that needs a password is never read. That holds for scans too.
+- **Protected PDFs.** An encrypted PDF is never read, even if it opens without a password, for example one that only restricts printing or copying. A PDF that needs a password is not read either, and Stube never asks for it. That holds for scans too, and the file is found by its name. Words that an earlier version of Stube read from such a file are removed after the update.
 - **Files that only end in `.pdf`.** The server reads a file only when its first bytes say it is a PDF. A renamed text file, an encrypted file or any other content is left alone, and it is not reported as an error.
 - **Other documents.** Word, Excel and OpenDocument files are not read yet.
 
@@ -47,7 +47,7 @@ The words follow the file's access, whether they came from the text layer or fro
 
 ## What it costs
 
-The words are stored next to the file, at most 256 KiB of them per distinct PDF and only once for identical copies. They are not counted in your household's storage figure. They are deleted with the last file that holds them. Search never writes your query anywhere, and the server's log never holds a document's text or name.
+The words are stored next to the file, at most 256 KiB of them per distinct PDF and only once for identical copies. They are not counted in your household's storage figure. Once no file outside the trash holds them, because the last one was deleted, moved to the trash on its own or with its folder, or got new content, the server deletes them in the background, up to 200 a minute. A file restored from the trash is read again. Search never writes your query anywhere, and the server's log never holds a document's text or name.
 
 ## Keeping the server safe
 
@@ -57,7 +57,7 @@ The `stube_files_pdf_text_total{status}` counter on the metrics listener counts 
 
 A scanned page goes through `pdftoppm` and then `tesseract` in the same sandbox, with 20 seconds to render a page, 60 seconds to read it and 512 MiB of memory for each program.
 
-To turn all reading off for the whole server, remove `poppler-utils` or the sandbox launcher from the image; the jobs pause and say so once in the log. Search by name keeps working.
+To stop all new reading on the whole server, remove `poppler-utils` or the sandbox launcher from the image; removing `tesseract-ocr` stops only the reading of scans. The server then says so once in the log. Words that were read already stay searchable, and search by name keeps working.
 
 Check the behaviour with `cargo test -p stube-files --test pdf_text --test scan_text`. Against the real launcher, `pdftotext`, `pdftoppm` and `tesseract` the same files also have ignored tests: add `-- --ignored` inside the server image.
 
