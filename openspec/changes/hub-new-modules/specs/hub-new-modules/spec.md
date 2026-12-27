@@ -15,10 +15,15 @@ document lists at sign-in, not only those it listed when the server was added.
 - **WHEN** the current discovery document cannot be read
 - **THEN** sign-in proceeds with the modules of the saved document
 
+#### Scenario: Person leaves during discovery
+
+- **WHEN** a person leaves the sign-in page while the current document is read
+- **THEN** no browser is opened
+
 ### Requirement: Explain a sign-in older than a module
 
-Hub SHALL ask a person to sign in again when their session lacks a hosted
-module's read scope.
+Hub SHALL ask a person to sign in again when their session lacks the read
+scope of a web-hosted module. Native module pages keep their current refusal.
 
 #### Scenario: Older sign-in
 
@@ -27,7 +32,7 @@ module's read scope.
 
 #### Scenario: Access denied
 
-- **WHEN** a session with `calendar:read` is refused Calendar, such as a guest
+- **WHEN** a session with `calendar:read` is refused Calendar
 - **THEN** Hub shows that the person has no access, and offers no new sign-in
 
 ### Requirement: Turn a module on in Hub

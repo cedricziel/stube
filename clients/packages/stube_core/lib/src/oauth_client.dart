@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -303,9 +305,12 @@ class OAuthClient {
 
   /// Runs the whole flow and returns what happened.
   ///
+  /// The browser is not opened when [isCurrent] says the person left while the server's
+  /// modules were being read; the result is then [SignInCancelled].
+  ///
   /// The token request is only made after `state` and `iss` are accepted, and
   /// the ID token is only used after its signature and claims are validated.
-  Future<SignInResult> signIn() async {
+  Future<SignInResult> signIn({bool Function()? isCurrent}) async {
     final metadata = server.metadata;
     if (metadata == null) {
       return const SignInFailed(
@@ -317,6 +322,7 @@ class OAuthClient {
     final nonce = _randomToken(16);
     final verifier = _randomToken(32);
     final scopes = _scope(await _servedModules());
+    if (isCurrent != null && !isCurrent()) return const SignInCancelled();
     final request = metadata.authorizationEndpoint.replace(
       queryParameters: {
         ...metadata.authorizationEndpoint.queryParameters,
@@ -416,24 +422,39 @@ class OAuthClient {
   /// The modules the server serves now, so a sign-in after an upgrade asks for the new
   /// ones. The saved document answers when the current one cannot be read.
   Future<ServerInfo> _servedModules() async {
-    final request =
-        http.Request('GET', server.origin.resolve('/.well-known/stube'))
-          ..followRedirects = false
-          ..headers['accept'] = 'application/json';
+    final abort = Completer<void>();
     try {
-      final response = await _http
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(_discoveryTimeout);
-      if (response.statusCode == 200) {
-        return ServerInfo.fromJson(
-          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
-        );
-      }
+      return await _currentInfo(abort.future).timeout(_discoveryTimeout) ??
+          server.info;
     } on Object {
       // Sign-in still works with the modules already known.
+      return server.info;
+    } finally {
+      // Stops a transfer that timed out or grew too large.
+      abort.complete();
     }
-    return server.info;
+  }
+
+  /// The server's discovery document as it is now, or null when it does not answer with one.
+  Future<ServerInfo?> _currentInfo(Future<void> abort) async {
+    final request =
+        http.AbortableRequest(
+            'GET',
+            server.origin.resolve('/.well-known/stube'),
+            abortTrigger: abort,
+          )
+          ..followRedirects = false
+          ..headers['accept'] = 'application/json';
+    final response = await _http.send(request);
+    if (response.statusCode != 200) return null;
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      bytes.add(chunk);
+      if (bytes.length > maxDiscoveryBytes) return null;
+    }
+    return ServerInfo.fromJson(
+      jsonDecode(utf8.decode(bytes.takeBytes())) as Map<String, dynamic>,
+    );
   }
 
   /// The scopes this app asks for: the base set plus the module scopes the
