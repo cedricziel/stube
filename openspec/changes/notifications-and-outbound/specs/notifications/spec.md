@@ -210,6 +210,15 @@ A notification with a subject SHALL exist for its recipient only while the recip
 - **WHEN** the subject is renamed after the notification was written
 - **THEN** the item's `subject` carries the new name
 
+### Requirement: A token sees only the modules it may read
+
+A notification SHALL exist for a token only if the token may read the module of its kind and, when it has a subject, the module of the subject (`<module>:read` or `<module>:write`; `core:read` for `core`). Otherwise it SHALL be treated as a hidden one: in the list, `unread_count`, the cursor, marking read and dismissal.
+
+#### Scenario: A narrow token
+
+- **WHEN** a caller whose token holds `core:read` and `photos:read` lists, and the account also has a Files notice and a Photos notice about a Files folder
+- **THEN** it receives only Photos notices whose subject is a Photos object or absent, and `unread_count` counts only those, over REST and MCP alike
+
 ### Requirement: Notification detail
 
 `GET /api/v1/notifications/{id}` SHALL return the caller's own notification in the item form above, and SHALL return 404 with problem type `urn:stube:problem:not-found` for a missing id, a malformed id, another account's notification, a row that is not in-app or one whose subject the caller cannot view.

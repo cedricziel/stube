@@ -430,7 +430,8 @@ async fn core_list_notifications_matches_rest() {
     }
     let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
 
-    let rest = f.rest(&user(&f), "GET", "/api/v1/notifications?unread=true", None);
+    let reader = f.token("user", "core:read notes:read", "/api", f.home);
+    let rest = f.rest(&reader, "GET", "/api/v1/notifications?unread=true", None);
     let mcp = f.mcp_call(&token, "core_list_notifications", &json!({"unread": true}));
 
     assert_eq!(rest.status, 200, "{}", rest.text);

@@ -22,6 +22,8 @@ mod http {
         use stube_sdk::{GlobalId, HouseholdId};
         use uuid::Uuid;
 
+        use stube_testkit::demo::Demo;
+
         use super::super::parity::{Fixture, SearchNotes};
 
         const PATH: &str = "/api/v1/notifications";
@@ -312,6 +314,68 @@ mod http {
             assert_eq!(ids(&second), [older]);
             assert!(second.get("next_cursor").is_none(), "{second}");
             assert_eq!(second["unread_count"], 2);
+            f.stop().await;
+        }
+
+        /// Notes and demo notices: the two modules of the scope tests.
+        async fn two_modules() -> Fixture {
+            Fixture::with_modules(vec![Box::new(SearchNotes), Box::new(Demo::new())]).await
+        }
+
+        /// The ids and the count a token holding `scopes` gets, the same over REST and MCP.
+        fn listed(f: &Fixture, scopes: &str) -> (Vec<String>, Value) {
+            let rest = f.rest(&f.token("user", scopes, "/api", f.home), "GET", PATH, None);
+            assert_eq!(rest.status, 200, "{}", rest.text);
+            let agent = f.token("agent", scopes, "/mcp", f.home);
+            let mcp = f.mcp_call(&agent, "core_list_notifications", &json!({}));
+            assert_eq!(mcp.status, 200, "{}", mcp.text);
+            assert_eq!(ids(mcp.structured()), ids(&rest.body), "{scopes}");
+            assert_eq!(mcp.structured()["unread_count"], rest.body["unread_count"]);
+            (ids(&rest.body), rest.body["unread_count"].clone())
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_token_sees_only_the_modules_it_may_read() {
+            let f = two_modules().await;
+            let note = f.seed_search_note("Private", "body").await;
+            let demo = global(f.seed_notification(f.account, "demo.new", None).await);
+            let notes = notice(&f, Some(&note)).await;
+
+            assert_eq!(listed(&f, "core:read"), (vec![], json!(0)));
+            assert_eq!(
+                listed(&f, "core:read notes:read"),
+                (vec![notes.clone()], json!(1))
+            );
+            assert_eq!(
+                listed(&f, "core:read demo:write"),
+                (vec![demo.clone()], json!(1)),
+                "write counts as read"
+            );
+            assert_eq!(
+                listed(&f, "core:read demo:read notes:read"),
+                (vec![notes, demo], json!(2))
+            );
+            let narrow = f.token("user", "core:read demo:read", "/api", f.home);
+            let page = f.rest(&narrow, "GET", &format!("{PATH}?limit=1"), None);
+            assert!(page.body.get("next_cursor").is_none(), "{}", page.text);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_subject_of_another_module_needs_read_for_both() {
+            let f = two_modules().await;
+            let note = f.seed_search_note("Private", "body").await;
+            let id = global(
+                f.seed_notification(f.account, "demo.new", Some(&note))
+                    .await,
+            );
+
+            assert_eq!(listed(&f, "core:read demo:read"), (vec![], json!(0)));
+            assert_eq!(listed(&f, "core:read notes:read"), (vec![], json!(0)));
+            assert_eq!(
+                listed(&f, "core:read demo:read notes:read"),
+                (vec![id], json!(1))
+            );
             f.stop().await;
         }
     }

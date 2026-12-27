@@ -13,6 +13,7 @@ use serde_json::Value;
 use sqlx::FromRow;
 use stube_db::Db;
 use stube_db::households::member_names;
+use stube_mcp::catalog::satisfies;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::response::Response;
@@ -219,6 +220,12 @@ impl Candidate for (Uuid, Option<String>) {
     }
 }
 
+/// Whether the token was granted `module`'s reading; a notice or subject of another
+/// module does not exist for it.
+fn may_read(principal: &Principal, module: &str) -> bool {
+    satisfies(principal.scopes(), &format!("{module}:read"))
+}
+
 /// What one request has learned about subjects: each is asked about once.
 struct Seen<'a> {
     subjects: &'a dyn Subjects,
@@ -241,7 +248,11 @@ impl<'a> Seen<'a> {
             .filter_map(Candidate::subject)
             .filter(|subject| !self.answers.contains_key(*subject))
             .collect();
-        let ids: Vec<GlobalId> = unknown.iter().filter_map(|id| id.parse().ok()).collect();
+        let ids: Vec<GlobalId> = unknown
+            .iter()
+            .filter_map(|id| id.parse().ok())
+            .filter(|id: &GlobalId| may_read(self.principal, id.module()))
+            .collect();
         if !ids.is_empty() {
             for (id, summary) in self.subjects.summaries(self.principal, &ids).await? {
                 self.answers.insert(id.to_string(), Some(summary));
@@ -287,7 +298,8 @@ async fn walk<'f, R: Candidate + Send>(
     }
 }
 
-/// Where a list reads: one account in one household, of the modules that are on.
+/// Where a list reads: one account in one household, of the modules that are on and
+/// that the token may read.
 struct Inbox<'a> {
     ctx: &'a ModuleCtx,
     scope: TxScope,
@@ -363,6 +375,7 @@ pub async fn list(
         .into_iter()
         .collect();
     modules.push(CORE_ID.to_owned());
+    modules.retain(|module| may_read(principal, module));
     let inbox = Inbox {
         ctx,
         scope: TxScope::from_principal(principal)?,
@@ -573,7 +586,11 @@ pub(crate) mod tests {
             .map(|index| (Uuid::now_v7(), Some(albums[index % 3].clone())))
             .collect();
         let asked = Asked::default();
-        let principal = Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default());
+        let principal = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("test"),
+            std::iter::once("photos:read").collect::<Scopes>(),
+        );
         let mut seen = Seen::new(&asked, &principal);
         let mut reads = 0;
 
