@@ -66,6 +66,20 @@ final class MacJournal {
     return journal;
   }
 
+  /// A newer revision may replace only this exact, previously verified entry.
+  VerifiedDocument? previous(FilesNode node) {
+    final old = _entries[node.id];
+    if (old == null ||
+        _unverified.contains(node.id) ||
+        node.parent != _folder ||
+        old.name != node.name ||
+        old.version >= (node.contentVersion ?? 0) ||
+        old.hash == node.blake3) {
+      return null;
+    }
+    return old;
+  }
+
   /// Only verified bytes establish a baseline. Preserve previous edits.
   void record(FilesNode node, bool matched) {
     if (node.parent != _folder ||

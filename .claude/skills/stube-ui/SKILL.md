@@ -185,11 +185,17 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 
 Music uses one bundle for the desktop and Hub. A track route is `/track/<global ID>` inside the window. Keep the ID intact for Music’s `IdPath` reads. Fetch details again on opening and focus, clear metadata on denial and test the phone layout with `pnpm exec vitest run --project music`.
 
+## Mac checked copies
+
+Keep Settings → Checked folder copy on the signed-in account route. Use DesktopFolder.contents and original for paged listings and streamed reads. Pass the route lifetime’s abort trigger through listings and downloads. Stop it on account changes and route exit so only the traversal unwinds the native stack. Verify reopened bytes through the checked channel. Keep the picker grant and local files separate from offline pairing.
+
 ## Mac offline folder
 
 Keep the local stop available from Hub Settings even when Files is unavailable. Use the account route guard and the sandboxed offline channel. Keep pending counts local to the account and binding. A last check is not proof of upload. Run core’s `test/mac_journal_test.dart`, General’s `test/mac_folder_test.dart` and verify Finder and exclusive installation on macOS.
 
-For a reviewed Mac edit, keep the exact document, destination, account, household and directory together in `EditConsent`. Test the page with the actual controller and synthetic transport in General’s `test/mac_edit_integration_test.dart`. Exercise the signed-in entry, grant denial, interruption, recovery and verified history in `test/mac_folder_test.dart`. Check now never consents to a send.
+For a reviewed Mac edit, keep the exact document, destination, account, household and directory together in `EditConsent`. Test the page with the actual controller and synthetic transport in General’s `test/mac_edit_integration_test.dart`. Exercise the signed-in entry, grant denial, interruption, recovery and verified history in `test/mac_folder_test.dart`. Check now never consents to a send. Preserve displaced Mac files with a descriptor-relative atomic swap and verify exact spelling after exchange and keep recovery accessible from the pairing. Run the standalone Swift harness in `macos/Tests/OfflineSnapshotTest.swift` on macOS.
+
+Keep conflict copies outside the paired folder. Only offer a conflict send after comparing a verified sibling and the current Mac entry. Check both again on Send and refresh the folder observation after confirmation.
 
 ## Linux Files
 

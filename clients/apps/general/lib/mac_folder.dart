@@ -80,6 +80,31 @@ class _MacFolderState extends State<MacFolderPage> {
 
   String? _summary;
   List<VerifiedDocument> _pending = [];
+  final _conflicts = <VerifiedDocument, int>{};
+  bool get _canSend =>
+      widget.session.tokens.hasScope('core:write') &&
+      widget.session.tokens.hasScope('files:write');
+  bool _recheck = false;
+
+  Map<String, Object?> _sibling(VerifiedDocument doc, [int? copy]) => {
+    ..._args,
+    'identity': _live.binding,
+    'name': doc.name,
+    'slot': digest(
+      utf8.encode(
+        jsonEncode([doc.id, doc.version, doc.hash, copy ?? _conflicts[doc]]),
+      ),
+    ),
+  };
+
+  Future<bool> _intact(VerifiedDocument doc) async {
+    final bytes = await _channel.invokeMethod<Uint8List>(
+      'readSibling',
+      _sibling(doc),
+    );
+    return bytes != null && digest(bytes) == doc.hash;
+  }
+
   EditConsent? _consent;
   ReviewedEdit? _attempt;
   Future<EditOutcome>? _sending;
@@ -120,6 +145,10 @@ class _MacFolderState extends State<MacFolderPage> {
       if (local == null || !_active(run) || digest(local.bytes) == doc.hash) {
         return 'The copy changed. Check again.';
       }
+      if (_conflicts.containsKey(doc) &&
+          (!await _intact(doc) || !_active(run))) {
+        return 'The saved Files copy changed. Check both copies again.';
+      }
       _consent = (
         scope: _live,
         destination: _binding!['source']!,
@@ -147,14 +176,24 @@ class _MacFolderState extends State<MacFolderPage> {
       current: () => _active(run) ? _live : null,
       base: base,
       store: DraftUploadStore(base),
-      read: () => _read(doc),
+      read: () async {
+        if (_conflicts.containsKey(doc) &&
+            (!await _intact(doc) || !_active(run))) {
+          return null;
+        }
+        return _read(doc);
+      },
       onProgress: progress,
     );
     try {
-      final result = await attempt.attempt(recovery: widget.documents);
+      final result = await attempt.attempt(
+        recovery: widget.documents,
+        resolvingConflict: _conflicts.containsKey(doc),
+      );
       if (_active(run) &&
           (result == EditOutcome.verified || result == EditOutcome.laterEdit)) {
         await attempt.commitTo(_journal());
+        if (_active(run)) _recheck = true;
       }
       return result;
     } on Object {
@@ -164,6 +203,11 @@ class _MacFolderState extends State<MacFolderPage> {
 
   void _closeReview() {
     _consent = null;
+    if (_recheck) {
+      _recheck = false;
+      _receive();
+      return;
+    }
     unawaited(
       _run('Checking local edits…', (_, run) async {
         await _sending;
@@ -198,10 +242,10 @@ class _MacFolderState extends State<MacFolderPage> {
     _binding!['name']!,
     _binding!['identity']!,
   );
-  Future<void> _inspect(MacJournal journal, int run) async {
+  Future<DraftCounts> _inspect(MacJournal journal, int run) async {
     final checked = journal.checked;
     if (checked == null && journal.entries.isEmpty && journal.review == 0) {
-      return;
+      return (pending: 0, review: 0);
     }
     final edits = <VerifiedDocument>[];
     final counts = await journal.inspect((name) {
@@ -211,17 +255,18 @@ class _MacFolderState extends State<MacFolderPage> {
         'name': name,
       });
     }, onPending: edits.add);
-    if (!_active(run)) return;
+    if (!_active(run)) throw StateError('Stopped');
     _pending = edits;
     if (checked == null) {
       _summary =
           '${counts.pending} pending · ${counts.review} need review\nNo completed check yet.';
-      return;
+      return counts;
     }
     final local = checked.toLocal();
     final dates = MaterialLocalizations.of(context);
     _summary =
-        '${counts.pending} pending · ${counts.review} need review\nLast check ${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+        '${counts.pending} pending · ${counts.review} need review\nLast check completed ${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+    return counts;
   }
 
   bool _visible = false;
@@ -233,6 +278,8 @@ class _MacFolderState extends State<MacFolderPage> {
     _visible = visible;
     _generation++;
     _attempt?.stop();
+    _recheck = false;
+    _conflicts.clear();
     _consent = null;
     _pending = [];
     if (!visible) return;
@@ -251,7 +298,7 @@ class _MacFolderState extends State<MacFolderPage> {
         _binding = saved;
         if (saved != null) {
           await _inspect(_journal(), run);
-          return 'Check now to receive missing documents.';
+          return 'Check now for new and updated documents.';
         }
         return _list(source);
       }),
@@ -305,6 +352,8 @@ class _MacFolderState extends State<MacFolderPage> {
   void _receive() => unawaited(
     _run('Checking access…', (source, run) async {
       final folder = _binding?['folder'] ?? _choice!.id;
+      _conflicts.clear();
+      final conflicts = <VerifiedDocument, int>{};
       late MacJournal journal;
       final result = await source.receive(
         folder,
@@ -327,6 +376,10 @@ class _MacFolderState extends State<MacFolderPage> {
           if (!_active(run)) throw StateError('Stopped');
           journal = _journal();
         },
+        inspectLocal: () {
+          journal.save();
+          return _inspect(journal, run);
+        },
         observed: (node, matched) async {
           final base = _base(node.id);
           if (base.existsSync()) {
@@ -342,19 +395,89 @@ class _MacFolderState extends State<MacFolderPage> {
           }
           journal.record(node, matched);
         },
-        install: (name, bytes) async =>
-            await _channel.invokeMethod<bool>('install', {
-              ..._args,
-              'name': name,
-              'bytes': Uint8List.fromList(bytes),
-            }) ??
-            false,
+        install: (node, bytes) async {
+          final data = Uint8List.fromList(bytes);
+          final old = journal.previous(node);
+          if (old != null &&
+              !Directory('${_base(node.id).path}/pending').existsSync()) {
+            final local = await _read(old);
+            if (!_active(run)) return false;
+            if (local != null && digest(local.bytes) == old.hash) {
+              final updated = await _channel.invokeMethod<bool>('update', {
+                ..._args,
+                'identity': _live.binding,
+                'entry': local.identity,
+                'name': node.name,
+                'original': local.bytes,
+                'bytes': data,
+              });
+              if (!_active(run)) return false;
+              final current = await _channel.invokeMapMethod<String, String>(
+                'current',
+                _args,
+              );
+              if (!_active(run) || current?['identity'] != _live.binding) {
+                return false;
+              }
+              _binding = current;
+              return updated == true;
+            }
+          }
+          final baseline = journal.entries
+              .where((e) => e.id == node.id)
+              .firstOrNull;
+          if (baseline != null &&
+              baseline.name == node.name &&
+              (node.contentVersion ?? 0) > baseline.version &&
+              node.blake3 != baseline.hash) {
+            final local = await _read(baseline);
+            if (!_active(run)) return false;
+            if (local != null &&
+                digest(local.bytes) != baseline.hash &&
+                digest(local.bytes) != node.blake3) {
+              final doc = (
+                id: node.id,
+                name: node.name,
+                version: node.contentVersion!,
+                hash: node.blake3!,
+              );
+              // A different file in a previously allocated slot may be an
+              // edited recovery copy. Keep it and try the next private slot.
+              for (var copy = 0; _active(run); copy++) {
+                final saved = await _channel.invokeMethod<bool>('saveSibling', {
+                  ..._sibling(doc, copy),
+                  'bytes': data,
+                });
+                if (saved == null || !_active(run)) return false;
+                if (!saved) continue;
+                final current = await _channel.invokeMapMethod<String, String>(
+                  'current',
+                  _args,
+                );
+                if (!_active(run) || current?['identity'] != _live.binding) {
+                  return false;
+                }
+                _binding = current;
+                conflicts[doc] = copy;
+                break;
+              }
+              return false;
+            }
+          }
+          return await _channel.invokeMethod<bool>('install', {
+                ..._args,
+                'name': node.name,
+                'bytes': data,
+              }) ??
+              false;
+        },
         progress: (done, total) =>
             setState(() => _message = 'Checked $done of $total items.'),
       );
       if (!_active(run)) return '';
-      journal.save();
-      await _inspect(journal, run);
+      conflicts.removeWhere((doc, _) => _pending.any((e) => e.id == doc.id));
+      _conflicts.addAll(conflicts);
+
       return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
           '${result.different > 0 ? "Local and server copies kept. " : ""}'
           '${result.reported ? "" : "Status could not be shared."}';
@@ -387,6 +510,7 @@ class _MacFolderState extends State<MacFolderPage> {
         }
         if (!_active(run)) return '';
         setState(() {
+          _conflicts.clear();
           _pending = [];
           _summary = null;
           _binding = null;
@@ -408,6 +532,13 @@ class _MacFolderState extends State<MacFolderPage> {
     if (_consent case final consent?) {
       return MacEditPage(
         consent: consent,
+        canSend: _canSend,
+        showSibling: _conflicts.containsKey(consent.review.document)
+            ? () => _channel.invokeMethod<void>(
+                'showSibling',
+                _sibling(consent.review.document),
+              )
+            : null,
         close: _closeReview,
         stop: () => _attempt?.stop(),
         send: (approved, progress) => _sending = _send(approved, progress),
@@ -431,7 +562,7 @@ class _MacFolderState extends State<MacFolderPage> {
             Text('Home / ${_choice!.name}'),
           if (_binding != null || _choice != null)
             const Text(
-              'Hub receives missing documents up to 16 MiB directly in this folder. Subfolders are skipped. New files stay local. Only Send replaces a document in Files.',
+              'Hub receives documents up to 16 MiB and updates unchanged copies. Subfolders are skipped. New files stay local. Only Send replaces a document in Files.',
             ),
           if (_choice != null)
             const Text(
@@ -439,16 +570,31 @@ class _MacFolderState extends State<MacFolderPage> {
               'If you share or lose this Mac, someone else could read them.\n\n'
               'Create a new private folder in Hub’s Documents on this Mac?',
             ),
-          if (!_busy &&
-              _binding?['source']?.isNotEmpty == true &&
-              widget.session.tokens.hasScope('core:write') &&
-              widget.session.tokens.hasScope('files:write'))
-            for (final doc in _pending)
+          if (!_busy && _binding?['source']?.isNotEmpty == true)
+            for (final doc in [..._conflicts.keys, if (_canSend) ..._pending])
               StubeValueTile(
                 title: doc.name,
-                value: 'Review edit',
+                value: _conflicts.containsKey(doc)
+                    ? 'Review both copies'
+                    : 'Review edit',
                 onTap: () => _review(doc),
               ),
+          if (_binding?['recovery'] != null)
+            StubeValueTile(
+              title: 'Open recovery copies',
+              value: 'Previous copies and edits saved during updates are in Hub’s Documents.',
+              onTap: _busy
+                  ? null
+                  : () => unawaited(
+                      _run('Opening recovery copies…', (_, _) async {
+                        await _channel.invokeMethod<void>(
+                          'openRecovery',
+                          _args,
+                        );
+                        return 'Recovery copies shown in Finder.';
+                      }),
+                    ),
+            ),
           if (_message.isNotEmpty)
             Semantics(liveRegion: true, child: Text(_message)),
           if (!_busy && _binding == null && _choice == null)
