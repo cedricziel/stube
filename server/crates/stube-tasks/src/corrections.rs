@@ -18,7 +18,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::api::{self, RenameItem, Write};
+use crate::api::{self, EditChore, RenameItem, Write};
 
 type Id = Result<Path<Uuid>, PathRejection>;
 
@@ -41,6 +41,24 @@ async fn rename_item(
         completion,
         saved,
         Write::RenameItem(id(path)?, input),
+    )
+    .await
+}
+
+async fn edit_chore(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<EditChore>,
+) -> Result<Response, Problem> {
+    api::write(
+        ctx,
+        p,
+        completion,
+        saved,
+        Write::EditChore(id(path)?, input),
     )
     .await
 }
@@ -79,6 +97,27 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
                     "properties":{"label":text,"revision":revision}}),
             )),
             reply: ("ShoppingItem", api::item_schema()),
+        },
+    )?;
+    declare(
+        out,
+        put(edit_chore),
+        Correction {
+            method: Method::PUT,
+            path: "/chores/{id}",
+            operation_id: "editChore",
+            action: "edit_chore",
+            title: "Edit a weekly chore",
+            description: "Set the name, next due date and assignee of a weekly chore using its current revision. Moving the date back corrects a mistaken completion.",
+            body: Some((
+                "EditChore",
+                json!({"type":"object","additionalProperties":false,
+                    "required":["title","due_on","assignee","revision"],"properties":{
+                    "title":text,"due_on":{"type":"string","format":"date"},
+                    "assignee":{"type":"string","description":"Global account ID from the household member list."},
+                    "revision":revision}}),
+            )),
+            reply: ("WeeklyChore", api::chore_schema()),
         },
     )
 }

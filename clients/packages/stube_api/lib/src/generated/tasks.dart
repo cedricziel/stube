@@ -45,6 +45,16 @@ class TasksApi {
         decode: (json) => TaskList.fromJson(json as Map<String, dynamic>),
       );
 
+  /// editChore
+  Future<WeeklyChore> editChore({
+    required String id,
+    required EditChore body,
+  }) => _client.put<WeeklyChore>(
+    '/api/tasks/v1/chores/${id}',
+    body: body.toJson(),
+    decode: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listChores
   Future<ChorePage> listChores({String? listId, String? cursor, int? limit}) =>
       _client.get<ChorePage>(

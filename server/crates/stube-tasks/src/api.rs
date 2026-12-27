@@ -63,6 +63,15 @@ pub(super) struct RenameItem {
     label: String,
     revision: i64,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EditChore {
+    title: String,
+    due_on: String,
+    assignee: stube_sdk::AccountId,
+    revision: i64,
+}
+
 pub(super) enum Write {
     Create(CreateList),
     Rename(Uuid, RenameList),
@@ -71,6 +80,7 @@ pub(super) enum Write {
     Add(Add),
     Check(Uuid, Check),
     RenameItem(Uuid, RenameItem),
+    EditChore(Uuid, EditChore),
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
@@ -95,6 +105,7 @@ impl Write {
             "complete_chore" => Self::Complete(id, parse(args)?),
             "set_checked" => Self::Check(id, parse(args)?),
             "rename_item" => Self::RenameItem(id, parse(args)?),
+            "edit_chore" => Self::EditChore(id, parse(args)?),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
         })
     }
@@ -138,6 +149,20 @@ impl Write {
             Self::Add(input) => shop.add_to(&input.label, input.list_id).await?,
             Self::Check(id, input) => shop.set_checked(id, input.checked, input.revision).await?,
             Self::RenameItem(id, input) => shop.rename(id, &input.label, input.revision).await?,
+            Self::EditChore(id, input) => {
+                let mut service = Chores::from(shop);
+                let chore = service
+                    .edit(
+                        ctx,
+                        id,
+                        &input.title,
+                        &input.due_on,
+                        input.assignee,
+                        input.revision,
+                    )
+                    .await?;
+                return Ok((json!(chore), service.into_transaction()));
+            }
         };
         Ok((json!(result), shop.into_transaction()))
     }
@@ -215,9 +240,11 @@ pub(super) async fn write(
     }
     let status = match input {
         Write::Create(_) | Write::Add(_) | Write::Assign(_) => StatusCode::CREATED,
-        Write::Rename(..) | Write::Check(..) | Write::Complete(..) | Write::RenameItem(..) => {
-            StatusCode::OK
-        }
+        Write::Rename(..)
+        | Write::Check(..)
+        | Write::Complete(..)
+        | Write::RenameItem(..)
+        | Write::EditChore(..) => StatusCode::OK,
     };
     let (item, mut tx) = input.apply(&ctx, shop).await?;
     if let Some(Extension(ticket)) = completion {
@@ -255,7 +282,7 @@ pub(super) async fn call(
             Ok(json!(chores::selected(ctx, p, &page).await?))
         }
         "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
-        | "complete_chore" | "rename_item" => {
+        | "complete_chore" | "rename_item" | "edit_chore" => {
             let input = Write::from_tool(action, args)?;
             let shop = Shopping::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
@@ -280,6 +307,15 @@ pub(super) fn operation(value: Value) -> Result<Operation, ModuleError> {
 pub(super) fn item_schema() -> Value {
     json!({"type":"object","required":["id","label","checked","revision"],"properties":{
         "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"}}})
+}
+
+/// Servers before corrections send no `revision`, so clients must not require it.
+pub(super) fn chore_schema() -> Value {
+    json!({"type":"object","required":["id","title","due_on","assignee"],"properties":{
+        "id":{"type":"string","format":"uuid"},"title":{"type":"string"},
+        "due_on":{"type":"string","format":"date"},
+        "assignee":{"type":["string","null"],"description":"Global account ID from the household member list."},
+        "revision":{"type":"integer","format":"int64"}}})
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
@@ -389,10 +425,7 @@ async fn assign(
 fn chore_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError> {
     let mut input = json!({"type":"object","additionalProperties":false,"required":["title","due_on","assignee"],"properties":{
  "title":{"type":"string"},"due_on":{"type":"string","format":"date"},"assignee":{"type":"string","description":"Global account ID from the household member list."}}});
-    let mut item = input.clone();
-    item["required"] = json!(["id", "title", "due_on", "assignee"]);
-    item["properties"]["id"] = json!({"type":"string","format":"uuid"});
-    item["properties"]["assignee"]["type"] = json!(["string", "null"]);
+    let item = chore_schema();
     input["properties"]["list_id"] = query["properties"]["list_id"].clone();
     completion_routes(out, &item)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 const SCOPES: &str = "core:read core:write tasks:read tasks:write";
 const SHOPPING: &str = "/api/tasks/v1/shopping";
+const CHORES: &str = "/api/tasks/v1/chores";
 
 async fn setup() -> Fixture {
     Fixture::with_modules(vec![Box::new(stube_tasks::Tasks::default())]).await
@@ -23,6 +24,13 @@ async fn setup() -> Fixture {
 
 fn item(f: &Fixture, user: &str, label: &str) -> Value {
     let reply = f.rest(user, "POST", SHOPPING, Some(json!({"label": label})));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    reply.body
+}
+
+fn chore(f: &Fixture, user: &str, title: &str) -> Value {
+    let body = json!({"title": title, "due_on": "2026-12-29", "assignee": f.account});
+    let reply = f.rest(user, "POST", CHORES, Some(body));
     assert_eq!(reply.status, 201, "{}", reply.text);
     reply.body
 }
@@ -104,34 +112,117 @@ async fn edit_item_parity() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn edit_chore_parity() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let sam = f.new_member().await;
+    let bins = chore(&f, &user, "Bnis");
+    assert_eq!(bins["revision"], 0);
+    let path = format!("{CHORES}/{}", id(&bins));
+    // A mistaken completion is corrected by putting the date back.
+    let done = f.rest(
+        &user,
+        "POST",
+        &format!("{path}/complete"),
+        Some(json!({"due_on": "2026-12-29", "take_over": false})),
+    );
+    assert_eq!(done.body["revision"], 1, "{}", done.text);
+    let body = json!({"title": " Bins ", "due_on": "2026-12-29", "assignee": sam, "revision": 1});
+    let fixed = f.rest(&user, "PUT", &path, Some(body.clone()));
+    assert_eq!(fixed.status, 200, "{}", fixed.text);
+    let expected = json!({"id": bins["id"], "title": "Bins", "due_on": "2026-12-29",
+        "assignee": sam, "revision": 2});
+    assert_eq!(fixed.body, expected);
+    assert_eq!(rows(&f, &user, CHORES), json!([expected]));
+    let edited = f.mcp_call(
+        &agent,
+        "tasks_edit_chore",
+        &json!({"id": id(&bins), "title": "Recycling", "due_on": "2027-01-02",
+            "assignee": f.account, "revision": 2}),
+    );
+    assert_eq!(edited.structured()["revision"], 3, "{}", edited.text);
+    assert_eq!(rows(&f, &user, CHORES), json!([edited.structured()]));
+    for (field, value) in [
+        ("title", json!(" ")),
+        ("due_on", json!("2026-02-29")),
+        ("assignee", json!(stube_sdk::AccountId::new())),
+    ] {
+        let mut bad = body.clone();
+        bad["revision"] = json!(3);
+        bad[field] = value;
+        let invalid = f.rest(&user, "PUT", &path, Some(bad));
+        assert_eq!(invalid.status, 400, "{field}: {}", invalid.text);
+        assert_eq!(invalid.problem(), "urn:stube:problem:validation");
+    }
+    let stale = f.rest(&user, "PUT", &path, Some(body.clone()));
+    assert_eq!(stale.status, 409);
+    assert_eq!(stale.problem(), "urn:stube:problem:conflict");
+    let missing = f.rest(
+        &user,
+        "PUT",
+        &format!("{CHORES}/{}", Uuid::now_v7()),
+        Some(body),
+    );
+    assert_eq!(missing.status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn edit_denied_and_retried() {
     let f = setup().await;
     let user = f.token("user", SCOPES, "/api", f.home);
     let agent = f.token("agent", SCOPES, "/mcp", f.home);
     let milk = item(&f, &user, "Milk");
-    let path = format!("{SHOPPING}/{}", id(&milk));
+    let bins = chore(&f, &user, "Bins");
+    let item_path = format!("{SHOPPING}/{}", id(&milk));
+    let chore_path = format!("{CHORES}/{}", id(&bins));
     let rename = json!({"label": "Oats", "revision": 0});
+    let edit = json!({"title": "Recycling", "due_on": "2027-01-02", "assignee": f.account,
+        "revision": 0});
     f.join_other().await;
     let foreign = f.token("user", SCOPES, "/api", f.other);
-    assert_eq!(
-        f.rest(&foreign, "PUT", &path, Some(rename.clone())).status,
-        404
-    );
-    let rest = || f.rest_with_idempotency(&user, "PUT", &path, Some(rename.clone()), "name");
-    let first = rest();
-    assert_eq!(first.status, 200, "{}", first.text);
-    assert!(rest().idempotency_replayed());
-    let args =
-        json!({"id": id(&milk), "label": "Soy", "revision": 1, "idempotency_key": "tool-name"});
-    let tool = || f.mcp_call(&agent, "tasks_rename_item", &args);
-    let renamed = tool();
-    assert_eq!(renamed.structured()["revision"], 2, "{}", renamed.text);
-    assert_eq!(tool().structured(), renamed.structured());
+    for (path, body) in [(&item_path, &rename), (&chore_path, &edit)] {
+        assert_eq!(
+            f.rest(&foreign, "PUT", path, Some(body.clone())).status,
+            404
+        );
+    }
+    let rest_item =
+        || f.rest_with_idempotency(&user, "PUT", &item_path, Some(rename.clone()), "name");
+    let rest_chore =
+        || f.rest_with_idempotency(&user, "PUT", &chore_path, Some(edit.clone()), "chore");
+    for reply in [rest_item(), rest_chore()] {
+        assert_eq!(reply.status, 200, "{}", reply.text);
+    }
+    assert!(rest_item().idempotency_replayed());
+    assert!(rest_chore().idempotency_replayed());
+    let mut item_args = json!({"id": id(&milk), "label": "Soy", "revision": 1});
+    item_args["idempotency_key"] = json!("tool-name");
+    let mut chore_args = edit.clone();
+    chore_args["id"] = json!(id(&bins));
+    chore_args["revision"] = json!(1);
+    chore_args["idempotency_key"] = json!("tool-chore");
+    let tools = || {
+        [
+            f.mcp_call(&agent, "tasks_rename_item", &item_args),
+            f.mcp_call(&agent, "tasks_edit_chore", &chore_args),
+        ]
+    };
+    let first = tools();
+    assert_eq!(first[0].structured()["revision"], 2, "{}", first[0].text);
+    assert_eq!(first[1].structured()["revision"], 2, "{}", first[1].text);
+    for (again, first) in tools().iter().zip(&first) {
+        assert_eq!(again.structured(), first.structured());
+    }
     demote(&f).await;
-    let denied = rest();
-    assert_eq!(denied.status, 403);
-    assert_eq!(denied.problem(), "urn:stube:problem:forbidden");
-    assert!(!denied.idempotency_replayed());
-    assert_eq!(tool().tool_problem()["status"], 403);
+    for reply in [rest_item(), rest_chore()] {
+        assert_eq!(reply.status, 403);
+        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+        assert!(!reply.idempotency_replayed());
+    }
+    for reply in tools() {
+        assert_eq!(reply.tool_problem()["status"], 403, "{}", reply.text);
+    }
     f.stop().await;
 }

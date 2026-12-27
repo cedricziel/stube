@@ -81,6 +81,11 @@ impl Module for Tasks {
                 name: "lists",
                 sql: include_str!("../migrations/0003_lists.sql"),
             },
+            Migration {
+                version: 4,
+                name: "chore_revision",
+                sql: include_str!("../migrations/0004_chore_revision.sql"),
+            },
         ]
     }
 
