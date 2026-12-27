@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import type { Note, Snapshot } from "./device-draft.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { fileContent, toProblem, type FileNode } from "./api.ts";
@@ -17,6 +17,7 @@
     open = $bindable(),
     ctx,
     source,
+    created,
     parent,
     label,
     uploadSource,
@@ -25,14 +26,20 @@
     open: boolean;
     ctx: ModuleContext;
     source?: FileNode;
+    /** The name of a new, blank note; it has no file anywhere until it is uploaded. */
+    created?: string;
     parent: string;
     label: string;
     uploadSource: symbol;
     discard: () => void;
   } = $props();
 
-  let name = $state("");
+  let name = $state(untrack(() => created ?? ""));
   let text = $state("");
+  let alive = true;
+  onDestroy(() => {
+    alive = false;
+  });
   let pending = $state<string>();
   $effect(() =>
     uploads.subscribe(() => {
@@ -138,7 +145,16 @@
 
   function upload(): void {
     const file = new File([text], name, { type: "text/markdown" });
-    [pending] = uploads.add([{ parent, file }], uploadSource);
+    const sent = text;
+    // A new note that reached the folder leaves no draft behind, unless it was edited since.
+    const completed = (): void => {
+      if (alive && !open && text === sent) discard();
+    };
+    [pending] = uploads.add(
+      [{ parent, file }],
+      uploadSource,
+      created ? completed : undefined,
+    );
     open = false;
   }
 </script>
@@ -147,6 +163,7 @@
   onclose={() => {
     confirming = false;
     if (!name && (source || !reading)) discard();
+    else if (created && !text) discard();
   }}
   bind:open
   title={source?.name ?? (name || "Edit offline note")}
@@ -186,8 +203,13 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if !source || name}
       <p>
-        Only the note will upload to {label} as a separate copy. Unsaved edits last until
-        you close this Files window.
+        {#if created}
+          The note is saved in {label} when you choose Create note. If the name is
+          taken, both files are kept.
+        {:else}
+          Only the note will upload to {label} as a separate copy.
+        {/if}
+        Unsaved edits last until you close this Files window.
       </p>
     {/if}
     {#if open && !reading && (!source || name)}
@@ -206,11 +228,15 @@
       {/await}
     {/if}
     {#if pending !== undefined}<p role="status">
-        Copy queued. Check Uploads for progress or retry.
+        {created ? "Note" : "Copy"} queued. Check Uploads for progress or retry.
       </p>{/if}
     {#if name}
       {#if confirming}
-        <p role="alert">Discard this draft? Your local file stays unchanged.</p>
+        <p role="alert">
+          Discard this draft? {created
+            ? "Files already in the folder stay unchanged."
+            : "Your local file stays unchanged."}
+        </p>
         <Button
           onclick={() => {
             confirming = false;
@@ -252,7 +278,7 @@
       disabled={busy || !name || !text || pending !== undefined}
       onclick={upload}
     >
-      Upload copy
+      {created ? "Create note" : "Upload copy"}
     </Button>
   {/snippet}
 </Dialog>

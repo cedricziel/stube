@@ -338,3 +338,75 @@ describe("Managed notes", () => {
     expect(server.log).toEqual([]);
   });
 });
+
+describe("New notes", () => {
+  async function start(name: string) {
+    const win = open();
+    await win.loaded();
+    const ui = within(win.el);
+    fireEvent.click(button(win.el, "New note"));
+    const field = await ui.findByLabelText("Name");
+    fireEvent.input(field, {target: {value: name}});
+    fireEvent.submit(field);
+    return {...win, ui};
+  }
+
+  it("creates_a_new_note", async () => {
+    const {ui, el, server} = await start("Shopping");
+    const editor = await ui.findByRole("textbox", {name: "Markdown"});
+    expect((editor as HTMLTextAreaElement).value).toBe("");
+    const create = ui.getByRole("button", {name: "Create note"});
+    expect(create.hasAttribute("disabled")).toBe(true);
+    fireEvent.input(editor, {target: {value: "Milk"}});
+    expect(server.log).toEqual([]);
+    expect(await axeViolations(ui.getByRole("dialog"))).toEqual([]);
+    fireEvent.click(create);
+    await uploads.idle();
+    expect(server.files).toMatchObject([{name: "Shopping.md", parent: DOCS.id, on_conflict: "rename", media_type: "text/markdown"}]);
+    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("Milk");
+    // A created note leaves no draft behind, so the next one can start.
+    fireEvent.click(button(el, "New note"));
+    expect(await ui.findByLabelText("Name")).toBeTruthy();
+    expect(ui.queryByRole("button", {name: "Resume note"})).toBeNull();
+  });
+
+  it.each(["a/b", "a\\b"])("refuses_the_note_name_%s", async (name) => {
+    const {ui} = await start(name);
+    expect(await ui.findByText("A name can't contain / or \\.")).toBeTruthy();
+    expect(ui.queryByRole("textbox", {name: "Markdown"})).toBeNull();
+  });
+
+  it("keeps_a_markdown_extension", async () => {
+    const {ui} = await start("plan.markdown");
+    expect(await ui.findByRole("heading", {name: "plan.markdown"})).toBeTruthy();
+  });
+
+  it("drops_an_untouched_blank_note", async () => {
+    const {ui, el} = await start("Shopping");
+    await ui.findByRole("textbox", {name: "Markdown"});
+    fireEvent.click(ui.getByRole("button", {name: "Close"}));
+    await waitFor(() => { expect(ui.queryByRole("textbox", {name: "Markdown"})).toBeNull(); });
+    fireEvent.click(button(el, "Upload"));
+    expect(await ui.findByText("Edit offline note")).toBeTruthy();
+  });
+
+  it("keeps_a_denied_new_note", async () => {
+    const {ui, el, server} = await start("Shopping");
+    server.onRequest = (_, path) => path === "/api/files/v1/files" ? problem(404, "urn:stube:problem:not-found", "Not found") : undefined;
+    const editor = await ui.findByRole("textbox", {name: "Markdown"});
+    fireEvent.input(editor, {target: {value: "Milk"}});
+    fireEvent.click(ui.getByRole("button", {name: "Create note"}));
+    await uploads.idle();
+    expect(server.files).toEqual([]);
+    expect(await ui.findByText("Not found")).toBeTruthy();
+    // New note opens the draft that is still here, and never replaces it.
+    fireEvent.click(button(el, "New note"));
+    expect(await ui.findByDisplayValue("Milk")).toBeTruthy();
+  });
+
+  it("offers_no_new_note_on_an_external_disk", async () => {
+    const win = open(DISK);
+    await win.loaded();
+    expect(button(win.el, "New note").hasAttribute("disabled")).toBe(true);
+  });
+});
