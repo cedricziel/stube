@@ -18,6 +18,7 @@ class StubeDestination {
     this.largeTitle = false,
     this.keepAlive = false,
     this.newCount,
+    this.onBack,
   });
 
   /// What the destination is called, in the bar, the rail and the "More" list.
@@ -49,6 +50,10 @@ class StubeDestination {
   /// How many things in the destination are new, on its icon while above zero; a screen reader
   /// hears "2 new" with the label. Shown in the bar and the rail, not behind "More".
   final ValueListenable<int>? newCount;
+
+  /// Returns to the view before the one on screen inside this destination. While it is set the top
+  /// bar shows a Back arrow, as a platform without a system Back needs.
+  final VoidCallback? onBack;
 }
 
 /// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6,
@@ -343,7 +348,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     );
     final title = selected?.title;
     final large = selected?.largeTitle ?? false;
+    final back = selected?.onBack;
     final bar = AppBar(
+      leading: back == null ? null : BackButton(onPressed: back),
       titleTextStyle: large ? Theme.of(context).textTheme.displaySmall : null,
       toolbarHeight: large ? kToolbarHeight + (tokens?.space3 ?? 0) : null,
       title: title == null

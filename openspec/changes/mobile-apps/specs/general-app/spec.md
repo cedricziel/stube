@@ -401,6 +401,11 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 - **WHEN** the person has opened a folder inside Files and presses Back
 - **THEN** Files returns to the previous folder, and only when there is none does Back leave Hub
 
+#### Scenario: Back where the system has none
+
+- **WHEN** the person has opened a folder or a file inside Files on a device without a system Back
+- **THEN** Hub's top bar shows Back, which returns to the previous view and is gone at the first one
+
 ### Requirement: Send a photo copy from Hub
 
 Hub SHALL offer the Photos viewer's Send copy action for a loaded still. It SHALL show the metadata warning and optional JPEG metadata removal before downloading the original. Only confirmation may start the account-bound read. A refusal or a session that ends before handoff SHALL open no share sheet. Hub SHALL use the shared temporary-file cleanup and SHALL NOT itself read or add to the device library.
