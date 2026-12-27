@@ -121,6 +121,16 @@ returns the assigned name. Keep the same `idempotency_key` for retries.
 Omitting the policy means `fail`. Keep `private_home_only` on `fail` and
 exclude `replace` from both the tool schema and its input type.
 
+### Requiring confirmation for each MCP call
+
+Use `ToolSpecBuilder::always_confirm()` (module contract 1.22) when a person
+must approve the exact arguments even after allowing unattended writes.
+Stube refuses the call if the client cannot ask. Keep annotations and
+exposure accurate. Supply each target as a separate required scalar global
+ID so the prompt identifies every target even if names cannot be resolved.
+Test a changed target with the previous answer and check that the host
+asks again before dispatch. The service still checks live access.
+
 ### Retrying MCP writes
 
 Opt in with `ToolSpecBuilder::transactional_replay()` only when the mutation
