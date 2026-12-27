@@ -94,6 +94,7 @@
 
 <style>
   .frame {
+    container-type: inline-size;
     display: flex;
     flex: none;
     flex-direction: column;
@@ -192,5 +193,11 @@
   /* The line takes two here; kept from the start, the title does not move when it arrives. */
   .narrow p {
     min-height: 2lh;
+  }
+  /* On the narrowest phones, what is new to the reader takes a third. */
+  @container (max-width: 20rem) {
+    .narrow p {
+      min-height: 3lh;
+    }
   }
 </style>

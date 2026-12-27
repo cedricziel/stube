@@ -2875,29 +2875,40 @@ class PhotosAlbumTotals {
   const PhotosAlbumTotals({
     this.firstTaken,
     this.lastTaken,
+    required this.neverOpened,
+    required this.new_,
+    this.newSince,
     required this.photos,
     required this.videos,
   });
 
-  factory PhotosAlbumTotals.fromJson(Map<String, dynamic> json) =>
-      PhotosAlbumTotals(
-        firstTaken: json['first_taken'] == null
-            ? null
-            : json['first_taken'] as String,
-        lastTaken: json['last_taken'] == null
-            ? null
-            : json['last_taken'] as String,
-        photos: json['photos'] as int,
-        videos: json['videos'] as int,
-      );
+  factory PhotosAlbumTotals.fromJson(
+    Map<String, dynamic> json,
+  ) => PhotosAlbumTotals(
+    firstTaken: json['first_taken'] == null
+        ? null
+        : json['first_taken'] as String,
+    lastTaken: json['last_taken'] == null ? null : json['last_taken'] as String,
+    neverOpened: json['never_opened'] as bool,
+    new_: json['new'] as int,
+    newSince: json['new_since'] == null ? null : json['new_since'] as String,
+    photos: json['photos'] as int,
+    videos: json['videos'] as int,
+  );
 
   final String? firstTaken;
   final String? lastTaken;
+  final bool neverOpened;
+  final int new_;
+  final String? newSince;
   final int photos;
   final int videos;
   Map<String, dynamic> toJson() => {
     if (firstTaken != null) 'first_taken': firstTaken!,
     if (lastTaken != null) 'last_taken': lastTaken!,
+    'never_opened': neverOpened,
+    'new': new_,
+    if (newSince != null) 'new_since': newSince!,
     'photos': photos,
     'videos': videos,
   };
@@ -3701,6 +3712,7 @@ class PhotosTimelineBucketItem {
     required this.hasMotion,
     required this.id,
     required this.kind,
+    this.new_,
     required this.takenLocal,
     required this.thumbV,
     this.thumbhash,
@@ -3718,6 +3730,7 @@ class PhotosTimelineBucketItem {
     hasMotion: json['has_motion'] as bool,
     id: json['id'] as String,
     kind: json['kind'] as String,
+    new_: json['new'] == null ? null : json['new'] as bool,
     takenLocal: json['taken_local'] as String,
     thumbV: json['thumb_v'] as String,
     thumbhash: json['thumbhash'] == null ? null : json['thumbhash'] as String,
@@ -3732,6 +3745,7 @@ class PhotosTimelineBucketItem {
   final bool hasMotion;
   final String id;
   final String kind;
+  final bool? new_;
   final String takenLocal;
   final String thumbV;
   final String? thumbhash;
@@ -3745,6 +3759,7 @@ class PhotosTimelineBucketItem {
     'has_motion': hasMotion,
     'id': id,
     'kind': kind,
+    if (new_ != null) 'new': new_!,
     'taken_local': takenLocal,
     'thumb_v': thumbV,
     if (thumbhash != null) 'thumbhash': thumbhash!,

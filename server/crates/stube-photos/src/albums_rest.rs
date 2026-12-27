@@ -417,6 +417,13 @@ pub(crate) struct PhotosAlbumTotals {
     pub(crate) first_taken: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) last_taken: Option<String>,
+    /// How many items are new to the caller, up to 100, counted as the album list counts.
+    pub(crate) new: i64,
+    /// Whether the caller never opened this album that is shared with them.
+    pub(crate) never_opened: bool,
+    /// The look the new items are counted from; send it back to mark from it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) new_since: Option<String>,
 }
 
 impl From<AlbumAssets> for PhotosAlbumAssetPage {
@@ -521,7 +528,8 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "Lists an album's photos in the album's `sort`. In the caller's own album these are \
              the photos they hold that are not in the trash and that they have not hidden; in one \
              shared with them, the photos they may see. A clip that belongs to a listed still is \
-             not an entry of its own.",
+             not an entry of its own. In a shared album an item somebody else added since the \
+             caller's last look has `new`, and the first page's `totals` counts them.",
         ))
         .parameter(id)
         .parameter(query_parameter(
@@ -529,6 +537,11 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "The `next_cursor` of the previous page",
         ))
         .parameter(limit)
+        .parameter(query_parameter(
+            "new_since",
+            "A `totals.new_since` of an earlier read: the first page and those after it count \
+             new items from it instead of from the last look. No time after now.",
+        ))
         .response(
             "200",
             json_response("A page of the album's photos", "PhotosAlbumAssetPage"),
@@ -536,8 +549,8 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "400",
             problem_response(
-                "`validation`: the album id is not a UUID, or a `cursor` not issued for this \
-                 caller, album and sort",
+                "`validation`: the album id is not a UUID, a `cursor` not issued for this \
+                 caller, album and sort, or a `new_since` that is no time up to now",
             ),
         )
         .response(
@@ -902,15 +915,23 @@ async fn delete_route(
         .map(|()| StatusCode::NO_CONTENT)
 }
 
+/// What `GET /albums/{id}/assets` takes beside the page.
+#[derive(serde::Deserialize)]
+struct AlbumMarks {
+    new_since: Option<String>,
+}
+
 /// `GET /albums/{id}/assets`; the counterpart is `photos_list_album_assets`.
 async fn list_assets_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
     Query(page): Query<PageRequest>,
+    Query(marks): Query<AlbumMarks>,
 ) -> Result<Json<PhotosAlbumAssetPage>, Problem> {
     let scope = TxScope::from_principal(&principal)?;
-    album_listing::list_album_assets(&ctx, &scope, &principal, id, &page)
+    let since = marks.new_since.as_deref();
+    album_listing::list_album_assets(&ctx, &scope, &principal, id, &page, since)
         .await
         .map(|page| Json(page.into()))
 }

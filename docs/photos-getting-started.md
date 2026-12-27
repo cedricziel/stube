@@ -62,7 +62,7 @@ The app and the web ask first. These renders are of current main.
 
 ### Albums shared with you
 
-Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**. The web does the same. On the web, an open album also shows what others add within half a minute, without a reload.
+Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**. The web does the same. On the web, an open album also shows what others add within half a minute, without a reload. The web marks the photos others added since you last looked with **New** and counts them under the album's title. The marks stay until you leave the album. An album you open for the first time says **New** under its title and marks no single photo.
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 

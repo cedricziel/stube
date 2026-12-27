@@ -154,7 +154,9 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
          listed still is not an entry of its own. An album that is unknown, or neither the \
          caller's nor shared with them, is `not-found`, whatever the reason. Pass `next_cursor` \
          as `cursor` for the next page. The first page also says in `totals` how many photos and \
-         videos all pages hold and their first and last date.",
+         videos all pages hold and their first and last date. An item somebody else added since \
+         the caller's last look has `new`; `totals.new` counts them and `totals.new_since` may \
+         be passed back as `new_since` to count from the same look again.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -162,6 +164,7 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
             "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
             "cursor": {"type": "string", "description": "The `next_cursor` of the previous page."},
             "limit": {"type": "integer", "description": "The page size; 1 to 200, default 50."},
+            "new_since": {"type": "string", "description": "A `totals.new_since` of an earlier read."},
         },
         "required": ["id"],
         "additionalProperties": false,
@@ -326,11 +329,21 @@ pub(crate) async fn call_tool(
         }
         "list_album_assets" => {
             let id = album_id(&args, "id")?;
+            let new_since = args
+                .get("new_since")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
             let page: PageRequest = serde_json::from_value(args)
                 .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
-            let page =
-                album_listing::list_album_assets(ctx, tool.scope(), tool.principal(), id, &page)
-                    .await?;
+            let page = album_listing::list_album_assets(
+                ctx,
+                tool.scope(),
+                tool.principal(),
+                id,
+                &page,
+                new_since.as_deref(),
+            )
+            .await?;
             return serde_json::to_value(PhotosAlbumAssetPage::from(page))
                 .map_err(|error| Problem::internal(&error));
         }

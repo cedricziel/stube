@@ -31,6 +31,7 @@
     active = false,
     picked = false,
     selecting = false,
+    fresh = false,
     corners,
   }: {
     asset: TimelineAsset;
@@ -47,6 +48,8 @@
     active?: boolean;
     picked?: boolean;
     selecting?: boolean;
+    /** New to the member: marked, and said in the tile's name. */
+    fresh?: boolean;
     /** Set in rows, which space the tiles themselves: the corners this tile rounds. */
     corners?: string;
   } = $props();
@@ -131,7 +134,7 @@
   tabindex="-1"
   aria-label="{assetLabel(asset)}{length ? `, ${length}` : ''}{asset.favourite
     ? ', favourite'
-    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : waiting === 'pending' ? ', preview not ready yet' : ''}"
+    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : waiting === 'pending' ? ', preview not ready yet' : ''}{fresh ? ', New' : ''}"
   style:top="{top}px"
   style:left="{left}%"
   style:width="{width}%"
@@ -168,6 +171,9 @@
   {/if}
   {#if asset.favourite}
     <span class="badge favourite" aria-hidden="true"><Icon name="favourite" size="sm" /></span>
+  {/if}
+  {#if fresh}
+    <span class="badge new" data-new aria-hidden="true">New</span>
   {/if}
   {#if asset.kind === "video"}
     <span class="badge video" aria-hidden="true">
@@ -270,6 +276,13 @@
     inset-block-end: var(--space-2);
     inset-inline-end: var(--space-2);
     z-index: 1;
+  }
+  .badge.new {
+    inset-block-end: var(--space-2);
+    inset-inline-start: var(--space-2);
+    z-index: 1;
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .tile.flush {
     padding: 0;

@@ -2996,6 +2996,22 @@
               "null"
             ]
           },
+          "never_opened": {
+            "description": "Whether the caller never opened this album that is shared with them.",
+            "type": "boolean"
+          },
+          "new": {
+            "description": "How many items are new to the caller, up to 100, counted as the album list counts.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "new_since": {
+            "description": "The look the new items are counted from; send it back to mark from it again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "photos": {
             "description": "The items that are not videos.",
             "format": "int64",
@@ -3008,7 +3024,9 @@
         },
         "required": [
           "photos",
-          "videos"
+          "videos",
+          "new",
+          "never_opened"
         ],
         "type": "object"
       },
@@ -3841,6 +3859,13 @@
           },
           "kind": {
             "type": "string"
+          },
+          "new": {
+            "description": "In an album, true when somebody else added it since the caller's last look; else absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "taken_local": {
             "type": "string"
@@ -9643,7 +9668,7 @@
     },
     "/api/photos/v1/albums/{id}/assets": {
       "get": {
-        "description": "Lists an album's photos in the album's `sort`. In the caller's own album these are the photos they hold that are not in the trash and that they have not hidden; in one shared with them, the photos they may see. A clip that belongs to a listed still is not an entry of its own.",
+        "description": "Lists an album's photos in the album's `sort`. In the caller's own album these are the photos they hold that are not in the trash and that they have not hidden; in one shared with them, the photos they may see. A clip that belongs to a listed still is not an entry of its own. In a shared album an item somebody else added since the caller's last look has `new`, and the first page's `totals` counts them.",
         "operationId": "listAlbumAssets",
         "parameters": [
           {
@@ -9672,6 +9697,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "A `totals.new_since` of an earlier read: the first page and those after it count new items from it instead of from the last look. No time after now.",
+            "in": "query",
+            "name": "new_since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -9693,7 +9727,7 @@
                 }
               }
             },
-            "description": "`validation`: the album id is not a UUID, or a `cursor` not issued for this caller, album and sort"
+            "description": "`validation`: the album id is not a UUID, a `cursor` not issued for this caller, album and sort, or a `new_since` that is no time up to now"
           },
           "401": {
             "content": {
