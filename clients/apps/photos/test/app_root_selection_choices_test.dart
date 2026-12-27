@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart' show writeSelectionFile;
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -28,6 +29,20 @@ class _Scripted extends AccountSessions {
   Future<RestoreResult> restore(List<Server> servers) async {
     onRestore?.call();
     return result;
+  }
+}
+
+/// Holds the production atomic write until the test has inspected the open account.
+class _PendingChoice {
+  final started = Completer<void>();
+  final release = Completer<void>();
+  final saved = Completer<void>();
+
+  Future<void> write(File file, String contents) async {
+    started.complete();
+    await release.future;
+    await writeSelectionFile(file, contents);
+    saved.complete();
   }
 }
 
@@ -114,13 +129,30 @@ void main() {
 
   Finder button(String label) => find.widgetWithText(TextButton, label);
 
-  Future<void> tap(WidgetTester tester, Finder finder) async {
-    await tester.tap(finder);
-    await settle(
+  Future<void> openAndSave(
+    WidgetTester tester,
+    Finder button,
+    _PendingChoice choice,
+    String name,
+  ) async {
+    final prior = stored();
+    await tester.tap(button);
+    try {
+      await settleOrFail(
+        tester,
+        done: () => choice.started.isCompleted,
+        what: 'the selection write to start',
+      );
+      expect(find.bySemanticsLabel('Account, $name'), findsOneWidget);
+      expect(stored(), prior, reason: 'the atomic write is still held');
+    } finally {
+      choice.release.complete();
+    }
+    await settleOrFail(
       tester,
-      done: () => find.byTooltip('Account').evaluate().isNotEmpty,
+      done: () => choice.saved.isCompleted,
+      what: 'the selection file to be replaced',
     );
-    await elapse(tester);
   }
 
   /// Every label the semantics tree speaks.
@@ -160,16 +192,13 @@ void main() {
       final dan = gone('dan', origin: home);
       writeSelection(dan.accountKey);
       final before = selectionFile().readAsStringSync();
+      final choice = _PendingChoice();
 
-      await pump(
-        tester,
-        RestoreResult(
-          sessions: [alex, bea, cy],
-          unavailable: [
-            UnavailableAccount(dan, UnavailableReason.pendingAdopt),
-          ],
-        ),
+      final restored = RestoreResult(
+        sessions: [alex, bea, cy],
+        unavailable: [UnavailableAccount(dan, UnavailableReason.pendingAdopt)],
       );
+      await pump(tester, restored, selectionWrite: choice.write);
 
       final labels = [
         'Open Alex on $home',
@@ -180,12 +209,14 @@ void main() {
       expect(tops, [...tops]..sort(), reason: 'restore order, top to bottom');
       expect(selectionFile().readAsStringSync(), before, reason: 'none taken');
 
-      await tap(tester, button(labels[2]));
-      expect(find.bySemanticsLabel('Account, Cy'), findsOneWidget);
+      await openAndSave(tester, button(labels[2]), choice, 'Cy');
       expect(stored(), {
         'account': cy.record.accountKey,
         'pendingServer': null,
       });
+
+      await pump(tester, restored);
+      expect(find.bySemanticsLabel('Account, Cy'), findsOneWidget);
     });
 
     testWidgets('the_unknown_server_page_offers_them_too', (tester) async {
@@ -193,11 +224,13 @@ void main() {
       final alex = live('alex', name: 'Alex');
       final bea = live('bea', name: 'Bea');
       final dan = gone('dan');
+      final choice = _PendingChoice();
       writeSelection(dan.accountKey);
 
       await pump(
         tester,
         RestoreResult(sessions: [alex, bea], signedOut: [dan]),
+        selectionWrite: choice.write,
       );
 
       expect(
@@ -210,8 +243,7 @@ void main() {
       expect(button('Open Alex on $home'), findsOneWidget);
       expect(button('Open Bea on $home'), findsOneWidget);
 
-      await tap(tester, button('Open Bea on $home'));
-      expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
+      await openAndSave(tester, button('Open Bea on $home'), choice, 'Bea');
       expect(stored()['account'], bea.record.accountKey);
     });
 
