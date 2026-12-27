@@ -97,12 +97,12 @@ final class MacStop {
   /// record is damaged, so there is nothing to acknowledge. A record that
   /// cannot be read right now throws, because a retry can still report it.
   MacPairing? begin(Map<String, String> binding) {
+    if (status(binding) case (pairing: null, blocked: false)) return null;
     try {
-      if (enrollment.read(binding) == null) return null;
+      return enrollment.beginStop(binding);
     } on StateError {
       return null;
     }
-    return enrollment.beginStop(binding);
   }
 
   /// Announce the start of a pass over [binding]. Throws when the server cannot
@@ -187,7 +187,10 @@ final class MacStop {
     }
     final native = await current();
     if (native != null && native['name'] == binding['name']) {
-      final id = pairing?.id ?? binding['pairing'];
+      // An opt-in that stopped halfway has a record but no native mark.
+      final id = pairing == null || native['pairing'] == null
+          ? binding['pairing']
+          : pairing.id;
       if (native['folder'] != binding['folder'] ||
           native['identity'] != binding['identity'] ||
           native['pairing'] != id) {

@@ -232,7 +232,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         try {
           await _stops.resume(active: () => _active(run));
         } on FileSystemException {
-          // Unreadable records block a check, never the local Stop.
+          // Unreadable records block a check. Still show what is paired.
         }
         if (!_active(run)) return '';
         final saved = await _stops.current();
@@ -431,7 +431,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     unawaited(
       _run('Stopping…', (source, run) async {
         if (!recorded) {
-          return 'Could not save the stop. The folder is still paired. Free space and try again.';
+          return 'Could not save the stop. The folder is still paired. Make sure this Mac has free space, restart it and try again.';
         }
         try {
           await _sending;
@@ -628,7 +628,7 @@ const _paused =
     'Free space if needed, then choose Stop and keep files.';
 
 const _unconfirmed =
-    'Your server did not confirm this Mac, so nothing was synced. Your files are safe. '
+    'Your server did not confirm this Mac, so syncing is paused. Your files are safe. '
     'Check now to try again. If this continues, choose Stop and keep files, then create a new private copy.';
 const _ended = 'Stopped. Files kept on this Mac.';
 const _unshared =

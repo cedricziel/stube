@@ -171,8 +171,16 @@ final class MacEnrollment {
   }
 
   /// Preserve the original registration before local recovery or offline detach.
-  MacPairing beginStop(Map<String, String> native) =>
-      _begin(read(native) ?? (throw _blocked()));
+  /// The record alone decides, because opt-in saves it before the native mark
+  /// and a stop can arrive in between.
+  MacPairing beginStop(Map<String, String> native) {
+    final saved = _load(_file(native['name'] ?? (throw _blocked())));
+    if (saved.binding.entries.any((e) => native[e.key] != e.value) ||
+        (native['pairing'] ?? saved.id) != saved.id) {
+      throw _blocked();
+    }
+    return _begin(saved);
+  }
 
   MacPairing _begin(MacPairing saved) {
     if (!saved.stopRequested) _save(saved, stage: StopStage.requested);

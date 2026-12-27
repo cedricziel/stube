@@ -50,7 +50,7 @@ void main() {
   // Null for a server without pairing support.
   List<Map<String, Object>>? listed;
   late bool failMark, failStop, loseContact;
-  Completer<void>? report;
+  Completer<void>? report, mark, listing;
   late int reads;
   late List<String> contactKeys;
   late String local;
@@ -81,7 +81,7 @@ void main() {
     onDownload = null;
     holdPairing = null;
     failMark = failStop = loseContact = false;
-    report = null;
+    report = mark = listing = null;
     contactStatus = 204;
     listed = null;
     reads = 0;
@@ -165,6 +165,7 @@ void main() {
             local = utf8.decode(args['bytes'] as Uint8List);
             return true;
           case 'markControlled':
+            await mark?.future;
             if (failMark) throw PlatformException(code: 'mark');
             return binding = {
               ...binding!,
@@ -222,6 +223,7 @@ void main() {
         );
       }
       if (path.endsWith('/sync-pairings')) {
+        await listing?.future;
         return http.Response(
           jsonEncode({'items': ?listed}),
           listed == null ? 404 : 200,
@@ -729,7 +731,105 @@ void main() {
     expect(contacts, ['register', 'stopped']);
   });
 
-  testWidgets('unreadable_records_keep_stop_and_block_sync', (t) async {
+  for (final fails in [false, true]) {
+    testWidgets('stop_during_opt_in_wins fails=$fails', (t) async {
+      await create(t);
+      await choose(t);
+      final before = downloads;
+      failMark = fails;
+      mark = Completer<void>();
+      await t.tap(find.text('Allow remote stop'));
+      await t.pump();
+      await t.tap(find.text('Stop and keep files'));
+      expect(enrollment().stopping().pending, hasLength(1));
+      mark!.complete();
+      await settleOrFail(t, done: () => binding == null, what: 'local stop');
+      await settleOrFail(
+        t,
+        done: () => contacts.length == 2,
+        what: 'acknowledgement',
+      );
+      await t.pumpAndSettle();
+      expect(contacts, ['register', 'stopped']);
+      expect(downloads, before);
+      expect(find.textContaining('Stopped.'), findsOneWidget);
+    });
+  }
+
+  testWidgets('remote_stop_without_report_says_so', (t) async {
+    await create(t);
+    await control(t);
+    pairing = () {
+      contactStatus = 404;
+      return stopRequested;
+    };
+    await check(t);
+    expect(binding, isNull);
+    expect(find.textContaining('could not be shared'), findsOneWidget);
+  });
+
+  testWidgets('opt_in_needs_upload_access', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    listed = [];
+    expect(find.textContaining('Sign in with upload access'), findsOneWidget);
+    await tap(t, remoteStop);
+    expect(find.byType(MacRemoteStopPage), findsNothing);
+  });
+
+  testWidgets('stalled_discovery_frees_the_page', (t) async {
+    await create(t);
+    listing = Completer<void>();
+    await t.tap(find.text(remoteStop));
+    await t.pump();
+    await t.pump(const Duration(seconds: 16));
+    await t.pumpAndSettle();
+    expect(find.textContaining('not available'), findsOneWidget);
+    expect(find.text('Check now'), findsOneWidget);
+    listing!.complete();
+  });
+
+  testWidgets('damaged_history_never_hides_paused_advice', (t) async {
+    await create(t);
+    await control(t);
+    enrollment().beginStop(binding!);
+    failStop = true;
+    phone
+        .sessions()
+        .durableFor(session)
+        .listSync()
+        .whereType<File>()
+        .singleWhere((f) => f.path.contains('/offline-'))
+        .writeAsStringSync('damaged');
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(
+      find.textContaining('paused until this folder is stopped'),
+      findsOneWidget,
+    );
+    expect(find.text('Stop and keep files'), findsOneWidget);
+  });
+
+  testWidgets('unconfirmed_mac_is_named_as_waiting', (t) async {
+    await create(t);
+    await control(t);
+    expect(find.textContaining('has not confirmed this Mac'), findsOneWidget);
+    await check(t);
+    expect(find.textContaining('has not confirmed this Mac'), findsNothing);
+  });
+
+  testWidgets('back_from_the_choice_returns_to_the_folder', (t) async {
+    await create(t);
+    await choose(t);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.byType(MacRemoteStopPage), findsNothing);
+    expect(find.text('Check now'), findsOneWidget);
+    expect(enrollment().exists, isFalse);
+  });
+
+  testWidgets('unreadable_records_block_sync_and_refuse_stop', (t) async {
     await create(t);
     await control(t);
     final records = phone
@@ -745,6 +845,12 @@ void main() {
     final before = downloads;
     await check(t);
     expect(downloads, before);
+    await tap(t, 'Stop and keep files');
+    expect(find.textContaining('Could not save the stop'), findsOneWidget);
+    expect(binding, isNotNull);
+    Process.runSync('chmod', ['700', records.path]);
+    await tap(t, 'Stop and keep files');
+    expect(binding, isNull);
   });
 
   testWidgets('stalled_status_frees_the_page', (t) async {

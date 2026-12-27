@@ -55,7 +55,9 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
       (mac) => mac.state != PairingState.stopped,
     );
     final heading = Theme.of(context).textTheme.titleMedium;
-    return Scaffold(
+    Widget header(String text) =>
+        Semantics(header: true, child: Text(text, style: heading));
+    final page = Scaffold(
       appBar: AppBar(title: const Text('Stop from another device')),
       body: StubeActionPage(
         body: Column(
@@ -70,12 +72,12 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
               'To turn this off, stop the folder and create a new private copy.',
             ),
             if (others.isNotEmpty) ...[
-              Text('Already set up for this folder', style: heading),
+              header('Already set up for this folder'),
               for (final mac in others) Text(_describe(mac)),
             ],
-            Text('Which Mac is this?', style: heading),
+            header('Which Mac is this?'),
             const Text(
-              'Your server stores this choice and a short code, never the name of your computer.',
+              'Your server stores this choice, a random code and when this Mac last checked, never the name of your computer.',
             ),
             RadioGroup<MacLabel>(
               groupValue: _label,
@@ -103,6 +105,14 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
           TextButton(onPressed: widget.cancel, child: const Text('Cancel')),
         ],
       ),
+    );
+    // Back returns to the folder, as Cancel does.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) widget.cancel();
+      },
+      child: page,
     );
   }
 }
