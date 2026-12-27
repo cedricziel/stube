@@ -23,7 +23,7 @@ export interface Trial {
   progress?: Progress;
 }
 
-function matches(item: FileNode & { parent?: string }, row: RecordEntry, name: string, parent: string) {
+function matches(item: FileNode, row: RecordEntry, name: string, parent: string) {
   return (
     item.id === row.id &&
     item.parent === parent &&

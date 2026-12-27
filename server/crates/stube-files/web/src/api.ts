@@ -31,6 +31,8 @@ export interface FileNode {
   readonly modified_at: string;
   readonly modified_by: string | null;
   readonly version: number;
+  /** The folder's global id; null when it cannot be seen. */
+  readonly parent?: string | null;
   readonly origin: "managed" | "external";
   readonly blake3: string | null;
   /** False for entries of an unavailable mount; absent on path ancestors. */

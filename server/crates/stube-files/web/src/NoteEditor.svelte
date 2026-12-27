@@ -8,7 +8,8 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import type { Note, Snapshot } from "./device-draft.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
-  import { fileContent, toProblem, type FileNode } from "./api.ts";
+  import { toProblem, type FileNode } from "./api.ts";
+  import { NOTE_LIMIT, readNote, save as saveNote, type Base } from "./note-save.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
   import { previewOf } from "./open.ts";
   import { uploads } from "./upload.ts";
@@ -58,6 +59,16 @@
   let error = $state("");
   let confirming = $state(false);
   let busy = $state(false);
+  /** The version Save note replaces; without one the text can only become a new file. */
+  let base = $state.raw<Base>();
+  let saving = $state(false);
+  /** The text last written to the folder by Save note. */
+  let savedText: string | undefined;
+  let notice = $state("");
+  // A textarea hands back LF only; a note written with CRLF keeps it.
+  const typed = $derived(
+    base?.text.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text,
+  );
   let snapshot = $state.raw<Snapshot>();
   let reading = $state(false);
   let map = $state.raw<File>();
@@ -71,7 +82,6 @@
     };
   });
 
-  const limit = 1024 * 1024;
   let problem = $state.raw<ProblemError>();
 
   onMount(() => {
@@ -86,28 +96,15 @@
   async function load(item: FileNode, signal: AbortSignal): Promise<void> {
     reading = true;
     try {
-      if ((item.size ?? 0) > limit) {
+      const found =
+        (item.size ?? 0) > NOTE_LIMIT ? null : await readNote(ctx.api, item.id, signal);
+      if (!found) {
         error = "This note exceeds 1 MiB.";
         return;
       }
-      const response = await fileContent(ctx.api, item.id, false, signal);
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("Missing file body");
-      // A newer version may be larger than the one in the folder listing.
-      const bytes = new Uint8Array(limit);
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (size + value.byteLength > limit) {
-          error = "This note exceeds 1 MiB.";
-          await reader.cancel();
-          return;
-        }
-        bytes.set(value, size);
-        size += value.byteLength;
-      }
-      if (!signal.aborted) await read(new File([bytes.subarray(0, size)], item.name));
+      if (signal.aborted) return;
+      await read(new File([found.bytes], item.name));
+      if (name && found.etag) base = { file: item.id, etag: found.etag, text };
     } catch (failure) {
       if (!signal.aborted) problem = toProblem(failure);
     } finally {
@@ -118,7 +115,7 @@
   async function read(file: File | undefined): Promise<void> {
     if (!file) return;
     error = "";
-    if (!/\.(md|markdown)$/i.test(file.name) || file.size > limit) {
+    if (!/\.(md|markdown)$/i.test(file.name) || file.size > NOTE_LIMIT) {
       error = "Choose a .md or .markdown file up to 1 MiB.";
       return;
     }
@@ -143,6 +140,30 @@
       return;
     }
     map = file;
+  }
+
+  async function save(): Promise<void> {
+    const from = base;
+    if (!from || saving) return;
+    const sent = typed;
+    saving = true;
+    notice = error = "";
+    const { message, written } = await saveNote(ctx.api, {
+      base: from,
+      parent,
+      name,
+      text: sent,
+    });
+    saving = false;
+    if (written) {
+      base = written.base;
+      name = written.name;
+      savedText = sent;
+      notice = message;
+    } else error = message;
+    if (open && alive) return;
+    ctx.toast(written ? message : `${name}: ${message}`);
+    if (written && typed === sent) discard();
   }
 
   function upload(): void {
@@ -173,15 +194,23 @@
     confirming = false;
     if (!name && (source || !reading)) discard();
     else if (created && (!text || text === inFolder)) discard();
+    else if (typed === savedText) discard();
   }}
   bind:open
-  title={source?.name ?? (name || "Edit offline note")}
+  title={name || (source?.name ?? "Edit offline note")}
   fullscreen
   fill
 >
   <div class="editor">
     {#if name}
-      <textarea aria-label="Markdown" readonly={busy} bind:value={text}></textarea>
+      <textarea
+        aria-label="Markdown"
+        readonly={busy}
+        bind:value={text}
+        oninput={() => {
+          notice = "";
+        }}
+      ></textarea>
       <label>
         Map or photo<input
           type="file"
@@ -212,7 +241,11 @@
     {#if error}<p role="alert">{error}</p>{/if}
     {#if !source || name}
       <p>
-        {#if created}
+        {#if base}
+          Save note updates {name}. If someone else changed it meanwhile, nothing
+          is overwritten and your text is saved as a separate file. Save a copy
+          leaves {name} unchanged.
+        {:else if created}
           The note is saved in {label} when you choose Create note. If the name is
           taken, both files are kept.
         {:else}
@@ -244,10 +277,12 @@
     {#if pending !== undefined}<p role="status">
         {created ? "Note" : "Copy"} queued. Check Uploads for progress or retry.
       </p>{/if}
+    {#if saving}<p role="status">Saving…</p>{/if}
+    {#if notice}<p role="status">{notice}</p>{/if}
     {#if name}
       {#if confirming}
         <p role="alert">
-          Discard this draft? {created
+          Discard this draft? {created || base
             ? "Files already in the folder stay unchanged."
             : "Your local file stays unchanged."}
         </p>
@@ -287,13 +322,26 @@
     >
       Close
     </Button>
-    <Button
-      variant="primary"
-      disabled={busy || !name || !text || text === inFolder || pending !== undefined}
-      onclick={upload}
-    >
-      {created ? "Create note" : "Upload copy"}
-    </Button>
+    {#if base}
+      <Button disabled={busy || !text || pending !== undefined} onclick={upload}>
+        Save a copy
+      </Button>
+      <Button
+        variant="primary"
+        disabled={busy || saving || !text || typed === base.text}
+        onclick={save}
+      >
+        Save note
+      </Button>
+    {:else}
+      <Button
+        variant="primary"
+        disabled={busy || !name || !text || text === inFolder || pending !== undefined}
+        onclick={upload}
+      >
+        {created ? "Create note" : "Upload copy"}
+      </Button>
+    {/if}
   {/snippet}
 </Dialog>
 

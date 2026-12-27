@@ -8,7 +8,7 @@
 
 ## 3. Save in place in Files
 
-- [ ] 3.1 Fail `saves_the_same_note_twice`, `keeps_both_after_a_concurrent_edit`, `keeps_the_draft_when_refused`, `retries_a_lost_reply` and `saves_a_copy_on_purpose`. Add Save note and Save a copy.
+- [x] 3.1 Fail `saves_the_same_note_twice`, `keeps_both_after_a_concurrent_edit`, `keeps_the_draft_when_refused`, `retries_a_lost_reply` and `saves_a_copy_on_purpose`. Add Save note and Save a copy.
 
 ## 4. Keep the version with the draft
 
