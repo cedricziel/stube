@@ -8,7 +8,7 @@ Delivers track audio and artwork to browsers and music apps: originals with HTTP
 
 ### Requirement: Originals stream with range requests
 
-`GET` and `HEAD /api/music/v1/tracks/{id}/stream` SHALL serve the original bytes of a track the caller can view, supporting single byte ranges, `If-None-Match`, `If-Range` and a strong `ETag` derived from the content, with `Accept-Ranges: bytes`, the track's MIME type and `Cache-Control: private, no-cache`. A request for several ranges SHALL get the full representation. Streaming SHALL NOT record a play.
+`GET` and `HEAD /api/music/v1/tracks/{id}/stream` SHALL serve the original bytes of a track the caller can view, supporting single byte ranges, `If-None-Match`, `If-Range` and a strong `ETag` derived from the content, with `Accept-Ranges: bytes`, the track's MIME type and `Cache-Control: private, no-cache`. A request for several ranges SHALL get the full representation. `HEAD` SHALL ignore `Range` and describe the full representation (RFC 9110 §14.2). Streaming SHALL NOT record a play.
 
 #### Scenario: Full request
 

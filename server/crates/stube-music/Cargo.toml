@@ -23,6 +23,7 @@ futures-util = { workspace = true, default-features = false, features = ["std"] 
 http = { workspace = true }
 image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
 lofty = { workspace = true }
+percent-encoding = { workspace = true }
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
