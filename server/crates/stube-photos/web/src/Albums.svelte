@@ -22,7 +22,6 @@
   } from "./albums.ts";
   import AlbumDetailScreen from "./AlbumDetail.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
-  import AlbumReview from "./AlbumReview.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
   import NewAlbum from "./NewAlbum.svelte";
@@ -620,7 +619,13 @@
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
     {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
-    {#if offersDownload(ctx)}<AlbumReview {ctx} signal={controller.signal} {onnavigate} />{/if}
+    {#if offersDownload(ctx)}
+      <Lazy load={() => import("./AlbumReview.svelte")}>
+        {#snippet children({ default: AlbumReview })}
+          <AlbumReview {ctx} signal={controller.signal} {onnavigate} />
+        {/snippet}
+      </Lazy>
+    {/if}
   </div>
   <div class="switch" role="group" aria-label="Albums to show">
     <Button
