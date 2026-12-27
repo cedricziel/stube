@@ -230,7 +230,12 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         if (!_active(run)) return '';
         setState(() => _binding = saved);
         if (saved != null) {
-          await _inspect(_journal(), run);
+          try {
+            await _inspect(_journal(), run);
+          } on Object {
+            // A paused folder needs its Stop advice, not its history.
+            if (!_active(run) || _stops.permits(saved)) rethrow;
+          }
           await _stops.report(source, active: () => _active(run));
           return _stops.permits(saved)
               ? 'Check now for new and updated documents.'
@@ -350,8 +355,10 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   });
 
   void _stop() {
+    final binding = _binding;
+    // A check can finish this stop just before the button disappears.
+    if (binding == null) return;
     _stopping = true;
-    final binding = _binding!;
     const unsaved =
         'Could not save an unsent copy. The folder is still paired. Free space and try Stop again.';
     MacPairing? pairing;
@@ -367,30 +374,37 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         if (!recorded) {
           return 'Could not save the stop. The folder is still paired. Free space and try again.';
         }
-        if (pairing != null && !_stops.enrollment.holds(pairing)) {
-          // The running check finished and reported this stop first.
-          _forget();
-          return _message;
-        }
         try {
           await _sending;
           await _stops.preserve(binding, pairing, active: () => _active(run));
+        } on FormatException {
+          return 'An unsent copy is damaged, so Hub cannot save it. The folder is still paired and its files are safe.';
         } on Object {
           return unsaved;
         }
         if (!_active(run)) return '';
-        await _stops.detach(binding, pairing);
+        try {
+          await _stops.detach(binding, pairing);
+        } on Object {
+          // The folder can be gone although recording that failed.
+          if ((await _stops.current())?['name'] == binding['name']) rethrow;
+        }
         if (!_active(run)) return '';
         _forget();
+        // Local stop also works without access to the server. A damaged pairing
+        // record leaves nothing to acknowledge.
+        var shared = pairing != null || !binding.containsKey('pairing');
         try {
           if (pairing != null) await _stops.acknowledge(pairing, source);
-          final reported = await source.disconnected(binding['folder']!);
-          // A damaged pairing record leaves nothing to acknowledge.
-          final lost = pairing == null && binding.containsKey('pairing');
-          if (reported && !lost) return _message;
         } on Object {
-          // Local stop also works without access to the server.
+          shared = false;
         }
+        try {
+          shared = await source.disconnected(binding['folder']!) && shared;
+        } on Object {
+          shared = false;
+        }
+        if (shared) return _message;
         return 'Stopped. Files kept on this Mac. Status could not be shared.';
       }),
     );

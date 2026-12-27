@@ -218,6 +218,8 @@ final class MacStop {
         // Refused for this pairing alone. Keep its record for the next signal.
       } on StateError {
         // Not disconnected after all, or a changed record.
+      } on FileSystemException {
+        // This record alone. The server may well have answered.
       } on Exception {
         // Unreachable. The others would only wait for the same server.
         return;

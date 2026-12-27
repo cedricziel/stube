@@ -455,6 +455,52 @@ void main() {
     },
   );
 
+  test('one refusal never holds back another report', () async {
+    final stopped = <MacPairing>[];
+    for (final name in ['Stube-a', 'Stube-b']) {
+      native = {'folder': folder, 'name': name, 'identity': '1:2'};
+      final pairing = await enroll();
+      await enrollment().settle(pairing, (_) async {});
+      final stopping = stops().begin(native!)!;
+      await stops().preserve(stopping.binding, stopping, active: () => true);
+      await stops().detach(stopping.binding, stopping);
+      stopped.add(pairing);
+    }
+    final records = storage().listSync().whereType<Directory>().singleWhere(
+      (d) => d.path.contains('/pairings-'),
+    );
+    final asked = <String>[];
+    server = MockClient((request) async {
+      asked.add(request.url.pathSegments[6]);
+      return http.Response('{}', 404);
+    });
+    // Neither new key can be saved.
+    Process.runSync('chmod', ['500', records.path]);
+    await restart();
+    Process.runSync('chmod', ['700', records.path]);
+    expect(asked.toSet(), {for (final pairing in stopped) pairing.id});
+    expect(enrollment().stopping().pending, hasLength(2));
+  });
+
+  test('a reported folder that returns unmarked stays blocked', () async {
+    final unmarked = native!;
+    await enroll();
+    stops().begin(native!);
+    await restart();
+    expect(contacts.last.body, {'kind': 'stopped'});
+    native = unmarked;
+    contacts.clear();
+    await restart();
+    expect(stops().permits(native!), isFalse);
+    expect(other, isEmpty);
+    expect(contacts, isEmpty);
+    // Local Stop still removes it.
+    final again = stops().begin(native!);
+    await stops().preserve(native!, again, active: () => true);
+    await stops().detach(native!, again);
+    expect(native, isNull);
+  });
+
   test('acknowledgement needs a finished, registered disconnect', () async {
     await enroll();
     final stopping = stops().begin(native!)!;

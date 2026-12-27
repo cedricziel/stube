@@ -387,7 +387,7 @@ void main() {
     );
   });
 
-  testWidgets('stop_during_check_survives_restart', (t) async {
+  testWidgets('stop_saves_its_intent_before_waiting', (t) async {
     await open(t);
     await tap(t, 'Trip');
     await tap(t, 'Create private copy');
@@ -422,11 +422,17 @@ void main() {
     binding = {'folder': folder, 'identity': '1:2', 'name': 'Stube-New'};
     contact = Completer<void>();
     await t.pumpWidget(const SizedBox());
+    final opened = t.binding.clock.now();
     await open(t, waitForInspection: false);
     await settleOrFail(
       t,
       done: () => find.text('Stop and keep files').evaluate().isNotEmpty,
       what: 'local Stop while the server hangs',
+    );
+    expect(
+      t.binding.clock.now().difference(opened),
+      lessThan(const Duration(seconds: 10)),
+      reason: 'shown before the request gives up',
     );
     expect(contacts, isEmpty);
     await t.tap(find.text('Stop and keep files'));
@@ -434,6 +440,69 @@ void main() {
     contact!.complete();
     await t.pumpAndSettle();
     expect(enrollment().stopping().pending.single.id, old.id);
+  });
+
+  void writable(bool value) {
+    final directory = phone
+        .sessions()
+        .durableFor(session)
+        .listSync()
+        .whereType<Directory>()
+        .singleWhere((d) => d.path.contains('/pairings-'));
+    Process.runSync('chmod', [value ? '700' : '500', directory.path]);
+  }
+
+  testWidgets('unsaved_old_record_keeps_ordinary_folder_usable', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    // Its folder is gone, and nothing can record that now.
+    binding = {'folder': folder, 'identity': '1:2', 'name': 'Stube-New'};
+    writable(false);
+    addTearDown(() => writable(true));
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.text('Stop and keep files'), findsOneWidget);
+    final before = downloads;
+    await tap(t, 'Check now');
+    expect(downloads, before + 1);
+    expect(contacts, isEmpty);
+  });
+
+  testWidgets('stop_that_cannot_be_saved_keeps_folder_paired', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    writable(false);
+    await tap(t, 'Stop and keep files');
+    expect(find.textContaining('Could not save the stop'), findsOneWidget);
+    expect(binding, isNotNull);
+    expect(contacts, isEmpty);
+    writable(true);
+    await tap(t, 'Stop and keep files');
+    expect(binding, isNull);
+    expect(contacts, ['register', 'stopped']);
+  });
+
+  testWidgets('check_now_finishes_a_recorded_stop', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    enrollment().beginStop(binding!);
+    final before = downloads;
+    await tap(t, 'Check now');
+    expect(binding, isNull);
+    expect(contacts, ['register', 'stopped']);
+    expect(downloads, before);
+    expect(find.text('Stopped. Files kept on this Mac.'), findsOneWidget);
+    expect(find.text('Stop and keep files'), findsNothing);
   });
 
   testWidgets('damaged_pairing_record_still_stops_locally', (t) async {
@@ -451,6 +520,7 @@ void main() {
     expect(binding, isNull);
     expect(contacts, isEmpty);
     expect(local, 'Train');
+    expect(find.textContaining('Status could not be shared'), findsOneWidget);
   });
 
   testWidgets('idle_page_without_folder_reports_old_stop', (t) async {

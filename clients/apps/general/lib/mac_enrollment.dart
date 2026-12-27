@@ -34,6 +34,10 @@ enum StopStage {
 
   /// The native binding is gone, so the acknowledgement is due.
   detached,
+
+  /// The server confirmed the stop. The record stays, so preferences that
+  /// return after a crash cannot make this folder look like an ordinary one.
+  acknowledged,
 }
 
 /// A retry sends only these fields, never the local directory or account.
@@ -171,12 +175,14 @@ final class MacEnrollment {
   /// That folder is already disconnected, so the server still has to hear.
   void beginOrphans(Map<String, String>? native) {
     for (final saved in _records().valid) {
-      if (saved.binding['name'] != native?['name']) _begin(saved);
+      if (saved.binding['name'] == native?['name']) continue;
+      try {
+        _begin(saved);
+      } on FileSystemException {
+        // Retried on the next signal. The current folder stays usable.
+      }
     }
   }
-
-  /// False once the server has confirmed the stop.
-  bool holds(MacPairing saved) => _file(saved.binding['name']!).existsSync();
 
   /// Record a step after verifying it. A stage never moves back.
   void advance(MacPairing saved, StopStage stage) {
@@ -185,8 +191,8 @@ final class MacEnrollment {
     if (stage.index > proven.index) _save(value, stage: stage);
   }
 
-  /// Report a finished disconnect, then forget it. Only the server's answer
-  /// clears the record, so an unconfirmed report keeps its original key.
+  /// Report a finished disconnect once. Only the server's answer settles it,
+  /// so an unconfirmed report keeps its original key.
   Future<void> acknowledge(
     MacPairing saved,
     Future<void> Function(String key) send,
@@ -201,7 +207,7 @@ final class MacEnrollment {
       _renewAfter(problem, saved);
       rethrow;
     }
-    _file(reload(saved).binding['name']!).deleteSync();
+    _save(reload(saved), stage: StopStage.acknowledged);
   }
 
   /// The durable state of this exact pairing.
@@ -218,7 +224,8 @@ final class MacEnrollment {
     return (
       pending: [
         for (final saved in valid)
-          if (saved.stopRequested) saved,
+          if (saved.stopRequested && saved.stage != StopStage.acknowledged)
+            saved,
       ],
       needsRecovery: needsRecovery,
     );
