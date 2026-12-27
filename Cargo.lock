@@ -5230,6 +5230,7 @@ dependencies = [
  "stube-search",
  "stube-tasks",
  "stube-testkit",
+ "stube-thumbnails",
  "stube-web",
  "tempfile",
  "thiserror 2.0.24",
@@ -5836,6 +5837,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower",
+ "uuid",
+]
+
+[[package]]
+name = "stube-thumbnails"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "sqlx",
+ "stube-blobs",
+ "stube-db",
+ "stube-sdk",
+ "tempfile",
+ "tokio",
  "uuid",
 ]
 
