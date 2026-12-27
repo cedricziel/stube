@@ -2621,6 +2621,7 @@ class PhotosAlbum {
   const PhotosAlbum({
     this.audience,
     this.cover,
+    this.coverChosen,
     required this.createdAt,
     required this.description,
     required this.id,
@@ -2642,6 +2643,9 @@ class PhotosAlbum {
             json['audience'] as Map<String, dynamic>,
           ),
     cover: json['cover'] == null ? null : json['cover'] as String,
+    coverChosen: json['cover_chosen'] == null
+        ? null
+        : json['cover_chosen'] as bool,
     createdAt: DateTime.parse(json['created_at'] as String),
     description: json['description'] as String,
     id: json['id'] as String,
@@ -2662,6 +2666,7 @@ class PhotosAlbum {
 
   final PhotosAlbumAudience? audience;
   final String? cover;
+  final bool? coverChosen;
   final DateTime createdAt;
   final String description;
   final String id;
@@ -2677,6 +2682,7 @@ class PhotosAlbum {
   Map<String, dynamic> toJson() => {
     if (audience != null) 'audience': audience!.toJson(),
     if (cover != null) 'cover': cover!,
+    if (coverChosen != null) 'cover_chosen': coverChosen!,
     'created_at': createdAt.toUtc().toIso8601String(),
     'description': description,
     'id': id,

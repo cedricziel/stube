@@ -314,3 +314,42 @@ When the owner of a shared album leaves, the album SHALL keep its audience and h
 
 - **WHEN** A leaves
 - **THEN** nobody, a household owner included, sees A's unshared albums or private photos
+
+### Requirement: The owner chooses any photo of the album as its cover
+
+The owner SHALL be able to choose as cover any photo the album shows them, those others added included. A contributor SHALL NOT choose it. While the chosen photo is not shown in the album, the album SHALL show the newest photo and no answer SHALL name the chosen one. A photo that leaves for good SHALL clear the choice.
+
+#### Scenario: A photo someone else added
+
+- **WHEN** A chooses a photo B added as the cover
+- **THEN** A, B and every viewer who sees that photo see it as the cover
+
+#### Scenario: A contributor tries
+
+- **WHEN** contributor B sends a cover
+- **THEN** B gets 404 and the choice is unchanged
+
+#### Scenario: Out of sight for a while
+
+- **WHEN** the chosen photo is in the trash, or B's share is removed or B becomes a guest
+- **THEN** the newest photo shows, `cover_chosen` is false and the chosen ID is in no answer, to A either; when the photo is shown again it is the cover again
+
+#### Scenario: A new choice meanwhile
+
+- **WHEN** A chooses another photo, or clears the cover, while the chosen one is out of sight
+- **THEN** the old choice is gone and does not return with its photo
+
+#### Scenario: Gone for good
+
+- **WHEN** the chosen photo is removed from the album, deleted permanently, or its adder's account is deleted
+- **THEN** the choice is cleared and the newest photo is used
+
+### Requirement: An album says whether its cover was chosen
+
+The album detail SHALL carry `cover_chosen`: true when `cover` is the photo the owner chose, or an identical copy of it, and false when the album shows its newest photo.
+
+#### Scenario: Back to the newest photo
+
+- **WHEN** A clears a chosen cover
+- **THEN** `cover_chosen` is false, although `cover` may be the same photo as before
+

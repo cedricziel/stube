@@ -65,6 +65,11 @@ pub(crate) struct Album {
     pub(crate) description: String,
     /// The global id of the cover asset, a photo the caller may see.
     pub(crate) cover: Option<String>,
+    /// Whether `cover` is one the owner chose. False while the album shows its newest photo,
+    /// also while a chosen one is out of sight. Always sent; optional so that a client can
+    /// read an older server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cover_chosen: Option<bool>,
     /// `taken_desc`, `taken_asc` or `added_desc`.
     pub(crate) sort: String,
     /// Counts every change to the album.
@@ -248,6 +253,7 @@ pub(crate) async fn create(
         title,
         description,
         cover: None,
+        cover_chosen: Some(false),
         sort: "taken_desc".to_owned(),
         revision: 1,
         role: "owner",
@@ -302,6 +308,7 @@ pub(crate) async fn get(
         title: row.title,
         description: row.description,
         cover: cover.map(asset_id).transpose()?,
+        cover_chosen: Some(is_chosen(tx, id, cover).await?),
         sort: row.sort,
         revision: row.revision,
         role,
@@ -412,6 +419,33 @@ async fn cover_among(
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))
+}
+
+/// Whether the photo `album` shows as its cover is the chosen one, or an identical copy of it.
+async fn is_chosen(
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    shown: Option<Uuid>,
+) -> Result<bool, Problem> {
+    let Some(shown) = shown else {
+        return Ok(false);
+    };
+    let chosen: Option<Uuid> =
+        sqlx::query_scalar("SELECT cover_asset_id FROM albums WHERE id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    let Some(chosen) = chosen else {
+        return Ok(false);
+    };
+    if chosen == shown {
+        return Ok(true);
+    }
+    let content = crate::curation::content_of(tx, &[shown, chosen]).await?;
+    Ok(content
+        .get(&shown)
+        .is_some_and(|key| content.get(&chosen) == Some(key)))
 }
 
 pub(crate) fn account_id(account: Uuid) -> Result<String, Problem> {

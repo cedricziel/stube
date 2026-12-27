@@ -47,3 +47,7 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 - [x] 8.1 Add from a shared album and from the picker, naming the audience and saying that more people can be added later; prove with `shared_album_add_test.dart::contributor_adds_photos`, `the_add_screen_names_who_sees_them` and `picker_lists_albums_one_may_add_to`.
 - [x] 8.2 Who added each photo, removal and the warning on leaving; prove with `shared_album_add_test.dart::removes_only_own_photos` and `names_who_added_a_photo`.
 - [x] 8.3 Run the focused checks for what changed and the `verify` skill; all required CI checks pass.
+
+## 9. The cover may be any photo of the album
+
+- [x] 9.1 Let the owner choose a photo someone else added, say `cover_chosen` in the album detail, and clear the choice when an account deletion takes the photo; prove with `album_edit::tests::owner_chooses_a_photo_someone_else_added`, `a_chosen_cover_out_of_sight_is_not_named_and_returns_with_the_photo`, `a_choice_made_while_the_old_one_is_out_of_sight_replaces_it`, `a_chosen_cover_that_is_gone_for_good_is_cleared` and `members::tests::a_deleted_account_clears_a_cover_it_had_added`.
