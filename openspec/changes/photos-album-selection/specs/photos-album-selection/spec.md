@@ -48,3 +48,22 @@ When an album takes only some of the picked photos, Photos web SHALL say how man
 
 - **WHEN** the only photos skipped were already in the album
 - **THEN** select mode ends and the page shows what happened
+
+### Requirement: Show the result of actions on picked photos
+
+When a removal from an album, a favourite or an archive of the picked photos is answered, Photos web SHALL show its sentence in the host's notice. When the request fails, it SHALL keep the choice and show why under the selection bar, or in the notice when select mode was left meanwhile. A single photo's action shows on its tile; only its failure SHALL take a notice. Each sentence SHALL be spoken once.
+
+#### Scenario: An answered action
+
+- **WHEN** B favourites two picked photos, one of which is gone
+- **THEN** the notice says one was favourited and one is no longer available
+
+#### Scenario: A failed action
+
+- **WHEN** removing B's picked photos fails
+- **THEN** they stay picked and the reason stands under the bar
+
+#### Scenario: A failed single action
+
+- **WHEN** removing one photo from its menu fails
+- **THEN** the notice says why
