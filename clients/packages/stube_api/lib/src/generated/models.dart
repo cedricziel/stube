@@ -2448,6 +2448,7 @@ class ModuleItem {
   const ModuleItem({
     required this.enabled,
     required this.id,
+    this.name,
     required this.protocols,
     this.surface,
     required this.version,
@@ -2456,6 +2457,7 @@ class ModuleItem {
   factory ModuleItem.fromJson(Map<String, dynamic> json) => ModuleItem(
     enabled: json['enabled'] as bool,
     id: json['id'] as String,
+    name: json['name'] == null ? null : json['name'] as String,
     protocols: (json['protocols'] as List<dynamic>)
         .map((item) => item as String)
         .toList(),
@@ -2469,12 +2471,14 @@ class ModuleItem {
 
   final bool enabled;
   final String id;
+  final String? name;
   final List<String> protocols;
   final Map<String, Object?>? surface;
   final String version;
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
     'id': id,
+    if (name != null) 'name': name!,
     'protocols': protocols.map((item) => item).toList(),
     if (surface != null)
       'surface': surface!.map((key, item) => MapEntry(key, item)),

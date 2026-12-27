@@ -2545,6 +2545,13 @@
             "description": "The module id.",
             "type": "string"
           },
+          "name": {
+            "description": "The module's name for people, its navigation entry's label. Present while the module\nis off too; absent for a module without a navigation entry.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "protocols": {
             "description": "The client protocols it serves.",
             "items": {
