@@ -91,6 +91,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("DELETE", "/identity-providers/{id}") => {
             operation.response("204", Response::new("The provider is gone"))
         }
+        ("GET", "/accounts") => {
+            operation.response("200", json("The people with an account", "AdminAccounts"))
+        }
         ("POST", "/accounts/{id}/recovery-link") => operation.response(
             "201",
             json("The link, sent only this once", "CreatedRecoveryLink"),
@@ -105,7 +108,8 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 20] = [
+    const ROUTES: [(&str, &str); 21] = [
+        ("GET", "/accounts"),
         ("POST", "/accounts/{id}/recovery-link"),
         ("DELETE", "/accounts/{id}/recovery-link"),
         ("POST", "/household/members/{id}/sign-out"),
@@ -155,6 +159,8 @@ pub(super) fn components() -> Components {
         ("MyHousehold", my_household()),
         ("Restore", restore()),
         ("MyHouseholds", my_households()),
+        ("AdminAccount", admin_account()),
+        ("AdminAccounts", admin_accounts()),
         ("CreatedRecoveryLink", created_recovery_link()),
         ("IdentityProvider", identity_provider()),
         ("IdentityProviders", identity_providers()),
@@ -501,6 +507,32 @@ fn identity_provider_change() -> Schema {
             "allow_account_creation",
             "trusted_for_auto_join",
         ],
+    )
+}
+
+/// A person as the instance admin sees them.
+fn admin_account() -> Schema {
+    object(
+        &[
+            ("id", inline(text())),
+            ("username", inline(text())),
+            ("display_name", inline(text())),
+            ("status", inline(text())),
+            ("instance_admin", inline(flag())),
+            ("recovery_link_expires_at", inline(nullable_text())),
+        ],
+        &["id", "username", "display_name", "status", "instance_admin"],
+    )
+}
+
+/// The people with an account.
+fn admin_accounts() -> Schema {
+    object(
+        &[
+            ("items", array_of("AdminAccount")),
+            ("next_cursor", inline(nullable_text())),
+        ],
+        &["items"],
     )
 }
 

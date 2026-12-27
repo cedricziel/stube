@@ -437,6 +437,22 @@ impl Fixture {
         (jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap(), sid)
     }
 
+    /// An `instance:admin` token of the web client for the account, which signed in `age`
+    /// ago. It names no household; the account needs the flag as well.
+    pub fn instance_admin_token(&self, age: Duration) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": self.account.to_string(),
+            "aud": format!("http://{}/api", self.addr), "exp": now.unix_timestamp() + 600,
+            "iat": now.unix_timestamp(), "jti": Uuid::now_v7(), "client_id": "stube-web",
+            "scope": "openid instance:admin", "kind": "user", "sid": Uuid::now_v7(),
+            "auth_time": (now - age).unix_timestamp(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
     /// Adds a member to the household. Approve it with [`Self::approve_account`] before
     /// it calls `/mcp`.
     pub async fn new_member(&self) -> AccountId {

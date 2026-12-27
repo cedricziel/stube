@@ -8,6 +8,7 @@ use axum::body::Body;
 use common::Fixture;
 use common::api::{Api, Response, instance_admin};
 use http::{Method, Request, StatusCode, header};
+use serde_json::Value;
 use stube_identity::accounts::Accounts;
 use stube_identity::authn::session::NewSession;
 use stube_sdk::principal::ClientId;
@@ -103,6 +104,19 @@ impl Home {
         self.count("SELECT count(*) FROM core.one_time_links WHERE account_id = $1")
             .await
     }
+
+    /// What the account list says about Mia.
+    async fn listed(&self) -> Value {
+        let list = self.api.get(&self.ada, ACCOUNTS).await;
+        assert_eq!(list.status, StatusCode::OK, "{}", list.text);
+        let items = list.body["items"].as_array().unwrap();
+        let mia = self.mia.to_string();
+        items
+            .iter()
+            .find(|item| item["id"] == mia.as_str())
+            .unwrap()
+            .clone()
+    }
 }
 
 #[tokio::test]
@@ -169,6 +183,9 @@ async fn only_an_instance_admin_may_make_or_revoke_a_link() {
             assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
         }
     }
+    let owner = home.role(home.olga, Role::Owner);
+    let listed = home.api.get(&owner, ACCOUNTS).await;
+    assert_eq!(listed.status, StatusCode::FORBIDDEN);
 
     // Nobody replaced or revoked it.
     assert_eq!(home.links().await, 1);
@@ -274,4 +291,37 @@ async fn a_link_dies_with_the_rights_behind_it() {
     let ada = home.ada.account_id().unwrap();
     accounts.set_instance_admin(ada, false).await.unwrap();
     home.assert_dead(link).await;
+}
+
+#[tokio::test]
+async fn an_admin_sees_waiting_links_and_owners_see_who_made_them() {
+    let home = Home::new().await;
+    assert!(home.listed().await["recovery_link_expires_at"].is_null());
+
+    let link = home.link().await;
+    let token = link.rsplit('/').next().unwrap();
+    let mia = home.listed().await;
+    assert!(mia["recovery_link_expires_at"].is_string(), "{mia}");
+    assert_eq!(mia["display_name"], "mia");
+    assert_eq!(mia["instance_admin"], false);
+
+    let owner = home.role(home.olga, Role::Owner);
+    let audit = home.api.get(&owner, "/household/audit/recoveries").await;
+    let entry = &audit.body["items"][0];
+    assert_eq!(entry["issued_by"]["display_name"], "ada");
+    assert_eq!(entry["account"]["display_name"], "mia");
+    assert!(entry["used_at"].is_null());
+    let accounts = home.api.get(&home.ada, ACCOUNTS).await;
+    for answer in [&audit, &accounts] {
+        assert!(!answer.text.contains(token), "{}", answer.text);
+    }
+
+    home.open(Method::POST, &link).await;
+    assert!(home.listed().await["recovery_link_expires_at"].is_null());
+    let audit = home.api.get(&owner, "/household/audit/recoveries").await;
+    assert!(audit.body["items"][0]["used_at"].is_string());
+
+    home.link().await;
+    home.f.clock.advance_secs(3601);
+    assert!(home.listed().await["recovery_link_expires_at"].is_null());
 }
