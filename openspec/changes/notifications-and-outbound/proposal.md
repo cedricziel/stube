@@ -14,7 +14,7 @@ Without one shared egress guard, each of these re-implements "fetch a URL safely
 
 **Slice 1 ships first and alone:** a person sees in the web desktop that a shared album has new photos (change `photos-album-notices`), with the inbox, its list over REST and MCP, and a switch per category. A second module sender, Files' "a folder was shared with you", follows it; Photos and Files are the two modules that need the core service. Slice 1 sends nothing outside the server and adds no setting.
 
-**Next, open:** the inbox on the phone and in the Hub app. **Later:** live updates, `mail`, Web Push, `http_outbound` and the new-member notice. Design D13 says what is where.
+**Next, open:** the inbox in the Hub app. **Later:** live updates, `mail`, Web Push, `http_outbound` and the new-member notice. Design D13 says what is where.
 
 ## What Changes
 

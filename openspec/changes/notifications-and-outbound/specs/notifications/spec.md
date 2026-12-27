@@ -299,7 +299,7 @@ For each in-app notification the system SHALL publish in the producing transacti
 
 ### Requirement: Folder-shared notifications
 
-On `dev.stube.core.share.created` for a `files/folder`, Files SHALL notify, with kind `files.folder-shared`, each account the share newly grants access to (the account subject, or the members of a group subject, at most 200) except the sharer, and only if it can view the folder. The title SHALL be "A folder was shared with you", the subject the folder, the actor the sharer and `dedup_key` the share id. A whole-household share SHALL notify nobody.
+On `dev.stube.core.share.created` for a `files/folder`, Files SHALL notify, with kind `files.folder-shared`, each account in the event's `newly_viewing` that can view the folder, except the sharer. The title SHALL be "A folder was shared with you", the subject the folder, the actor the sharer and `dedup_key` the share id.
 
 #### Scenario: Share with an account
 
@@ -323,8 +323,18 @@ On `dev.stube.core.share.created` for a `files/folder`, Files SHALL notify, with
 
 #### Scenario: Household-wide share
 
-- **WHEN** X shares F with the whole household
+- **WHEN** X shares F with the whole household, which Y could already view and Z could not
+- **THEN** Z has one notification, and Y and X have none
+
+#### Scenario: Role changed
+
+- **WHEN** X changes Y's share of F from viewer to editor
 - **THEN** no notification is created
+
+#### Scenario: Joins later
+
+- **WHEN** an account joins the household after F was shared with it
+- **THEN** it has no notification about that share
 
 #### Scenario: Redelivered event
 

@@ -13,7 +13,8 @@ One pull request each, stacked, under about 500 changed lines, in the order of t
 5. Group 19: switching off.
 6. Group 32: the web list.
 7. Change `photos-album-notices`, which turns the bell on.
-8. Group 33: the Files folder notice.
+8. Change `photos-album-notices` group 2: "An album was shared with you".
+9. Group 33: the Files folder notice.
 
 Each REST pull request regenerates the OpenAPI document and Dart client. The group that changes the SDK updates the `stube-module` skill, and each pull request runs the `verify` skill. Group 34 is the open next slice. The groups after it are later work and keep their numbers.
 
@@ -80,16 +81,17 @@ The part of client-architecture group 35 that slice 1 needs.
 
 ## 33. Files: a folder was shared with you
 
-The second sender. After the album notice.
+The second sender. After both album notices.
 
-- [ ] 33.1 Add `actor` to the `dev.stube.core.share.created` event data (additive); prove with failing test `tests/sharing_events.rs::share_created_event_carries_actor`
-- [ ] 33.2 Files declares `notify` and the kind `files.folder-shared` and subscribes to `share.created` for folders (D13); prove with failing tests `notices::tests::share_with_account_notifies_that_account`, `group_share_notifies_others_not_the_sharer`, `recipient_who_cannot_view_gets_nothing`, `household_share_notifies_nobody`, `stored_text_has_no_names`, `redelivered_event_yields_one_notification`
+Requires: photos-album-notices group 2.
 
-## 34. The inbox on the phone and in the Hub app
+- [ ] 33.1 Files declares `notify` and the kind `files.folder-shared` and subscribes to `share.created` for folders (D13); prove with failing tests `notices::tests::share_with_account_notifies_that_account`, `group_share_notifies_others_not_the_sharer`, `recipient_who_cannot_view_gets_nothing`, `household_share_notifies_every_new_viewer`, `earlier_viewers_are_not_told`, `stored_text_has_no_names`, `redelivered_event_yields_one_notification`
+
+## 34. The inbox in the Hub app
 
 Open: the next slice, not started. Core workflows require the same outcome inside a Stube app.
 
-- [ ] 34.1 Publish the `notifications` discovery object, extend `ServerInfo` with it, and add the list to the Photos and Hub apps with the same open, read and category switch; prove with failing Dart tests named when the slice is planned
+- [ ] 34.1 Publish the `notifications` discovery object, extend `ServerInfo` with it, and add the list to the Hub app (the Photos app gets none) with the same open, read and category switch; prove with failing Dart tests named when the slice is planned
 
 ## 1. `http_outbound` contract in stube-sdk
 

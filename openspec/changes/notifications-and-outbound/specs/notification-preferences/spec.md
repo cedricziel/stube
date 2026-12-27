@@ -8,11 +8,11 @@ Lets each person decide, per household and per notification category, which chan
 
 ### Requirement: Only categories with a sender are offered
 
-Preferences SHALL list only categories that have a sender. In slice 1 those are the categories of the module kinds: `photos-albums` from Photos and, once Files sends, `sharing`. The core's `household` category arrives with the new-member notice.
+Preferences SHALL list only categories that have a sender. In slice 1 those are the categories of the module kinds: `photos-albums` from Photos and, once a module sends a share notice, `sharing`. The core's `household` category arrives with the new-member notice.
 
 #### Scenario: Photos only
 
-- **WHEN** a member reads preferences before Files sends folder notices
+- **WHEN** a member reads preferences before any module sends a share notice
 - **THEN** the only category is `photos-albums`
 
 ### Requirement: Only existing channels are offered
