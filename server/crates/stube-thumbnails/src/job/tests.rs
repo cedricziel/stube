@@ -14,6 +14,7 @@ use stube_sdk::authz::{
 };
 use stube_sdk::principal::Scopes;
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::scratch::{ScratchError, ScratchFile, ScratchUsage};
 use stube_sdk::{AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, Thumbnails};
 use stube_testkit::fakes::TempScratch;
 
@@ -530,4 +531,62 @@ async fn a_deleted_account_is_forgotten_by_its_pending_previews() {
             .await,
         0
     );
+}
+
+#[tokio::test]
+async fn a_leftover_directory_does_not_cost_an_attempt() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    // What a server killed in the middle of decoding leaves behind.
+    let left = f
+        .renderer
+        .scratch
+        .dir()
+        .join(f.row().await.simple().to_string());
+    std::fs::create_dir_all(left.join("out")).unwrap();
+
+    f.render().await;
+
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+}
+
+/// A scratch directory with room for 10 bytes.
+struct Small(TempScratch);
+
+impl Scratch for Small {
+    fn dir(&self) -> &Path {
+        self.0.dir()
+    }
+
+    fn create<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<ScratchFile, ScratchError>> {
+        self.0.create(rel)
+    }
+
+    fn remove<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<(), ScratchError>> {
+        self.0.remove(rel)
+    }
+
+    fn usage(&self) -> ScratchUsage {
+        ScratchUsage::new(0, 10)
+    }
+}
+
+#[tokio::test]
+async fn a_source_over_the_scratch_quota_is_remembered_as_too_large() {
+    let mut f = Fixture::new().await;
+    f.renderer.scratch = Arc::new(Small(TempScratch::new()));
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+
+    f.render().await;
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+    let remembered: i64 = f
+        .count(
+            "SELECT count(*) FROM core.thumbnails WHERE failure = 'too-large' AND retry_at IS NULL",
+        )
+        .await;
+    assert_eq!(remembered, 1);
 }

@@ -173,10 +173,10 @@ impl Renderer {
             return Ok(());
         };
         let work = id.simple().to_string();
+        // A server killed while decoding leaves its files behind.
+        self.clear(&work).await;
         let made = self.make(scope, &work, &hash, cancelled).await;
-        if let Err(error) = self.scratch.remove(&work).await {
-            tracing::warn!(%error, "removing a preview's scratch files failed");
-        }
+        self.clear(&work).await;
         let kept = match made {
             Ok(Some(preview)) => self.keep(scope, id, &owner, &hash, preview).await,
             Ok(None) => self.fail(scope, id, "too-large", false).await,
@@ -189,6 +189,12 @@ impl Renderer {
                 Err(failed)
             }
             kept => kept,
+        }
+    }
+
+    async fn clear(&self, work: &str) {
+        if let Err(error) = self.scratch.remove(work).await {
+            tracing::warn!(%error, "removing a preview's scratch files failed");
         }
     }
 
@@ -246,8 +252,9 @@ impl Renderer {
         Ok(Some((owner, hash)))
     }
 
-    /// The preview's bytes and size, or `None` when the picture is over the pixel limit or
-    /// does not say its size: nothing is decoded without a limit.
+    /// The preview's bytes and size, or `None` when the picture is over the pixel limit,
+    /// does not say its size or does not fit the scratch space: nothing is decoded without
+    /// a limit.
     async fn make(
         &self,
         scope: &TxScope,
@@ -260,6 +267,9 @@ impl Renderer {
             .read(scope, hash, ByteRange::Full)
             .await
             .map_err(|_| "source-unavailable")?;
+        if read.meta.size > self.scratch.usage().quota {
+            return Ok(None);
+        }
         // Fused: a picture shorter than the header is read again for the rest.
         let mut body: ByteStream = Box::pin(read.body.fuse());
         let mut head = Vec::new();
@@ -394,7 +404,8 @@ impl Renderer {
     }
 
     fn recipe(&self) -> String {
-        format!("{PREVIEW_RECIPE}:{}", self.max_pixels)
+        let quota = self.scratch.usage().quota;
+        format!("{PREVIEW_RECIPE}:{}:{quota}", self.max_pixels)
     }
 
     /// Removes the pictures refused under another recipe, in every household.
