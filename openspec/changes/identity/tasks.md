@@ -162,7 +162,7 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 
 ## 24. `/api/v1/admin` instance administration
 
-- [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401` and `tests/api_admin.rs::disabled_account_tokens_rejected`
+- [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag, where setting the flag ends the account's sign-ins; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401`, `tests/api_admin.rs::promotion_ends_sign_ins` and `tests/api_admin.rs::disabled_account_tokens_rejected`
 - [ ] 24.2 Households list (ID, name, status, created_at, member_count only), create, suspend/resume; join-rule approvals; prove with `tests/api_admin.rs::household_listing_has_no_member_identities` and `tests/api_admin.rs::approval_activates_rule`
 - [x] 24.3 Replaced by group 38: a recovery link keeps the account's credentials, as the host-issued one does
 - [x] 24.4 Identity providers CRUD with write-only secret; prove with `tests/api_identity_providers.rs::provider_secret_never_returned` and `tests/api_identity_providers.rs::non_admin_gets_403`
@@ -237,7 +237,7 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 An administrator can let a locked-out person back in without a terminal on the server.
 
-- [ ] 38.1 `POST` and `DELETE /api/v1/admin/accounts/{id}/recovery-link` for instance admins with step-up, on the code path of group 34; prove with `tests/api_recovery_links.rs`: `an_admins_link_lets_the_person_back_in_once_and_ends_other_sign_ins`, `only_an_instance_admin_may_make_or_revoke_a_link`, `a_link_needs_recent_authentication`, `there_is_no_link_for_an_administrator_or_an_unknown_account`, `an_expired_replaced_or_revoked_link_does_nothing`, `a_link_dies_with_the_rights_behind_it`, and `stube/tests/admin_recovery_link.rs::a_link_is_never_stored_or_replayed_and_has_no_tool`
+- [ ] 38.1 `POST` and `DELETE /api/v1/admin/accounts/{id}/recovery-link` for instance admins with step-up, on the code path of group 34; prove with `tests/api_recovery_links.rs`: `an_admins_link_lets_the_person_back_in_once_and_ends_other_sign_ins`, `only_an_instance_admin_may_make_or_revoke_a_link`, `a_link_needs_recent_authentication`, `there_is_no_link_for_an_administrator_or_an_unknown_account`, `an_expired_replaced_or_revoked_link_does_nothing`, `a_link_dies_with_the_rights_behind_it`, `tests/recovery_link.rs`: `a_used_link_marks_its_own_audit_entry`, `a_link_from_before_the_update_still_marks_its_audit_entry`, and `stube/tests/admin_recovery_link.rs::a_link_is_never_stored_or_replayed_and_has_no_tool`
 - [ ] 38.2 `GET /api/v1/admin/accounts` with a waiting link's expiry, and the audit entry naming the admin; prove with `tests/api_recovery_links.rs::an_admin_sees_waiting_links_and_owners_see_who_made_them`
 - [ ] 38.3 Admin → Sign-in makes, shows once and revokes a link, naming the person, also for an instance admin without a household role; prove with `web/system/test/admin/recovery-links.test.ts`. A stale admin sign-in is renewed as administrator; prove with `web/shell/test/api.test.ts::stale_admin_sign_in_asks_for_admin`
 

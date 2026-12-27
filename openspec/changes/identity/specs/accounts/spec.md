@@ -541,12 +541,12 @@ An instance admin SHALL be able to make a one-time recovery link for another act
 
 #### Scenario: Nothing to revoke
 
-- **WHEN** an admin revokes a link that was used or revoked, or never existed
+- **WHEN** an admin revokes a link that was used or revoked, has expired or never existed
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
 ### Requirement: Power of a recovery link
 
-A recovery link SHALL let whoever opens it take over the account. Continuing ends the account's browser sessions and refresh families and starts a restricted session, which becomes a full one once it adds a passkey or sets a new password and authenticator. Passkeys, an unreplaced password, recovery codes, app passwords, access tokens and linked identities stay. The spec accepts this as the price of family-run recovery; being signed out everywhere tells the owner.
+A recovery link SHALL let whoever opens it take over the account. Continuing ends the account's browser sessions and refresh families and starts a restricted session, which becomes a full one once it adds a passkey or sets a new password and authenticator. Passkeys, an unreplaced password, recovery codes, app passwords, access tokens and linked identities stay, so clients that use them stay connected. The spec accepts this for family-run recovery; the ended sign-ins tell the owner.
 
 #### Scenario: Recovery link used
 
@@ -555,12 +555,12 @@ A recovery link SHALL let whoever opens it take over the account. Continuing end
 
 ### Requirement: No web recovery link for administrators
 
-The routes SHALL refuse an account that administers the instance, the caller's own included; its link comes only from the server host. A link made on the web SHALL stop working when its account becomes an instance admin, or when its maker is disabled, deleted or loses the flag.
+Both routes SHALL refuse an account that administers the instance, the caller's own included, so no admin can make or cancel another's link; its link comes only from the server host. A link made on the web SHALL stop working when its account becomes an instance admin, or when its maker is disabled, deleted or loses the flag.
 
 #### Scenario: Another administrator or oneself
 
-- **WHEN** the ID names an instance admin
-- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and its detail points to the server host
+- **WHEN** either route names an instance admin, also one with an unused link from the server host
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict`, its detail points to the server host, and that link still works
 
 #### Scenario: Rights change while a link waits
 
@@ -583,7 +583,7 @@ The server SHALL store only the link's hash and send the link once, with `Cache-
 
 ### Requirement: Recovery audit
 
-Each link made SHALL leave an audit entry with who made it, for whom and when, which the owners and admins of the person's households read, and a server-log warning naming both accounts by ID.
+Each link made SHALL leave its own audit entry with who made it, for whom, when, and when that link was used, which the owners and admins of the person's households read, and a server-log warning naming both accounts by ID.
 
 #### Scenario: Recovery is visible to household owners
 
