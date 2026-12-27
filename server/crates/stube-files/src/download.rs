@@ -245,7 +245,7 @@ pub(crate) async fn bounded_content(
     principal: &Principal,
     id: &GlobalId,
     limit: usize,
-) -> Result<(String, Vec<u8>), Problem> {
+) -> Result<(String, Vec<u8>, i64), Problem> {
     use futures_util::TryStreamExt as _;
 
     if id.module() != crate::MODULE_ID || id.type_name() != "file" {
@@ -280,7 +280,7 @@ pub(crate) async fn bounded_content(
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok((node.media_type().to_owned(), bytes))
+    Ok((node.media_type().to_owned(), bytes, node.content_version))
 }
 
 pub(crate) struct FileContent;

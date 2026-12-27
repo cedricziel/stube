@@ -320,11 +320,7 @@ pub async fn replace(
     let scope = TxScope::from_principal(principal)?;
     let hash = blob_hash(&request.blob)?;
     let mut tx = ctx.begin(&scope).await?;
-    let file = writable_file(ctx, &mut tx, principal, id).await?;
-    if file.origin != "managed" {
-        return Err(read_only());
-    }
-    crate::dav::locks::check_rest_lock(&mut tx, principal, id).await?;
+    let file = replaceable(ctx, &mut tx, principal, id).await?;
     // The condition is checked after the permission check, so an invisible file is `404`.
     if_match.check(&ETag::strong(
         u64::try_from(file.content_version).unwrap_or_default(),
@@ -335,6 +331,94 @@ pub async fn replace(
         return Ok((item, file.content_version));
     }
     publish(ctx, principal, id, tx, file, request, hash).await
+}
+
+/// The file `id` whose content `principal` may replace, the check REST and MCP share.
+async fn replaceable(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<Writable, Problem> {
+    let file = writable_file(ctx, tx, principal, id).await?;
+    if file.origin != "managed" {
+        return Err(read_only());
+    }
+    crate::dav::locks::check_rest_lock(tx, principal, id).await?;
+    Ok(file)
+}
+
+/// MCP `files_replace`: [`replace`] with the bytes given inline and the replay record
+/// committing with them. Answers the file with its new `content_etag`. `if_match` must be
+/// the current one exactly, never `*`.
+pub(crate) async fn replace_inline(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    if_match: &str,
+    bytes: Bytes,
+    media_type: Option<&str>,
+    replay: Option<&stube_sdk::mcp::ToolReplay>,
+) -> Result<serde_json::Value, Problem> {
+    let current = |file: &Writable| {
+        if if_match == format!("\"{}\"", file.content_version) {
+            Ok(())
+        } else {
+            Err(Problem::core(CoreProblem::PreconditionFailed))
+        }
+    };
+    let scope = TxScope::from_principal(principal)?;
+    // Refuse before storing any bytes, and recheck when they are attached.
+    let mut tx = ctx.begin(&scope).await?;
+    let file = replaceable(ctx, &mut tx, principal, id).await?;
+    if let Some(stube_sdk::mcp::ToolReplay::Stored(value)) = replay {
+        tx.commit().await?;
+        return Ok(value.clone());
+    }
+    current(&file)?;
+    tx.rollback().await?;
+    let body = Box::pin(futures_util::stream::iter([Ok(bytes)]));
+    let (meta, receipt) = ctx
+        .blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .put(&scope, body, None, media_type)
+        .await
+        .map_err(Problem::from)?;
+
+    let mut tx = ctx.begin(&scope).await?;
+    let file = replaceable(ctx, &mut tx, principal, id).await?;
+    current(&file)?;
+    let kept = media_type
+        .map(str::to_owned)
+        .or_else(|| file.media_type.clone());
+    let version = if file.holds(&meta.hash, kept.as_deref()) {
+        file.content_version
+    } else {
+        attach(
+            ctx,
+            &mut tx,
+            principal,
+            id,
+            &meta.hash,
+            Grant::Receipt(&receipt),
+            &file.hint,
+            None,
+            file.previous.as_ref().map(|hash| (hash, kept.as_deref())),
+        )
+        .await?;
+        let version = content_version(&mut tx, id).await?;
+        store_meta(&mut tx, id, &meta, version, kept.as_deref()).await?;
+        published(ctx, &mut tx, principal, id, Verb::Updated).await?;
+        version
+    };
+    let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+    let mut value = serde_json::to_value(item).map_err(|e| Problem::internal(&e))?;
+    value["content_etag"] = format!("\"{version}\"").into();
+    if let Some(replay) = replay {
+        replay.complete(&mut tx, &value).await?;
+    }
+    tx.commit().await?;
+    Ok(value)
 }
 
 async fn publish(
