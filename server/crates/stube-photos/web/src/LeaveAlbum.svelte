@@ -2,7 +2,7 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { cannotLeave, countAdded, leave, question, reach, type Reach } from "./leave.ts";
+  import { countAdded, leave, question, reach, type Reach } from "./leave.ts";
   import { callerId } from "./members.ts";
 
   /** "Leave album" for an album someone shared with the member, and the question it asks first. */
@@ -12,6 +12,7 @@
     id,
     title,
     notShown = 0,
+    behind = false,
     onleft,
   }: {
     api: ApiAccess;
@@ -21,7 +22,9 @@
     title: string;
     /** How many photos the member added that others do not see anyway. */
     notShown?: number | null | undefined;
-    /** The member no longer has the album through a share of their own. */
+    /** The album's owner left the household, so nobody can share it again. */
+    behind?: boolean;
+    /** No share gives the member the album any more. */
     onleft: () => void;
   } = $props();
 
@@ -46,13 +49,12 @@
     try {
       const found = await reach(api, id, signal);
       if (left()) return;
-      if (found.own.length === 0 && !found.others) {
+      if (found.own.length === 0 && found.household.length === 0) {
         // Nothing reaches the member any more: there is nothing left to leave.
         onleft();
         return;
       }
-      // With the household's share the member stays, and so do their photos.
-      const added = found.others ? 0 : await countAdded(api, id, me, signal);
+      const added = await countAdded(api, id, me, signal);
       if (left()) return;
       lost = added === "some" ? added : added - (notShown ?? 0);
       asked = found;
@@ -70,7 +72,7 @@
     leaving = true;
     notice = null;
     try {
-      await leave(api, asked.own, signal);
+      await leave(api, asked, signal);
       if (left()) return;
       open = false;
       onleft();
@@ -81,32 +83,21 @@
       leaving = false;
     }
   }
-
-  const stays = $derived(asked !== null && asked.own.length === 0);
 </script>
 
 <Button loading={checking} onclick={ask}>Leave album</Button>
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
-<Dialog bind:open title="Leave album" description={asked ? (stays ? cannotLeave(title) : question(title, asked, lost)) : undefined}>
+<Dialog bind:open title="Leave album" description={asked ? question(title, lost, behind) : undefined}>
   <div role="alert">{#if notice}<p class="notice">{notice}</p>{/if}</div>
   {#snippet actions()}
-    {#if stays}
-      <Button
-        variant="primary"
-        onclick={() => {
-          open = false;
-        }}>Close</Button
-      >
-    {:else}
-      <Button
-        disabled={leaving}
-        onclick={() => {
-          open = false;
-        }}>Cancel</Button
-      >
-      <Button variant="danger" loading={leaving} onclick={confirm}>Leave</Button>
-    {/if}
+    <Button
+      disabled={leaving}
+      onclick={() => {
+        open = false;
+      }}>Cancel</Button
+    >
+    <Button variant="danger" loading={leaving} onclick={confirm}>Leave</Button>
   {/snippet}
 </Dialog>
 
