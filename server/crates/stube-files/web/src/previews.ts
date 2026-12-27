@@ -1,0 +1,178 @@
+/**
+ * The small previews of the pictures in view (spec `files-previews`, design D3): at most
+ * {@link MOST} are waited for, top of the view first, and a row that leaves is forgotten.
+ */
+import type { ApiAccess } from "@stube/sdk";
+import { SvelteMap } from "svelte/reactivity";
+import { type FileNode, pathId } from "./api.ts";
+
+/** The most pictures waited for at once. */
+const MOST = 12;
+/** The pause, in seconds, when an answer names none. */
+const WAIT = 3;
+/** The types the server makes previews of. */
+const TYPES = new Set(["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`));
+
+interface Entry {
+  readonly path: string;
+  /** The elements in view that show this picture. */
+  readonly shown: Set<Element>;
+  /** Set while the picture is waited for, one of the {@link MOST}. */
+  request: AbortController | undefined;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** A new version of a file is another picture. */
+const keyOf = (item: FileNode): string => `${item.id}@${item.blake3 ?? String(item.version)}`;
+
+const previewed = (item: FileNode): boolean =>
+  item.kind === "file" && item.origin === "managed" && TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
+
+const seconds = (response: Response): number => Number(response.headers.get("retry-after")) || WAIT;
+
+export function createPreviews(api: ApiAccess) {
+  const urls = new SvelteMap<string, string>();
+  const entries = new Map<string, Entry>();
+  /** Pictures that answered there is nothing to show. */
+  const none = new Set<string>();
+  const keys = new WeakMap<Element, { key: string; path: string }>();
+  let pausedUntil = 0;
+  let resume: ReturnType<typeof setTimeout> | undefined;
+
+  const observer =
+    typeof IntersectionObserver === "undefined"
+      ? undefined
+      : new IntersectionObserver((reports) => {
+          for (const { target, isIntersecting } of reports) {
+            const found = keys.get(target);
+            if (!found) continue;
+            if (isIntersecting) enter(target, found);
+            else leave(target, found.key);
+          }
+          schedule();
+        });
+
+  let scheduled = false;
+  /** Asks once everything reported in this turn is known, so the top of the view is first. */
+  function schedule(): void {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      pump();
+    });
+  }
+
+  function enter(el: Element, { key, path }: { key: string; path: string }): void {
+    const entry = entries.get(key) ?? { path, shown: new Set<Element>(), request: undefined, timer: undefined };
+    entry.shown.add(el);
+    entries.set(key, entry);
+  }
+
+  function leave(el: Element, key: string): void {
+    entries.get(key)?.shown.delete(el);
+    // A row that is only drawn again is back before this runs.
+    queueMicrotask(() => {
+      const entry = entries.get(key);
+      if (!entry || entry.shown.size > 0) return;
+      stop(entry);
+      entries.delete(key);
+      const url = urls.get(key);
+      if (url !== undefined) URL.revokeObjectURL(url);
+      urls.delete(key);
+      pump();
+    });
+  }
+
+  function stop(entry: Entry): void {
+    clearTimeout(entry.timer);
+    entry.request?.abort();
+    entry.request = undefined;
+  }
+
+  const top = (entry: Entry): { top: number; left: number } =>
+    [...entry.shown][0]?.getBoundingClientRect() ?? { top: 0, left: 0 };
+
+  function pump(): void {
+    if (Date.now() < pausedUntil) return;
+    const free = MOST - [...entries.values()].filter((entry) => entry.request).length;
+    if (free <= 0) return;
+    const next = [...entries]
+      .filter(([key, entry]) => !entry.request && entry.shown.size > 0 && !urls.has(key) && !none.has(key))
+      .map(([key, entry]) => ({ key, entry, at: top(entry) }))
+      .sort((a, b) => a.at.top - b.at.top || a.at.left - b.at.left);
+    for (const { key, entry } of next.slice(0, free)) {
+      entry.request = new AbortController();
+      void ask(key, entry, entry.request.signal);
+    }
+  }
+
+  async function ask(key: string, entry: Entry, signal: AbortSignal): Promise<void> {
+    let response: Response | undefined;
+    let image: Blob | undefined;
+    try {
+      response = await api.fetch(entry.path, { signal });
+      if (response.status === 200) image = await response.blob();
+    } catch {
+      response = undefined;
+    }
+    if (signal.aborted) return;
+    if (response?.status === 202) {
+      entry.timer = setTimeout(() => {
+        // Paused meanwhile: give the place back and wait with the others.
+        if (Date.now() < pausedUntil) entry.request = undefined;
+        else void ask(key, entry, signal);
+      }, seconds(response) * 1000);
+      return;
+    }
+    entry.request = undefined;
+    if (response?.status === 429) pause(seconds(response));
+    else if (image) urls.set(key, URL.createObjectURL(image));
+    else none.add(key);
+    pump();
+  }
+
+  function pause(wait: number): void {
+    pausedUntil = Date.now() + wait * 1000;
+    clearTimeout(resume);
+    resume = setTimeout(pump, wait * 1000);
+  }
+
+  return {
+    /** The picture to show for `item`, once it is there. */
+    url: (item: FileNode): string | undefined => urls.get(keyOf(item)),
+    /** Attaches to the element that shows `item`; items without previews are left alone. */
+    watch:
+      (item: FileNode) =>
+      (el: Element): (() => void) | undefined => {
+        if (!previewed(item)) return undefined;
+        const found = {
+          key: keyOf(item),
+          path: `/api/files/v1/files/${pathId(item.id)}/thumbnail?v=${String(item.version)}`,
+        };
+        keys.set(el, found);
+        // Known already: the same picture drawn again stays.
+        if (entries.has(found.key)) enter(el, found);
+        if (observer) observer.observe(el);
+        else {
+          enter(el, found);
+          schedule();
+        }
+        return () => {
+          observer?.unobserve(el);
+          keys.delete(el);
+          leave(el, found.key);
+        };
+      },
+    destroy: (): void => {
+      observer?.disconnect();
+      clearTimeout(resume);
+      for (const entry of entries.values()) stop(entry);
+      entries.clear();
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      urls.clear();
+    },
+  };
+}
+
+export type Previews = ReturnType<typeof createPreviews>;

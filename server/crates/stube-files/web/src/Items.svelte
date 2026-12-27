@@ -1,6 +1,7 @@
 <script lang="ts">
   import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
   import type { FileNode } from "./api.ts";
+  import type { Previews } from "./previews.ts";
   import SharedCell from "./SharedCell.svelte";
   import type { RowSharing } from "./shared-column.ts";
   import { type SortKey, type Formats, holds, iconOf, kindOf } from "./format.ts";
@@ -26,6 +27,7 @@
     emptyHint = "Files you add here appear in this list.",
     sharing,
     onvisible,
+    previews,
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -64,6 +66,8 @@
     onvisible?:
       | ((visible: readonly string[], order: readonly string[]) => void)
       | undefined;
+    /** With it a picture in view shows its preview in place of the icon. */
+    previews?: Previews | undefined;
   } = $props();
 
   const ROW = 48;
@@ -173,6 +177,15 @@
   });
 </script>
 
+{#snippet face(item: FileNode, size: "md" | "lg")}
+  {@const src = previews?.url(item)}
+  {#if src}
+    <img class="preview" {src} alt="" />
+  {:else}
+    <Icon name={iconOf(item)} {size} />
+  {/if}
+{/snippet}
+
 {#snippet empty()}
   <EmptyState
     icon="folder"
@@ -231,8 +244,13 @@
         {#snippet row(item: FileNode)}
           <div class="row" data-node={item.id}>
             <span class="title">
-              <span class="badge" data-tile={item.kind} aria-hidden="true">
-                <Icon name={iconOf(item)} />
+              <span
+                class="badge"
+                data-tile={item.kind}
+                aria-hidden="true"
+                {@attach previews?.watch(item)}
+              >
+                {@render face(item, "md")}
               </span>
               <span class="names">
                 <span class="name">{item.name}</span>
@@ -267,7 +285,9 @@
       >
         {#snippet row(item: FileNode)}
           <div class="tile" data-node={item.id}>
-            <span class="glyph"><Icon name={iconOf(item)} size="lg" /></span>
+            <span class="glyph" {@attach previews?.watch(item)}>
+              {@render face(item, "lg")}
+            </span>
             <span class="name">{item.name}</span>
           </div>
         {/snippet}
@@ -360,6 +380,15 @@
   .badge[data-tile="folder"] {
     background: var(--accent-soft);
     color: var(--accent-ink);
+  }
+
+  /* It fills the icon's place exactly, so no row moves when it arrives. */
+  .preview {
+    inline-size: 100%;
+    block-size: 100%;
+    min-block-size: 0;
+    border-radius: inherit;
+    object-fit: cover;
   }
 
   /* On a selected row the soft accent is the row's: the tile stands out from it. */
