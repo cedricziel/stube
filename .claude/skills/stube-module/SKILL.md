@@ -168,6 +168,8 @@ URI with exactly one of text or blob. The host marks both untrusted.
 
 ### Native Photos downloads
 
+For album handoff, use photos_suggest_album (photos:write) with only the global album ID. A pending result waits for member review in Photos. Use getAlbumSuggestion (photos:read) on explicit review and again before opening. Compare the active server, household, account, album ID and expiry. Keep download addresses out of suggestions and request a ZIP only on a separate save action.
+
 Use OwnerAlbumContentsClient.albumArchive for an authenticated Photos album ZIP. For Library selections use selectionArchive with 2–500 distinct accepted asset IDs. A smaller plan requires a fresh selection. Keep the download address inside the client. Cancel the transfer when the album or session changes. A null result means the server found nothing to download. Planned bytes are an estimate because access is checked again during streaming.
 
 In Hub on iOS, pass the host SaveDialog through PhotosSendCopyService.archiveDialog to both the album browser and search results. The embedded Photos view handles confirmation and staging. Keep the web bridge out of native album saving.
