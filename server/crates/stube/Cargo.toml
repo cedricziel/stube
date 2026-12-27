@@ -45,6 +45,7 @@ stube-music = { workspace = true, optional = true }
 stube-tasks = { workspace = true, optional = true }
 stube-photos = { workspace = true, optional = true }
 stube-search.workspace = true
+stube-thumbnails.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-web.workspace = true
 thiserror = { workspace = true }

@@ -1,0 +1,32 @@
+[package]
+name = "stube-thumbnails"
+description = "The core's previews of pictures: one per file and content."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+bytes = { workspace = true }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
+stube-blobs.workspace = true
+stube-db.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+stube-blobs = { workspace = true, features = ["testing"] }
+stube-db = { workspace = true, features = ["testing"] }
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+
+[lints]
+workspace = true

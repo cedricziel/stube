@@ -15,6 +15,7 @@ use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::Activity;
+use stube_sdk::Thumbnails;
 use stube_sdk::authz::Authz;
 use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
@@ -314,6 +315,14 @@ pub(crate) fn module_ctx(
                 .blobs
                 .for_module(manifest.id, Arc::clone(&services.authz)),
         ),
+    )
+    // Registered only when the manifest declares `thumbnails`; bound to this module.
+    .service::<dyn Thumbnails>(
+        Capability::Thumbnails,
+        Arc::new(stube_thumbnails::ModuleThumbnails::new(
+            services.blobs.clone(),
+            manifest.id,
+        )),
     )
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(Capability::Mcp, Arc::new(()))
