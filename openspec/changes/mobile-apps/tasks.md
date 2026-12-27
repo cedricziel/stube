@@ -592,3 +592,8 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 ## 51. Photos app: several photos of an album (scope `app-photos`)
 
 - [x] 51.1 Choose photos in an open album and add them to another album, remove them or save them as a ZIP. Failing tests `apps/photos/test/album_selection_test.dart`.
+
+## 52. Photos app: share several photos (scope `app-photos`)
+
+- [x] 52.1 Offer several temporary copies to one share sheet, within the limits, and delete them afterwards. Failing tests `apps/photos/test/photos_send_several_test.dart`.
+- [ ] 52.2 Offer Share in the Library and album selections, with the choices, progress and Cancel. Failing test `several_chosen_photos_are_shared`.
