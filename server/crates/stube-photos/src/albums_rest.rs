@@ -36,7 +36,7 @@ use crate::album_items::{
     self, PhotosAddAssets, PhotosAddedAssets, PhotosRemoveAssets, PhotosRemoveSkipReason,
     PhotosRemoveSkipped, PhotosRemovedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
-use crate::album_listing;
+use crate::album_listing::{self, AlbumAssets};
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumAudience, PhotosAlbumSummary};
 use crate::http::{
     PhotosTimelineBucketItem, json_response, problem_response, query_parameter, string_schema,
@@ -158,6 +158,7 @@ pub(crate) fn components() -> Components {
         ("PhotosLeftBehindAlbum", PhotosLeftBehindAlbum::schema()),
         ("PhotosLeftBehindPage", PhotosLeftBehindPage::schema()),
         ("PhotosAlbumAssetPage", PhotosAlbumAssetPage::schema()),
+        ("PhotosAlbumTotals", PhotosAlbumTotals::schema()),
         (
             "PhotosTimelineBucketItem",
             PhotosTimelineBucketItem::schema(),
@@ -400,13 +401,30 @@ pub(crate) struct PhotosAlbumAssetPage {
     items: Vec<PhotosTimelineBucketItem>,
     /// The cursor of the next page; `null` on the last page.
     next_cursor: Option<String>,
+    /// What all pages hold together; on the first page only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    totals: Option<PhotosAlbumTotals>,
 }
 
-impl From<Page<PhotosTimelineBucketItem>> for PhotosAlbumAssetPage {
-    fn from(page: Page<PhotosTimelineBucketItem>) -> Self {
+/// What an album's list shows its caller, over all of its pages.
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub(crate) struct PhotosAlbumTotals {
+    /// The items that are not videos.
+    pub(crate) photos: i64,
+    pub(crate) videos: i64,
+    /// The earliest and the latest `taken_local` of the items; absent in an empty list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) first_taken: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_taken: Option<String>,
+}
+
+impl From<AlbumAssets> for PhotosAlbumAssetPage {
+    fn from(page: AlbumAssets) -> Self {
         Self {
             items: page.items,
             next_cursor: page.next_cursor,
+            totals: page.totals,
         }
     }
 }

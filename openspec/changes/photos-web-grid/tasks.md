@@ -34,3 +34,9 @@
 
 - [x] 6.1 Rows and marks as on the timeline; prove with `tests/album-grid.test.ts`.
 - [ ] 6.2 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
+
+## 7. The totals of an album (scope `photos`)
+
+- [x] 7.1 Totals on the first page of the list and the tool; prove with `contents_say_what_the_whole_list_shows_each_person`.
+- [x] 7.2 The header says them from the first page; prove with `tests/album-header.test.ts`.
+- [ ] 7.3 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.

@@ -2803,6 +2803,17 @@
               "string",
               "null"
             ]
+          },
+          "totals": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhotosAlbumTotals",
+                "description": "What all pages hold together; on the first page only."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2966,6 +2977,38 @@
           "role",
           "shared",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "PhotosAlbumTotals": {
+        "description": "What an album's list shows its caller, over all of its pages.",
+        "properties": {
+          "first_taken": {
+            "description": "The earliest and the latest `taken_local` of the items; absent in an empty list.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_taken": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "photos": {
+            "description": "The items that are not videos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "videos": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "photos",
+          "videos"
         ],
         "type": "object"
       },

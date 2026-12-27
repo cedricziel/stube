@@ -3341,6 +3341,103 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn contents_say_what_the_whole_list_shows_each_person() {
+        let w = contributed().await;
+        let db = w.test_db.db();
+        let (still, clip, _) = crate::http::tests::live_photo(db, w.home, &w.owner).await;
+        let mut tx = begin(db, w.home).await;
+        item(&mut tx, w.album, still, &w.owner).await;
+        item(&mut tx, w.album, clip, &w.owner).await;
+        let trashed = held(&mut tx, w.album, &w.owner, "2026-07-20 10:00:00").await;
+        let hidden = held(&mut tx, w.album, &w.owner, "2026-07-01 10:00:00").await;
+        let archived = held(&mut tx, w.album, &w.owner, "2026-07-02 09:00:00").await;
+        let twin = held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await;
+        let other = held(&mut tx, w.album, &w.owner, "2026-07-13 10:00:00").await;
+        hide(&mut tx, hidden, &w.owner).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(trashed)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE m_photos.assets SET content_blake3 = $2 WHERE id = ANY($1)")
+            .bind([twin, other].as_slice())
+            .bind(vec![7u8; 32])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE m_photos.assets SET kind = 'video' WHERE id = $1")
+            .bind(w.bobs)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, archived) \
+             VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(archived)
+        .bind(w.owner.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let scope = TxScope::for_job(w.home, "test");
+
+        let mut totals = Vec::new();
+        for who in [&w.owner, &w.bob, &w.carol] {
+            let mut page = PageRequest {
+                cursor: None,
+                limit: Some(1),
+            };
+            let mut walked = Vec::new();
+            let mut first = None;
+            loop {
+                let listed =
+                    crate::album_listing::list_album_assets(&w.h.ctx, &scope, who, w.album, &page)
+                        .await
+                        .unwrap();
+                let listed =
+                    serde_json::to_value(crate::albums_rest::PhotosAlbumAssetPage::from(listed))
+                        .unwrap();
+                if page.cursor.is_none() {
+                    first = Some(listed["totals"].clone());
+                } else {
+                    assert!(listed.get("totals").is_none());
+                }
+                walked.extend(listed["items"].as_array().unwrap().iter().cloned());
+                let Some(next) = listed["next_cursor"].as_str() else {
+                    break;
+                };
+                page.cursor = Some(next.to_owned());
+            }
+            let videos = walked.iter().filter(|item| item["kind"] == "video").count();
+            let mut taken: Vec<&str> = walked
+                .iter()
+                .map(|item| item["taken_local"].as_str().unwrap())
+                .collect();
+            // The hour is not padded, so the text alone does not sort.
+            taken.sort_unstable_by_key(|at| {
+                let (date, time) = at.split_once(' ').unwrap();
+                (date, format!("{time:0>10}"))
+            });
+
+            let first = first.unwrap();
+            assert_eq!(
+                first,
+                serde_json::json!({
+                    "photos": walked.len() - videos,
+                    "videos": videos,
+                    "first_taken": taken.first().unwrap(),
+                    "last_taken": taken.last().unwrap(),
+                })
+            );
+            totals.push(first);
+        }
+        // Each sees their own measure of it.
+        assert_ne!(totals[0], totals[1]);
+        assert_ne!(totals[1], totals[2]);
+    }
+
+    #[tokio::test]
     async fn contributor_sees_what_they_added_and_hold() {
         let w = contributed().await;
 

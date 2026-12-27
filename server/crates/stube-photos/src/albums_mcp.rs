@@ -18,7 +18,7 @@ use crate::album_items::{
 };
 use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumAudience, PhotosAlbumSummary};
-use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
+use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage, PhotosAlbumTotals};
 use crate::http::PhotosTimelineBucketItem;
 
 /// The album tools.
@@ -153,7 +153,8 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
          hidden; in one shared with them, the photos they may see. A clip that belongs to a \
          listed still is not an entry of its own. An album that is unknown, or neither the \
          caller's nor shared with them, is `not-found`, whatever the reason. Pass `next_cursor` \
-         as `cursor` for the next page.",
+         as `cursor` for the next page. The first page also says in `totals` how many photos and \
+         videos all pages hold and their first and last date.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -267,6 +268,9 @@ fn page_schema() -> serde_json::Value {
 /// The schema of a page of photos, with the item inlined for the same reason.
 fn asset_page_schema() -> serde_json::Value {
     let mut root = serde_json::to_value(PhotosAlbumAssetPage::schema()).unwrap_or_default();
+    if let Some(totals) = root.pointer_mut("/properties/totals/oneOf/0") {
+        *totals = serde_json::to_value(PhotosAlbumTotals::schema()).unwrap_or_default();
+    }
     if let Some(items) = root.pointer_mut("/properties/items/items") {
         *items = serde_json::to_value(PhotosTimelineBucketItem::schema()).unwrap_or_default();
     }
