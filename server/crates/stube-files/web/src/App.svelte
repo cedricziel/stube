@@ -1884,7 +1884,7 @@
       {#snippet history(item: FileNode)}
         {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
           {#key item.id}
-            <SyncReport {ctx} {formats} id={item.id} />
+            <SyncReport {ctx} {formats} id={item.id} label={labelOf(item)} />
           {/key}
         {/if}
         {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}

@@ -36,7 +36,7 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 8. Finish from web and Apple Hub
 
-- [ ] 8.1 Fail `phone_selects_work_mac_by_label`, `two_mac_codes_age_independently`, `cancel_or_stop_only_selected_mac`, `lost_stop_reply_reloads_without_resend` and `denied_or_switched_home_clears_rows` in Files web. Reuse folder details in embedded Files. Fail `hub_files_stop_without_handoff` at compact and wide sizes with denied access and large text. Update stube-ui and member guidance.
+- [x] 8.1 Fail `phone_selects_work_mac_by_label`, `two_mac_codes_age_independently`, `cancel_or_stop_only_selected_mac`, `lost_stop_reply_reloads_without_resend` and `denied_or_switched_home_clears_rows` in Files web. Reuse folder details in embedded Files. Fail `hub_files_stop_without_handoff` at compact and wide sizes with denied access and large text. Update stube-ui and member guidance.
 
 ## 9. Verify both Macs
 
