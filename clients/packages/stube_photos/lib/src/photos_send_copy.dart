@@ -19,6 +19,12 @@ const photosSendCopyMaxBytes = 256 * 1024 * 1024;
 /// The most bytes a copy of a video may hold: phones record several hundred megabytes a minute.
 const photosSendCopyMaxVideoBytes = 2 * 1024 * 1024 * 1024;
 
+/// The most photos and videos one share sheet is offered.
+const photosShareMaxItems = 50;
+
+/// The largest total a share of several may hold.
+const photosShareMaxTotalBytes = 500 * 1024 * 1024;
+
 /// How old a temporary copy must be before a sweep removes it: longer than any copy that is
 /// still being sent.
 const photosSendCopySweepAge = Duration(hours: 1);
@@ -74,8 +80,12 @@ enum PhotosSendCopyStatus {
   /// original is never sent in its place.
   metadataNotRemoved,
 
-  /// The original is larger than [photosSendCopyMaxBytes].
+  /// The original is larger than [photosSendCopyMaxBytes], or several together are larger
+  /// than [photosShareMaxTotalBytes].
   tooLarge,
+
+  /// More than [photosShareMaxItems] were chosen; nothing was requested.
+  tooMany,
 
   /// The server does not hand out this original now (not found, not allowed).
   unavailable,
@@ -94,6 +104,31 @@ class PhotosSendCopyResult {
 
   /// How the send ended.
   final PhotosSendCopyStatus status;
+}
+
+/// One of several to share.
+class PhotosSendItem {
+  /// Creates the choice of [assetId].
+  const PhotosSendItem({required this.assetId, this.video = false});
+
+  /// The global id of the photo or video.
+  final String assetId;
+
+  /// Whether it is a video, which goes as the original alone.
+  final bool video;
+}
+
+/// The way a share of several ended.
+class PhotosSendSeveralResult {
+  /// Creates the result [status].
+  const PhotosSendSeveralResult(this.status, {this.failed = const []});
+
+  /// How the share ended.
+  final PhotosSendCopyStatus status;
+
+  /// The ids that were not ready: not fetched, or, with
+  /// [PhotosSendCopyStatus.metadataNotRemoved], not cleaned.
+  final List<String> failed;
 }
 
 /// A temporary copy handed to the system share sheet.
@@ -132,6 +167,12 @@ abstract interface class PhotosCopySharer {
   /// Opens the native sheet for [file] and completes when it closes. [origin] anchors it on
   /// a tablet.
   Future<PhotosCopyShareOutcome> share(PhotosCopyFile file, {Rect? origin});
+
+  /// Opens one sheet for all of [files].
+  Future<PhotosCopyShareOutcome> shareAll(
+    List<PhotosCopyFile> files, {
+    Rect? origin,
+  });
 }
 
 /// The native share sheets of Android and iOS, through `share_plus`.
@@ -142,14 +183,21 @@ class SharePlusCopySharer implements PhotosCopySharer {
   const SharePlusCopySharer();
 
   @override
-  Future<PhotosCopyShareOutcome> share(
-    PhotosCopyFile file, {
+  Future<PhotosCopyShareOutcome> share(PhotosCopyFile file, {Rect? origin}) =>
+      shareAll([file], origin: origin);
+
+  @override
+  Future<PhotosCopyShareOutcome> shareAll(
+    List<PhotosCopyFile> files, {
     Rect? origin,
   }) async {
     final result = await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(file.path, name: file.name, mimeType: file.mimeType)],
-        fileNameOverrides: [file.name],
+        files: [
+          for (final file in files)
+            XFile(file.path, name: file.name, mimeType: file.mimeType),
+        ],
+        fileNameOverrides: [for (final file in files) file.name],
         sharePositionOrigin: origin,
         downloadFallbackEnabled: false,
         mailToFallbackEnabled: false,
@@ -330,9 +378,12 @@ class PhotosCopyKind {
   /// A file whose signature is not known.
   static const unknown = PhotosCopyKind._('application/octet-stream', '');
 
-  /// Every file name a send gives its copy: the only names of this feature's own files in
-  /// another folder, such as the share plugin's cache.
-  static Set<String> get fileNames => {
+  /// Whether a send gave [name] to a copy, alone or as one of several: the only names of
+  /// this feature's own files in another folder, such as the share plugin's cache.
+  static bool isCopyName(String name) =>
+      _fileNames.contains(name.replaceFirst(RegExp(r' [1-9]\d?(?=\.|$)'), ''));
+
+  static final Set<String> _fileNames = {
     for (final kind in [unknown, ..._kinds.values]) 'Photo${kind.extension}',
     for (final extension in ['', '.mp4', '.mov', '.webm', '.mkv', '.avi'])
       'Video$extension',
@@ -449,6 +500,7 @@ class PhotosSendCopyService {
     Future<Directory> Function()? tempRoot,
     this.maxBytes = photosSendCopyMaxBytes,
     this.maxVideoBytes = photosSendCopyMaxVideoBytes,
+    this.maxTotalBytes = photosShareMaxTotalBytes,
     this.now = DateTime.now,
     Random? random,
     bool? sweepsShareCache,
@@ -485,6 +537,9 @@ class PhotosSendCopyService {
   /// The most bytes a copy of a video may hold.
   final int maxVideoBytes;
 
+  /// The largest total [sendSeveral] offers.
+  final int maxTotalBytes;
+
   /// The clock a sweep reads.
   final DateTime Function() now;
 
@@ -515,7 +570,7 @@ class PhotosSendCopyService {
         await _sweepFolder(
           Directory('${root.path}/share_plus'),
           cutoff,
-          ownNames: PhotosCopyKind.fileNames,
+          ownNames: PhotosCopyKind.isCopyName,
         );
       }
     } on Object {
@@ -526,7 +581,7 @@ class PhotosSendCopyService {
   Future<void> _sweepFolder(
     Directory folder,
     DateTime cutoff, {
-    Set<String>? ownNames,
+    bool Function(String name)? ownNames,
   }) async {
     if (FileSystemEntity.typeSync(folder.path, followLinks: false) !=
         FileSystemEntityType.directory) {
@@ -536,7 +591,7 @@ class PhotosSendCopyService {
       try {
         if (ownNames != null) {
           final name = entry.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
-          if (entry is! File || !ownNames.contains(name)) continue;
+          if (entry is! File || !ownNames(name)) continue;
         }
         if (entry is Link || entry.statSync().modified.isBefore(cutoff)) {
           await _delete(entry);
@@ -582,13 +637,176 @@ class PhotosSendCopyService {
         final early = interrupted();
         if (early != null) return early;
       }
-      return switch (await sharer.share(offered, origin: origin)) {
+      return _shared(await sharer.share(offered, origin: origin));
+    },
+  );
+
+  /// Fetches [items] one after another with [client] and offers them to one share sheet, as
+  /// numbered copies. It takes the choices of [send]; a video goes as its original, also
+  /// with [preview].
+  ///
+  /// More than [photosShareMaxItems] request nothing, and more than [maxTotalBytes] in all
+  /// offers nothing. With [removeMetadata], one that cannot be cleaned offers nothing. When
+  /// only some could be fetched, [onPartial] is asked with how many are ready of how many;
+  /// without a yes nothing is offered. [onProgress] is told how many are done.
+  Future<PhotosSendSeveralResult> sendSeveral({
+    required OwnerAlbumContentsClient client,
+    required List<PhotosSendItem> items,
+    required ThumbnailTransfer transfer,
+    required bool Function() isCurrent,
+    Rect? origin,
+    bool removeMetadata = false,
+    bool preview = false,
+    void Function(int done, int total)? onProgress,
+    Future<bool> Function(int ready, int total)? onPartial,
+  }) async {
+    if (items.length > photosShareMaxItems) {
+      return const PhotosSendSeveralResult(PhotosSendCopyStatus.tooMany);
+    }
+    PhotosSendCopyStatus? interrupted() => transfer.isCancelled
+        ? PhotosSendCopyStatus.cancelled
+        : isCurrent()
+        ? null
+        : PhotosSendCopyStatus.stale;
+    final failed = <String>[];
+    Directory? folder;
+    try {
+      var early = interrupted();
+      if (early != null) return PhotosSendSeveralResult(early);
+      folder = await _newFolder();
+      if (folder == null) {
+        return const PhotosSendSeveralResult(PhotosSendCopyStatus.failed);
+      }
+      final ready = <PhotosCopyFile>[];
+      final uncleaned = <String>[];
+      var reason = PhotosSendCopyStatus.failed;
+      var total = 0;
+      for (final (index, item) in items.indexed) {
+        early = interrupted();
+        if (early != null) return PhotosSendSeveralResult(early);
+        onProgress?.call(index, items.length);
+        final own = Directory('${folder.path}/$index');
+        await own.create();
+        Object fetched;
+        try {
+          fetched = await _fetch(
+            preview: preview && !item.video,
+            ofVideo: item.video,
+            client: client,
+            assetId: item.assetId,
+            transfer: transfer,
+            isCurrent: isCurrent,
+            folder: own,
+            budget: maxTotalBytes - total,
+          );
+        } on StubeProblem catch (problem) {
+          fetched = _statusOf(problem);
+        } on Object {
+          fetched = interrupted() ?? PhotosSendCopyStatus.failed;
+        }
+        if (fetched case final PhotosSendCopyStatus status) {
+          if (status
+              case PhotosSendCopyStatus.cancelled ||
+                  PhotosSendCopyStatus.stale ||
+                  PhotosSendCopyStatus.tooLarge ||
+                  PhotosSendCopyStatus.signInRequired) {
+            return PhotosSendSeveralResult(status);
+          }
+          reason = status;
+          failed.add(item.assetId);
+          continue;
+        }
+        var file = fetched as PhotosCopyFile;
+        total += await File(file.path).length();
+        if (removeMetadata) {
+          final clean = await _withoutMetadata(file, interrupted);
+          if (clean == PhotosSendCopyStatus.metadataNotRemoved) {
+            uncleaned.add(item.assetId);
+            await _delete(own);
+            continue;
+          }
+          if (clean is PhotosSendCopyStatus) {
+            return PhotosSendSeveralResult(clean);
+          }
+          file = clean as PhotosCopyFile;
+        }
+        ready.add(await _numbered(file, index + 1));
+      }
+      onProgress?.call(items.length, items.length);
+      if (uncleaned.isNotEmpty) {
+        return PhotosSendSeveralResult(
+          PhotosSendCopyStatus.metadataNotRemoved,
+          failed: uncleaned,
+        );
+      }
+      if (ready.isEmpty) {
+        return PhotosSendSeveralResult(reason, failed: failed);
+      }
+      if (failed.isNotEmpty) {
+        final answer = await Future.any<bool>([
+          onPartial?.call(ready.length, items.length) ?? Future.value(false),
+          transfer.cancelled.then((_) => false),
+        ]);
+        if (!answer) {
+          return PhotosSendSeveralResult(
+            PhotosSendCopyStatus.cancelled,
+            failed: failed,
+          );
+        }
+      }
+      early = interrupted();
+      if (early != null) return PhotosSendSeveralResult(early);
+      return PhotosSendSeveralResult(
+        _shared(await sharer.shareAll(ready, origin: origin)),
+        failed: failed,
+      );
+    } on Object {
+      return PhotosSendSeveralResult(
+        interrupted() ?? PhotosSendCopyStatus.failed,
+      );
+    } finally {
+      if (folder != null) await _delete(folder);
+    }
+  }
+
+  static PhotosSendCopyStatus _shared(PhotosCopyShareOutcome outcome) =>
+      switch (outcome) {
         PhotosCopyShareOutcome.completed => PhotosSendCopyStatus.shared,
         PhotosCopyShareOutcome.dismissed => PhotosSendCopyStatus.dismissed,
         PhotosCopyShareOutcome.unknown => PhotosSendCopyStatus.unconfirmed,
       };
-    },
-  );
+
+  /// Gives [file] its number among several: a sheet and its cache need distinct names.
+  Future<PhotosCopyFile> _numbered(PhotosCopyFile file, int number) async {
+    final dot = file.name.lastIndexOf('.');
+    final name = dot < 0
+        ? '${file.name} $number'
+        : '${file.name.substring(0, dot)} $number${file.name.substring(dot)}';
+    final renamed = await File(file.path)
+        .rename('${File(file.path).parent.path}/$name');
+    return PhotosCopyFile(
+      path: renamed.path,
+      name: name,
+      mimeType: file.mimeType,
+    );
+  }
+
+  /// A new folder for one run's copies, after a sweep; null where the feature's folder is
+  /// not a real directory: a link there would send the copy, and its later deletion,
+  /// somewhere else.
+  Future<Directory?> _newFolder() async {
+    await sweep();
+    final root = await _tempRoot();
+    final own = '${root.path}/$_folder';
+    final kind = FileSystemEntity.typeSync(own, followLinks: false);
+    if (kind != FileSystemEntityType.notFound &&
+        kind != FileSystemEntityType.directory) {
+      return null;
+    }
+    final folder = Directory('$own/${_uniqueName()}');
+    await folder.create(recursive: true);
+    return folder;
+  }
 
   /// Rewrites the JPEG [file] without its metadata next to it, deletes [file] and returns the
   /// rewritten one, or the status that ended the attempt. Nothing is returned that was not
@@ -749,18 +967,10 @@ class PhotosSendCopyService {
     try {
       var early = interrupted();
       if (early != null) return PhotosSendCopyResult(early);
-      await sweep();
-      final root = await _tempRoot();
-      // The feature's folder must be a real directory: a link there would send the copy,
-      // and its later deletion, somewhere else.
-      final own = '${root.path}/$_folder';
-      final kind = FileSystemEntity.typeSync(own, followLinks: false);
-      if (kind != FileSystemEntityType.notFound &&
-          kind != FileSystemEntityType.directory) {
+      folder = await _newFolder();
+      if (folder == null) {
         return const PhotosSendCopyResult(PhotosSendCopyStatus.failed);
       }
-      folder = Directory('$own/${_uniqueName()}');
-      await folder.create(recursive: true);
       // Setting up the folder takes time: the person may have cancelled or the account
       // changed meanwhile, and then no request is made.
       early = interrupted();
@@ -844,6 +1054,7 @@ class PhotosSendCopyService {
     required ThumbnailTransfer transfer,
     required bool Function() isCurrent,
     required Directory folder,
+    int? budget,
   }) async {
     final interrupt = Completer<PhotosSendCopyStatus>();
     void interruptWith(PhotosSendCopyStatus status) {
@@ -879,6 +1090,8 @@ class PhotosSendCopyService {
     PhotosCopyFile? described;
     var total = 0;
     var limit = maxBytes;
+    final left = budget;
+    int capped(int own) => left == null ? own : min(own, left);
     var pending = 0;
     // The flush, or the last flush and close, still running on the sink. A sink must not be
     // closed while it runs, so a send that ends early closes it once, after it settles.
@@ -901,6 +1114,7 @@ class PhotosSendCopyService {
           : PhotosCopyKind.of(bytes);
       final video = !motion && (ofVideo || kind.mimeType.startsWith('video/'));
       if (video) limit = maxVideoBytes;
+      limit = capped(limit);
       final name =
           '${motion
               ? 'Motion'
@@ -937,7 +1151,7 @@ class PhotosSendCopyService {
         // The source may reuse its buffer for the next chunk: keep our own copy.
         final chunk = Uint8List.fromList(iterator.current);
         total += chunk.length;
-        if (total > (sink == null ? maxVideoBytes : limit)) {
+        if (total > (sink == null ? capped(maxVideoBytes) : limit)) {
           return PhotosSendCopyStatus.tooLarge;
         }
         final writing = sink;

@@ -1145,6 +1145,35 @@ The app SHALL be able to rewrite a JPEG into a file that keeps the picture and i
 - **WHEN** the written file is read back and the remover does not reproduce it byte for byte, or the caller stops the work
 - **THEN** the result is refused or interrupted, and a 200 MiB photo is rewritten without holding it in memory
 
+### Requirement: Share several photos
+
+The app SHALL offer up to 50 chosen photos and videos, of at most 500 MB together, to one system share sheet as temporary numbered copies, with the choices a single Send copy has, and SHALL delete every copy when the run ends.
+
+#### Scenario: Too many or too large
+
+- **WHEN** more than 50 are chosen, or their bytes pass 500 MB while downloading
+- **THEN** no share sheet opens, nothing is left behind, and more than 50 request nothing
+
+#### Scenario: Preview
+
+- **WHEN** the person chooses previews
+- **THEN** each photo is sent as its preview and each video as its original
+
+#### Scenario: Some cannot be fetched
+
+- **WHEN** some are refused or fail to download and others are ready
+- **THEN** the app asks before sharing only the ready ones and reports the others, so they stay chosen
+
+#### Scenario: One cannot be cleaned
+
+- **WHEN** metadata is to be removed and any chosen one is not a JPEG the app can rewrite
+- **THEN** no share sheet opens and the app reports which ones
+
+#### Scenario: Stopped
+
+- **WHEN** the person cancels, or the account or screen changes before the sheet opens
+- **THEN** nothing is shared and the copies are deleted
+
 ### Requirement: Send a copy without metadata
 
 The Library viewer's Send copy question SHALL offer "Remove metadata (JPEG only)", off every time, with what is sent unchanged when it is off. When it is on, the app SHALL disclose what is removed and kept before anything is requested, offer only a verified rewritten JPEG, delete the downloaded original before the share sheet opens, and refuse, sharing nothing and never falling back to the original, anything it cannot rewrite.
