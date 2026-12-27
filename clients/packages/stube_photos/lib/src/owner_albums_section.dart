@@ -1888,6 +1888,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
+      // Handed over once: the page keeps it, and any later page reads again.
+      final opened = _opened?.id == openAlbum.id ? _opened : null;
+      _opened = null;
       return OwnerAlbumContentsView(
         key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
         album: openAlbum,
@@ -1911,7 +1914,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
         onSeen: () => _sawAlbum(openAlbum.id),
-        opened: _opened?.id == openAlbum.id ? _opened : null,
+        opened: opened,
         contributions: widget.contributions,
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );

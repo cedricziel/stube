@@ -51,6 +51,9 @@ class _Home {
   /// Holds back every album detail.
   Completer<void>? holdDetail;
 
+  /// When the first read of an album's photos arrived.
+  DateTime? photosAsked;
+
   /// The `new_since` of every read of an album's photos.
   final since = <String?>[];
 
@@ -87,6 +90,7 @@ class _Home {
       return _json({'removed': body['assets'], 'skipped': <Object>[]});
     }
     if (path.endsWith('/assets')) {
+      photosAsked ??= DateTime.now();
       since.add(request.url.queryParameters['new_since']);
       if (assetsFail) return _problem(503);
       if (refusesSince && since.last != null) {
@@ -572,6 +576,41 @@ void main() {
     await settle(tester);
     expect(home.seen, hasLength(1));
     expect(home.requests.where((r) => r == 'GET ${album(0)}'), hasLength(1));
+  });
+
+  testWidgets('a_late_album_read_does_not_move_the_seen_time', (tester) async {
+    final held = Completer<void>();
+    final home = _Home({'Lake': {}})..holdDetail = held;
+    await show(tester, home);
+    await tap(tester, find.text('Lake'));
+
+    // The server answers the album after the photos, so its time is later.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    home.readAt = DateTime.now().toUtc().toIso8601String();
+    held.complete();
+    await settle(tester);
+
+    final through = DateTime.parse(home.seen.values.single);
+    expect(through.isAfter(home.photosAsked!), isFalse);
+  });
+
+  testWidgets('a_linked_album_opened_again_is_read_again', (tester) async {
+    final home = _Home({'Lake': {}});
+    await show(tester, home, link: _id(0));
+    await tap(tester, find.byTooltip('Back to Albums'));
+
+    const later = '2026-03-05T05:06:07.000Z';
+    home.readAt = later;
+    await tap(tester, find.text('Lake'));
+
+    expect(home.requests.where((r) => r == 'GET ${album(0)}'), hasLength(2));
+    final through = DateTime.parse(home.seen.values.single);
+    expect(
+      DateTime.parse(later).difference(through).abs(),
+      lessThan(const Duration(seconds: 30)),
+    );
   });
 
   testWidgets('a_link_reads_the_album_once', (tester) async {
