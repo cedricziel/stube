@@ -199,8 +199,8 @@ fn explain(error: Error, args: &[&str]) -> (u8, String) {
             Error::Unreadable(path) => (
                 1,
                 format!(
-                    "cannot read {path}: permission denied. The backup is not necessarily \
-                     damaged. Its files must be readable by the user Stube runs as (10001 in \
+                    "cannot read {path}: permission denied. Nothing is known to be damaged. \
+                     Files and folders must be readable by the user Stube runs as (10001 in \
                      the Compose setup); a copy made by another user changes their owner"
                 ),
             ),
