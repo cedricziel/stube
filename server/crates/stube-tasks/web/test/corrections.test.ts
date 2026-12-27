@@ -8,7 +8,7 @@ afterEach(cleanup);
 const sam = { id: "sam", display_name: "Sam", username: "sam", role: "member" };
 const alex = { ...sam, id: "alex", display_name: "Alex", username: "alex" };
 
-/** A household with one item and one chore, as the server keeps it. */
+/** A household with one item, one chore and an empty list, as the server keeps it. */
 function household() {
   const items = [{ id: "milk", label: "Mlik", checked: false, revision: 1 }];
   const chores = [
@@ -24,6 +24,7 @@ function household() {
     { id: "s", name: "Shopping", legacy: "shopping", revision: 1 },
     { id: "trip", name: "Trip", legacy: null, revision: 1 },
   ].map((list) => ({ ...list, deletable: !list.legacy }));
+  const deleted = new Map<string, (() => void)[]>();
   const replies = new Map<string, { status: number; body: unknown }>();
   const writes: { method: string; path: string; body: unknown }[] = [];
   const server = {
@@ -34,14 +35,39 @@ function household() {
     lose: false,
     status: 0,
     problem: "",
+    deletion,
     fetch,
   };
-  function write(path: string, body: Record<string, unknown>) {
+  function deletion(restore: (() => void)[]) {
+    const deletion_id = "d" + String(deleted.size);
+    deleted.set(deletion_id, restore);
+    return { deletion_id, count: restore.length };
+  }
+  function remove<T>(rows: T[], keep: (row: T) => boolean) {
+    const restore = rows.flatMap((row, i) =>
+      keep(row) ? [] : [() => void rows.splice(i, 0, row)],
+    );
+    rows.splice(0, rows.length, ...rows.filter(keep));
+    return restore;
+  }
+  function write(path: string, method: string, body: Record<string, unknown>) {
     const [, kind = "", id = "", action] = path.split("/");
     const rows: { id: string; revision: number }[] =
       kind === "lists" ? lists : kind === "chores" ? chores : items;
+    if (kind === "deletions") {
+      const restore = deleted.get(id) ?? [];
+      deleted.set(id, []);
+      for (const back of restore) back();
+      return { restored: restore.length };
+    }
+    if (id === "clear-completed")
+      return deletion(remove(items, (row) => !row.checked));
     const row = rows.find((row) => row.id === id);
     if (!row) return new Response(null, { status: 404 });
+    if (method === "DELETE") {
+      const gone = remove(rows, (other) => other !== row);
+      return kind === "lists" ? { id } : deletion(gone);
+    }
     if (action === "checked") Object.assign(row, { checked: body["checked"] });
     else Object.assign(row, body);
     row.revision++;
@@ -75,7 +101,7 @@ function household() {
         typeof init?.body === "string" ? init.body : "{}",
       ) as Record<string, unknown>;
       writes.push({ method, path: url.slice("/api/tasks/v1".length), body });
-      const result = write(path, body);
+      const result = write(path, method, body);
       reply =
         result instanceof Response
           ? { status: result.status, body: {} }
@@ -170,27 +196,91 @@ test("correct a task", async () => {
   await view.click("Save");
   await view.findByText("That task was already removed.");
   expect(view.queryByText(/no longer have access/)).toBeNull();
-  server.items.push({ id: "bread", label: "Bread", checked: false, revision: 1 });
-  await view.click("Refresh");
-
-  // A task removed elsewhere closes its editor and leaves the list usable.
-  await view.click("Edit Bread");
-  const [bread] = server.items.splice(0);
-  await fireEvent(document, new Event("visibilitychange"));
-  await view.findByText("That task was already removed.");
-  expect(view.queryByLabelText("Name")).toBeNull();
-
-  server.items.push(bread ?? { id: "", label: "", checked: false, revision: 0 });
-  await view.click("Refresh");
-  await view.findByRole("button", { name: "Complete Bread" });
-  server.items.splice(0);
-  await view.click("Complete Bread");
-  await view.findByText("That task was already removed.");
-  expect(view.queryByText(/no longer have access/)).toBeNull();
-
   await view.click("Edit Recycling");
   server.status = 403;
   await view.click("Save");
   await view.findByText(/no longer have access/);
   expect(view.queryByText("Recycling")).toBeNull();
+});
+
+test("delete and undo", async () => {
+  const server = household();
+  const view = open(server);
+  await view.click("Edit Mlik");
+  server.lose = true;
+  await view.click("Delete");
+  await view.click("Retry");
+  await view.findByText("Deleted “Mlik”.");
+  expect(view.queryByRole("button", { name: "Edit Mlik" })).toBeNull();
+  await accessible(view.container);
+  await view.click("Undo delete");
+  await view.findByRole("button", { name: "Edit Mlik" });
+  expect(view.queryByText("Deleted “Mlik”.")).toBeNull();
+  expect(server.writes.map((w) => w.method + " " + w.path)).toEqual([
+    "DELETE /shopping/milk?revision=1",
+    "POST /deletions/d0/restore",
+  ]);
+
+  await view.click("Edit Bins");
+  await view.click("Delete");
+  await view.findByText("Deleted “Bins”.");
+  server.status = 404;
+  await view.click("Undo delete");
+  await view.findByText("Undo is no longer possible.");
+  expect(view.queryByRole("button", { name: "Undo delete" })).toBeNull();
+
+  // A task removed elsewhere closes its editor and leaves the list usable.
+  await view.click("Edit Mlik");
+  const [milk] = server.items.splice(0);
+  await fireEvent(document, new Event("visibilitychange"));
+  await view.findByText("That task was already removed.");
+  expect(view.queryByLabelText("Name")).toBeNull();
+
+  server.items.push(milk ?? { id: "", label: "", checked: false, revision: 0 });
+  await view.click("Refresh");
+  await view.findByRole("button", { name: "Complete Mlik" });
+  server.items.splice(0);
+  await view.click("Complete Mlik");
+  await view.findByText("That task was already removed.");
+  expect(view.queryByText(/no longer have access/)).toBeNull();
+});
+
+test("clear completed", async () => {
+  const server = household();
+  server.items.push({ id: "eggs", label: "Eggs", checked: true, revision: 1 });
+  const view = open(server);
+  await view.click("Clear completed");
+  await view.findByText("Cleared 1 completed task.");
+  expect(view.queryByText("Eggs")).toBeNull();
+  expect(server.writes[0]).toEqual({
+    method: "POST",
+    path: "/shopping/clear-completed",
+    body: { list_id: "s" },
+  });
+  await view.click("Undo clear");
+  await view.findByText("Completed (1)");
+  expect(view.getByText("Eggs")).toBeTruthy();
+});
+
+test("delete a list", async () => {
+  const server = household();
+  const view = open(server);
+  await view.click("Edit list");
+  expect(view.queryByRole("button", { name: "Delete list" })).toBeNull();
+  await view.click("Cancel");
+  await fireEvent.click(view.getByRole("combobox", { name: "Lists" }));
+  await fireEvent.click(view.getByRole("option", { name: "Trip" }));
+  await view.click("Edit list");
+  server.status = 409;
+  server.problem = "urn:stube:problem:tasks:list-not-empty";
+  await view.click("Delete list");
+  await view.findByText(/still has tasks/);
+  await view.click("Edit list");
+  server.lose = true;
+  await view.click("Delete list");
+  await view.click("Retry");
+  await view.findByText("Deleted the list “Trip”.");
+  await view.findByRole("heading", { name: "Shopping" });
+  await fireEvent.click(view.getByRole("combobox", { name: "Lists" }));
+  expect(view.queryByRole("option", { name: "Trip" })).toBeNull();
 });

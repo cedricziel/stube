@@ -47,11 +47,17 @@
     due: string;
     assignee: string | undefined;
   }
+  interface Notice {
+    text: string;
+    list?: string | undefined;
+    undo?: { label: string; deletion: string } | undefined;
+  }
   interface List {
     id: string;
     name: string;
     legacy: string | null;
     revision: number;
+    deletable?: boolean;
   }
   const api = "/api/tasks/v1/";
   const gone = "That task was already removed.";
@@ -69,6 +75,7 @@
   const selected = $derived(resolveList(route));
   let editing = $state<List | "new">();
   let edited = $state.raw<Row>();
+  let notice = $state.raw<Notice>();
   let message = $state("");
   let root: HTMLElement | undefined = $state();
   let title = $state("");
@@ -128,6 +135,7 @@
     generation++;
     denied = true;
     lists = [];
+    notice = undefined;
     reset();
     retry = undefined;
   }
@@ -256,6 +264,7 @@
   }
   const taskPath = (row: Row) =>
     api + ("title" in row ? "chores/" : "shopping/") + row.id;
+  const taskName = (row: Row) => ("title" in row ? row.title : row.label);
   async function closeEditor() {
     const id = edited?.id;
     edited = undefined;
@@ -279,6 +288,74 @@
       done: () => {
         void closeEditor();
         return false;
+      },
+    });
+  }
+  function removed(
+    text: string,
+    label: string,
+    list: string,
+    gone: (row: Row) => boolean,
+  ) {
+    return (reply: unknown) => {
+      const { deletion_id } = reply as { deletion_id: string };
+      edited = undefined;
+      rows = rows?.filter((row) => !gone(row));
+      notice = { text, list, undo: { label, deletion: deletion_id } };
+      return false;
+    };
+  }
+  function deleteTask(row: Row) {
+    if (!selected) return;
+    const path = taskPath(row) + "?revision=" + String(row.revision);
+    send(path, "DELETE", undefined, {
+      item: row,
+      gone,
+      done: removed(
+        "Deleted “" + taskName(row) + "”.",
+        "Undo delete",
+        selected.id,
+        (other) => other.id === row.id,
+      ),
+    });
+  }
+  function clearCompleted(count: number) {
+    if (!selected) return;
+    const text =
+      "Cleared " +
+      String(count) +
+      (count === 1 ? " completed task." : " completed tasks.");
+    send(
+      api + "shopping/clear-completed",
+      "POST",
+      { list_id: selected.id },
+      {
+        gone: "That list was removed.",
+        done: removed(
+          text,
+          "Undo clear",
+          selected.id,
+          (row) => "checked" in row && row.checked,
+        ),
+      },
+    );
+  }
+  function undo(deletion: string) {
+    send(api + "deletions/" + deletion + "/restore", "POST", undefined, {
+      gone: "Undo is no longer possible.",
+      done: () => false,
+    });
+  }
+  function deleteList(list: List) {
+    const path = api + "lists/" + list.id + "?revision=";
+    send(path + String(list.revision), "DELETE", undefined, {
+      gone: "That list was already removed.",
+      done: () => {
+        editing = undefined;
+        lists = lists.filter((other) => other.id !== list.id);
+        notice = { text: "Deleted the list “" + list.name + "”." };
+        ctx.navigate("/shopping");
+        return true;
       },
     });
   }
@@ -319,6 +396,7 @@
   ) {
     invalid = false;
     message = "";
+    notice = undefined;
     void save({
       ...write,
       path,
@@ -349,6 +427,13 @@
         message = write.gone;
         editing = undefined;
         edited = undefined;
+        await refresh();
+        return;
+      }
+      if (failure?.type === "urn:stube:problem:tasks:list-not-empty") {
+        message =
+          "This list still has tasks. Delete or clear them, then try again.";
+        editing = undefined;
         await refresh();
         return;
       }
@@ -495,7 +580,7 @@
                 title = selected.name;
               }}
             >
-              Rename
+              Edit list
             </Button>{/if}
           <Button
             variant="quiet"
@@ -525,6 +610,17 @@
                 bind:value={title}
               />
             </div>
+            {#if editing !== "new" && editing.deletable}
+              <Button
+                variant="quiet"
+                disabled={locked || reading || stale}
+                onclick={() => {
+                  if (editing && editing !== "new") deleteList(editing);
+                }}
+              >
+                Delete list
+              </Button>
+            {/if}
             <Button disabled={locked} onclick={() => (editing = undefined)}>
               Cancel
             </Button>
@@ -586,6 +682,24 @@
           <p>Choose a list to see its tasks.</p>
         {/if}
         <div role="status">
+          {#if notice && (!notice.list || notice.list === selected?.id)}
+            <p>
+              {notice.text}
+              {#if notice.undo}
+                {@const offer = notice.undo}
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  disabled={blocked}
+                  onclick={() => {
+                    undo(offer.deletion);
+                  }}
+                >
+                  {offer.label}
+                </Button>
+              {/if}
+            </p>
+          {/if}
           {#if retry && !saving}Couldn’t confirm the change. <Button
               onclick={() => {
                 if (retry) void save(retry);
@@ -608,7 +722,23 @@
             rows?.filter((row) => ("checked" in row && row.checked) === done) ??
             []}
           {#if group.length}
-            {#if done}<h3>Completed ({group.length})</h3>{/if}
+            {#if done}
+              <div class="completed">
+                <h3>Completed ({group.length})</h3>
+                {#if group.some((row) => "checked" in row)}
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    disabled={blocked || !!editing || !!edited}
+                    onclick={() => {
+                      clearCompleted(group.length);
+                    }}
+                  >
+                    Clear completed
+                  </Button>
+                {/if}
+              </div>
+            {/if}
             <ul>
               {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
                 {@const title = "title" in item ? item.title : item.label}
@@ -634,6 +764,9 @@
                       saveDisabled={blocked}
                       onsave={(draft: Draft) => {
                         if (edited) saveTask(edited, draft);
+                      }}
+                      ondelete={() => {
+                        if (edited) deleteTask(edited);
                       }}
                       oncancel={() => void closeEditor()}
                     />
@@ -780,6 +913,12 @@
   }
   small {
     display: block;
+  }
+  .completed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
   }
   .done {
     text-decoration: line-through;

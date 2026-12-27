@@ -14,6 +14,7 @@
     disabled,
     saveDisabled,
     onsave,
+    ondelete,
     oncancel,
   }: {
     initial: Draft;
@@ -22,6 +23,7 @@
     disabled: boolean;
     saveDisabled: boolean;
     onsave: (draft: Draft) => void;
+    ondelete: () => void;
     oncancel: () => void;
   } = $props();
 
@@ -62,6 +64,11 @@
     {/if}
   </div>
   <div class="actions">
+    <span class="remove">
+      <Button variant="quiet" disabled={saveDisabled} onclick={ondelete}>
+        Delete
+      </Button>
+    </span>
     <Button {disabled} onclick={oncancel}>Cancel</Button>
     <Button
       type="submit"
@@ -87,7 +94,9 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     gap: var(--space-2);
+  }
+  .remove {
+    margin-inline-end: auto;
   }
 </style>
