@@ -106,6 +106,35 @@ async fn calendar_is_private_to_current_members() {
 }
 
 #[tokio::test]
+async fn keeps_ordinary_events_byte_for_byte() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let member = user(homes.create("Home").await.unwrap().id, Role::Member);
+    let mut store = Store::open(&ctx, &member, true).await.unwrap();
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/calendar/samples"
+    );
+    let mut samples = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "ics") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let id = Uuid::now_v7();
+        let tag = store.put(id, None, &source).await.unwrap();
+        assert_eq!(
+            store.get(id).await.unwrap().unwrap(),
+            (tag, source),
+            "{path:?}"
+        );
+        samples += 1;
+    }
+    assert!(samples >= 7);
+}
+
+#[tokio::test]
 async fn stale_edit_keeps_newer_bytes() {
     let (db, ctx) = setup().await;
     let h = Households::new(db.db().clone())

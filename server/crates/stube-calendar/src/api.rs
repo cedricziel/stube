@@ -278,7 +278,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 3], stube_sdk::mcp::IncompleteTool> {
     let read = ToolSpec::builder(
         "get_event",
         "Export household event",
-        "Read a shared weekly iCalendar series and its quoted revision.",
+        "Read a shared iCalendar event with its changed days, and its quoted revision.",
     )
     .input_schema(json!({
 "type":"object","properties":{"id":id},"required":["id"],"additionalProperties":false}))
@@ -288,7 +288,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 3], stube_sdk::mcp::IncompleteTool> {
     .rest_counterpart("GET", PATH)
     .build()?;
     let write = ToolSpec::builder(
-"put_event","Share household event","Share one weekly iCalendar series with all household members. Supply the current quoted if_match to replace it.")
+"put_event","Share household event","Share one iCalendar event, with its changed days, with all household members. Any repeat rule, alarms and unknown properties are kept as sent. Supply the current quoted if_match to replace it.")
  .input_schema(json!({
 "type":"object","properties":{"id":id,"ical":{"type":"string"},"if_match":{"type":"string"}},"required":["id","ical"],"additionalProperties":false}))
  .output_schema(json!(CalendarRevision::schema()))
@@ -298,7 +298,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 3], stube_sdk::mcp::IncompleteTool> {
     let list = ToolSpec::builder(
         "list_events",
         "List household events",
-        "Find shared series IDs for calendar_get_event.",
+        "Find shared event IDs for calendar_get_event.",
     )
     .input_schema(json!({"type":"object","properties":{},"additionalProperties":false}))
     .output_schema(json!(CalendarListing::schema()))

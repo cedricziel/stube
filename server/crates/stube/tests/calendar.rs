@@ -353,3 +353,112 @@ fn assert_refreshed(phone: &Phone, path: &str) {
         assert!(!refreshed.text.contains("Private appointment"));
     }
 }
+
+const ONE_OFF: &str = include_str!("../../../../docs/calendar/samples/one-off.ics");
+const CREATE: [(&str, &str); 2] = [("If-None-Match", "*"), ("Content-Type", "text/calendar")];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_saves_a_one_off_event() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let second = f.new_member().await;
+    let other = Phone::new(&f, second).await;
+    let path = format!("{COLLECTION}one-off.ics");
+    assert_eq!(phone.send("PUT", &path, &CREATE, ONE_OFF).status, 201);
+    let read = other.send("GET", &path, &[], "");
+    assert_eq!(read.text, ONE_OFF);
+    let token = f.token(
+        "user",
+        "core:read calendar:read calendar:write",
+        "/api",
+        f.home,
+    );
+    let agent = f.token(
+        "agent",
+        "core:read calendar:read calendar:write",
+        "/mcp",
+        f.home,
+    );
+    let listed = f.rest(&token, "GET", "/api/calendar/v1/events", None);
+    let id = listed.body["ids"][0].as_str().unwrap();
+    let event = format!("/api/calendar/v1/events/{}", id.rsplit(':').next().unwrap());
+    let shown = f.rest(&token, "GET", &event, None);
+    assert_eq!(shown.body["ical"], ONE_OFF);
+    let tool = f.mcp_call(&agent, "calendar_get_event", &serde_json::json!({"id":id}));
+    assert_eq!(tool.structured(), &shown.body, "{}", tool.text);
+
+    let edit = [CREATE[1], ("If-Match", read.headers["etag"].as_str())];
+    let task = ONE_OFF.replace("VEVENT", "VTODO");
+    let invitation = ONE_OFF.replace("VERSION:2.0", "VERSION:2.0\r\nMETHOD:REQUEST");
+    for refused in [task, invitation] {
+        let phone = phone.send("PUT", &path, &edit, &refused);
+        assert_eq!(phone.status, 403);
+        assert!(phone.text.contains("valid-calendar-object-resource"));
+        let input = serde_json::json!({"ical":refused});
+        let rest = f.rest(&token, "PUT", &event, Some(input.clone()));
+        assert_eq!(rest.status, 400);
+        assert_eq!(rest.problem(), "urn:stube:problem:validation");
+        let mut input = input;
+        input["id"] = id.into();
+        input["idempotency_key"] = "refused".into();
+        let tool = f.mcp_call(&agent, "calendar_put_event", &input);
+        assert!(
+            tool.text.contains("urn:stube:problem:validation") && !tool.text.contains("pointer"),
+            "{}",
+            tool.text
+        );
+    }
+    assert_eq!(other.send("GET", &path, &[], "").text, ONE_OFF);
+    f.stop().await;
+}
+
+async fn demote(f: &Fixture, account: AccountId) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_cannot_save_any_event() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let token = f.token(
+        "user",
+        "core:read calendar:read calendar:write",
+        "/api",
+        f.home,
+    );
+    let agent = f.token(
+        "agent",
+        "core:read calendar:read calendar:write",
+        "/mcp",
+        f.home,
+    );
+    demote(&f, f.account).await;
+    let id = uuid::Uuid::now_v7();
+    // An unreadable event gets the same answer: access is decided first.
+    for source in [ONE_OFF, "unreadable"] {
+        let saved = phone.send("PUT", &format!("{COLLECTION}one-off.ics"), &CREATE, source);
+        assert!(matches!(saved.status, 401 | 403), "{}", saved.text);
+        assert!(!saved.text.contains("valid-calendar-object-resource"));
+        let input = serde_json::json!({"ical":source});
+        let rest = f.rest(
+            &token,
+            "PUT",
+            &format!("/api/calendar/v1/events/{id}"),
+            Some(input),
+        );
+        assert_eq!(rest.status, 403);
+        assert_eq!(rest.problem(), "urn:stube:problem:forbidden");
+        let input = serde_json::json!({"id":format!("stube:calendar:event:{id}"),"ical":source,"idempotency_key":"refused"});
+        let tool = f.mcp_call(&agent, "calendar_put_event", &input);
+        // The host asks before a guest writes at all; the module itself refuses too.
+        assert!(tool.text.contains("\"status\":403"), "{}", tool.text);
+    }
+    f.stop().await;
+}

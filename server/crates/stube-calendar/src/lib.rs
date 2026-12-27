@@ -2,7 +2,7 @@
 mod api;
 mod dav;
 mod export;
-use stube_ical::Series;
+use stube_ical::Resource;
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
     PrincipalKind, Problem, TxScope, authz::ObjectRef, db::sqlx,
@@ -79,13 +79,13 @@ pub struct Store {
     write: bool,
 }
 
-// A database diagnostic can contain the submitted series.
+// A database diagnostic can contain the submitted event.
 fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
 }
 
 impl Store {
-    /// Check the current household audience before looking up any series.
+    /// Check the current household audience before looking up any event.
     ///
     /// # Errors
     /// Denies guests, unbound callers and missing scopes.
@@ -107,7 +107,7 @@ impl Store {
         Ok(Self { tx, read, write })
     }
 
-    /// Read the exact uploaded series and its revision.
+    /// Read the exact uploaded event and its revision.
     ///
     /// # Errors
     /// Fails without read scope or on database failure.
@@ -126,7 +126,7 @@ impl Store {
     /// Create once or replace exactly the revision seen by the client.
     ///
     /// # Errors
-    /// Rejects missing permissions, invalid series, duplicate or changed UIDs and stale writes.
+    /// Rejects missing permissions, unreadable events, duplicate or changed UIDs and stale writes.
     pub async fn put(
         &mut self,
         id: Uuid,
@@ -147,9 +147,7 @@ impl Store {
         if !self.write {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        // Every accepted series must also be representable in XML 1.0 reports.
-        let series = Series::parse(source.as_bytes())
-            .filter(|_| !source.contains(['\u{fffe}', '\u{ffff}']))
+        let event = Resource::parse(source)
             .filter(|_| id.get_version_num() == 7 && id.get_variant() == uuid::Variant::RFC4122)
             .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
         let household = self.tx.household().uuid();
@@ -164,7 +162,7 @@ impl Store {
             .bind(household)
             .bind(id)
             .bind(previous)
-            .bind(series.uid())
+            .bind(event.uid())
             .execute(self.tx.conn())
             .await
         } else {
@@ -181,7 +179,7 @@ impl Store {
             .bind(household)
             .bind(id)
             .bind(href)
-            .bind(series.uid())
+            .bind(event.uid())
             .fetch_one(self.tx.conn())
             .await
             .map_err(database_error)?;
@@ -195,7 +193,7 @@ impl Store {
             .bind(household)
             .bind(id)
             .bind(href)
-            .bind(series.uid())
+            .bind(event.uid())
             .bind(tag)
             .bind(source)
             .execute(self.tx.conn())

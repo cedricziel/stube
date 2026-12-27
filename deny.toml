@@ -47,6 +47,8 @@ unused-allowed-license = "allow"
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+# Reads untrusted calendar data, so it stays behind the limits of `stube-ical`.
+deny = [{ crate = "calcard-next", wrappers = ["stube-ical"] }]
 
 [sources]
 unknown-registry = "deny"

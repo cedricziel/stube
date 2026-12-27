@@ -1,6 +1,6 @@
 [package]
 name = "stube-ical"
-description = "Bounded single-series iCalendar import for the Stube Calendar module."
+description = "Bounded reading of iCalendar events for the Stube Calendar module."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,7 +12,8 @@ publish.workspace = true
 kind = "helper"
 
 [dependencies]
-chrono = { workspace = true }
+calcard-next = { workspace = true, default-features = false }
+stube-content-lines.workspace = true
 
 [lints]
 workspace = true

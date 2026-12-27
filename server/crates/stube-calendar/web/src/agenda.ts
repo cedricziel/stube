@@ -25,6 +25,9 @@ export interface Pickup {
   start: Date;
   end: Date;
   moved: boolean;
+  /** The date of an event without a time. */
+  day?: string;
+  repeats?: boolean;
   edit?: {
     series: Series;
     path: string;
@@ -41,23 +44,63 @@ function displayTitle(summary: string) {
   return prefix.length > 120 ? prefix.slice(0, 119).join("") + "…" : summary;
 }
 
+const known = new Set(
+  "uid dtstamp dtstart dtend summary sequence rrule recurrence-id".split(" "),
+);
+
+/** The series that this page can move: weekly, counted, nothing else to lose. */
+function weekly(events: ICAL.Component[]) {
+  const master = events.find((c) => c.hasProperty("rrule"));
+  const rule = master?.getFirstPropertyValue("rrule");
+  return rule instanceof ICAL.Recur &&
+    /^FREQ=WEEKLY;COUNT=\d+$/.test(rule.toString()) &&
+    rule.count &&
+    rule.count <= 520 &&
+    events.length <= 2 &&
+    events.every(
+      (c) =>
+        c.getAllSubcomponents().length === 0 &&
+        c.getAllProperties().every((p) => known.has(p.name)) &&
+        c.getFirstProperty("dtstart")?.getParameter("tzid"),
+    )
+    ? { master, count: rule.count }
+    : undefined;
+}
+
+function moment(time: ICAL.Time) {
+  return time.isDate || time.zone === ICAL.Timezone.localTimezone
+    ? time.toJSDate()
+    : new Date(instant(time) * 1000);
+}
+
+/** The first day of any other event, and each of its changed days. */
+function summary(component: ICAL.Component): Pickup {
+  const event = new ICAL.Event(component);
+  return {
+    title: displayTitle(event.summary || "Untitled"),
+    start: moment(event.startDate),
+    end: moment(event.endDate),
+    moved: component.hasProperty("recurrence-id"),
+    repeats: component.hasProperty("rrule") || component.hasProperty("rdate"),
+    ...(event.startDate.isDate ? { day: event.startDate.toString() } : {}),
+  };
+}
+
 export function expand(series: Series, path: string) {
   const calendar = ICAL.Component.fromString(series.ical);
-  const master = calendar
-    .getAllSubcomponents("vevent")
-    .find((c) => c.hasProperty("rrule"));
-  if (!master) throw new Error("Missing weekly event");
-  const hasMove = calendar.getAllSubcomponents("vevent").length > 1;
+  const events = calendar.getAllSubcomponents("vevent");
+  if (!events.length) throw new Error("Missing event");
+  const plain = weekly(events);
+  if (!plain) return events.map(summary);
+  const { master, count } = plain;
+  const hasMove = events.length > 1;
   const event = new ICAL.Event(master);
   // RFC 5545 DTEND fixes elapsed duration even when a clock changes mid-event.
   const duration = instant(event.endDate) - instant(event.startDate);
   const title = displayTitle(event.summary);
   const iterator = event.iterator();
   const rows: Pickup[] = [];
-  const rule = master.getFirstPropertyValue("rrule");
-  if (!(rule instanceof ICAL.Recur) || !rule.count || rule.count > 520)
-    throw new Error("Unsupported series");
-  for (let i = 0; i < rule.count; i++) {
+  for (let i = 0; i < count; i++) {
     const original = iterator.next();
     const { item, startDate } = event.getOccurrenceDetails(original);
     const moved = item.isRecurrenceException();
