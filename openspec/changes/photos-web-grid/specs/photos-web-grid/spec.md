@@ -119,19 +119,33 @@ Where Download is offered, it SHALL stay in the selection bar rather than move t
 - **WHEN** Download is chosen for selected photos on a phone
 - **THEN** its message appears below the bar and the grid has not moved
 
+### Requirement: The totals of an album
+
+The first page of `GET /albums/{id}/assets`, asked for without a cursor, SHALL carry the optional `totals`: the photos, the videos and the first and last `taken_local` of all that the list shows this caller over all its pages. `photos_list_album_assets` SHALL answer the same. Later pages SHALL omit it. The list takes no filters.
+
+#### Scenario: Every page walked
+
+- **WHEN** the owner, a viewer and a contributor each walk all pages of an album with hidden, trashed, archived, identical and Live Photo items
+- **THEN** each one's `totals` equal what their walk found
+
+#### Scenario: A library past the limit
+
+- **WHEN** the list is refused because the caller's library exceeds `max_library_set`
+- **THEN** no total is answered, and `GET /albums/{id}`, which reads no library for totals, answers as before
+
 ### Requirement: The top of an album
 
-The web album page SHALL open with a wide cover carrying the album's title, and one line with the date range and the number of photos and videos once all of the album is loaded. The cover is about 256 px high; at 480 px and below it is 200 px high and the people stand under it. Text on the cover SHALL keep a contrast of at least 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
+The web album page SHALL open with a wide cover carrying the album's title and, from the first page on, one line with the dates and the numbers of photos and videos. Its space SHALL be kept while unknown, and unknown SHALL NOT be said as zero. The cover is about 256 px high; at 480 px and below 200 px, with the people under it. Its text SHALL keep a contrast of 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
 
 #### Scenario: A shared album
 
-- **WHEN** its owner opens an album of 2 photos and 1 video, all loaded, that other people can view
+- **WHEN** its owner opens an album of 2 photos and 1 video that other people can view
 - **THEN** the cover shows the title, the dates, "2 photos, 1 video" and their initials
 
 #### Scenario: More to come
 
 - **WHEN** the album has further pages that are not loaded
-- **THEN** no count and no date range is said
+- **THEN** the dates and counts are those of the whole album
 
 ### Requirement: Who an album is shared with
 
