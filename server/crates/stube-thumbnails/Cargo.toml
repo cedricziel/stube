@@ -16,14 +16,22 @@ bytes = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
 stube-blobs.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true }
 stube-db.workspace = true
+stube-image-size.workspace = true
+stube-jobs.workspace = true
+stube-sandbox.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
+tracing = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 stube-blobs = { workspace = true, features = ["testing"] }
 stube-db = { workspace = true, features = ["testing"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+stube-testkit = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 

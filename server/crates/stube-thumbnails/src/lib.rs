@@ -2,8 +2,12 @@
 //! so the state of a preview depends only on its file and on what people who can see that
 //! file did.
 
+mod decode;
+mod job;
 mod service;
 
+pub use decode::DecoderSettings;
+pub use job::{QUEUE, RENDER_JOB, ThumbnailsHandle, contribute};
 pub use service::ModuleThumbnails;
 
 use stube_db::migrate::MigrationSource;

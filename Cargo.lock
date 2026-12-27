@@ -5845,12 +5845,19 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "futures-util",
+ "serde",
+ "serde_json",
  "sqlx",
  "stube-blobs",
  "stube-db",
+ "stube-image-size",
+ "stube-jobs",
+ "stube-sandbox",
  "stube-sdk",
+ "stube-testkit",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
