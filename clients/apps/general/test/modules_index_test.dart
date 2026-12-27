@@ -116,6 +116,17 @@ void main() {
       findsOneWidget,
     );
 
+    status = 409;
+    await tester.tap(_turnOn('Calendar'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        "Calendar's data is still being deleted. Turn it on when that has "
+        'finished.',
+      ),
+      findsOneWidget,
+    );
+
     status = 503;
     await tester.tap(_turnOn('Calendar'));
     await tester.pumpAndSettle();

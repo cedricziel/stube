@@ -483,9 +483,13 @@ class _OffModuleRowState extends State<_OffModuleRow> {
     try {
       await widget.turnOn(widget.module);
     } on Object catch (problem) {
-      error = problem is StubeProblem && problem.status == 403
-          ? "You can't turn $_name on. Ask a household owner or admin."
-          : "$_name couldn't be turned on. Try again.";
+      error = switch (problem is StubeProblem ? problem.status : null) {
+        403 => "You can't turn $_name on. Ask a household owner or admin.",
+        409 =>
+          "$_name's data is still being deleted. Turn it on when that has "
+              'finished.',
+        _ => "$_name couldn't be turned on. Try again.",
+      };
     }
     if (!mounted) return;
     setState(() {

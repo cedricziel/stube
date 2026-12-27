@@ -1284,13 +1284,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _turnOn(ModuleItem module, String household) async {
-    await HouseholdModulesClient(
+    final on = await HouseholdModulesClient(
       session: widget.session,
       httpClient: widget.httpClient,
       isCurrent: () => _isCurrentHousehold(household),
       onAuthenticationFailure: _endSession,
     ).turnOn(module.id);
-    if (_isCurrentHousehold(household)) await _refresh();
+    if (!_isCurrentHousehold(household)) return;
+    // The write's answer shows it on even if reading the list again fails.
+    if (_modules.value case final items?) {
+      _loaded([for (final item in items) item.id == on.id ? on : item]);
+    }
+    await _refresh();
   }
 
   Future<void> _refresh() async {

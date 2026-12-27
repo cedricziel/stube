@@ -84,9 +84,9 @@ class HouseholdModulesClient {
     return page.items;
   }
 
-  /// Turns the module [id] on for the household. Only a person who may manage the household's
-  /// modules can; anyone else gets `urn:stube:problem:forbidden`.
-  Future<void> turnOn(String id) =>
+  /// Turns the module [id] on for the household and returns it as it is now. Only a person who
+  /// may manage the household's modules can; anyone else gets `urn:stube:problem:forbidden`.
+  Future<ModuleItem> turnOn(String id) =>
       _api().setHouseholdModule(id: id, body: const Toggle(enabled: true));
 
   CoreApi _api() => CoreApi(
