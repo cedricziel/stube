@@ -10,11 +10,11 @@ Build around **Stube Hub** on iPhone, iPad and Mac. Keep **Stube Photos** as the
 2. Check the same task on a compact iPhone and a wide iPad. After sign-in, keep the member in Hub and preserve the selected household when switching views.
 3. [Bring folder sync to Hub on Mac](https://github.com/cedricziel/stube/issues/1824). Choose a folder, edit in Finder while offline, reconnect and keep both drafts after a conflict. Show when sync stops. A Mac user should only need to install Hub.
 
-These are delivery priorities. The Linux pilot is still the reference for safe folder sync. Keep existing Android support and the physical phone and Linux trial checks below. Record build, simulator and physical device evidence separately. A passing build alone does not establish that background uploads work on a locked iPhone.
+These are delivery priorities. The Linux pilot is still the reference for safe folder sync. Keep existing Android support, but do not describe camera backup as verified on Android: physical Android checks were skipped on December 27, 2026. The Apple device and Linux trial checks below stay open. Record build, simulator and physical device evidence separately. A passing build alone does not establish that background uploads work on a locked iPhone.
 
 ## Finish core tasks on all four surfaces
 
-[Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Start with a verified backup and a clean restore. Verify file history before rolling out two-way sync. Phone checks and import previews can proceed independently. Require evidence for every other P0 outcome before recruiting households for the [trial](switching-trial.md).
+[Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Start with a verified backup and a clean restore. Verify file history before rolling out two-way sync. Phone checks and import previews can proceed independently. P1 work started on December 27, 2026, while the remaining P0 device checks stay open. Require evidence for every other P0 outcome before recruiting households for the [trial](switching-trial.md), and exclude households that depend on Android until it is checked.
 
 | Priority | What a household can do | Work |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ A second household member needs to use Stube without relying on whoever installe
 
 - **P0 · Edit existing documents offline in one Linux laptop folder** [#1597](https://github.com/cedricziel/stube/issues/1597). Edit offline, reconnect and verify the result on a second device. Edit the same document on both devices and preserve both copies. Revoking access must stop transfers. [OpenSpec](../openspec/changes/desktop-folder-sync/proposal.md)
 - **P0 · Sync new documents and nested folders before the trial** [#1598](https://github.com/cedricziel/stube/issues/1598). Create a new nested document on each device while offline and verify both appear after reconnecting. Show unsupported renames and deletions. Preserve conflicts and disclose which platforms work.
-- **P0 · Prove automatic camera backup on iPhone and Android** [#1599](https://github.com/cedricziel/stube/issues/1599). On physical phones interrupt connectivity, lock the screen, resume and compare the saved photos and videos. Show skipped items, limited permissions and stale backup state. Record platform limits. [OpenSpec](../openspec/changes/mobile-apps/proposal.md)
+- **P0 · Prove automatic camera backup on iPhone** [#1599](https://github.com/cedricziel/stube/issues/1599). On a physical iPhone interrupt connectivity, lock the screen, resume and compare the saved photos and videos. Show skipped items, limited permissions and stale backup state. Record platform limits. [OpenSpec](../openspec/changes/mobile-apps/proposal.md)
 
 ### P0 · Move from Nextcloud without risking the original library [#1600](https://github.com/cedricziel/stube/issues/1600)
 

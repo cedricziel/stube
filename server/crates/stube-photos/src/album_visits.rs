@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use stube_sdk::authz::{ObjectRef, SubjectRef};
+use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::TxScope;
 use stube_sdk::{Authz, HouseholdTx, ModuleCtx, Principal, Problem};
@@ -158,13 +158,6 @@ pub(crate) async fn prune(
         return Ok(());
     }
     let object = ObjectRef::new("photos/album", album);
-    let household = SubjectRef::new("core/household", tx.household().uuid());
-    for relation in ["view", "edit"] {
-        let everyone = household.clone().with_relation(relation);
-        if authz.has_subject(tx, &object, &everyone).await? {
-            return Ok(());
-        }
-    }
     let viewers: BTreeSet<Uuid> = authz
         .list_subjects(tx, &object, "view")
         .await?
