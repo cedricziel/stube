@@ -1290,10 +1290,12 @@ void main() {
     testWidgets(name, (tester) async {
       server.revokeDownload = result == 'Could not save';
       final offered = <List<int>>[];
+      final names = <String>[];
       final picker = PlatformSaveDialog(
         cacheDirectory: () async => phone.root,
         showDialog: (params) async {
           offered.add(File(params.sourceFilePath!).readAsBytesSync());
+          names.add(params.sourceFilePath!.split(Platform.pathSeparator).last);
           return result == 'Save cancelled' ? null : 'saved';
         },
       );
@@ -1338,6 +1340,17 @@ void main() {
       expect(
         offered,
         server.revokeDownload ? isEmpty : equals([NativeServer.zip]),
+      );
+      // Hub hands the file over under the name of this export.
+      expect(
+        names,
+        everyElement(
+          matches(
+            RegExp(
+              r'^(Hillside|Holiday) \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$',
+            ),
+          ),
+        ),
       );
       expect(
         phone.root.listSync().where((f) => f.path.contains('stube-save-')),
@@ -1822,6 +1835,11 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'save');
         final file = staged = File(call.arguments! as String);
+        // The save panel offers this name.
+        expect(
+          file.uri.pathSegments.last,
+          matches(RegExp(r' \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$')),
+        );
         expect(file.readAsBytesSync(), NativeServer.zip);
         if (result == 'Save cancelled') return false;
         final other = await messenger.handlePlatformMessage(

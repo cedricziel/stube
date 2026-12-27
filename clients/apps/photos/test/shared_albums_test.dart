@@ -24,6 +24,8 @@ const _everyone = 'stube:core:household:00000000-0000-7000-8000-0000000000ff';
 const _png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
 
+const _stamp = r'\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip';
+
 final _zip = [
   80,
   75,
@@ -42,17 +44,20 @@ class _Picker implements SaveDialog {
   final Directory root;
   Directory? folder;
   List<int>? received;
+  String? name;
   String mode = '';
   @override
   Future<Directory> createScratchDirectory() async {
     final scratch = folder = await root.createTemp();
-    if (mode == 'write') await Directory('${scratch.path}/Photos.zip').create();
+    // A folder that is gone: the ZIP cannot be written.
+    if (mode == 'write') await scratch.delete();
     return scratch;
   }
 
   @override
   Future<bool> save({required String sourcePath}) async {
     received = await File(sourcePath).readAsBytes();
+    name = sourcePath.split(Platform.pathSeparator).last;
     if (mode == 'error') throw const FileSystemException();
     return mode != 'cancel';
   }
@@ -347,6 +352,7 @@ void main() {
       {'album': _album},
     );
     expect(picker.received, _zip);
+    expect(picker.name, matches(RegExp('^Hillside $_stamp\$')));
     expect(picker.folder!.existsSync(), isFalse);
     expect(find.textContaining('_stube-skipped.txt'), findsOneWidget);
   });
