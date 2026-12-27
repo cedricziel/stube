@@ -1299,6 +1299,30 @@ The app SHALL show light status bar icons while an album's cover lies behind the
 - **WHEN** the person scrolls an album until the bar replaces the cover, in the light theme
 - **THEN** the status bar icons turn dark, and light again on scrolling back to the cover
 
+### Requirement: A person leaves an album shared with them
+
+"Leave album" in Photos and Hub SHALL ask first, naming the album and, where the server says who added what, what the others will no longer see. After the confirmation it SHALL first leave every share that reaches the account without naming it and then end the shares that name it, so that leaving again finishes what a failure left undone.
+
+#### Scenario: An album for everyone
+
+- **WHEN** a member leaves an album shared with everyone in the household, with or without a share by name
+- **THEN** the album leaves their Shared with me and nobody else's lists change
+
+#### Scenario: A left-behind album
+
+- **WHEN** the album's owner is no longer a member of the household
+- **THEN** the question says that nobody can share it with the member again and that leaving cannot be undone
+
+#### Scenario: Leaving fails
+
+- **WHEN** a request fails
+- **THEN** the question stays with the problem's title and Leave can be chosen again
+
+#### Scenario: A server that cannot leave a household share
+
+- **WHEN** leaving the household share is answered with not found while the share still reaches the account
+- **THEN** nothing is reported as left; the app says the album is shared with everyone in the household, and Leave then ends only the shares by name, saying that the member will still see the album
+
 ### Requirement: Hub shows what is new in Photos on its tab
 
 While Photos is on for the household, Hub SHALL show on the Photos destination how many albums have something new, the count of the Albums button in Photos, in the bar, the rail and behind More, and a screen reader SHALL hear "2 new". It SHALL read the count at start and when it comes back to the front, at most once a minute, and take what open Photos pages report in between.
@@ -1317,4 +1341,3 @@ While Photos is on for the household, Hub SHALL show on the Photos destination h
 
 - **WHEN** a read fails after a count of 2 was read
 - **THEN** the destination still shows 2, and the next return reads again without waiting for the minute
-

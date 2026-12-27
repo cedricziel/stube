@@ -2,6 +2,97 @@
 
 Each numbered group is one PR of under ~500 changed lines. Write the named test first and watch it fail. Database tests use the `stube-db` testcontainers support; egress tests use local listeners and a test resolver, never the internet; mail tests use an in-process SMTP sink. This change follows the eight core changes (and lands before any module that declares `notify`, `mail` or `http_outbound`), so `Requires:` lines cite core groups by number and exact title. Groups 1 to 3 touch only `stube-sdk`; groups 4 to 8 are `http_outbound`, 9 to 14 `mail`, 15 to 25 `notify` and Web Push. Migrations are forward-only and schema-only; there are no down migrations.
 
+## Slice 1: the album notice, end to end
+
+One pull request each, stacked, under about 500 changed lines, in the order of the groups below. Design D13 holds.
+
+1. Group 3: the contract.
+2. Groups 15 and 16: crate, tables and `send`.
+3. Group 17: list over REST and MCP, with the access check.
+4. Groups 18 and 22: read, dismiss and lifecycle.
+5. Group 19: switching off.
+6. Group 32: the web list.
+7. Change `photos-album-notices`, which turns the bell on.
+8. Change `photos-album-notices` group 2: "An album was shared with you".
+9. Group 33: the Files folder notice.
+
+Each REST pull request regenerates the OpenAPI document and Dart client. The group that changes the SDK updates the `stube-module` skill, and each pull request runs the `verify` skill. Group 34 is the open next slice. The groups after it are later work and keep their numbers.
+
+## 3. `notify` contract, reserved ids and core capabilities
+
+Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)"); core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)")
+
+- [ ] 3.1 Add `NotificationKind`, `Channels` (`in_app`), `NewNotification`, `SendOutcome`, `NotifyError` and `From<NotifyError> for Problem`; prove with failing tests `notify::tests::title_over_120_chars_is_invalid` and `notify::tests::notify_error_maps_to_problem_type_and_status`
+- [ ] 3.2 Add the `Notify` trait, `ModuleCtx::notify()` bound to the calling module and gated by `notify`, and the `stube:core/notify` WIT interface; prove with failing tests `ctx::tests::notify_without_capability_is_capability_error` and `ctx::tests::notify_handle_is_bound_to_module_id`
+- [ ] 3.3 Add the `NotificationKind` validator (module prefix, category agreement on title and defaults); prove with failing tests `contributions::tests::notification_kind_with_foreign_prefix_fails_startup` and `contributions::tests::category_with_disagreeing_defaults_fails_startup`
+- [ ] 3.4 Reserve the module id `notify`, declare `Notify` on `CoreModule` and mark the capability as provided; prove with failing tests `registry::tests::reserved_notify_namespace_is_rejected_as_module_id` and `registry::tests::declared_notify_has_a_provider`
+- [ ] 3.5 Move `MODULE_CONTRACT_VERSION` and the WIT package to the next minor version; prove with failing test `registry::tests::contract_one_zero_module_still_resolves` and the `cargo semver-checks` job (additive only)
+- [ ] 3.6 Add `Notify::mark_subject_read` and `SubjectRead`, bound to the calling module; prove with failing test `ctx::tests::subject_read_is_bound_to_module_id`
+
+## 15. `stube-notify`: crate, configuration and schema
+
+Requires: core-foundation group 3 ("Configuration (`stube`)")
+
+- [ ] 15.2 Create `server/crates/stube-notify` (`kind = "core"`) with migration `0001_notify.sql` (`core.notifications`, `core.notification_preferences`, RLS through the core helpers only); prove with failing tests `migrations::tests::notification_rows_of_other_household_are_invisible_under_rls` (both tables) and the startup policy check passing
+
+## 16. `stube-notify`: kinds, preferences resolution and `Notify::send`
+
+Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events group 11 ("Event outbox")
+
+- [ ] 16.1 Collect the modules' `NotificationKind`s; prove with failing test `kinds::tests::categories_come_from_enabled_modules`
+- [ ] 16.2 Implement effective-channel resolution (override, else default); prove with failing tests `prefs::tests::default_channels_apply_without_override`, `prefs::tests::override_wins_over_default`, `prefs::tests::unknown_category_is_ignored_at_resolution`
+- [ ] 16.3 Implement `Notify::send` (validation, membership check, dedup, suppressed, row); prove with failing tests `send::tests::recipient_outside_household_is_refused`, `send::tests::all_channels_off_is_suppressed_and_writes_nothing`, `send::tests::duplicate_dedup_key_returns_existing_id`, `send::tests::same_key_other_recipient_is_stored`, `send::tests::rolled_back_transaction_leaves_no_row`, `send::tests::module_disabled_is_refused`
+- [ ] 16.5 Implement `mark_subject_read`; prove with failing tests `send::tests::subject_read_marks_only_that_recipient_subject_and_module`, `send::tests::rolled_back_subject_read_leaves_it_unread`
+
+## 17. `stube-notify`: list and detail over REST
+
+Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)")
+
+- [ ] 17.1 Register `GET /api/v1/notifications` (own rows only, sealed cursors, `unread_count`, live subject summary, actor name rule) and regenerate the OpenAPI document and Dart client; prove with failing tests `http::tests::member_lists_only_own_notifications`, `http::tests::other_household_notifications_are_excluded`, `http::tests::former_member_actor_has_no_name`, `http::tests::cursor_of_other_caller_is_validation_problem`, `http::tests::share_link_principal_is_403_forbidden`, `http::tests::instance_admin_token_is_household_required`, `http::tests::unauthenticated_is_401_problem`
+- [ ] 17.2 Hide a notification whose subject the caller cannot view or whose module is off, in the list and `unread_count` (D13); prove with failing tests `http::tests::unshared_subject_hides_an_earlier_item_its_title_and_its_count`, `http::tests::reshared_subject_shows_the_item_again`, `http::tests::disabled_module_hides_its_items`, `http::tests::hidden_rows_neither_shorten_a_page_nor_leave_a_cursor`, `http::tests::unread_count_checks_each_subject_once_and_stops_at_100`
+- [ ] 17.3 Register the MCP tool `core_list_notifications` (read-only, output untrusted) with its `ParityCase`, and the `ParityExemption`s of D13; prove with failing tests `parity::core_list_notifications_matches_rest`, `mcp::tests::agent_sees_only_its_accounts_notifications`, `mcp::tests::agent_does_not_see_a_hidden_item`
+
+## 18. `stube-notify`: read and dismiss over REST
+
+Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)")
+
+- [ ] 18.1 Register `POST /api/v1/notifications/read` and `DELETE /api/v1/notifications/{id}` with `Replay`, regenerating the client; prove with failing tests `http::tests::mark_selected_returns_updated_and_unread_count`, `http::tests::someone_elses_id_is_skipped`, `http::tests::hidden_item_is_skipped_and_its_dismissal_is_404`, `http::tests::two_selectors_is_validation_problem`, `http::tests::dismissing_another_members_notification_is_404`, `http::tests::retried_dismissal_replays_204`
+
+## 22. `stube-notify`: retention and lifecycle
+
+Requires: jobs-and-events group 6 ("Recurring jobs"); jobs-and-events group 15 ("Retention and purges"); identity group 27 ("Household, membership and token events")
+
+- [ ] 22.1 Implement recurring per-household `core.notify-prune`; prove with failing tests `lifecycle::tests::ninety_one_day_old_notification_is_pruned`, `lifecycle::tests::prune_deletes_at_most_one_thousand_rows_per_transaction`
+- [ ] 22.2 Implement subscriber `core.notify-member-removed` (notifications and preferences of that account in that household); prove with failing test `lifecycle::tests::removal_deletes_account_rows_in_that_household_only`
+- [ ] 22.3 Implement `core.notify-household-purge` (instance scope, deduplicated resumable batches), `core.notify-module-purge` and `core.notify-subject-deleted`; prove with failing tests `lifecycle::tests::household_purge_leaves_no_rows_even_after_interruption`, `lifecycle::tests::module_purge_removes_only_that_modules_kinds`, `lifecycle::tests::deleted_object_removes_notifications_about_it`
+
+## 19. `stube-notify`: preferences
+
+Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)")
+
+- [ ] 19.1 Register `GET` and `PATCH /api/v1/notifications/preferences` (resolved view, RFC 7396 patch with `null` reset, per household and account, `Replay`), regenerating the client; prove with failing tests `http::prefs::tests::defaults_for_a_new_member`, `http::prefs::tests::patch_turns_off_a_category`, `http::prefs::tests::a_channel_that_does_not_exist_is_a_validation_problem`, `http::prefs::tests::null_restores_the_default`, `http::prefs::tests::preferences_are_per_household`, `http::prefs::tests::patch_never_touches_another_accounts_row`, `http::prefs::tests::module_disabled_hides_its_categories`
+- [ ] 19.2 Contribute the `Exporter` writing `core/notification-preferences.json`; prove with failing test `export::tests::export_lists_overrides_without_titles`
+
+## 32. Web: the notification list
+
+The part of client-architecture group 35 that slice 1 needs.
+
+- [ ] 32.1 A bell, shown only with `features.notifications`, with the unread count and a list that loads on desktop load, when opened and when the page becomes visible: title, subject name, actor, open (marks read), mark all, dismiss, and a switch per category; prove with failing tests `tray.test.ts::lists_and_counts_unread`, `opens_the_subject_and_marks_read`, `refetches_when_the_page_becomes_visible`, `hidden_without_the_feature`, `shows_99_plus_from_100`, `switches_a_category_off`, and an axe check
+
+## 33. Files: a folder was shared with you
+
+The second sender. After both album notices.
+
+Requires: photos-album-notices group 2.
+
+- [ ] 33.1 Files declares `notify` and the kind `files.folder-shared` and subscribes to `share.created` for folders (D13); prove with failing tests `notices::tests::share_with_account_notifies_that_account`, `group_share_notifies_others_not_the_sharer`, `recipient_who_cannot_view_gets_nothing`, `household_share_notifies_every_new_viewer`, `earlier_viewers_are_not_told`, `stored_text_has_no_names`, `redelivered_event_yields_one_notification`
+
+## 34. The inbox in the Hub app
+
+Open: the next slice, not started. Core workflows require the same outcome inside a Stube app.
+
+- [ ] 34.1 Publish the `notifications` discovery object, extend `ServerInfo` with it, and add the list to the Hub app (the Photos app gets none) with the same open, read and category switch; prove with failing Dart tests named when the slice is planned
+
 ## 1. `http_outbound` contract in stube-sdk
 
 Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)")
@@ -18,16 +109,6 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-
 - [ ] 2.1 Add `NewMail`, `Recipient`, `MailError` and `From<MailError> for Problem`; prove with failing tests `mail::tests::mail_error_maps_to_problem_type_and_status` and `mail::tests::recipient_rejects_non_ascii_local_part_and_punycodes_domain`
 - [ ] 2.2 Add `MailTemplate`, `TemplateVar` and the pure placeholder parser, validator and renderer (declared and used sets, subject without line breaks, `Url` variables only inside tags, HTML escaping, URL checks); prove with failing tests `mail::template::tests::undeclared_placeholder_is_rejected`, `mail::template::tests::unused_variable_is_rejected`, `mail::template::tests::text_variable_inside_attribute_is_rejected`, `mail::template::tests::html_escapes_text_values`, `mail::template::tests::javascript_url_is_rejected`, `mail::template::tests::subject_line_break_becomes_space`
 - [ ] 2.3 Add the `Mail` trait, `ModuleCtx::mail()` gated by the `mail` capability, a `MailTemplate` contribution and its validator (module prefix, duplicates), and the `stube:core/mail` WIT interface; prove with failing tests `ctx::tests::mail_without_capability_is_capability_error`, `contributions::tests::template_with_foreign_prefix_fails_startup`, `contributions::tests::duplicate_template_id_fails_startup`
-
-## 3. `notify` contract, reserved ids and core capabilities
-
-Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)"); core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)")
-
-- [ ] 3.1 Add `NotificationKind`, `Channels`, `Urgency`, `NewNotification`, `SendOutcome`, `NotifyError`, `Contact` and `From<NotifyError> for Problem`; prove with failing tests `notify::tests::title_over_120_chars_is_invalid` and `notify::tests::notify_error_maps_to_problem_type_and_status`
-- [ ] 3.2 Add the `Notify` and `AccountContacts` traits, `ModuleCtx::notify()` bound to the calling module and gated by `notify`, and the `stube:core/notify` WIT interface; prove with failing tests `ctx::tests::notify_without_capability_is_capability_error` and `ctx::tests::notify_handle_is_bound_to_module_id`
-- [ ] 3.3 Add the `NotificationKind` validator (module prefix, `core.*` only from the core, `ttl` between 1 minute and 28 days, category agreement on title and defaults); prove with failing tests `contributions::tests::notification_kind_with_foreign_prefix_fails_startup`, `contributions::tests::category_with_disagreeing_defaults_fails_startup`, `contributions::tests::ttl_below_one_minute_fails_startup`
-- [ ] 3.4 Reserve the module ids `egress`, `mail`, `notify`, declare `HttpOutbound(Any)`, `Notify` and `Mail` on `CoreModule`, and mark the three capabilities as provided (only `scratch` stays reserved); prove with failing tests `registry::tests::reserved_notification_namespaces_are_rejected_as_module_ids` and `registry::tests::declared_notify_mail_http_outbound_have_providers`
-- [ ] 3.5 Move `MODULE_CONTRACT_VERSION` and the WIT package to the next minor version; prove with failing test `registry::tests::contract_one_zero_module_still_resolves` and the `cargo semver-checks` job (additive only)
 
 ## 4. `stube-egress`: address policy
 
@@ -105,62 +186,17 @@ Requires: identity group 2 ("Accounts, household settings and memberships storag
 - [ ] 14.1 Implement `AccountContacts` in `stube-identity` (display name, verified email only, read in an `InstanceTx`) and register it as a service; prove with failing tests `tests/contacts.rs::unverified_email_is_not_returned` and `tests/contacts.rs::unknown_account_is_none`
 - [ ] 14.2 Accept `email` on `POST /api/v1/household/invitations`, enqueue `core.invitation` in the invitation's transaction, return `email: "queued"`, create nothing on `mail:not-configured`; prove with failing tests `tests/api_invitations.rs::invitation_with_email_queues_one_mail`, `tests/api_invitations.rs::guest_cannot_invite_with_email`, `tests/api_invitations.rs::unconfigured_mail_creates_no_invitation`, `tests/api_invitations.rs::invalid_email_points_at_email_field`, `tests/api_invitations.rs::retried_creation_sends_one_mail`, `tests/api_invitations.rs::link_is_absent_from_job_payloads`, `tests/api_invitations.rs::recipient_limit_is_429_with_retry_after`
 
-## 15. `stube-notify`: crate, configuration and schema
-
-Requires: core-foundation group 3 ("Configuration (`stube`)")
-
-- [ ] 15.1 Create `server/crates/stube-notify` (`kind = "core"`, deps `p256`, `hkdf`, `aes-gcm`, `jsonwebtoken`), register `[notify]` and `[notify.web_push]`; prove with failing tests `config::tests::retention_below_seven_days_fails_naming_key`, `config::tests::web_push_without_contact_fails_naming_key`, `config::tests::unknown_key_fails_startup`
-- [ ] 15.2 Add migration `0001_notify.sql` (`core.notifications`, `core.notification_preferences`, `core.push_subscriptions`, `core.push_vapid`, indexes; RLS through the core helpers only); prove with failing tests `migrations::tests::notification_rows_of_other_household_are_invisible_under_rls` (all three tenant tables), `migrations::tests::instance_scope_can_delete_but_not_insert`, `migrations::tests::vapid_row_is_single_and_instance_scope` and the startup policy check passing
-
-## 16. `stube-notify`: kinds, preferences resolution and `Notify::send`
-
-Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events group 11 ("Event outbox")
-
-- [ ] 16.1 Collect `NotificationKind`s, contribute the core kinds `core.share-received` and `core.member-joined`, the `core/notification` authorization type (`recipient`, `view`) and the three `EventType`s (`client_visible`, `read_permission = view`); prove with failing tests `kinds::tests::core_kinds_have_documented_defaults`, `kinds::tests::notification_type_grants_view_to_recipient_only`
-- [ ] 16.2 Implement effective-channel resolution (override, else default); prove with failing tests `prefs::tests::default_channels_apply_without_override`, `prefs::tests::override_wins_over_default`, `prefs::tests::unknown_category_is_ignored_at_resolution`
-- [ ] 16.3 Implement `Notify::send` (validation, membership check, dedup, suppressed, row, tuple with expiry, `created` event, delivery job); prove with failing tests `send::tests::recipient_outside_household_is_refused`, `send::tests::all_channels_off_is_suppressed_and_writes_nothing`, `send::tests::push_only_stores_row_without_event_or_tuple`, `send::tests::duplicate_dedup_key_returns_existing_id`, `send::tests::same_key_other_recipient_is_stored`, `send::tests::rolled_back_transaction_leaves_no_row_event_or_job`, `send::tests::module_disabled_is_refused`
-
-## 17. `stube-notify`: list and detail over REST
-
-Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)")
-
-- [ ] 17.1 Register `GET /api/v1/notifications` and `GET /api/v1/notifications/{id}` (own rows only, sealed cursors, `unread_count`, subject rendering through object resolution with `check_batch`, actor name rule); prove with failing tests `http::tests::member_lists_only_own_notifications`, `http::tests::other_household_notifications_are_excluded`, `http::tests::invisible_subject_renders_null_with_stored_text`, `http::tests::former_member_actor_has_no_name`, `http::tests::cursor_of_other_caller_is_validation_problem`, `http::tests::other_members_notification_is_404_not_found`, `http::tests::share_link_principal_is_403_forbidden`, `http::tests::instance_admin_token_is_household_required`, `http::tests::unauthenticated_is_401_problem`
-
-## 18. `stube-notify`: read and dismiss over REST
-
-Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)")
-
-- [ ] 18.1 Register `POST /api/v1/notifications/read` and `DELETE /api/v1/notifications/{id}` with `Replay`, tuple removal and the `read` and `dismissed` events; prove with failing tests `http::tests::mark_selected_returns_updated_and_unread_count`, `http::tests::someone_elses_id_is_skipped`, `http::tests::two_selectors_is_validation_problem`, `http::tests::retried_mark_read_emits_one_event`, `http::tests::marking_read_again_publishes_nothing`, `http::tests::dismissing_another_members_notification_is_404`, `http::tests::retried_dismissal_replays_204`
-
-## 19. `stube-notify`: preferences
-
-Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)")
-
-- [ ] 19.1 Register `GET` and `PATCH /api/v1/notifications/preferences` (resolved view, RFC 7396 patch with `null` reset, per household and account, `Replay`); prove with failing tests `http::prefs::tests::defaults_for_a_new_member`, `http::prefs::tests::patch_turns_off_one_channel_and_reports_source_user`, `http::prefs::tests::null_restores_the_default`, `http::prefs::tests::unknown_category_points_at_pointer`, `http::prefs::tests::preferences_are_per_household`, `http::prefs::tests::patch_never_touches_another_accounts_row`, `http::prefs::tests::retried_patch_applies_once`, `http::prefs::tests::module_disabled_hides_its_categories`
-- [ ] 19.2 Contribute the `Exporter` writing `core/notification-preferences.json`; prove with failing test `export::tests::export_lists_overrides_without_titles_or_endpoints`
-
 ## 20. `stube-notify`: MCP tools and parity
 
 Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 10 ("Idempotency over MCP")
 
-- [ ] 20.1 Register `core_list_notifications` (read-only, output untrusted) and `core_mark_notifications_read` as `ToolSpec`s with `ParityCase`s; prove with failing tests `parity::core_list_notifications_matches_rest`, `parity::core_mark_notifications_read_matches_rest`, `mcp::tests::agent_without_core_write_cannot_mark_read`, `mcp::tests::agent_sees_only_its_accounts_notifications`, `mcp::tests::retried_mark_read_applies_once`
-- [ ] 20.2 Register `core_get_notification_preferences` and `core_update_notification_preferences` with `ParityCase`s, and `ParityExemption`s with reasons for dismissal, push subscriptions and the mail admin routes; prove with failing tests `parity::core_get_notification_preferences_matches_rest`, `parity::core_update_notification_preferences_matches_rest`, `mcp::tests::agent_without_core_write_cannot_update_preferences` and the parity coverage test passing
+- [ ] 20.1 Register `core_mark_notifications_read`, `core_get_notification_preferences` and `core_update_notification_preferences` with `ParityCase`s and remove their exemptions; prove with failing tests `parity::core_mark_notifications_read_matches_rest`, `parity::core_get_notification_preferences_matches_rest`, `parity::core_update_notification_preferences_matches_rest`, `mcp::tests::agent_without_core_write_cannot_mark_read`
 
 ## 21. `stube-notify`: derived notifications
 
 Requires: authorization group 13 ("CloudEvents for sharing"); jobs-and-events group 13 ("Router and delivery lanes"); identity group 27 ("Household, membership and token events")
 
-- [ ] 21.1 Add `actor` to the `dev.stube.core.share.created` event data in authorization's sharing service (additive); prove with failing test `tests/sharing_events.rs::share_created_event_carries_actor`
-- [ ] 21.2 Implement subscriber `core.notify-share-created` (account and group recipients, sharer excluded, intersect with `list_subjects(object, "view")`, titles through `ObjectResolver`, `dedup_key` = share id, whole-household shares notify nobody); prove with failing tests `derive::tests::share_with_account_notifies_that_account`, `derive::tests::group_share_notifies_other_members_not_the_sharer`, `derive::tests::recipient_who_cannot_view_gets_nothing`, `derive::tests::household_wide_share_notifies_nobody`, `derive::tests::redelivered_event_yields_one_notification`, `derive::tests::group_expansion_accepts_member_relation` (first test: proves `list_subjects` accepts `member`; drop the group case if it fails)
 - [ ] 21.3 Implement subscriber `core.notify-member-joined` (managers except the new member); prove with failing tests `derive::tests::owners_and_admins_learn_of_new_member`, `derive::tests::members_and_guests_are_not_notified`, `derive::tests::new_member_is_not_notified_of_own_join`
-
-## 22. `stube-notify`: retention and lifecycle
-
-Requires: jobs-and-events group 6 ("Recurring jobs"); jobs-and-events group 15 ("Retention and purges"); identity group 27 ("Household, membership and token events")
-
-- [ ] 22.1 Implement recurring per-household `core.notify-prune`; prove with failing tests `lifecycle::tests::ninety_one_day_old_notification_is_pruned`, `lifecycle::tests::prune_deletes_at_most_one_thousand_rows_per_transaction`
-- [ ] 22.2 Implement subscriber `core.notify-member-removed` (notifications, preferences, subscriptions, tuples of that account in that household); prove with failing tests `lifecycle::tests::removal_deletes_account_rows_in_that_household_only`, `lifecycle::tests::queued_push_for_removed_member_sends_nothing`
-- [ ] 22.3 Implement `core.notify-household-purge` (instance scope, deduplicated resumable batches), `core.notify-module-purge` and `core.notify-subject-deleted`; prove with failing tests `lifecycle::tests::household_purge_leaves_no_rows_even_after_interruption`, `lifecycle::tests::module_purge_removes_only_that_modules_kinds`, `lifecycle::tests::deleted_object_removes_notifications_about_it`
 
 ## 23. Web Push: encryption and VAPID signing
 

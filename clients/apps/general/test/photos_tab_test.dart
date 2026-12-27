@@ -148,6 +148,12 @@ void main() {
   Finder tabCount(String count) =>
       find.descendant(of: find.byType(Badge), matching: find.text(count));
 
+  /// The count beside Albums inside Photos.
+  Finder albumsCount(String count) => find.descendant(
+    of: find.widgetWithText(TextButton, 'Albums'),
+    matching: find.text(count),
+  );
+
   testWidgets('the Photos tab counts new albums before Photos was opened', (
     tester,
   ) async {
@@ -177,7 +183,8 @@ void main() {
       ..countFails = false
       ..newAlbums = 2;
     await openPhotos(tester);
-    await settle(tester, done: () => tabCount('2').evaluate().length == 2);
+    await settle(tester, done: () => tabCount('2').evaluate().isNotEmpty);
+    expect(albumsCount('2'), findsOneWidget);
     server.countFails = true;
     // Hub and the open Photos pages each read on the way back, every time.
     for (var back = 0; back < 2; back++) {
@@ -194,7 +201,8 @@ void main() {
       }
       await settle(tester, done: () => server.countReads >= reads + 2);
       await idle(tester);
-      expect(tabCount('2'), findsNWidgets(2));
+      expect(tabCount('2'), findsOneWidget);
+      expect(albumsCount('2'), findsOneWidget);
     }
   });
 
@@ -213,7 +221,9 @@ void main() {
     await settle(tester, done: () => server.countReads > 0);
     server.newAlbums = 3;
     await openPhotos(tester);
-    await settle(tester, done: () => tabCount('3').evaluate().length == 2);
+    await settle(tester, done: () => tabCount('3').evaluate().isNotEmpty);
+    expect(tabCount('3'), findsOneWidget);
+    expect(albumsCount('3'), findsOneWidget);
   });
 
   Future<void> openSettings(WidgetTester tester) async {

@@ -97,6 +97,11 @@ impl ModuleEntry {
     fn item(&self, enabled: bool) -> ModuleItem {
         ModuleItem {
             id: self.id,
+            name: self
+                .surface
+                .as_ref()
+                .and_then(|surface| surface.nav.as_ref())
+                .map(|nav| nav.name),
             version: self.version,
             enabled,
             protocols: self.protocols,
@@ -110,6 +115,10 @@ impl ModuleEntry {
 pub struct ModuleItem {
     /// The module id.
     pub id: &'static str,
+    /// The module's name for people, its navigation entry's label. Present while the module
+    /// is off too; absent for a module without a navigation entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'static str>,
     /// The module version.
     pub version: &'static str,
     /// Whether the module is on for the caller's household.

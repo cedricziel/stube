@@ -21,3 +21,10 @@ Hub SHALL let authorized members add and check shopping items, assign and comple
 - **WHEN** a read, write or retry returns 403 urn:stube:problem:forbidden
 - **THEN** Hub removes rows, names, drafts and pending actions
 - **AND** the same member cannot retrieve the list through REST, MCP or web Tasks
+
+#### Scenario: Refresh fails
+
+- **WHEN** a change or refresh is under way, or a refresh fails without a denial
+- **THEN** Hub keeps the last confirmed rows of the selected list and the scroll position
+- **AND** after a failure it marks them as possibly out of date and offers Retry
+- **AND** a denial, another list or another household never shows those rows

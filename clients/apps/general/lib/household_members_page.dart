@@ -37,6 +37,167 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   String? _link;
   String? _failure;
 
+  List<PendingInvitation>? _pending;
+  String? _pendingError;
+  PendingInvitation? _revoking;
+  bool _revokeBusy = false;
+  String? _revokeNotice;
+  String? _revokeFailure;
+
+  static const _denied = 'Access denied. Check your household role.';
+
+  bool get _manages => const {'owner', 'admin'}.contains(widget.household.role);
+
+  Future<void> _loadPending() async {
+    if (!_manages) return;
+    try {
+      final pending = await widget.client.listInvitations();
+      if (!mounted) return;
+      setState(() {
+        _pending = pending;
+        _pendingError = null;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _pending = null;
+        _revoking = null;
+        _pendingError = switch (error) {
+          StubeProblem(status: 403) => _denied,
+          _ => 'Could not load invitations.',
+        };
+      });
+    }
+  }
+
+  void _select(PendingInvitation? invitation) => setState(() {
+    _revoking = invitation;
+    _revokeNotice = null;
+    _revokeFailure = null;
+  });
+
+  Future<void> _revoke(PendingInvitation invitation) async {
+    if (_revokeBusy) return;
+    setState(() {
+      _revokeBusy = true;
+      _revokeFailure = null;
+    });
+    const gone =
+        'This invitation is no longer pending. It may have been used, revoked '
+        'or expired. Check the member list.';
+    String notice;
+    try {
+      // Revoking also succeeds for a used invitation, so look first.
+      final current = await widget.client.listInvitations();
+      if (current.any((row) => row.id == invitation.id)) {
+        await widget.client.revokeInvitation(invitation.id);
+        notice = 'Invitation revoked.';
+      } else {
+        notice = gone;
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      switch (error) {
+        case StubeProblem(status: 404):
+          notice = gone;
+        case StubeProblem(status: 403):
+          setState(() {
+            _revokeBusy = false;
+            _revoking = null;
+            _pending = null;
+            _pendingError = _denied;
+          });
+          return;
+        default:
+          setState(() {
+            _revokeBusy = false;
+            _revokeFailure =
+                'No confirmation received. Retry to check this invitation.';
+          });
+          return;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _revokeBusy = false;
+      _revoking = null;
+      _revokeNotice = notice;
+    });
+    await _load();
+  }
+
+  String _expiry(PendingInvitation invitation) {
+    final dates = MaterialLocalizations.of(context);
+    final local = invitation.expiresAt.toLocal();
+    return '${dates.formatShortDate(local)} '
+        '${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+  }
+
+  List<Widget> _invitations() {
+    final pending = _pending;
+    return [
+      Semantics(
+        header: true,
+        child: Text(
+          'Pending invitations',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+      ),
+      if (_revokeNotice case final notice?)
+        Semantics(liveRegion: true, child: Text(notice)),
+      if (_pendingError case final message?)
+        StubeMessageBlock.error(message: message)
+      else if (pending != null && pending.isEmpty)
+        const Text('No pending invitations.'),
+      for (final invitation in pending ?? const <PendingInvitation>[]) ...[
+        StubeValueTile(
+          title: _roleName(invitation.role),
+          value:
+              'Expires ${_expiry(invitation)} · '
+              'used ${invitation.uses} of ${invitation.maxUses}',
+        ),
+        if (_revoking?.id != invitation.id)
+          TextButton(
+            // An open invite flow may be showing the link this would end.
+            onPressed: _confirming || _revokeBusy
+                ? null
+                : () => _select(invitation),
+            style: touchTarget(),
+            child: Text(
+              'Revoke',
+              semanticsLabel:
+                  'Revoke ${_roleName(invitation.role)} invitation, '
+                  'expires ${_expiry(invitation)}',
+            ),
+          )
+        else ...[
+          Text(
+            'Revoke the ${_roleName(invitation.role)} invitation that '
+            'expires ${_expiry(invitation)}? Its link stops working.',
+          ),
+          if (_revokeFailure case final message?)
+            StubeMessageBlock.error(message: message),
+          if (_revokeBusy)
+            const StubeLoading(label: 'Revoking invitation')
+          else ...[
+            TextButton(
+              onPressed: () => _select(null),
+              style: touchTarget(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => unawaited(_revoke(invitation)),
+              style: touchTarget(),
+              child: Text(
+                _revokeFailure == null ? 'Revoke invitation' : 'Retry revoke',
+              ),
+            ),
+          ],
+        ],
+      ],
+    ];
+  }
+
   void _dismiss() {
     setState(() {
       _confirming = false;
@@ -56,7 +217,9 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     try {
       final attempt = _attempt ??= widget.client.inviteMember();
       final link = await attempt.create();
-      if (mounted) _link = link;
+      if (!mounted) return;
+      _link = link;
+      unawaited(_loadPending());
     } on Object catch (error) {
       if (!mounted) return;
       _failure = switch (error) {
@@ -121,7 +284,10 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
           child: const Text('Invite a member'),
         ),
       TextButton(
-        onPressed: () => unawaited(_load()),
+        onPressed: () {
+          _revokeNotice = null;
+          unawaited(_load());
+        },
         child: const Text('Reload'),
       ),
     ];
@@ -139,10 +305,15 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       _loading = true;
       _members = null;
       _error = null;
+      _pending = null;
+      _pendingError = null;
+      _revoking = null;
     });
     try {
       final members = await widget.client.listMembers();
-      if (mounted) _members = members;
+      if (!mounted) return;
+      _members = members;
+      await _loadPending();
     } on Object catch (error) {
       if (!mounted) return;
       _error = switch (error) {
@@ -153,6 +324,14 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  String _roleName(String role) => switch (role) {
+    'owner' => 'Owner',
+    'admin' => 'Admin',
+    'member' => 'Member',
+    'guest' => 'Guest',
+    _ => role,
+  };
 
   String _role(HouseholdMember member) => switch (member.role) {
     'admin' => 'Household admin',
@@ -187,6 +366,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                             title: member.displayName,
                             value: '@${member.username} · ${_role(member)}',
                           ),
+                        if (_manages) ..._invitations(),
                       ],
                     ),
               actions: _actions(),

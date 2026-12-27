@@ -105,6 +105,18 @@ class HouseholdServer {
   /// Simulates suspension during invitation creation.
   void Function()? onInvite;
 
+  /// Invitations the list returns, by id. The url must never reach the screen.
+  final pendingInvites = <String, Map<String, Object?>>{};
+
+  /// Optional refusal of the pending list or of a revocation.
+  int? pendingStatus, revokeStatus;
+
+  /// Number of revocations applied whose reply is lost.
+  int lostRevokes = 0;
+
+  /// The ids the app asked to revoke.
+  final revoked = <String>[];
+
   /// Optional refusal of the session list.
   int? listSessionsStatus;
 
@@ -299,10 +311,29 @@ class HouseholdServer {
         otherSignedIn = false;
         if (loseDeleteResponses) throw http.ClientException('Lost reply');
         return http.Response('', 204);
-      case '/api/v1/household/invitations':
-        if (household != homeId || request.method != 'POST') {
-          return _problem(403);
+      case final path
+          when request.method == 'DELETE' &&
+              path.startsWith('/api/v1/household/invitations/'):
+        if (household != homeId) return _problem(403);
+        final id = request.url.pathSegments.last;
+        revoked.add(id);
+        if (revokeStatus case final status?) return _problem(status);
+        pendingInvites.remove(id);
+        if (lostRevokes > 0) {
+          lostRevokes--;
+          throw http.ClientException('Lost reply');
         }
+        return http.Response('', 204);
+      case '/api/v1/household/invitations':
+        if (household != homeId) return _problem(403);
+        if (request.method == 'GET') {
+          if (pendingStatus case final status?) return _problem(status);
+          return _json({
+            'items': [...pendingInvites.values],
+            'next_cursor': null,
+          });
+        }
+        if (request.method != 'POST') return _problem(403);
         final body = jsonDecode(request.body) as Map<String, Object?>;
         if (body['role'] != 'member' ||
             body['max_uses'] != 1 ||
