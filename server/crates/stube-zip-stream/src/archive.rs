@@ -23,6 +23,8 @@ const ZIP64_FIELD: u16 = 0x0001;
 const TIME_FIELD: u16 = 0x5455;
 /// Its flags: the modification time follows.
 const MODIFIED: u8 = 1;
+/// The older Unix field of Info-ZIP, the only time Apple's `ditto` and Archive Utility read.
+const UNIX_FIELD: u16 = 0x5855;
 
 /// A 32-bit field that holds this says: look in the ZIP64 field.
 const MAX32: u64 = 0xFFFF_FFFF;
@@ -82,7 +84,7 @@ struct Stamp {
     /// time zone, so a reader that has nothing else takes it for local time.
     time: u16,
     date: u16,
-    /// Seconds since 1970 UTC for the extended timestamp, when they fit its 32 bits.
+    /// Seconds since 1970 UTC for the extra fields, when they fit their 32 bits.
     unix: Option<i32>,
 }
 
@@ -100,13 +102,19 @@ impl Stamp {
         }
     }
 
-    /// The extended timestamp field, which is the same in the local header and the directory.
+    /// The two time fields, which are the same in the local header and the directory: the
+    /// extended timestamp, and the access and modification times of the older field.
     fn extra(self) -> Vec<u8> {
         let mut field = Vec::new();
         if let Some(unix) = self.unix {
             put16(&mut field, TIME_FIELD);
             put16(&mut field, 5);
             field.push(MODIFIED);
+            field.extend_from_slice(&unix.to_le_bytes());
+            put16(&mut field, UNIX_FIELD);
+            put16(&mut field, 8);
+            // No access time is kept, so it says the modification time.
+            field.extend_from_slice(&unix.to_le_bytes());
             field.extend_from_slice(&unix.to_le_bytes());
         }
         field

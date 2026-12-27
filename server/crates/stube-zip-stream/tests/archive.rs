@@ -50,9 +50,12 @@ async fn collect(
 
 /// The header id of the extended timestamp.
 const TIME_FIELD: u16 = 0x5455;
+/// The header id of the older Info-ZIP Unix field, the one Apple's unpacker reads.
+const UNIX_FIELD: u16 = 0x5855;
 
 fn only_the_time(extra: &[u8]) -> bool {
-    extra_fields(extra).keys().eq([&TIME_FIELD])
+    let fields = extra_fields(extra);
+    fields.len() == 2 && fields.contains_key(&TIME_FIELD) && fields.contains_key(&UNIX_FIELD)
 }
 
 /// Takes bytes and keeps the first and the last of them, and how many there were. Clones share
@@ -239,17 +242,20 @@ async fn every_header_says_the_time_in_utc_to_the_second() {
     }))
     .await;
     let kept = Kept::whole(bytes);
-    let mut field = vec![1];
-    field.extend_from_slice(
-        &i32::try_from(modified_at.unix_timestamp())
-            .unwrap()
-            .to_le_bytes(),
-    );
+    let seconds = i32::try_from(modified_at.unix_timestamp())
+        .unwrap()
+        .to_le_bytes();
+    let time = [&[1][..], &seconds].concat();
+    // Access time, then modification time.
+    let unix = [seconds, seconds].concat();
 
     for entry in parse(&kept).entries {
-        assert_eq!(extra_fields(&entry.extra)[&TIME_FIELD], field);
         let header = local(&kept, entry.offset);
-        assert_eq!(extra_fields(&header.extra)[&TIME_FIELD], field);
+        for extra in [&entry.extra, &header.extra] {
+            let fields = extra_fields(extra);
+            assert_eq!(fields[&TIME_FIELD], time);
+            assert_eq!(fields[&UNIX_FIELD], unix);
+        }
     }
 }
 
@@ -363,8 +369,8 @@ async fn a_size_that_does_not_fit_32_bits_is_64_bits_where_it_is_needed() {
     );
     assert_eq!(
         header.extra.len(),
-        20 + 9,
-        "a ZIP64 field of two sizes, then the time"
+        20 + 9 + 12,
+        "a ZIP64 field of two sizes, then the times"
     );
     let after = header.data + size;
     assert_eq!(kept.u32(after), DESCRIPTOR);
@@ -401,8 +407,8 @@ async fn a_body_longer_than_its_small_size_stops_the_stream() {
 
 #[tokio::test]
 async fn an_offset_that_fits_32_bits_stays_32_bits() {
-    // The second entry starts at 40 + size + 16 bytes: a header of 30, the name and 9 of time.
-    let first = MAX32 - 1 - 56;
+    // The second entry starts at 52 + size + 16 bytes: a header of 30, the name and 21 of time.
+    let first = MAX32 - 1 - 68;
     let keep = Keep::default();
     let mut zip = Archive::new(keep.clone());
     let (body, _) = zeros(first);
@@ -426,7 +432,7 @@ async fn an_offset_that_fits_32_bits_stays_32_bits() {
 
 #[tokio::test]
 async fn an_offset_that_does_not_fit_32_bits_is_64_bits_for_that_entry_only() {
-    let first = MAX32 - 56;
+    let first = MAX32 - 68;
     let keep = Keep::default();
     let mut zip = Archive::new(keep.clone());
     let (body, _) = zeros(first);
