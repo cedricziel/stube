@@ -217,9 +217,10 @@ class ModuleBrowserRow extends StatelessWidget {
   static bool _canOpenInHub(ModuleItem module, ModuleHostMode mode) =>
       mode != ModuleHostMode.browser && moduleDestination(module) != null;
 
-  /// The name the module's navigation entry gives it, or its id.
+  /// The name the module's navigation entry gives it, which the list repeats while the
+  /// module is off, or its id.
   static String nameOf(ModuleItem module) =>
-      moduleDestination(module)?.name ?? module.id;
+      moduleDestination(module)?.name ?? module.name ?? module.id;
 
   static String _iconOf(ModuleItem module) =>
       moduleDestination(module)?.icon ??
@@ -453,8 +454,8 @@ class _ModuleRowHeader extends StatelessWidget {
   }
 }
 
-/// A module the household has off, with the action that turns it on. It has no surface yet, so
-/// its id stands in for its name. Needs the Stube theme above it.
+/// A module the household has off, with the action that turns it on. It has no surface yet; a
+/// server that sends no name has its id stand in. Needs the Stube theme above it.
 class _OffModuleRow extends StatefulWidget {
   const _OffModuleRow({required this.module, required this.turnOn, super.key});
 
@@ -470,6 +471,8 @@ class _OffModuleRowState extends State<_OffModuleRow> {
   String? _error;
 
   String get _name {
+    final name = widget.module.name;
+    if (name != null) return name;
     final id = widget.module.id;
     return '${id[0].toUpperCase()}${id.substring(1)}';
   }
