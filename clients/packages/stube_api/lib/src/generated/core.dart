@@ -388,6 +388,40 @@ class CoreApi {
   /// listMySessions
   Future<void> listMySessions() => _client.get<void>('/api/v1/me/sessions');
 
+  /// listNotifications
+  Future<NotificationList> listNotifications({
+    bool? unread,
+    String? category,
+    int? limit,
+    String? cursor,
+  }) => _client.get<NotificationList>(
+    '/api/v1/notifications',
+    query: {
+      'unread': unread?.toString(),
+      'category': category?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    decode: (json) => NotificationList.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listNotifications, all pages.
+  Stream<NotificationItem> listNotificationsAll({
+    bool? unread,
+    String? category,
+    int? limit,
+    String? cursor,
+  }) => _client.pages(
+    '/api/v1/notifications',
+    query: {
+      'unread': unread?.toString(),
+      'category': category?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    item: (json) => NotificationItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listPersonalAccessTokens
   Future<void> listPersonalAccessTokens() =>
       _client.get<void>('/api/v1/me/tokens');

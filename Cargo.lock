@@ -5662,13 +5662,17 @@ dependencies = [
 name = "stube-notify"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "serde",
  "serde_json",
  "sqlx",
  "stube-db",
  "stube-identity",
  "stube-sdk",
+ "time",
  "tokio",
+ "url",
+ "utoipa",
  "uuid",
 ]
 

@@ -458,6 +458,7 @@ mod tests {
                 &stube_authz::http::ApiHandle::default(),
                 &crate::objects::ApiHandle::default(),
                 &stube_search::ApiHandle::default(),
+                &stube_notify::http::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
                 None,
             )))

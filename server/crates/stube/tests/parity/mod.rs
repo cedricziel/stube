@@ -209,6 +209,87 @@ impl Fixture {
         global_id
     }
 
+    /// One unread notification of `kind`, as `Notify::send` stores it.
+    pub async fn seed_notification(
+        &self,
+        recipient: AccountId,
+        kind: &str,
+        subject: Option<&GlobalId>,
+    ) -> Uuid {
+        let id = Uuid::now_v7();
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "notify.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.notifications \
+               (household_id, id, account_id, kind, category, title, body, subject) \
+             VALUES ($1, $2, $3, $4, 'news', 'Something happened', '', $5)",
+        )
+        .bind(self.home)
+        .bind(id)
+        .bind(recipient)
+        .bind(kind)
+        .bind(subject.map(ToString::to_string))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    /// Grants the fixture account `view` on `note` again.
+    pub async fn share_note(&self, note: &GlobalId) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "notify.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.authz_tuples \
+               (id, household_id, object_type, object_id, relation, subject_type, \
+                subject_id, created_at) \
+             VALUES ($1, $2, 'notes/note', $3, 'viewer', 'core/account', $4, now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.home)
+        .bind(note.uuid())
+        .bind(self.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// A first-party token for the fixture account that names no household.
+    pub fn instance_token(&self, scopes: &str) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": self.account.to_string(),
+            "aud": format!("http://{}/api", self.addr), "exp": now + 600, "iat": now,
+            "jti": Uuid::now_v7(), "client_id": CLIENT, "scope": scopes,
+            "kind": "user", "sid": Uuid::now_v7(), "auth_time": now,
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
+    /// Takes every grant on `note` away.
+    pub async fn unshare_note(&self, note: &GlobalId) {
+        let mut tx = ModuleTxSource::core(self.db.db().clone())
+            .begin(&TxScope::for_job(self.home, "notify.test"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "DELETE FROM core.authz_tuples WHERE object_type = 'notes/note' AND object_id = $1",
+        )
+        .bind(note.uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Inserts one activity for an object visible to the fixture account.
     pub async fn seed_activity(
         &self,

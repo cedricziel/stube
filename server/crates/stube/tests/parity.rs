@@ -29,6 +29,7 @@ const CASES: &[&str] = &[
     "core_resolve",
     "core_search",
     "core_activity",
+    "core_list_notifications",
     "core_list_shares",
     "core_share",
     "core_update_share",
@@ -421,6 +422,41 @@ async fn core_activity_matches_rest() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn core_list_notifications_matches_rest() {
+    let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+    let note = f.seed_search_note("Seen", "body").await;
+    for subject in [Some(&note), None] {
+        notify(&f, f.account, subject).await;
+    }
+    let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+    let rest = f.rest(&user(&f), "GET", "/api/v1/notifications?unread=true", None);
+    let mcp = f.mcp_call(&token, "core_list_notifications", &json!({"unread": true}));
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(
+        rest.body["items"].as_array().unwrap().len(),
+        2,
+        "{}",
+        rest.text
+    );
+    assert_eq!(rest.body["unread_count"], 2);
+    let mut mcp_body = mcp.structured().clone();
+    let mut rest_body = rest.body;
+    // The note resolver stamps the time of the call.
+    for body in [&mut mcp_body, &mut rest_body] {
+        for item in body["items"].as_array_mut().unwrap() {
+            if let Some(subject) = item["subject"].as_object_mut() {
+                subject.remove("updated_at");
+            }
+        }
+    }
+    assert_eq!(mcp_body, rest_body);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn core_activity_clamps_an_oversized_limit_like_rest() {
     let f = Fixture::new().await;
     let item = create_item(&f, &user(&f), "Activity item");
@@ -472,8 +508,49 @@ async fn no_search_admin_tools_listed() {
     f.stop().await;
 }
 
+/// One unread notice of kind `notes.new` for `recipient`, as a module would have sent it.
+async fn notify(
+    f: &Fixture,
+    recipient: stube_sdk::AccountId,
+    subject: Option<&stube_sdk::GlobalId>,
+) -> uuid::Uuid {
+    f.seed_notification(recipient, "notes.new", subject).await
+}
+
 mod mcp {
     mod tests {
+        #[tokio::test(flavor = "multi_thread")]
+        async fn agent_sees_only_its_accounts_notifications() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            super::super::notify(&f, f.account, None).await;
+            let other = f
+                .other_member_agent_token("core:read notes:read", "/mcp")
+                .await;
+
+            let response = f.mcp_call(&other, "core_list_notifications", &json!({}));
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.structured()["items"], json!([]));
+            assert_eq!(response.structured()["unread_count"], 0);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn agent_does_not_see_a_hidden_item() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let note = f.seed_search_note("Private", "body").await;
+            super::super::notify(&f, f.account, Some(&note)).await;
+            f.unshare_note(&note).await;
+            let token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+            let response = f.mcp_call(&token, "core_list_notifications", &json!({}));
+
+            assert_eq!(response.status, 200, "{}", response.text);
+            assert_eq!(response.structured()["items"], json!([]));
+            assert_eq!(response.structured()["unread_count"], 0);
+            f.stop().await;
+        }
+
         use super::super::parity::{Fixture, SearchNotes, create_item, item_id};
         use serde_json::json;
         use stube_sdk::time::Duration;

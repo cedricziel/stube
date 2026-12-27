@@ -2573,6 +2573,105 @@ class MyHouseholds {
   };
 }
 
+/// Who did what a notification tells of.
+class NotificationActor {
+  const NotificationActor({required this.id, this.name});
+
+  factory NotificationActor.fromJson(Map<String, dynamic> json) =>
+      NotificationActor(
+        id: json['id'] as String,
+        name: json['name'] == null ? null : json['name'] as String,
+      );
+
+  final String id;
+  final String? name;
+  Map<String, dynamic> toJson() => {'id': id, if (name != null) 'name': name!};
+}
+
+/// One notification.
+class NotificationItem {
+  const NotificationItem({
+    this.actor,
+    required this.body,
+    required this.category,
+    required this.createdAt,
+    required this.id,
+    required this.kind,
+    this.readAt,
+    this.subject,
+    required this.title,
+  });
+
+  factory NotificationItem.fromJson(Map<String, dynamic> json) =>
+      NotificationItem(
+        actor: json['actor'] == null
+            ? null
+            : NotificationActor.fromJson(json['actor'] as Map<String, dynamic>),
+        body: json['body'] as String,
+        category: json['category'] as String,
+        createdAt: json['created_at'] as String,
+        id: json['id'] as String,
+        kind: json['kind'] as String,
+        readAt: json['read_at'] == null ? null : json['read_at'] as String,
+        subject: json['subject'] == null
+            ? null
+            : SummaryDto.fromJson(json['subject'] as Map<String, dynamic>),
+        title: json['title'] as String,
+      );
+
+  final NotificationActor? actor;
+  final String body;
+  final String category;
+  final String createdAt;
+  final String id;
+  final String kind;
+  final String? readAt;
+  final SummaryDto? subject;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    if (actor != null) 'actor': actor!.toJson(),
+    'body': body,
+    'category': category,
+    'created_at': createdAt,
+    'id': id,
+    'kind': kind,
+    if (readAt != null) 'read_at': readAt!,
+    if (subject != null) 'subject': subject!.toJson(),
+    'title': title,
+  };
+}
+
+/// One page of the inbox.
+class NotificationList {
+  const NotificationList({
+    required this.items,
+    this.nextCursor,
+    required this.unreadCount,
+  });
+
+  factory NotificationList.fromJson(Map<String, dynamic> json) =>
+      NotificationList(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => NotificationItem.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+        unreadCount: json['unread_count'] as int,
+      );
+
+  final List<NotificationItem> items;
+  final String? nextCursor;
+  final int unreadCount;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+    'unread_count': unreadCount,
+  };
+}
+
 /// One resolved object, as listings show it.
 class ObjectDto {
   const ObjectDto({
