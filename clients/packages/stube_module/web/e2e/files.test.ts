@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Api, type Backend, CSRF_TOKEN, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
+import { filesHostPage, openFilesHost } from "./files-host.ts";
 import { hostScript, renderHostPage } from "./render-host-page.ts";
 
 const id = (kind: string, n: number): string =>
@@ -502,4 +503,46 @@ describe("the real Files bundle in the host page", () => {
     expect(await other.getByText("Quarterly report.pdf").count()).toBe(0);
     await other.close();
   });
+});
+
+it.each(["owner", "viewer"])("mac_conflict_visible_to_owner_only (%s)", async (role) => {
+  const report = `/api/files/v1/folders/${local(REPORTS)}/sync-report`;
+  const states = ["conflict", "checked"];
+  const host = await startBackend({
+    hostPage: filesHostPage({ route: `/folder/${REPORTS}` }),
+    api(request) {
+      if (request.path === `/api/files/v1/nodes/${local(REPORTS)}/path`)
+        return { body: { items: role === "owner" ? [node(HOME, "Home")] : [] } };
+      if (request.path !== report) return api(request);
+      const state = role === "owner" ? states.shift() : undefined;
+      return state
+        ? { body: { state, received_at: new Date().toISOString(), stale: false } }
+        : { status: 404, body: { type: "urn:stube:problem:not-found", status: 404 } };
+    },
+  });
+  try {
+    const { page: embedded } = await openFilesHost(browser, host, { width: 1200, height: 840 });
+    try {
+      await embedded.getByText("notes.txt", { exact: true }).first().waitFor();
+      const details = embedded.getByRole("button", { name: "Details", exact: true });
+      if ((await details.getAttribute("aria-pressed")) !== "true") await details.click();
+      const check = embedded.getByRole("button", { name: "Check desktop sync" });
+      await embedded.getByRole("button", { name: "Details", exact: true, pressed: true }).waitFor();
+      if (role === "owner") {
+        for (const message of [/^Desktop reported a conflict\./, /^Desktop reported a completed check\./, /^Desktop report unavailable\./]) {
+          await check.click();
+          await embedded.getByText(message).first().waitFor();
+        }
+      } else {
+        expect(await check.count()).toBe(0);
+      }
+      expect(await embedded.getByText(/Desktop reported/).count()).toBe(0);
+      const methods = host.requests.filter((r) => r.path === report).map((r) => r.method);
+      expect(methods).toEqual(role === "owner" ? ["GET", "GET", "GET"] : []);
+    } finally {
+      await embedded.close();
+    }
+  } finally {
+    await host.close();
+  }
 });
