@@ -17,7 +17,8 @@ Everything below needs a person with a device.
 - [ ] **A release build starts** — tests and debug builds are not shrunk, so only a release
       build shows a class or constructor that shrinking removed. Run
       `flutter build apk --release --target-platform android-arm64` in `clients/apps/photos`,
-      install it and open it: the app starts, and `adb logcat -b crash -d` is empty.
+      install it, clear old entries with `adb logcat -b crash -c` and open it: the app starts,
+      and `adb logcat -b crash -d` names no `dev.stube.photos`.
 
 ## App storage and backups (mobile-apps design D3)
 
