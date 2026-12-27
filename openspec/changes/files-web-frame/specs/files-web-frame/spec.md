@@ -132,7 +132,7 @@ Where the caller holds `share` on the root of the space, and the folder's path r
 
 ### Requirement: Access from above is said once
 
-The folder and its ancestors SHALL be asked together. When any of them is shared or has such a link, one line above the list SHALL say so, naming the first of those shared with and counting the others, and rows SHALL show only what an item adds. In a shared space the line SHALL say "Everyone at home can see what's in here", whether or not the caller may share there, but only once it is known that the caller may not share, or the first read of the folder and its ancestors has answered.
+The folder and its ancestors SHALL be asked together. When any of them is shared or has such a link, one line above the list SHALL say so, naming the first of those shared with and counting the others, and rows SHALL show only what an item adds.
 
 #### Scenario: A shared parent
 
@@ -144,6 +144,10 @@ The folder and its ancestors SHALL be asked together. When any of them is shared
 - **WHEN** an ancestor has a view link
 - **THEN** the line says that anyone with the link can see what is in the folder
 
+### Requirement: A shared space says who it is for
+
+In a shared space the line SHALL say who the space is for, "Household members can see what's in here" or "Everyone at home can see what's in here", whether or not the caller may share there, but only once it is known that the caller may not share, or the first read of the folder and its ancestors has answered.
+
 #### Scenario: Family
 
 - **WHEN** a person who may not share opens the Family space
@@ -151,7 +155,7 @@ The folder and its ancestors SHALL be asked together. When any of them is shared
 
 ### Requirement: Never an empty cell for an unknown answer
 
-Rows SHALL be asked about at most 100 at a time, those in view first, following each answer to its last page. A row not answered yet SHALL say it is loading. If the permission check or a read fails there SHALL be no column and no line at all, in a shared space too. A change of sharing in Details SHALL be reflected without reloading the window.
+Where no column shows, in the grid and in a list narrower than 560 px, no row SHALL be asked about. Rows SHALL be asked about at most 100 at a time, those in view first, following each answer to its last page. A row not answered yet SHALL say it is loading. If the permission check or a read fails there SHALL be no column and no line at all, in a shared space too. A change of sharing in Details SHALL be reflected without reloading the window.
 
 #### Scenario: A long folder
 
@@ -172,3 +176,31 @@ Rows SHALL be asked about at most 100 at a time, those in view first, following 
 
 - **WHEN** a person shares a file or makes a link for it in Details
 - **THEN** its row shows it
+
+#### Scenario: A narrow list
+
+- **WHEN** a person opens a shared folder in a list narrower than 560 px
+- **THEN** only the folder and its ancestors are asked about
+
+### Requirement: A wider share is still said
+
+A share that reaches further than the line says, or than a share above it, SHALL still be said. Of a household's members and everyone at home, the wider one SHALL count.
+
+#### Scenario: A members-only space
+
+- **WHEN** a person opens a space made for members, holding a folder shared with everyone at home
+- **THEN** the line says "Household members can see what's in here. Also shared with everyone at home"
+
+#### Scenario: A wider share inside
+
+- **WHEN** a folder shared with household members holds a file shared with everyone at home
+- **THEN** the file's row says so
+
+### Requirement: The space listing says who a shared space is for
+
+`GET /api/files/v1/spaces` SHALL give each shared space `audience`, `members` or `everyone`, as it was made, and the wider one where both grants stand. A home SHALL have none.
+
+#### Scenario: A guest
+
+- **WHEN** a guest lists spaces
+- **THEN** each shared space they see says `everyone`

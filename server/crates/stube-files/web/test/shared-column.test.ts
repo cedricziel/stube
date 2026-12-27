@@ -1,11 +1,12 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { axeViolations } from "./axe.ts";
 import {
   FAMILY,
   HOME,
   SPACES,
+  SPACES_PATH,
   fileId,
   filesContext,
   folder,
@@ -79,6 +80,22 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
+const HOUSE = "stube:core:household:00000000-0000-7000-8000-000000000099";
+const houseShare = (id: string, audience: "members" | "everyone") => ({
+  ...share(id, HOUSE),
+  id: `s-${id}-${audience}`,
+  audience,
+});
+/** The spaces, with Family made for `audience`. */
+const familyFor = (audience: "members" | "everyone") => ({
+  [SPACES_PATH]: {
+    items: [
+      { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+      { id: "sp_family", kind: "shared", name: "Family", root: FAMILY, state: "s1", audience },
+    ],
+  },
+});
+
 function open(api: Record<string, unknown>, route = `/folder/${HOME}`, width = 1200) {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
@@ -91,7 +108,11 @@ function open(api: Record<string, unknown>, route = `/folder/${HOME}`, width = 1
   });
   const el = document.createElement("div");
   document.body.append(el);
-  const ctx = filesContext({ route, api: { ...SPACES, ...members, ...api } });
+  const ctx = filesContext({
+    route,
+    api: { ...SPACES, ...members, ...api },
+    session: { householdId: HOUSE },
+  });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   return { el, ctx };
@@ -214,6 +235,107 @@ describe("Who can see what", () => {
       expect(line(el)).toBe("Everyone at home can see what's in here");
     });
     expect(heading(el)).toBeNull();
+  });
+
+  it("words_familys_line_by_who_the_space_is_for", async () => {
+    const family = node(FAMILY, "");
+    const { el } = open(
+      {
+        ...familyFor("members"),
+        ...folder(family, [TAXES]),
+        "POST /api/v1/authz/check": { allowed: false },
+      },
+      `/folder/${FAMILY}`,
+    );
+
+    await until(() => {
+      expect(line(el)).toBe("Household members can see what's in here");
+    });
+  });
+
+  it("says_when_something_reaches_further_than_a_members_space", async () => {
+    const family = node(FAMILY, "");
+    const { el } = open(
+      {
+        ...familyFor("members"),
+        ...folder(family, [LEASE, TAXES]),
+        ...mayShare,
+        ...about([FAMILY], [houseShare(FAMILY, "everyone")]),
+        ...about([LEASE.id, TAXES.id], [houseShare(TAXES.id, "members")]),
+      },
+      `/folder/${FAMILY}`,
+    );
+
+    await until(() => {
+      expect(line(el)).toBe(
+        "Household members can see what's in here. Also shared with everyone at home",
+      );
+    });
+    await until(() => {
+      expect(heading(el)).not.toBeNull();
+      expect(said(cell(el, TAXES.id))).toBe("");
+    });
+  });
+
+  it("keeps_a_wider_household_share_on_the_row", async () => {
+    const inside = [LEASE, PLAIN, TAXES];
+    const { el } = open(
+      {
+        ...folder(DOCS, inside, [ROOT]),
+        ...mayShare,
+        ...about([HOME, DOCS.id], [houseShare(DOCS.id, "members")]),
+        ...about(
+          inside.map((n) => n.id),
+          [
+            houseShare(LEASE.id, "members"),
+            // Both on one item: the wider one is what counts.
+            houseShare(TAXES.id, "everyone"),
+            houseShare(TAXES.id, "members"),
+          ],
+        ),
+      },
+      `/folder/${DOCS.id}`,
+    );
+
+    await until(() => {
+      expect(said(cell(el, TAXES.id))).toBe("Shared with Everyone at home");
+    });
+    expect(said(cell(el, LEASE.id))).toBe("");
+    expect(line(el)).toBe("Everything in here is shared with household members");
+  });
+
+  it("asks_only_about_the_path_where_no_column_shows", async () => {
+    const { el, ctx } = open(
+      { ...folder(ROOT, [TAXES]), ...mayShare, ...about([HOME], [share(HOME, MILA)]) },
+      `/folder/${HOME}`,
+      500,
+    );
+
+    await until(() => {
+      expect(line(el)).toBe("Everything in here is shared with Mila Kim");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ctx.calls.api.filter((call) => call.includes(encodeURIComponent(TAXES.id)))).toEqual([]);
+  });
+
+  it("keeps_reading_the_members_after_the_folder_is_left", async () => {
+    const { el, ctx } = open({
+      ...folder(ROOT, [DOCS]),
+      ...folder(DOCS, [TAXES], [ROOT]),
+      ...mayShare,
+      ...about([HOME], [share(HOME, BEN)]),
+    });
+    const fetch = vi.spyOn(ctx.api, "fetch");
+    const asked = () => fetch.mock.calls.find(([path]) => path.includes("/household/members"));
+
+    await until(() => {
+      expect(asked()).toBeDefined();
+    });
+    fireEvent.dblClick(one(row(el, DOCS.id)?.closest('[role="option"]')));
+    await until(() => {
+      expect(row(el, TAXES.id)).not.toBeNull();
+    });
+    expect(asked()?.[1]?.signal?.aborted).toBe(false);
   });
 
   it("shows_neither_column_nor_line_when_a_request_fails", async () => {
