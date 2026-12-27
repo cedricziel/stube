@@ -19,6 +19,7 @@ use axum::routing::{delete, get, patch, post};
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
 use stube_sdk::http::{HouseholdPrincipal, Json as Body};
+use stube_sdk::mcp::ToolReplay;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
@@ -89,7 +90,7 @@ pub enum Audience {
 }
 
 /// One resolved object, as listings show it.
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 pub struct ObjectDto {
     /// The object's global ID.
     pub id: String,
@@ -116,7 +117,7 @@ pub struct ObjectDto {
 }
 
 /// One share.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
 pub struct ShareItem {
     /// The share id, `stube:core:share:<tuple uuid>`.
     pub id: String,
@@ -212,33 +213,49 @@ pub async fn create(
     principal: &Principal,
     request: &ShareRequest,
 ) -> Result<ShareItem, Problem> {
+    create_grant(ctx, api, principal, request, None).await
+}
+
+pub(crate) async fn create_grant(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    request: &ShareRequest,
+    replay: Option<&ToolReplay>,
+) -> Result<ShareItem, Problem> {
     refuse_link(principal)?;
     let household = principal
         .household_id()
         .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
     let object = parse_object(&request.object)?;
-    if !module_enabled(ctx, household, &object).await? {
-        return Err(Problem::core(CoreProblem::NotFound));
+    let scope = TxScope::from_principal(principal)?;
+    if replay.is_some() {
+        if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
+            || request.subject.parse::<AccountId>().is_err()
+            || !matches!(request.role.as_str(), "viewer" | "editor")
+            || request.expires_at.is_some()
+        {
+            return Err(subject_invalid());
+        }
+        // Check before resolving even a missing object. Release the connection
+        // while the module resolver runs, then lock live approval through commit.
+        let mut tx = ctx.begin(&scope).await?;
+        crate::links::require_share_write(tx.conn(), household, principal, &object, "core_share")
+            .await?;
+        tx.rollback().await?;
     }
-    let global = GlobalId::try_from(&object).map_err(|_| Problem::core(CoreProblem::NotFound))?;
-    let summaries = api
-        .objects()?
-        .resolve(principal, std::slice::from_ref(&global))
-        .await?;
-    let summary = summaries
-        .into_iter()
-        .find(|summary| summary.id == global)
-        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let summary = resolve_for_share(ctx, api, principal, household, &object).await?;
     let subject = parse_subject_with_audience(&request.subject, household, request.audience)?;
     let expires_at = parse_expiry(request.expires_at.as_deref())?;
     let role = member_role(api.engine(), &object, &request.role)?;
-    let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
+    if replay.is_some() {
+        write::lock_household(tx.conn(), household).await?;
+        crate::links::require_share_write(tx.conn(), household, principal, &object, "core_share")
+            .await?;
+    }
     guard_object_writes(&mut tx, &object);
-    api.engine()
-        .access(&mut tx, principal, "share", &object)
-        .await?
-        .require()?;
+    require_share(&mut tx, api, principal, &object).await?;
     if !api
         .engine()
         .check(&mut tx, principal, &role.implies, &object)
@@ -247,6 +264,10 @@ pub async fn create(
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     validate_subject(&mut tx, household, &subject).await?;
+    if let Some(ToolReplay::Stored(value)) = replay {
+        tx.commit().await?;
+        return serde_json::from_value(value.clone()).map_err(|error| Problem::internal(&error));
+    }
     let written = write::replace_share(
         &mut tx,
         api.engine().schema(),
@@ -257,6 +278,11 @@ pub async fn create(
         expires_at,
     )
     .await?;
+    if replay.is_some() && written.replaced {
+        // REST permits replacement. Roll back the entire attempted change for MCP.
+        tx.rollback().await?;
+        return Err(Problem::core(CoreProblem::Conflict));
+    }
     let created_by = principal.account_id();
     let version = update::etag(
         written.id,
@@ -291,8 +317,33 @@ pub async fn create(
         };
         events::publish(api.events(), &mut tx, type_, written.id, &share).await?;
     }
+    if let Some(replay) = replay {
+        let value = serde_json::to_value(&dto).map_err(|error| Problem::internal(&error))?;
+        replay.complete(&mut tx, &value).await?;
+    }
     tx.commit().await?;
     Ok(dto)
+}
+
+async fn resolve_for_share(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    household: HouseholdId,
+    object: &ObjectRef,
+) -> Result<stube_sdk::ObjectSummary, Problem> {
+    if !module_enabled(ctx, household, object).await? {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let global = GlobalId::try_from(object).map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    let summaries = api
+        .objects()?
+        .resolve(principal, std::slice::from_ref(&global))
+        .await?;
+    summaries
+        .into_iter()
+        .find(|summary| summary.id == global)
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
 }
 
 /// `GET /shares`: the shares of `object`, of each of `objects` the caller may share, or
@@ -334,6 +385,9 @@ pub async fn list(
     let rows = match (&query.object, &query.objects, query.subject.as_deref()) {
         (Some(object), None, None) => {
             let object = parse_object(object)?;
+            if principal.kind() == PrincipalKind::Agent {
+                require_files_read(&mut tx, household, principal, &object).await?;
+            }
             if !module_enabled(ctx, household, &object).await? {
                 return Err(Problem::core(CoreProblem::NotFound));
             }
@@ -391,6 +445,16 @@ pub async fn list(
     Ok(SharesPage { items, next_cursor })
 }
 
+/// The account grant named by an MCP confirmation.
+#[derive(Debug, Deserialize)]
+pub struct DirectGrant {
+    pub(crate) id: String,
+    object: GlobalId,
+    subject: AccountId,
+    role: String,
+    etag: String,
+}
+
 /// `DELETE /shares/{id}`: revokes a share.
 ///
 /// # Errors
@@ -404,6 +468,18 @@ pub async fn revoke(
     principal: &Principal,
     id: &str,
 ) -> Result<(), Problem> {
+    revoke_grant(ctx, api, principal, id, None)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn revoke_grant(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    id: &str,
+    confirmed: Option<(&DirectGrant, &ToolReplay)>,
+) -> Result<serde_json::Value, Problem> {
     refuse_link(principal)?;
     let household = principal
         .household_id()
@@ -413,16 +489,39 @@ pub async fn revoke(
     let mut tx = ctx.begin(&scope).await?;
     // Read under the lock: the tuple is removed by its role, which must be the one it has.
     write::lock_household(tx.conn(), household).await?;
+    let missing = || Problem::core(CoreProblem::NotFound);
+    // The confirmed object survives deletion in the replay-bound arguments.
+    if let Some((grant, replay)) = confirmed {
+        let object = ObjectRef::from(&grant.object);
+        crate::links::require_share_write(tx.conn(), household, principal, &object, "core_unshare")
+            .await?;
+        if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
+            || !module_enabled(ctx, household, &object).await?
+        {
+            return Err(missing());
+        }
+        guard_object_writes(&mut tx, &object);
+        require_share(&mut tx, api, principal, &object).await?;
+        if let ToolReplay::Stored(value) = replay {
+            tx.commit().await?;
+            return Ok(value.clone());
+        }
+    }
     let row = update::stored(&mut tx, api, household, tuple).await?;
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
-    let direct = row.subject_type == "core/account"
-        && row.subject_relation.is_none()
-        && principal.account_id().map(|a| a.uuid()) == Some(row.subject_id);
-    if !direct {
-        api.engine()
-            .access(&mut tx, principal, "share", &object)
-            .await?
-            .require()?;
+    let account = row.subject_type == "core/account" && row.subject_relation.is_none();
+    if let Some((grant, _)) = confirmed {
+        if !account
+            || object != ObjectRef::from(&grant.object)
+            || row.subject_id != grant.subject.uuid()
+        {
+            return Err(missing());
+        }
+        if grant.role != row.relation || grant.etag != quoted(&row.etag()) {
+            return Err(Problem::core(CoreProblem::PreconditionFailed));
+        }
+    } else if !account || principal.account_id().map(|a| a.uuid()) != Some(row.subject_id) {
+        require_share(&mut tx, api, principal, &object).await?;
     }
     let key = row.key();
     let removed = write::write(
@@ -444,7 +543,62 @@ pub async fn revoke(
         };
         events::publish(api.events(), &mut tx, events::SHARE_DELETED, tuple, &share).await?;
     }
+    let mut result = serde_json::Value::Null;
+    if let Some((grant, replay)) = confirmed {
+        let objects = std::slice::from_ref(&object);
+        let view = api
+            .engine()
+            .check_batch_as(&mut tx, grant.subject, "view", objects)
+            .await?;
+        let edit = api
+            .engine()
+            .check_batch_as(&mut tx, grant.subject, "edit", objects)
+            .await?;
+        result = serde_json::json!({
+            "revoked": true,
+            "can_view_at_revocation": view[0],
+            "can_edit_at_revocation": edit[0],
+        });
+        replay.complete(&mut tx, &result).await?;
+    }
     tx.commit().await?;
+    Ok(result)
+}
+
+async fn require_share(
+    tx: &mut HouseholdTx,
+    api: &Api,
+    principal: &Principal,
+    object: &ObjectRef,
+) -> Result<(), Problem> {
+    api.engine()
+        .access(tx, principal, "share", object)
+        .await?
+        .require()
+}
+
+// The core tool snapshot alone cannot authorize reading Files with an old token.
+async fn require_files_read(
+    tx: &mut HouseholdTx,
+    household: HouseholdId,
+    principal: &Principal,
+    object: &ObjectRef,
+) -> Result<(), Problem> {
+    let forbidden = || Problem::core(CoreProblem::Forbidden);
+    let scopes = principal.scopes();
+    if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
+        || !(scopes.has("files:read") || scopes.has("files:write"))
+    {
+        return Err(forbidden());
+    }
+    sqlx::query("SELECT 1 FROM core.mcp_approvals
+        WHERE household_id = $1 AND account_id = $2 AND client_id = $3
+        AND revoked_at IS NULL AND 'core_list_shares' = ANY(tool_snapshot)
+        AND scopes && ARRAY['core:read','core:write'] AND scopes && ARRAY['files:read','files:write']")
+        .bind(household).bind(principal.account_id().ok_or_else(forbidden)?.uuid())
+        .bind(principal.client_id().ok_or_else(forbidden)?.as_str())
+        .fetch_optional(tx.conn()).await.map_err(|error| Problem::internal(&error))?
+        .ok_or_else(forbidden)?;
     Ok(())
 }
 

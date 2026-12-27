@@ -235,14 +235,33 @@ export class Windows {
       });
     }
     const { area } = this.#desktop;
+    this.#resizeRestore = null;
     const restored = { area, windows };
-    this.#setDesktop(this.#compact ? restored : wm.setArea(restored, area));
+    if (this.#compact) {
+      this.#setDesktop(restored);
+      return;
+    }
+    const shown = wm.contain(restored, area);
+    this.#setDesktop(shown);
+    if (shown.windows.some((w, i) => moved(w, windows[i]))) {
+      // Where they were saved returns once the area holds it again.
+      const extent = geometryExtent(windows);
+      this.#resizeRestore = {
+        area: {
+          width: Math.max(area.width, extent.width),
+          height: Math.max(area.height, extent.height),
+        },
+        windows,
+      };
+    }
   }
 
   /** Applies a viewport resize while retaining the geometry to restore when the area grows. */
   resizeArea(area: wm.Size): void {
     if (this.#compact) return;
     let base = this.#desktop;
+    const smaller =
+      area.width < base.area.width || area.height < base.area.height;
     const saved = this.#resizeRestore;
     if (
       saved &&
@@ -251,13 +270,11 @@ export class Windows {
     ) {
       base = { ...base, area: saved.area, windows: saved.windows };
       this.#resizeRestore = null;
-    } else if (
-      !saved &&
-      (area.width < base.area.width || area.height < base.area.height)
-    ) {
+    } else if (!saved && smaller) {
       this.#resizeRestore = { area: base.area, windows: base.windows };
     }
-    this.#setDesktop(wm.setArea(base, area), false);
+    const place = smaller && this.#resizeRestore ? wm.contain : wm.setArea;
+    this.#setDesktop(place(base, area), false);
   }
 
   focus(id: string): void {
@@ -504,9 +521,15 @@ export class Windows {
     this.#emit();
   }
 
-  #setDesktop(desktop: wm.Desktop, clearResizeRestore = true): void {
+  #setDesktop(desktop: wm.Desktop, carry = true): void {
+    if (carry && this.#resizeRestore) {
+      this.#resizeRestore = carried(
+        this.#resizeRestore,
+        this.#desktop,
+        desktop,
+      );
+    }
     this.#desktop = desktop;
-    if (clearResizeRestore) this.#resizeRestore = null;
     // Focusing another window ends a keyboard move or resize where it is.
     const adjust = this.#adjust;
     if (adjust && wm.focused(desktop)?.id !== adjust.id) {
@@ -527,6 +550,42 @@ export class Windows {
   #emit(): void {
     for (const cb of this.#changes) cb();
   }
+}
+
+/** Whether two states of a window differ in the geometry that is saved. */
+function moved(a: wm.WindowState, b: wm.WindowState | undefined): boolean {
+  const from = b?.snapped?.restore ?? b?.rect;
+  const to = a.snapped?.restore ?? a.rect;
+  return (
+    a.snapped?.zone !== b?.snapped?.zone ||
+    to.x !== from?.x ||
+    to.y !== from.y ||
+    to.width !== from.width ||
+    to.height !== from.height
+  );
+}
+
+/**
+ * The saved geometry after a change: a window that was moved, resized or snapped keeps its new
+ * place, any other still returns to the saved one.
+ */
+function carried<Saved extends { readonly windows: readonly wm.WindowState[] }>(
+  saved: Saved,
+  from: wm.Desktop,
+  to: wm.Desktop,
+): Saved {
+  return {
+    ...saved,
+    windows: to.windows.map((window) => {
+      const before = from.windows.find((w) => w.id === window.id);
+      const kept = saved.windows.find((w) => w.id === window.id);
+      return kept &&
+        before?.rect === window.rect &&
+        before.snapped === window.snapped
+        ? { ...window, rect: kept.rect, snapped: kept.snapped }
+        : window;
+    }),
+  };
 }
 
 function geometryExtent(windows: readonly wm.WindowState[]): wm.Size {

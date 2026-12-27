@@ -188,8 +188,13 @@ impl BlobStore {
         self.inner.tx.begin(scope).await.map_err(problem)
     }
 
-    /// A transaction over the rows of every household, for the instance jobs.
-    pub(crate) async fn instance_tx(&self) -> Result<InstanceTx, BlobError> {
+    /// A transaction over the rows of every household, for the instance jobs and the
+    /// core services that count across households.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    pub async fn instance_tx(&self) -> Result<InstanceTx, BlobError> {
         self.inner
             .db
             .instance_tx()
@@ -217,6 +222,15 @@ impl BlobStore {
         owner: &GlobalId,
     ) -> Result<bool, BlobError> {
         crate::refs::references(tx, hash, owner).await
+    }
+
+    /// Drops every reference of `owner`, for the core's own owners.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    pub async fn release(&self, tx: &mut HouseholdTx, owner: &GlobalId) -> Result<(), BlobError> {
+        crate::refs::release(tx, owner, None).await.map(|_| ())
     }
 
     /// Commits staged content: stores it once per household, marks it present, claims

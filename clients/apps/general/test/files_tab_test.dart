@@ -207,6 +207,17 @@ void main() {
     await idle(tester);
   }
 
+  testWidgets('Mac Settings opens the checked copy page', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    final tile = find.text('Checked folder copy');
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Checked folder copy'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   Future<void> openFiles(WidgetTester tester) async {
     await tester.tap(inBar('Files'));
     await idle(tester);

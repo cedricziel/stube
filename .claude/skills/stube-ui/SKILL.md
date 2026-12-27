@@ -88,7 +88,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
-| `SharePanel`  | Who has access to an object, shared with household members or by view link; takes the window's `ctx`.              |
+| `SharePanel`  | Who has access to an object, shared with household members or by view link; takes the window's `ctx`. Files uses `changeRoles="members"` for versioned direct grants.              |
 | `Table`       | Tabular data with sorting, debounced filters, selection, summary, export, cursor paging, rich cells and row actions. |
 | `Stat`        | One KPI: label, formatted value, optional unit, delta and hint; `card`, `inline` or `compact`.                     |
 | `StatGrid`    | A `2`/`3`/`4`-column grid of `Stat` tiles that wraps on narrow screens.                                            |
@@ -185,7 +185,13 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 
 Music uses one bundle for the desktop and Hub. A track route is `/track/<global ID>` inside the window. Keep the ID intact for Music’s `IdPath` reads. Fetch details again on opening and focus, clear metadata on denial and test the phone layout with `pnpm exec vitest run --project music`.
 
+## Mac checked copies
+
+Keep Settings → Checked folder copy on the signed-in account route. Use DesktopFolder.contents and original for paged listings and streamed reads. Pass the route lifetime’s abort trigger through listings and downloads. Stop it on account changes and route exit so only the traversal unwinds the native stack. Verify reopened bytes through the checked channel. Keep the picker grant and local files separate from offline pairing.
+
 ## Mac offline folder
+
+Keep foreground and network recovery checks in the signed-in module shell. Pass signals through `MacReconnect` so they share journal access with manual checks. Cancel on inactivity, household switch or sign-out. Test foreground recovery outside Settings in `test/module_shell_test.dart` and preserve open reviews in `test/mac_folder_test.dart`.
 
 Keep the local stop available from Hub Settings even when Files is unavailable. Use the account route guard and the sandboxed offline channel. Keep pending counts local to the account and binding. A last check is not proof of upload. Run core’s `test/mac_journal_test.dart`, General’s `test/mac_folder_test.dart` and verify Finder and exclusive installation on macOS.
 
@@ -231,3 +237,7 @@ On the web, Photos → Phone backups opens the same account reports in a dialog.
 For a native Files export, inject `SaveDialog` from the host. General and iOS Photos share `package:stube_module/platform_save_dialog.dart`. Stage a complete file in its private scratch directory, recheck the session before opening the picker and clean up on every outcome. Only a confirmed save counts as success.
 
 Web Photos keeps assistant suggestions behind **Albums → Review suggestion**. Use the shared Dialog, show the full album ID and signed-in context, and recheck the suggestion before local navigation. Opening an album never starts Download.
+
+## Guest Files requests
+
+Apple Hub opens `GuestPage` from `ServerConnectScreen.onGuestUpload`. Use a fresh anonymous client and require origin confirmation before redemption. Keep links out of navigation, server history, diagnostics and member clients. Exercise `guest_page_test.dart` and `guest_request_test.dart` in General.

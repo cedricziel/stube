@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/desktop_folder.dart' show DesktopFolder;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart' show accountUploader, uploadHttpClient;
 import 'package:stube_module/module_web_view.dart'
@@ -19,6 +21,7 @@ import 'package:stube_module/stube_module.dart'
 import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
+import '../checked_copy.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../household_members_page.dart';
@@ -147,6 +150,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
   Route<void>? _accountRoute;
+  CheckedCopyLifetime? _copyLifetime;
   Route<void>? _modulesRoute;
   Route<void>? _linkRoute;
   NavigatorState? _navigator;
@@ -206,10 +210,80 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Changes whenever a mount's mode or route changes, for Settings → Modules.
   final _mountChanges = ValueNotifier<int>(0);
 
+  static const _network = MethodChannel('dev.stube.general/reconnect');
+  final _mac = defaultTargetPlatform == TargetPlatform.macOS;
+  MacReconnect? _reconnect;
+  bool _ended = false;
+  bool _checking = false;
+  bool _checkPending = false;
+
+  void _stopChecks({bool keepPending = false}) {
+    if (!keepPending) _checkPending = false;
+    _reconnect?.stop();
+    _reconnect = null;
+  }
+
+  void _checkFolder() {
+    if (!_mac ||
+        !mounted ||
+        _ended ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    // A cancelled pass still owns the journal until its last native call
+    // returns. Remember one signal for the newly active household.
+    if (_switching != null || (_checking && _reconnect == null)) {
+      _checkPending = true;
+      return;
+    }
+    if (_checking) return;
+    final session = widget.session;
+    final home = session.tokens.household;
+    if (home == null || !_isCurrentHousehold(home)) return;
+    final pass = _reconnect ??= MacReconnect(
+      session: session,
+      household: home,
+      storage: widget.sessions.durableFor(session),
+      httpClient: widget.httpClient,
+      isCurrent: () =>
+          _isCurrentHousehold(home) && identical(widget.session, session),
+      onAuthenticationFailure: _endSession,
+    );
+    _checking = true;
+    unawaited(
+      pass.check().whenComplete(() {
+        _checking = false;
+        _resumePendingCheck();
+      }),
+    );
+  }
+
+  void _resumePendingCheck() {
+    if (!_checkPending) return;
+    _checkPending = false;
+    _checkFolder();
+  }
+
+  @override
+  void didUpdateWidget(ModuleShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.session, oldWidget.session)) {
+      _copyLifetime?.stop();
+      _stopChecks();
+      _ended = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (_mac) {
+      _network.setMethodCallHandler((call) async {
+        if (call.method == 'online') _checkFolder();
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkFolder());
+    }
     widget.incomingLinks?.addListener(_linksChanged);
     _modules.addListener(_linksChanged);
     unawaited(widget.webSession.settle());
@@ -222,6 +296,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _copyLifetime?.stop();
+    _stopChecks();
+    if (_mac) _network.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     widget.incomingLinks?.removeListener(_linksChanged);
     _modules.removeListener(_linksChanged);
@@ -453,7 +530,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
-  void _openAccountPage({MyHousehold? household, bool offline = false}) {
+  void _openAccountPage({
+    MyHousehold? household,
+    bool offline = false,
+    bool copy = false,
+  }) {
     final home = widget.session.tokens.household;
     if (_accountRoute != null) return;
     if (household != null && !_isCurrentHousehold(household.id)) return;
@@ -468,8 +549,26 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         !_signingOut &&
         _switching == null &&
         (household == null || _isCurrentHousehold(household.id));
+    final lifetime = _copyLifetime = copy ? CheckedCopyLifetime() : null;
+    bool copying() =>
+        lifetime != null &&
+        !lifetime.stopped &&
+        current() &&
+        home != null &&
+        _isCurrentHousehold(home);
     route = MaterialPageRoute<void>(
-      builder: (context) => offline && home != null
+      builder: (context) => lifetime != null
+          ? CheckedCopyPage(
+              lifetime: lifetime,
+              source: DesktopFolder.forSession(
+                session,
+                httpClient: widget.httpClient,
+                isCurrent: copying,
+                onAuthenticationFailure: _endSession,
+              ),
+              active: copying,
+            )
+          : offline && home != null
           ? MacFolderPage(
               storage: widget.sessions.durableFor(session),
               session: session,
@@ -500,7 +599,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _accountRoute = route;
     unawaited(
       navigator.push(route).whenComplete(() {
-        if (_accountRoute == route) _accountRoute = null;
+        lifetime?.stop();
+        if (_accountRoute == route) {
+          _accountRoute = null;
+          _copyLifetime = null;
+        }
       }),
     );
   }
@@ -879,9 +982,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return message;
   }
 
-  /// Drops every link that waits, is being checked or waits for the person to review, from either
-  /// intake: the household or account it was meant for is going away.
-  void _dropLinks() {
+  /// Stop work tied to the departing household or account.
+  void _dropAccountWork() {
+    _copyLifetime?.stop();
     _searchQuery = '';
     _intakeRun++;
     widget.incomingLinks?.clear();
@@ -1155,14 +1258,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _checkFolder();
       if (_open == 'music') unawaited(_mounts[_open]?.refreshRoute());
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
+    } else {
+      _stopChecks();
     }
   }
 
   Future<void> _endSession(AccountSession session) async {
-    _dropLinks();
+    _ended = true;
+    _stopChecks();
+    _dropAccountWork();
     _retireMounts();
     final custom = widget.onAuthenticationFailure;
     if (custom != null) return custom(session);
@@ -1213,7 +1321,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
-    _dropLinks();
+    _stopChecks(keepPending: true);
+    _dropAccountWork();
     _generation++;
     _retireMounts(notify: false);
     setState(() => _switching = target);
@@ -1256,6 +1365,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           return outcome;
         }
     }
+    _resumePendingCheck();
     // Resume any missed foreground refresh against the household that is active now.
     if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
       unawaited(_refresh());
@@ -1363,7 +1473,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onSignedOut: widget.onSignedOut,
       onSigningOutChanged: (busy) {
         if (busy) {
-          _dropLinks();
+          _stopChecks();
+          _dropAccountWork();
           _retireMounts(notify: false);
         }
         setState(() => _signingOut = busy);
@@ -1418,6 +1529,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               title: 'Offline folder',
               value: 'Keep a private copy on this Mac',
               onTap: () => _openAccountPage(offline: true),
+            ),
+          if (hostsFiles &&
+              defaultTargetPlatform == TargetPlatform.macOS &&
+              widget.session.tokens.household != null)
+            StubeValueTile(
+              title: 'Checked folder copy',
+              value: 'Save and verify a new copy from Home',
+              onTap: () => _openAccountPage(copy: true),
             ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(

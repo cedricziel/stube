@@ -93,11 +93,13 @@ stube-mcp = { path = "server/crates/stube-mcp" }
 stube-ml-proto = { path = "server/crates/stube-ml-proto" }
 stube-music = { path = "server/crates/stube-music" }
 stube-tasks = { path = "server/crates/stube-tasks" }
+stube-image-size = { path = "server/crates/stube-image-size" }
 stube-photos = { path = "server/crates/stube-photos" }
 stube-sandbox = { path = "server/crates/stube-sandbox" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 stube-search = { path = "server/crates/stube-search" }
 stube-testkit = { path = "server/crates/stube-testkit" }
+stube-thumbnails = { path = "server/crates/stube-thumbnails" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
 stube-web-embed-macros = { path = "server/crates/stube-web-embed-macros" }

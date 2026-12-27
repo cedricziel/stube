@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn a_sample_written_by_another_tool_has_its_size() {
-        let sample = include_bytes!("../../testdata/no-exif-size.heic");
+        let sample = include_bytes!("../testdata/no-exif-size.heic");
 
         assert_eq!(display_size(sample), Some((640, 480)));
     }

@@ -740,3 +740,98 @@ async fn resource_read_without_view_is_invalid_params_not_found() {
     }
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mac_conflict_visible_to_owner_only() {
+    let (f, owner, agent, root) = setup().await;
+    let folder = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        "/api/files/v1/folders",
+        Some(json!({"parent":root,"name":"Trip"})),
+        "trip",
+    );
+    assert_eq!(folder.status, 201);
+    let gid = folder.body["id"].as_str().unwrap();
+    let id = gid.rsplit(':').next().unwrap();
+    let report = format!("/api/files/v1/folders/{id}/sync-report");
+    let list = format!("/api/files/v1/folders/{id}/children");
+    let item = stored_file(&f, &agent, gid, "notes.txt", b"Train");
+    let file = &item["id"];
+    let download = download_path(file);
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let viewer = f.token_for(other, "user", SCOPES, "/api");
+    let reader = f.token_for(other, "agent", SCOPES, "/mcp");
+    let share = f.rest_with_idempotency(
+        &owner, "POST", "/api/v1/shares",
+        Some(json!({"object":gid,"subject":format!("stube:core:account:{}",other.uuid()),"role":"viewer"})), "share",
+    );
+    assert_eq!(share.status, 201);
+    for (state, text, version) in [("conflict", "Plane", 2), ("checked", "Draft", 3)] {
+        let upload = f.rest_with_headers(
+            &owner,
+            "POST",
+            "/api/v1/uploads",
+            &[
+                ("Upload-Complete", "?1".into()),
+                ("Upload-Length", text.len().to_string()),
+                ("Content-Type", "text/plain".into()),
+            ],
+            Some(text),
+        );
+        assert_eq!(upload.status, 201);
+        let hash = &upload.body["blake3"];
+        // The second writer resolves the conflict against the exact reviewed version.
+        let save = if version == 2 {
+            f.rest(&owner, "PUT", &download, Some(json!({"blob":hash})))
+        } else {
+            f.rest_with_headers(
+                &owner,
+                "PUT",
+                &download,
+                &[
+                    ("If-Match", "\"2\"".into()),
+                    ("Idempotency-Key", "\"resolve\"".into()),
+                    ("Content-Type", "application/json".into()),
+                ],
+                Some(&json!({"guarded":{"parent":id,"name":"notes.txt","blob":hash}}).to_string()),
+            )
+        };
+        assert_eq!(save.status, 200, "{}", save.text);
+        let observe = |token: &str| {
+            f.rest_with_idempotency(token, "POST", &report, Some(json!({"state":state})), state)
+        };
+        assert_eq!(observe(&owner).status, 204);
+        let refused = observe(&viewer);
+        assert_eq!(refused.status, 404);
+        assert_eq!(refused.body["type"], "urn:stube:problem:not-found");
+        let observed = f.rest(&owner, "GET", &report, None);
+        assert_eq!(observed.body["state"], state);
+        assert_eq!(observed.body["stale"], false);
+        assert!(observed.body["received_at"].is_string());
+        assert_eq!(observed.body.as_object().unwrap().len(), 3);
+        let inspect = |token: &str| f.mcp_call(token, "files_sync_report", &json!({"id":gid}));
+        assert_eq!(inspect(&agent).structured(), &observed.body);
+        let denied = f.rest(&viewer, "GET", &report, None);
+        let hidden = inspect(&reader);
+        assert_eq!(denied.status, 404);
+        assert_eq!(denied.body["type"], "urn:stube:problem:not-found");
+        assert_eq!(hidden.tool_problem()["status"], 404);
+        assert_eq!(hidden.tool_problem()["type"], denied.body["type"]);
+        for (user, mcp) in [(&owner, &agent), (&viewer, &reader)] {
+            let listing = f.rest(user, "GET", &list, None);
+            let items = &listing.body["items"];
+            assert_eq!(items.as_array().unwrap().len(), 1);
+            assert_eq!(items[0]["id"], *file);
+            assert_eq!(items[0]["content_version"], version);
+            assert_eq!(items[0]["blake3"], *hash);
+            let listed = f.mcp_call(mcp, "files_list", &json!({"folder":gid}));
+            assert_eq!(listed.structured()["items"], *items);
+            assert_eq!(f.rest(user, "GET", &download, None).text, text);
+            let read = f.mcp_call(mcp, "files_read", &json!({"id":file}));
+            assert_eq!(read.structured()["content"], text);
+        }
+    }
+    Arc::into_inner(f).unwrap().stop().await;
+}

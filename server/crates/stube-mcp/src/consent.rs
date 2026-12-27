@@ -109,9 +109,7 @@ fn area_title(owner: &str) -> String {
 fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     let has = |access| {
         exposed.iter().any(|tool| {
-            tool.access == access
-                && !tool.outside
-                && tool.name != crate::core_tools::REVOKE_LINK_NAME
+            tool.access == access && !tool.outside && !crate::core_tools::always_confirm(&tool.name)
         })
     };
     let deletes = has(ToolAccess::Delete);
@@ -136,6 +134,17 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     {
         items.push(ConsentItem::note(
             "Revoking a share link always asks for confirmation.",
+            false,
+        ));
+    }
+    if exposed.iter().any(|tool| {
+        matches!(
+            tool.name.as_str(),
+            crate::core_tools::SHARE_NAME | crate::core_tools::UNSHARE_NAME
+        )
+    }) {
+        items.push(ConsentItem::note(
+            "Adding or removing a direct Files grant always asks for confirmation.",
             false,
         ));
     }

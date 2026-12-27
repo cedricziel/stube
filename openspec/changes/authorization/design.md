@@ -357,6 +357,7 @@ MCP tools:
 
 - `core_authz_check` is read-only.
 - `core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` are destructive. They require confirmation and an `idempotency_key`.
+- A Files account confirmation for `core_share` authorizes creation only. Roll back any replacement under the household lock so a concurrent or expiring grant survives unchanged.
 - No `core_create_share_link` tool. A share link's token is an anonymous bearer (RFC 6750) that makes household data reachable outside the household for up to 365 days, and the create response is the only place it appears. Confirmation protects honest clients only, so an MCP client that ignores it would walk away with that bearer. Creating links is REST-only (R43), like household export and module toggling in core-foundation (D14, D17). Revoking a link narrows access, so `core_revoke_share_link` stays.
 - `core_list_shares` is read-only.
 - Each tool has a `ParityCase` (R42). Confirmation protects honest clients from model mistakes, not against a malicious client. Object titles are never put into confirmation messages.

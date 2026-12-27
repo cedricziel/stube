@@ -16,9 +16,11 @@ import 'upload.dart';
 String digest(List<int> bytes) => (Blake3Hasher()..update(bytes)).finalizeHex();
 
 /// Exclude hidden editor state, path separators and confusing display names.
-bool safeName(String name) =>
+bool safeName(String name, {bool allowHidden = false}) =>
     name.isNotEmpty &&
-    !name.startsWith('.') &&
+    name != '.' &&
+    name != '..' &&
+    (allowHidden || !name.startsWith('.')) &&
     name.trim() == name &&
     !RegExp(r'[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufffd]')
         .hasMatch(name);
@@ -117,12 +119,14 @@ final class DesktopFolder {
   DesktopFolder({
     required Uri baseUrl,
     required http.Client httpClient,
+    Future<void>? abortTrigger,
     required bool Function() isCurrent,
     AccountSessionAuthHandler? auth,
   }) : _session = auth?.session,
        _active = isCurrent,
        _client = StubeClient(
          baseUrl: baseUrl,
+         defaultAbortTrigger: abortTrigger,
          httpClient: _ActiveTransport(httpClient, isCurrent),
          auth: auth,
        );
@@ -131,10 +135,12 @@ final class DesktopFolder {
   DesktopFolder.forSession(
     AccountSession session, {
     required http.Client httpClient,
+    Future<void>? abortTrigger,
     required bool Function() isCurrent,
     required Future<void> Function(AccountSession) onAuthenticationFailure,
   }) : this(
          baseUrl: session.server.origin,
+         abortTrigger: abortTrigger,
          httpClient: httpClient,
          auth: AccountSessionAuthHandler(
            session,
@@ -152,11 +158,50 @@ final class DesktopFolder {
   }
 
   /// List direct managed folders in Home.
-  Future<List<FilesNode>> folders() async {
+  Future<List<FilesNode>> folders({Future<void>? abortTrigger}) async {
     _check();
-    final result = await choices(_client, guard: _check);
+    final result = await choices(
+      _client,
+      guard: _check,
+      abortTrigger: abortTrigger,
+    );
     _check();
     return result.where((node) => safeName(node.name)).toList();
+  }
+
+  /// Read every page of a folder for a one-time recursive copy.
+  Future<List<FilesNode>> contents(
+    String folder, {
+    Future<void>? abortTrigger,
+  }) async {
+    _check();
+    final items = await children(
+      FilesBackupClient(_client),
+      folder,
+      guard: _check,
+      abortTrigger: abortTrigger,
+    );
+    _check();
+    return items;
+  }
+
+  /// Stream a managed original without the offline editor's size limit.
+  Stream<List<int>> original(
+    FilesNode node, {
+    Future<void>? abortTrigger,
+  }) async* {
+    _check();
+    if (!node.managed || node.kind != 'file') {
+      throw ArgumentError('Expected managed file');
+    }
+    final stream = await _client.getStream(
+      '/api/files/v1/files/${node.id.split(':').last}/content',
+      abortTrigger: abortTrigger,
+    );
+    yield* stream.map((chunk) {
+      _check();
+      return chunk;
+    });
   }
 
   /// Bind a single Send to the displayed copy and a fresh Home listing.

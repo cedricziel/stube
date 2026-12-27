@@ -341,6 +341,7 @@ fn core_migration_sources() -> Vec<migrate::MigrationSource> {
         stube_search::migrations(),
         stube_gateway::migrations(),
         stube_blobs::migrations(),
+        stube_thumbnails::migrations(),
         stube_mcp::migrations(),
     ]
 }

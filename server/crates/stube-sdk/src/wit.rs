@@ -14,6 +14,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("module", include_str!("../wit/module.wit")),
     ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
+    ("thumbnails", include_str!("../wit/thumbnails.wit")),
 ];
 
 /// Parses one document. The documents use each other's interfaces across files, so only

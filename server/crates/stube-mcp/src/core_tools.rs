@@ -23,8 +23,25 @@ pub const SEARCH: &str = "search";
 /// Reads the caller's `ActivityStreams` household feed.
 pub const ACTIVITY: &str = "activity";
 
+/// Lists direct shares of one Files object.
+pub const LIST_SHARES: &str = "list_shares";
+
 /// Lists the caller's live links without bearer credentials.
 pub const LIST_MY_LINKS: &str = "list_my_links";
+
+/// Creates one direct Files account grant.
+pub const SHARE: &str = "share";
+
+pub(crate) const SHARE_NAME: &str = "core_share";
+
+/// Withdraws one direct Files account grant.
+pub const UNSHARE: &str = "unshare";
+
+pub(crate) const UNSHARE_NAME: &str = "core_unshare";
+
+pub(crate) fn always_confirm(name: &str) -> bool {
+    matches!(name, REVOKE_LINK_NAME | SHARE_NAME | UNSHARE_NAME)
+}
 
 /// Stops access through an existing link without handling its bearer.
 pub const REVOKE_SHARE_LINK: &str = "revoke_share_link";
@@ -162,6 +179,9 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .build()?,
         members_tool(annotations)?,
         backup_tool(annotations)?,
+        shares_tool(annotations)?,
+        share_tool()?,
+        unshare_tool()?,
         links_tool(annotations)?,
         revoke_link_tool()?,
         search_tool(annotations)?,
@@ -291,6 +311,76 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/search")
     .build()
+}
+
+const FILES_OBJECT: &str = "^stube:files:(file|folder):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
+fn shares_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(LIST_SHARES, "List direct Files shares",
+        "List grants on one file or folder. Requires Files read and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.")
+        .input_schema(serde_json::json!({
+            "type":"object","properties":{"object":{"type":"string","pattern":FILES_OBJECT},"cursor":{"type":"string"}},
+            "required":["object"],"additionalProperties":false
+        }))
+        .output_schema(serde_json::json!({
+            "type":"object","properties":{"items":{"type":"array","items":{"type":"object"}},"next_cursor":{"type":["string","null"]}},
+            "required":["items","next_cursor"],"additionalProperties":false
+        }))
+        .annotations(annotations)
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("GET", "/shares")
+        .build()
+}
+
+const ACCOUNT: &str =
+    "^stube:core:account:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
+fn share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(SHARE, "Share a file or folder",
+        "Give one household account permanent viewer or editor access. Use the account ID from core_list_household_members. Requires Files write and confirmation. Existing direct grants return conflict. Retry with the same key for the original result.")
+        .input_schema(serde_json::json!({
+            "type":"object","properties":{
+                "object":{"type":"string","pattern":FILES_OBJECT},
+                "subject":{"type":"string","pattern":ACCOUNT},
+                "role":{"type":"string","enum":["viewer","editor"]}
+            },
+            "required":["object","subject","role"],"additionalProperties":false
+        }))
+        .output_schema(serde_json::json!({
+            "type":"object","properties":{"id":{"type":"string"},"object":{"type":"object"},
+                "subject":{"type":"string"},"role":{"type":"string"},"etag":{"type":"string"}},
+            "required":["id","object","subject","role","etag"]
+        }))
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false,true,true,false))
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("POST","/shares")
+        .build()
+}
+
+fn unshare_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(UNSHARE, "Remove direct Files access",
+        "Remove one direct account grant from core_list_shares. Copy id, object.id as object, subject, role and etag. Requires Files write. Other grants can still give access. Results describe account permissions at removal, including on retry.")
+        .input_schema(serde_json::json!({
+            "type":"object","properties":{
+                "object":{"type":"string","pattern":FILES_OBJECT},
+                "id":{"type":"string","pattern":"^stube:core:share:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                "subject":{"type":"string","pattern":ACCOUNT},
+                "role":{"type":"string","enum":["viewer","editor"]},
+                "etag":{"type":"string","pattern":r#"^"[0-9a-f]{32}"$"#}
+            },
+            "required":["id","object","subject","role","etag"],"additionalProperties":false
+        }))
+        .output_schema(serde_json::json!({
+            "type":"object","properties":{"revoked":{"type":"boolean","const":true},
+                "can_view_at_revocation":{"type":"boolean"},"can_edit_at_revocation":{"type":"boolean"}},
+            "required":["revoked","can_view_at_revocation","can_edit_at_revocation"],"additionalProperties":false
+        }))
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false,true,true,false))
+        .output_trust(OutputTrust::Trusted)
+        .rest_counterpart("DELETE","/shares/{id}")
+        .build()
 }
 
 fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {

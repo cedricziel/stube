@@ -42,7 +42,7 @@ Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…
 
 To give someone in your household access, open the folder with nothing selected and tap **Details**. Under **Sharing**, check **Person** and **Access** before tapping **Share**. Choose **Can edit** only if they should be able to change files. To end that grant, tap **Remove access** beside their name. Other grants and copies they already downloaded may remain.
 
-To collect files without sharing the folder, open **Upload → File requests** (**More → File requests** on a phone) in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests use the [upload page](file-requests.md) in a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
+To collect files without sharing the folder, open **Upload → File requests** (**More → File requests** on a phone) in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests can [send a file](file-requests.md) from signed-out Apple Hub or a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
 
 On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
 
@@ -334,6 +334,8 @@ done
 Offline copies stay on this Mac even if someone revokes your access to the folder. If you share or lose this Mac, someone else could read those files.
 
 In Hub, go to **Settings → Offline folder**. Choose a folder directly in Files Home, then choose **Create private copy**. Hub creates a new folder in its own Documents area. Choose **Open in Finder** to locate it.
+
+When Hub is in front, it checks the paired folder on launch, when you return to Hub and when the Mac regains a network connection. You can stay in another Hub screen. Checks pause while you review an edit. Hub never sends your edits automatically. If only the server was offline, choose **Check now** when it returns.
 
 Choose **Check now** to receive missing documents up to 16 MiB. Hub skips subfolders. When only Files changed, Hub updates your unchanged copy and keeps the previous file in a separate **Recovery-** folder in Hub’s Documents. Choose **Open recovery copies** to find earlier versions and any edits saved during an update. Each update keeps a separate copy until you remove it. If both sides changed before the check, Hub leaves your edited file untouched. New files stay local. Save them separately before removing Hub. To end the pairing, note the folder location in Finder and choose **Stop and keep files**. This works even if Files denies access. Hub saves interrupted sends in separate **Unsent-** folders in Hub’s Documents before disconnecting or sending a newer edit.
 

@@ -39,6 +39,7 @@ pub mod search;
 pub mod settings;
 pub mod snapshot;
 pub mod surface;
+pub mod thumbnails;
 pub mod web;
 pub mod web_contract;
 pub mod well_known;
@@ -80,7 +81,7 @@ pub use changes::{
     AuthzChangeFilter, ChangeFilter, ChangeKind, ChangeSet, Changes, SyncPosition, SyncState,
 };
 pub use conditional::{ETAG_CODINGS, ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed, NotModified};
-pub use content::{Content, ContentMeta, ContentRead, ContentSource};
+pub use content::{Content, ContentGrant, ContentMeta, ContentRead, ContentSource};
 pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
     DuplicateValidator, Validators,
@@ -134,5 +135,6 @@ pub use settings::{
     SettingsSchemaError,
 };
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
+pub use thumbnails::{Thumbnail, Thumbnails};
 pub use web_contract::WEB_CONTRACT_VERSION;
 pub use well_known::WellKnownClaim;

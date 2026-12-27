@@ -221,7 +221,7 @@ describe("Who can see what", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(heading(el)).toBeNull();
     expect(line(el)).toBe("");
-    expect(ctx.calls.api).not.toContain("POST /api/v1/authz/check");
+    expect(ctx.calls.api.filter((call) => call.includes("objects="))).toEqual([]);
   });
 
   it("says_who_sees_family_even_to_one_who_may_not_share", async () => {

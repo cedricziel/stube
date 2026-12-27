@@ -1,8 +1,16 @@
 import UniformTypeIdentifiers
 import Cocoa
 import FlutterMacOS
+import Network
 
 class MainFlutterWindow: NSWindow {
+  private let network = NWPathMonitor()
+  private var lostPath = false
+
+  deinit {
+    network.cancel()
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -11,8 +19,38 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     registerPhotosExport(messenger: flutterViewController.engine.binaryMessenger)
+    CheckedCopy.register(flutterViewController.engine.binaryMessenger)
     registerOffline(messenger: flutterViewController.engine.binaryMessenger)
     registerStorage(messenger: flutterViewController.engine.binaryMessenger)
+
+    let guest = FlutterMethodChannel(
+      name: "dev.stube.general/guest",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    guest.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "pick", let self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.beginSheetModal(for: self) { response in
+        result(response == .OK ? panel.url?.path : nil)
+      }
+    }
+
+    let reconnect = FlutterMethodChannel(
+      name: "dev.stube.general/reconnect",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    network.pathUpdateHandler = { [weak self] path in
+      guard let self else { return }
+      let online = path.status == .satisfied
+      if online && self.lostPath {
+        reconnect.invokeMethod("online", arguments: nil)
+      }
+      self.lostPath = !online
+    }
+    network.start(queue: .main)
 
     super.awakeFromNib()
   }

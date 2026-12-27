@@ -5230,6 +5230,7 @@ dependencies = [
  "stube-search",
  "stube-tasks",
  "stube-testkit",
+ "stube-thumbnails",
  "stube-web",
  "tempfile",
  "thiserror 2.0.24",
@@ -5525,6 +5526,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-image-size"
+version = "0.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "stube-jobs"
 version = "0.1.0"
 dependencies = [
@@ -5690,7 +5698,6 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "image",
- "nix 0.32.0",
  "nom-exif",
  "serde",
  "serde_json",
@@ -5701,6 +5708,7 @@ dependencies = [
  "stube-gateway",
  "stube-geo",
  "stube-identity",
+ "stube-image-size",
  "stube-sandbox",
  "stube-sdk",
  "stube-testkit",
@@ -5828,6 +5836,29 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower",
+ "uuid",
+]
+
+[[package]]
+name = "stube-thumbnails"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "stube-blobs",
+ "stube-db",
+ "stube-image-size",
+ "stube-jobs",
+ "stube-sandbox",
+ "stube-sdk",
+ "stube-testkit",
+ "tempfile",
+ "time",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

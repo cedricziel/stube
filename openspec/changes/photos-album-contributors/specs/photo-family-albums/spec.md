@@ -332,7 +332,7 @@ The owner SHALL be able to choose as cover any photo the album shows them, those
 #### Scenario: Out of sight for a while
 
 - **WHEN** the chosen photo is in the trash, or B's share is removed or B becomes a guest
-- **THEN** the newest photo shows, `cover_chosen` is false and the chosen ID is in no answer, to A either; when the photo is shown again it is the cover again
+- **THEN** the newest photo shows, also beside an identical copy of the chosen one, `cover_chosen` is false and the chosen ID is in no answer, to A either; when the photo is shown again it is the cover again
 
 #### Scenario: A new choice meanwhile
 
@@ -346,7 +346,7 @@ The owner SHALL be able to choose as cover any photo the album shows them, those
 
 ### Requirement: An album says whether its cover was chosen
 
-The album detail SHALL carry `cover_chosen`: true when `cover` is the photo the owner chose, or an identical copy of it, and false when the album shows its newest photo.
+The album detail SHALL carry `cover_chosen`: true when the album shows the photo the owner chose, or the caller's identical copy in its place while the chosen photo is shown to them, and false otherwise. A chosen photo the caller is not shown SHALL count as no choice.
 
 #### Scenario: Back to the newest photo
 

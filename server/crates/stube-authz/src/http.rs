@@ -189,6 +189,29 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
+    /// Lists one file or folder's direct grants for an approved agent.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::list`], or forbidden outside the Files grant.
+    pub async fn file_shares(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        object: &str,
+        cursor: Option<String>,
+    ) -> Result<crate::shares::SharesPage, Problem> {
+        let query = crate::shares::ShareQuery {
+            object: Some(object.to_owned()),
+            page: PageRequest {
+                cursor,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        crate::shares::list(ctx, self.get()?, principal, &query).await
+    }
+
     /// Lists only links the caller created, through the same service as REST.
     ///
     /// # Errors
@@ -207,6 +230,43 @@ impl ApiHandle {
         };
         query.page.cursor = cursor;
         crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
+    }
+
+    /// Creates a new Files account grant after confirmation.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::create`], or conflict for an existing grant.
+    pub async fn share(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &crate::shares::ShareRequest,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<crate::shares::ShareItem, Problem> {
+        crate::shares::create_grant(ctx, self.get()?, principal, request, Some(replay)).await
+    }
+
+    /// Removes the exact direct grant confirmed by the agent's user.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::revoke`], or precondition failed for a changed grant.
+    pub async fn unshare(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        grant: &crate::shares::DirectGrant,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<serde_json::Value, Problem> {
+        crate::shares::revoke_grant(
+            ctx,
+            self.get()?,
+            principal,
+            &grant.id,
+            Some((grant, replay)),
+        )
+        .await
     }
 
     /// Revokes a link for an agent within its module grant, including on replay.
