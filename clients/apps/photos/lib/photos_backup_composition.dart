@@ -1142,6 +1142,12 @@ base class PhotosBackup {
     }
   }
 
+  /// The name the account's server gives itself.
+  String get serverName => session.server.info.name.trim();
+
+  /// What the phone's network and power are now.
+  Future<DeviceConditions> conditions() => _conditions();
+
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
   void stop() {
     _epoch++;

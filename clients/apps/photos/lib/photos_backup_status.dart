@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/foundation.dart' show TargetPlatform;
 
 /// Why the backup is not sending, or why one item is not backed up yet.
@@ -333,7 +335,17 @@ final class PhotosBackupProgress {
     this.currentName,
     this.currentBytesSent,
     this.currentBytesTotal,
+    this.endedItems = 0,
   });
+
+  /// Items of this run that will not be sent in it: failed, or never taken by the server.
+  final int endedItems;
+
+  /// Items still to go, or null while the total is not known.
+  int? get leftItems => switch (totalItems) {
+    final total? => max(0, total - doneItems - endedItems),
+    null => null,
+  };
 
   /// Items sent in this run.
   final int doneItems;

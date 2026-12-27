@@ -34,6 +34,11 @@ void main() {
     );
   }
 
+  CircularProgressIndicator ring(WidgetTester tester) =>
+      tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+
   final retry = find.byKey(const ValueKey('photos-backup-retry-failed'));
 
   List<PhotosBackupWaitingItem> waiting(int n, PhotosBackupHold hold) => [
@@ -107,7 +112,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
       expect(find.textContaining('backed up'), findsNothing);
       expect(dismiss, findsNothing);
     });
@@ -121,7 +126,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
 
     testWidgets('the_shared_album_that_holds_it_up_is_named', (tester) async {
@@ -234,7 +239,7 @@ void main() {
 
       expect(find.textContaining('restored'), findsNothing);
       expect(dismiss, findsNothing);
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
     });
   });
 
@@ -254,7 +259,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Backup is up to date'), findsNothing);
+    expect(find.text('All backed up'), findsNothing);
   });
 
   group('a run that ended because the system took all it takes', () {
@@ -281,7 +286,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Up to date'), findsNothing);
-      expect(find.textContaining('Backup is up to date'), findsNothing);
+      expect(find.textContaining('All backed up'), findsNothing);
       expect(find.textContaining('Last backup'), findsNothing);
     });
   });
@@ -586,7 +591,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Your other photos are not backed up.'), findsOneWidget);
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
 
     testWidgets('one item and an unknown number are worded', (tester) async {
@@ -612,7 +617,7 @@ void main() {
       );
 
       expect(find.text('Nothing waiting to back up'), findsOneWidget);
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
       expect(find.textContaining('other photos'), findsNothing);
     });
 
@@ -661,7 +666,7 @@ void main() {
         find.text('Waits until you allow access to its location'),
         findsOneWidget,
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
 
     testWidgets(
@@ -748,13 +753,12 @@ void main() {
         ),
       );
 
-      expect(find.text('Backing up 12 of 40'), findsOneWidget);
+      expect(find.text('Backing up 40 items'), findsOneWidget);
+      expect(find.text('28 left'), findsOneWidget);
       expect(find.text('IMG_0412.MOV · 3.2 MB of 18.0 MB'), findsOneWidget);
       expect(find.text('Last backup: yesterday at 12:30 PM'), findsOneWidget);
-      final bar = tester.widget<StubeProgressRow>(
-        find.byType(StubeProgressRow),
-      );
-      expect((bar.done, bar.total, bar.percentage), (12, 40, '30%'));
+      expect(ring(tester).value, 0.3);
+      expect(find.text('30%'), findsOneWidget);
       expect(retry, findsNothing);
       expect(find.byType(StubeMessageBlock), findsNothing);
     });
@@ -771,10 +775,69 @@ void main() {
       status.value = at(13);
       await tester.pump();
 
-      expect(find.text('Backing up 13 of 40'), findsOneWidget);
-      expect(find.text('Backing up 12 of 40'), findsNothing);
-      // No bytes known: no byte line, and the bar stays.
+      expect(find.text('27 left'), findsOneWidget);
+      expect(find.text('28 left'), findsNothing);
+      // No bytes known: no byte line, and the ring stays.
       expect(find.textContaining(' of 18'), findsNothing);
+    });
+
+    testWidgets('where_a_run_sends_is_said_while_it_goes', (tester) async {
+      status.value = PhotosBackupStatus(
+        phase: PhotosBackupPhase.backingUp,
+        progress: const PhotosBackupProgress(doneItems: 0, totalItems: 1),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            destination: 'to Home · on Wi-Fi, charging',
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.text('Backing up 1 item'), findsOneWidget);
+      expect(find.text('to Home · on Wi-Fi, charging'), findsOneWidget);
+
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pump();
+
+      expect(find.textContaining('to Home'), findsNothing);
+    });
+
+    testWidgets('while_the_library_is_read_nothing_is_counted', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(doneItems: 0, totalItems: null),
+        ),
+      );
+
+      expect(find.text('Looking through your photos'), findsOneWidget);
+      expect(ring(tester).value, isNull);
+      expect(find.textContaining('left'), findsNothing);
+      expect(find.textContaining('%'), findsNothing);
+    });
+
+    testWidgets('failed_and_skipped_items_are_not_left', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(
+            doneItems: 37,
+            totalItems: 40,
+            endedItems: 2,
+          ),
+        ),
+      );
+
+      // Rounded down: never 100% while something is left.
+      expect(find.text('92%'), findsOneWidget);
+      expect(find.text('1 left'), findsOneWidget);
     });
 
     testWidgets('success is one quiet line', (tester) async {
@@ -786,11 +849,12 @@ void main() {
         ),
       );
 
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
       expect(find.text('Last backup: 5 min ago'), findsOneWidget);
       expect(retry, findsNothing);
       expect(find.byType(StubeMessageBlock), findsNothing);
-      expect(find.byType(StubeProgressRow), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.textContaining('Failed'), findsNothing);
       expect(find.textContaining('Not backed up'), findsNothing);
       expect(find.textContaining('server'), findsNothing);
@@ -936,7 +1000,7 @@ void main() {
         find.text('Older photos and videos on this phone are not backed up.'),
         findsOneWidget,
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
 
     testWidgets('an unknown start day claims nothing about completeness', (
@@ -962,25 +1026,25 @@ void main() {
 
     testWidgets('only a clean backup says up to date', (tester) async {
       await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.idle));
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
 
       status.value = PhotosBackupStatus(
         phase: PhotosBackupPhase.idle,
         failed: failed1,
       );
       await tester.pump();
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
 
       status.value = PhotosBackupStatus(
         phase: PhotosBackupPhase.idle,
         waitingCount: 1,
       );
       await tester.pump();
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
 
       status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
       await tester.pump();
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
     });
 
     test('isClean holds in release, with no assert involved', () {
@@ -1547,8 +1611,8 @@ void main() {
       );
 
       expect(
-        tester.getSemantics(find.byType(StubeProgressRow)),
-        matchesSemantics(label: 'Backing up', value: '30%'),
+        tester.getSemantics(find.byType(CircularProgressIndicator)),
+        isSemantics(label: 'Backup progress, 28 left', value: '30%'),
       );
       handle.dispose();
     });

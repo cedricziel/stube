@@ -1070,7 +1070,7 @@ void main() {
         running = start();
       });
       await until(tester, (s) => s.progress?.doneItems == 2);
-      expect(find.text('Backing up 2 of 3'), findsOneWidget);
+      expect(find.text('1 left'), findsOneWidget);
       expect(find.text('20 B of 30 B'), findsOneWidget);
       await tester.runAsync(() async {
         linker.holdFor['IMG_1.jpg']!.complete();
@@ -1082,7 +1082,7 @@ void main() {
       expect(end.phase, PhotosBackupPhase.idle);
       expect(end.isClean, isTrue);
       expect(end.lastRun, isNotNull);
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
       final first = seen.firstWhere((s) => s.progress != null).progress!;
       expect(
         (first.doneItems, first.totalItems),
@@ -1135,7 +1135,7 @@ void main() {
           await controller.refresh();
         });
         await show(tester);
-        expect(find.text('Backup is up to date'), findsOneWidget);
+        expect(find.text('All backed up'), findsOneWidget);
         final read = reads.holdRead(reads.reads);
 
         controller.runObserver(_p(found: 1, total: 1, active: 1));
@@ -1181,7 +1181,7 @@ void main() {
         _p(found: 3, total: 3, done: 1, bytes: 10, bytesTotal: 30),
       );
       await tester.pump();
-      expect(find.text('Backing up 1 of 3'), findsOneWidget);
+      expect(find.text('2 left'), findsOneWidget);
       expect(find.text('10 B of 30 B'), findsOneWidget);
       await leave(tester);
     });
@@ -1252,7 +1252,7 @@ void main() {
 
       controller.runObserver(_p(found: 2, total: 2, done: 1, active: 1));
       await until(tester, (s) => s.phase == PhotosBackupPhase.backingUp);
-      expect(find.text('Backing up 1 of 2'), findsOneWidget);
+      expect(find.text('1 left'), findsOneWidget);
       await leave(tester);
     });
 
