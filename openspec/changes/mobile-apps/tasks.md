@@ -614,7 +614,10 @@ Requires: photos-album-leave-household group 1
 
 - [x] 55.1 "Leave album" leaves the household share and ends the shares by name, warns for a left-behind album, and says an older server cannot. Failing tests `an_album_for_everyone_can_be_left`, `leaving_ends_both_ways_the_album_reaches`, `a_failed_leave_can_be_tried_again`, `an_older_server_says_the_album_cannot_be_left`, `an_older_server_says_when_the_album_stays`, `a_left_behind_album_cannot_be_given_back`, `leaving_a_household_share_names_it`.
 
+## 56. Hub: the count of new albums on the Photos tab (scope `app`)
+
+- [x] 56.1 Read the count in Hub, take the open pages' reports, and show it in the bar, the rail and behind More. Failing tests `the Photos tab counts new albums before Photos was opened`, `the Photos tab follows what the open Photos pages report`, `a count behind More shows on More and in its list`, `reads at most once a minute`.
+
 ## 57. Photos app: opening backs up on an iPhone (scope `app-photos`)
 
 - [x] 57.1 With automatic backup on, opening Photos or returning to it starts the automatic run in the open app: at most once a minute, never beside another run, "Back up now" first. Failing tests `apps/photos/test/photos_backup_on_open_test.dart`, `opening and returning to the app back up on an iPhone`, `opening the app starts nothing on Android`.
-

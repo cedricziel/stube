@@ -144,6 +144,88 @@ void main() {
     await idle(tester);
   }
 
+  /// The count on the Photos tab of the bar or the rail, if any.
+  Finder tabCount(String count) =>
+      find.descendant(of: find.byType(Badge), matching: find.text(count));
+
+  /// The count beside Albums inside Photos.
+  Finder albumsCount(String count) => find.descendant(
+    of: find.widgetWithText(TextButton, 'Albums'),
+    matching: find.text(count),
+  );
+
+  testWidgets('the Photos tab counts new albums before Photos was opened', (
+    tester,
+  ) async {
+    server.newAlbums = 2;
+    await open(tester);
+    await settle(tester, done: () => tabCount('2').evaluate().isNotEmpty);
+    expect(server.libraryReads(), 0);
+  });
+
+  testWidgets('no count is shown when it cannot be read', (tester) async {
+    server
+      ..newAlbums = 2
+      ..countFails = true;
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    await idle(tester);
+    expect(find.byType(Badge), findsNothing);
+  });
+
+  testWidgets('a failed read keeps the count and the next return reads again', (
+    tester,
+  ) async {
+    server.countFails = true;
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    server
+      ..countFails = false
+      ..newAlbums = 2;
+    await openPhotos(tester);
+    await settle(tester, done: () => tabCount('2').evaluate().isNotEmpty);
+    expect(albumsCount('2'), findsOneWidget);
+    server.countFails = true;
+    // Hub and the open Photos pages each read on the way back, every time.
+    for (var back = 0; back < 2; back++) {
+      final reads = server.countReads;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await settle(tester, done: () => server.countReads >= reads + 2);
+      await idle(tester);
+      expect(tabCount('2'), findsOneWidget);
+      expect(albumsCount('2'), findsOneWidget);
+    }
+  });
+
+  testWidgets('a household without Photos reads no count', (tester) async {
+    households.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
+    server.newAlbums = 2;
+    await open(tester);
+    await idle(tester);
+    expect(server.countReads, 0);
+  });
+
+  testWidgets('the Photos tab follows what the open Photos pages report', (
+    tester,
+  ) async {
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    server.newAlbums = 3;
+    await openPhotos(tester);
+    await settle(tester, done: () => tabCount('3').evaluate().isNotEmpty);
+    expect(tabCount('3'), findsOneWidget);
+    expect(albumsCount('3'), findsOneWidget);
+  });
+
   Future<void> openSettings(WidgetTester tester) async {
     await tester.tap(inBar('Settings'));
     await settle(

@@ -1,0 +1,34 @@
+// Notifications (change notifications-and-outbound, design D13). The calling module is
+// implicit in the host call context: it may send only kinds with its own prefix, which it
+// declares as `notification-kind` contributions. The household transaction is implicit too.
+package stube:core@1.24.0;
+
+interface notify-types {
+  // Plain text. `title` and `body` name no object and no person. `recipient` and `actor`
+  // are account ids, `subject` a global id.
+  record new-notification {
+    recipient: string,
+    kind: string,
+    title: string,
+    body: string,
+    subject: option<string>,
+    actor: option<string>,
+    dedup-key: option<string>,
+  }
+  variant send-outcome { stored(string), deduplicated(string), suppressed }
+  variant notify-error {
+    unknown-kind,
+    invalid(string),
+    recipient-not-member,
+    module-disabled,
+    storage(string),
+  }
+}
+
+interface notify {                  // host import; needs the `notify` capability
+  use notify-types.{new-notification, send-outcome, notify-error};
+  send: func(notification: new-notification) -> result<send-outcome, notify-error>;
+  // Marks `recipient`'s unread notifications of the calling module about `subject` read
+  // and returns how many changed.
+  mark-subject-read: func(recipient: string, subject: string) -> result<u64, notify-error>;
+}

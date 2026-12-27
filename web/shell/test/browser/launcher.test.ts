@@ -590,3 +590,136 @@ describe("launcher covers", () => {
     expect(Math.round(first.line.top)).toBe(Math.round(second.line.top));
   });
 });
+
+/** A search that answers `visible()` in pages of at most `pageSize`, resumed by its cursor. */
+const paged =
+  (visible: () => unknown[], pageSize = 100) =>
+  (url: string) => {
+    const params = new URL(url, "https://stube.test").searchParams;
+    const all = params.has("type") ? [] : visible();
+    const from = Number(params.get("cursor") ?? 0);
+    const to = from + Math.min(Number(params.get("limit")), pageSize);
+    return Promise.resolve(
+      Response.json({
+        items: all.slice(from, to),
+        next_cursor: to < all.length ? String(to) : null,
+      }),
+    );
+  };
+
+const titled = (count: number) =>
+  photos(count).map((hit, n) => ({ ...hit, title: `Photo ${String(n)}` }));
+const titles = () =>
+  [...document.querySelectorAll("[role=option].tile")].map((o) =>
+    o.querySelector(".hit span")?.textContent.trim(),
+  );
+const named = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, n) => `Photo ${String(from + n)}`);
+const moreRow = () =>
+  [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) =>
+    /more results/i.test(o.textContent),
+  );
+const chosenRow = () =>
+  document
+    .querySelector("[role=option][aria-selected=true]")
+    ?.textContent.replaceAll(/\s+/g, " ")
+    .trim();
+const status = () => at("dialog [role=status]").textContent.trim();
+
+describe("launcher more results", () => {
+  const shown = async (fetch: (url: string) => Promise<Response>) => {
+    showLauncher(fetch, withModules);
+    typeQuery("Marienplatz");
+    await expect.poll(() => titles()).toEqual(named(0, 8));
+  };
+  /** The row below the results, reached with the keyboard. */
+  const askForMore = () => userEvent.keyboard("{ArrowUp}{Enter}");
+
+  it("reaches_the_rest_by_keyboard_and_says_when_it_ends", async () => {
+    await shown(paged(() => titled(30)));
+    await askForMore();
+    await expect.poll(() => titles()).toEqual(named(0, 28));
+    expect(document.querySelector("dialog")?.open).toBe(true);
+    expect(chosenRow()).toContain("Photo 8");
+    expect(await axeViolations(document.body)).toEqual([]);
+
+    await userEvent.keyboard("{ArrowUp}".repeat(9));
+    expect(chosenRow()).toBe("More results");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => titles()).toEqual(named(0, 30));
+    expect(moreRow()).toBeUndefined();
+    expect(status()).toBe("All results shown.");
+  });
+
+  it("offers_no_more_when_the_first_page_holds_everything", async () => {
+    showLauncher(paged(() => titled(3)));
+    typeQuery("Marienplatz");
+    await expect.poll(() => titles()).toEqual(named(0, 3));
+    expect(moreRow()).toBeUndefined();
+  });
+
+  it("follows_the_cursor_when_one_page_is_not_enough", async () => {
+    const fetch = vi.fn(paged(() => titled(30), 10));
+    await shown(fetch);
+    await askForMore();
+    await expect.poll(() => titles()).toEqual(named(0, 28));
+    expect(fetch.mock.calls.map(([url]) => url)).toContain(
+      "/api/v1/search?query=Marienplatz&limit=18&cursor=10",
+    );
+  });
+
+  it("drops_a_result_withdrawn_since_it_was_shown", async () => {
+    let visible = titled(12);
+    await shown(paged(() => visible));
+    visible = visible.filter((hit) => hit.title !== "Photo 3");
+    await askForMore();
+    await expect
+      .poll(() => titles())
+      .toEqual(named(0, 12).filter((title) => title !== "Photo 3"));
+  });
+
+  it("forgets_a_page_that_arrives_after_the_words_changed", async () => {
+    let finish: (() => void) | undefined;
+    let signal: AbortSignal | null | undefined;
+    const answers = paged(() => titled(30));
+    showLauncher((url, init) => {
+      if (!url.includes("limit=28")) return answers(url);
+      signal = init?.signal;
+      return new Promise<Response>((resolve) => {
+        finish = () => {
+          void answers(url).then(resolve);
+        };
+      });
+    }, withModules);
+    typeQuery("Marienplatz");
+    await expect.poll(() => titles()).toEqual(named(0, 8));
+    await askForMore();
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Loading more results");
+    typeQuery("Marienplat");
+    expect(signal?.aborted).toBe(true);
+    finish?.();
+    await expect.poll(() => titles()).toEqual(named(0, 8));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(titles()).toEqual(named(0, 8));
+  });
+
+  it("keeps_the_rows_when_a_page_fails_and_retries", async () => {
+    let broken = true;
+    const answers = paged(() => titled(30));
+    await shown((url) =>
+      broken && url.includes("limit=28")
+        ? Promise.resolve(new Response("{}", { status: 500 }))
+        : answers(url),
+    );
+    await askForMore();
+    await expect.poll(status).toContain("More results couldn't be loaded.");
+    expect(titles()).toEqual(named(0, 8));
+    broken = false;
+    expect(chosenRow()).toBe("Try loading more results again");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => titles()).toEqual(named(0, 28));
+    expect(status()).toBe("");
+  });
+});
