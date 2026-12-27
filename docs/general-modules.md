@@ -42,11 +42,13 @@ To check sharing on a phone, use a test account with access to a shared itinerar
 
 ## Use Files in Hub
 
-Files keeps one previous distinct save for files in your Home. It counts toward storage. Another change replaces that save, even if an editor or an autosave made it. Copies start without history. Moving a file out of Home or permanently deleting it removes its history. Keep a separate backup for older versions.
+Files keeps every earlier save of a Markdown note (`.md` or `.markdown`), with no limit on their number or age. For any other file in your Home, it keeps one previous distinct save, and the next change replaces it. Earlier saves count toward storage. When storage is full, Files refuses the change and drops nothing. Copies start without history. Permanently deleting a file removes its history, so keep a separate backup too.
 
-To recover a file such as a household budget, press and hold it in **Home**, then tap **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
+To recover a note, press and hold it, then tap **Details**. **Versions** lists when each one was saved, who saved it and its size. Tap **Restore** beside the one you want and confirm. The contents you replace stay in the list. In your Home, only you see a note's versions, even if you share the note. In a shared folder, people who can edit the note can see and restore them, and people who can only view it cannot. Versions saved while a note was in your Home stay private to you after you move it to a shared folder.
 
-If someone saved another change while you were deciding, choose **Refresh history** and check the new details. After a restore, **Undo restore** lets you bring back the contents you just replaced until someone saves another change.
+To recover another file, such as a household budget, press and hold it in **Home** and tap **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this previous save, and moving the file out of Home removes it. After a restore, **Undo restore** brings back the contents you just replaced until someone saves another change.
+
+If someone saved another change while you were deciding, choose **Refresh history** and check the new details.
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
 

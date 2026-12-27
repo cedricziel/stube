@@ -28,8 +28,9 @@ When a save does not go through, your text stays in the editor. Choose
 no longer open or change the note, nothing is written; copy your text or try
 **Save a copy**.
 
-For a note in your Home, **Details** keeps the one previous save so you can
-restore it. Notes in shared folders keep no earlier version.
+Files keeps every earlier save of the note. **Details** lists them under
+**Versions**, where you can restore one. See
+[Use Files in Hub](general-modules.md#use-files-in-hub) for who can see them.
 
 Each Files window holds one draft. **Resume note** brings it back even when
 you select another note. To start another, save it and close the editor, or

@@ -20,4 +20,4 @@
 
 ## 5. Details
 
-- [ ] 5.1 Start with the web tests `lists_every_version_of_a_note` and `restores_a_chosen_version`. Extend the history section, load it lazily, measure the bundle, update the guides.
+- [x] 5.1 Start with the web tests `lists every version of a note` and `restores a chosen version`. Extend the history section, load it lazily, measure the bundle, update the guides.
