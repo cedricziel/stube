@@ -21,3 +21,10 @@ Control one reported pairing while retaining edits. Leave all authentication, se
 ## Risks / Trade-offs
 
 A request can race a transfer after its check. Updated Hub stops at its next check. General Files requests still work with valid credentials. After durable opt-in, an older server, lost registration response or failed authorization blocks transfers without reverting to uncontrolled sync, with local files and local Stop still available. A Mac that never reconnects may remain pending indefinitely. Report times describe contact only.
+
+## Recovery boundaries
+
+- Mark the native binding as controlled before the first registration can leave Hub. Store the marker and exact pairing ID with the binding. A legacy binding has no enrollment record. Treat incomplete opt-in, inconsistent identity or corrupt records as blocked. Never assign a replacement ID to repair a controlled pairing.
+- Persist recovery intent with the exact binding before touching drafts. Record verified preservation, detach only that binding, verify it is absent, then persist an acknowledgement due. Restart resumes the earliest unproven step. Retain any uncertain registration payload and key across detach. Settle that registration before acknowledging with a separate durable key. Do not clear the pending record until the server confirms the stop. A new pairing never inherits old work.
+- Use the collection for management with owner and view checks. The single-row transfer check additionally requires live edit permission. Repeat it immediately before each staged installation including replacements and before every chunk and publication. On denial cancel queued installations and keep existing local bytes and recovery copies.
+- Restrict direct REST stop to user principals. The destructive MCP tool uses the shared stop service with live delegated Files write approval, mandatory confirmation bound to both IDs and transactional replay. A prior confirmation cannot authorize a different target.

@@ -84,3 +84,28 @@ Files SHALL record an owner request independently of Mac acknowledgement. Enroll
 - **WHEN** the check fails, lacks the expected pairing, or Hub cannot preserve an unsent draft during stop
 - **THEN** Hub sends and installs no further file data, retains recoverable work and offers retry without reporting a completed stop
 - **AND** local Stop remains available offline
+
+#### Scenario: An uncertain registration races local Stop
+
+- **WHEN** the member stops locally before registration is confirmed, whether the server already received registration or the first message is delayed
+- **THEN** local detach can proceed offline and the original registration identity, preset and request key survive detach
+- **AND** before reporting stopped, Hub resolves that registration with the original key, without resuming transfers, and late registration cannot reopen a stopped pairing
+
+#### Scenario: Restart during disconnect
+
+- **WHEN** Hub exits before or after draft preservation, native detach or acknowledgement
+- **THEN** restart continues the recorded stop phase without resuming transfers, losing drafts or detaching a replacement binding
+- **AND** acknowledgement requires verified preservation and detach of the exact old binding
+- **AND** missing or invalid controlled metadata blocks sync and prompts recovery and explicit re-pairing, never silent enrollment or legacy fallback
+
+#### Scenario: Stop or permission loss during a transfer
+
+- **WHEN** a stop is recorded or edit permission is lost after contact but before a subsequent chunk, publication or installation of staged bytes
+- **THEN** the next individual pairing check blocks that operation, discards pending installations and preserves local work
+- **AND** each check requires live membership, managed Home ownership, view and edit permission in addition to the ordinary authorization for the actual file operation
+
+#### Scenario: Agent confirmation is bound to the pairing
+
+- **WHEN** an agent requests a stop without current Files write approval, declines confirmation, cannot obtain confirmation or changes the folder or pairing after confirmation
+- **THEN** no pairing changes, including when the agent tries the REST write route directly
+- **AND** an approved destructive call commits the stop and its replay together and rechecks authorization before replay
