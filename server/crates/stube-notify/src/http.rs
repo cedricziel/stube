@@ -655,6 +655,16 @@ pub fn contribute(
     }
 }
 
+/// A problem response (`application/problem+json`) for `description`.
+pub(crate) fn problem_response(description: &str) -> Response {
+    let mut response = Response::new(description);
+    response.content.insert(
+        "application/problem+json".to_owned(),
+        Content::new(Some(RefOr::Ref(Ref::from_schema_name("Problem")))).into(),
+    );
+    response
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::Mutex;

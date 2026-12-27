@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use axum::Extension;
 use axum::extract::State;
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
 use axum::routing::{get, patch};
 use serde::Serialize;
 use serde_json::Value;
@@ -16,7 +16,8 @@ use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::{
-    FieldError, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
+    FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
+    ScopeLevel, StoredResponse, TxScope,
 };
 
 use crate::Catalog;
@@ -170,7 +171,8 @@ fn offered<'a>(catalog: &'a Catalog, caller: &Caller) -> Offered<'a> {
     catalog.categories(|module| caller.modules.iter().any(|on| on == module))
 }
 
-/// Applies the merge patch `patch` to the caller's own switches.
+/// Applies the merge patch `patch` to the caller's own switches. With `completion`, the
+/// replay record of the answer commits together with the change.
 ///
 /// # Errors
 ///
@@ -181,6 +183,7 @@ pub async fn update(
     handle: &ApiHandle,
     principal: &Principal,
     patch: &Value,
+    completion: Option<&IdempotencyCompletion>,
 ) -> Result<Preferences, Problem> {
     let api = handle.get()?;
     let caller = Caller::of(ctx, principal).await?;
@@ -230,8 +233,18 @@ pub async fn update(
     .execute(tx.conn())
     .await
     .map_err(internal)?;
+    let preferences = resolved(&offered, &overrides);
+    if let Some(completion) = completion {
+        let body = serde_json::to_vec(&preferences).map_err(|error| Problem::internal(&error))?;
+        let answer = StoredResponse {
+            status: StatusCode::OK.as_u16(),
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+            body: body.into(),
+        };
+        completion.complete(tx.conn(), &answer).await?;
+    }
     tx.commit().await?;
-    Ok(resolved(&offered, &overrides))
+    Ok(preferences)
 }
 
 async fn read_route(
@@ -246,9 +259,13 @@ async fn update_route(
     State(ctx): State<ModuleCtx>,
     Extension(handle): Extension<ApiHandle>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
     Json(body): Json<Value>,
 ) -> Result<axum::Json<Preferences>, Problem> {
-    Ok(axum::Json(update(&ctx, &handle, &principal, &body).await?))
+    let completion = completion.as_ref().map(|Extension(completion)| completion);
+    Ok(axum::Json(
+        update(&ctx, &handle, &principal, &body, completion).await?,
+    ))
 }
 
 fn meta(method: &Method, scope: ScopeLevel, core: &'static str) -> RouteMeta {
@@ -292,6 +309,10 @@ pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 2] {
         .tag("notifications")
         .request_body(Some(body))
         .response("200", answer())
+        .response(
+            "400",
+            crate::http::problem_response("The patch is not valid"),
+        )
         .build();
     let mut components = Components::new();
     for (name, schema) in [

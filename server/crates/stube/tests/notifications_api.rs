@@ -499,6 +499,70 @@ mod http {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn the_writes_declare_a_refused_request() {
+            let f = fixture().await;
+            let document = f.rest(&user(&f, f.home), "GET", "/api/openapi.json", None);
+
+            for (path, method) in [
+                (format!("{PATH}/read"), "post"),
+                (format!("{PATH}/preferences"), "patch"),
+            ] {
+                let declared = &document.body["paths"][&path][method]["responses"]["400"];
+                let problem = &declared["content"]["application/problem+json"]["schema"]["$ref"];
+                assert_eq!(problem, "#/components/schemas/Problem", "{path}");
+            }
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn marking_and_dismissing_need_the_write_scope() {
+            let f = fixture().await;
+            let id = notice(&f, None).await;
+            let reader = user(&f, f.home);
+
+            for reply in [
+                f.rest(
+                    &reader,
+                    "POST",
+                    &format!("{PATH}/read"),
+                    Some(json!({"all": true})),
+                ),
+                f.rest(&reader, "DELETE", &format!("{PATH}/{id}"), None),
+            ] {
+                assert_eq!(reply.status, 403, "{}", reply.text);
+                assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+            }
+            assert_eq!(list(&f, "")["unread_count"], 1);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_retried_mark_replays_and_marks_nothing_newer() {
+            let f = fixture().await;
+            notice(&f, None).await;
+            let writer = writer(&f);
+            let all = || {
+                let path = format!("{PATH}/read");
+                f.rest_with_idempotency(
+                    &writer,
+                    "POST",
+                    &path,
+                    Some(json!({"all": true})),
+                    "read-1",
+                )
+            };
+            let first = all();
+            assert_eq!(first.status, 200, "{}", first.text);
+            notice(&f, None).await;
+
+            let retried = all();
+
+            assert_eq!(retried.body, first.body, "{}", retried.text);
+            assert_eq!(list(&f, "")["unread_count"], 1);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn retried_dismissal_replays_204() {
             let f = fixture().await;
             let id = notice(&f, None).await;
@@ -541,6 +605,61 @@ mod http {
             async fn defaults_for_a_new_member() {
                 let f = fixture().await;
 
+                assert_eq!(read(&f, f.home), defaults());
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn a_token_without_the_scope_is_denied() {
+                let f = fixture().await;
+                let writes_nothing = token(&f, f.home, "core:read");
+                let reads_nothing = token(&f, f.home, "notes:read");
+                let off = json!({"categories": {"albums": {"in_app": false}}});
+
+                for reply in [
+                    f.rest(&reads_nothing, "GET", PREFS, None),
+                    f.rest(&writes_nothing, "PATCH", PREFS, Some(off)),
+                ] {
+                    assert_eq!(reply.status, 403, "{}", reply.text);
+                    assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+                }
+                assert_eq!(read(&f, f.home), defaults());
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn a_retried_patch_replays_and_does_not_apply_again() {
+                let f = fixture().await;
+                let writer = token(&f, f.home, "core:read core:write");
+                let keyed = |in_app: bool, key: &str| {
+                    let body = json!({"categories": {"albums": {"in_app": in_app}}});
+                    f.rest_with_idempotency(&writer, "PATCH", PREFS, Some(body), key)
+                };
+                let first = keyed(false, "prefs-1");
+                assert_eq!(first.status, 200, "{}", first.text);
+                assert_eq!(keyed(true, "prefs-2").status, 200);
+
+                let retried = keyed(false, "prefs-1");
+
+                assert_eq!(retried.status, 200, "{}", retried.text);
+                assert_eq!(retried.body, first.body);
+                assert_eq!(
+                    read(&f, f.home)["categories"][0]["channels"]["in_app"],
+                    true
+                );
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn a_patch_that_cannot_store_its_replay_changes_nothing() {
+                let f = fixture().await;
+                f.refuse_replay_records().await;
+                let writer = token(&f, f.home, "core:read core:write");
+                let off = json!({"categories": {"albums": {"in_app": false}}});
+
+                let reply = f.rest_with_idempotency(&writer, "PATCH", PREFS, Some(off), "prefs-3");
+
+                assert_eq!(reply.status, 500, "{}", reply.text);
                 assert_eq!(read(&f, f.home), defaults());
                 f.stop().await;
             }
