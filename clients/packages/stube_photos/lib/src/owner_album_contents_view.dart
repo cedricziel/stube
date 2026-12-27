@@ -12,7 +12,9 @@ import 'album_contributions.dart';
 import 'album_cover_header.dart';
 import 'album_cover_sheet.dart';
 import 'album_page.dart';
+import 'album_selection.dart';
 import 'album_share_view.dart';
+import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photos_archive_save.dart';
 import 'photos_library_still_preview.dart';
@@ -183,6 +185,27 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _shareButton = FocusNode();
   final _gridScroller = StubeMediaGridScroller();
 
+  /// As many as one request about several photos takes.
+  static const _selectionLimit = 500;
+
+  /// The photos being chosen; null while a tap opens a photo.
+  Set<String>? _chosen;
+
+  /// The chosen photos being saved as a ZIP.
+  List<String>? _savingChosen;
+
+  /// Whether the person is asked to take the chosen photos out, and whether that is running.
+  bool _askingRemoval = false;
+  bool _removingChosen = false;
+  String? _removalProblem;
+
+  /// The page that chooses another album for the chosen photos.
+  Route<void>? _pickerRoute;
+  final _pickerBack = AlbumInnerBack();
+
+  /// Holds the keyboard while photos are chosen, so Escape ends it.
+  final _cancelSelection = FocusNode();
+
   /// The space the grid has, to tell whether the window changed behind a photo.
   BoxConstraints? _gridSpace;
 
@@ -280,6 +303,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ?_coverRoute,
       ?_videoRoute,
       ?_addRoute,
+      ?_pickerRoute,
     ]) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -289,6 +313,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _gridFocus.dispose();
     _albumsBack.dispose();
     _shareButton.dispose();
+    _cancelSelection.dispose();
     ++_generation;
     _deadlineTimer?.cancel();
     _cover?.dispose();
@@ -1321,6 +1346,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _cover?.dispose();
     _cover = null;
     _favouritesOnly = false;
+    _endSelection();
     _assets.clear();
     _addedBy.clear();
     _thumbnails.clear();
@@ -1404,10 +1430,206 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  void _closeSave() => setState(() => _savingGeneration = null);
+  void _closeSave() => setState(() {
+    if (_savingChosen != null) _endSelection();
+    _savingGeneration = null;
+    _savingChosen = null;
+  });
+
+  void _endSelection() {
+    _chosen = null;
+    _keepChosen();
+  }
+
+  /// Closes the removal question.
+  void _keepChosen() {
+    _askingRemoval = false;
+    _removingChosen = false;
+    _removalProblem = null;
+  }
+
+  /// Whether this person put the photo there, or owns the album and nobody else did.
+  bool _own(String assetId) =>
+      _addedBy.containsKey(assetId) ? _mine(assetId) : _owned;
+
+  void _toggleChosen(String id) {
+    final chosen = _chosen;
+    if (chosen == null || _removingChosen) return;
+    setState(() {
+      _keepChosen();
+      if (!chosen.remove(id) && chosen.length < _selectionLimit) chosen.add(id);
+    });
+  }
+
+  Widget _selectionBar(List<PhotosTimelineBucketItem> visible) {
+    final chosen = _chosen!;
+    // A photo that left the page is no longer counted.
+    final items = [
+      for (final asset in visible)
+        if (chosen.contains(asset.id)) asset,
+    ];
+    final ids = [for (final asset in items) asset.id];
+    final own = ids.every(_own);
+    final idle = ids.isNotEmpty && _remaining == null && !_loading;
+    final dialog = widget.copies?.archiveDialog;
+    final video = items.any((asset) => asset.kind == 'video');
+    final words = albumItemWords(ids.length, video: video);
+    final stays = ids.length == 1 ? 'It stays' : 'They stay';
+    final zips = dialog != null && ids.length >= 2;
+    return AlbumSelectionBar(
+      count: ids.length,
+      limit: _selectionLimit,
+      onCancel: () => setState(_endSelection),
+      cancelFocus: _cancelSelection,
+      onAdd: idle && own
+          ? () => unawaited(_addChosen(ids, video: video))
+          : null,
+      onRemove: idle && (_owned || own)
+          ? () => setState(() => _askingRemoval = true)
+          : null,
+      onSave: idle && zips
+          ? () => setState(() {
+              _savingChosen = List.unmodifiable(ids);
+              _savingGeneration = _generation;
+            })
+          : null,
+      saveLabel: zips ? archiveAction(dialog) : null,
+      question: !_askingRemoval || ids.isEmpty
+          ? null
+          : 'Remove $words from “${widget.album.title}”? '
+                '${own ? '$stays in your library.' : '$stays in the library of whoever added them.'}',
+      removing: _removingChosen,
+      onConfirm: () => unawaited(_removeChosen(ids, words, video: video)),
+      onKeep: () => setState(_keepChosen),
+      problem: _removalProblem,
+      hint: own
+          ? null
+          : _owned
+          ? 'Only your own photos can be added to another album.'
+          : 'Only photos you added can be removed or added to another album.',
+    );
+  }
+
+  Future<void> _removeChosen(
+    List<String> ids,
+    String words, {
+    required bool video,
+  }) async {
+    final chosen = _chosen;
+    if (chosen == null || _removingChosen || _remaining != null) return;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(chosen, _chosen) &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    setState(() {
+      _removingChosen = true;
+      _removalProblem = null;
+    });
+    try {
+      final skipped = await OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).removePhotosFromAlbum(widget.album.id, ids);
+      if (!current()) return;
+      widget.onMembershipChanged?.call();
+      final removed = ids.length - skipped.length;
+      final said = skipped.isEmpty
+          ? 'Removed $words from ${widget.album.title}'
+          : 'Removed ${albumItemWords(removed, video: video)} from '
+                '${widget.album.title}. ${skipped.length} could not be removed.';
+      if (skipped.isEmpty) {
+        setState(() {
+          _clearContents();
+          _removalNotice = said;
+        });
+        unawaited(_reload = _loadPage());
+        return;
+      }
+      // Reading the album again could drop the ones that stay chosen.
+      final gone = ids.toSet().difference(skipped);
+      setState(() {
+        _assets.removeWhere((asset) => gone.contains(asset.id));
+        _chosen = {...skipped};
+        _keepChosen();
+        _removalNotice = said;
+      });
+    } on Object catch (error) {
+      if (!current()) return;
+      final problem = error is StubeProblem ? error : null;
+      if (problem != null && const {401, 403, 404}.contains(problem.status)) {
+        setState(() {
+          _clearContents();
+          _accessLost = true;
+          _error = problem;
+        });
+        widget.onMembershipChanged?.call();
+        return;
+      }
+      final delay = problem?.retryAfter;
+      if (delay != null && delay > Duration.zero) {
+        widget.onRetryAfter(session, _now.add(delay));
+        _watchDeadline();
+      }
+      setState(() {
+        _removingChosen = false;
+        _removalProblem =
+            problem?.title ?? 'Could not remove these photos. Try again.';
+      });
+    }
+  }
+
+  Future<void> _addChosen(List<String> ids, {required bool video}) async {
+    if (_pickerRoute != null || !widget.isSessionActive(widget.session)) return;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => AlbumPickerPage(
+        title: albumItemWords(ids.length, video: video),
+        back: _pickerBack,
+        child: OwnerAlbumsSection(
+          session: session,
+          addAssetIds: ids,
+          addsVideo: video,
+          onAdded: (failed) {
+            if (current() && _chosen != null && failed.isNotEmpty) {
+              setState(() => _chosen = {...failed});
+            }
+          },
+          pickerBack: _pickerBack,
+          httpClient: widget.httpClient,
+          isSessionActive: (_) => current(),
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+          retryDeadline: widget.retryDeadline,
+          onRetryAfter: (_, deadline) {
+            widget.onRetryAfter(session, deadline);
+            _watchDeadline();
+          },
+          contributions: widget.contributions,
+          now: widget.now,
+        ),
+      ),
+    );
+    _pickerRoute = route;
+    await Navigator.of(context).push(route);
+    _pickerRoute = null;
+    // The album list counts what each album holds.
+    if (current()) widget.onMembershipChanged?.call();
+  }
 
   bool _closeInner() {
-    if (_savingGeneration != null) {
+    if (_savingGeneration == null && _chosen != null) {
+      // Back waits for a removal that is on its way.
+      if (!_removingChosen) {
+        setState(_askingRemoval ? _keepChosen : _endSelection);
+      }
+    } else if (_savingGeneration != null) {
       _closeSave();
     } else if (_sharing) {
       _closeSharing();
@@ -1479,7 +1701,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       maintainState: true,
       child: CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (_chosen == null || !_closeInner()) widget.onBack();
+          },
         },
         child: _buildContents(context),
       ),
@@ -1564,9 +1788,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     bool current() =>
         _current(generation) && !_accessLost && _savingGeneration == generation;
     if (dialog != null && current()) {
+      final chosen = _savingChosen;
       return PhotosArchiveSave(
-        albumId: widget.album.id,
-        title: widget.album.title,
+        albumId: chosen == null ? widget.album.id : null,
+        assets: chosen,
+        title: chosen == null
+            ? widget.album.title
+            : '${chosen.length} selected',
         dialog: dialog,
         client: OwnerAlbumContentsClient(
           session: widget.session,
@@ -1625,6 +1853,24 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             if (_current(generation) && _canEdit) widget.onEdit?.call();
           },
         ),
+      if (_chosen == null && visibleAssets.isNotEmpty && !_accessLost)
+        StubeBarAction(
+          label: 'Select photos',
+          icon: const Icon(Icons.check_circle_outline),
+          menuOnly: true,
+          onPressed: _loading
+              ? null
+              : () => setState(() {
+                  _removalNotice = null;
+                  _chosen = {};
+                  // After the menu has given the focus back.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && _chosen != null) {
+                      _cancelSelection.requestFocus();
+                    }
+                  });
+                }),
+        ),
       if (_owned && (_assets.isNotEmpty || _favouritesOnly))
         StubeBarAction(
           label: _favouritesOnly ? 'Show all items' : 'Show favourites only',
@@ -1659,7 +1905,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               ? null
               : () {
                   if (_current(generation)) {
-                    setState(() => _savingGeneration = generation);
+                    setState(() {
+                      _savingChosen = null;
+                      _savingGeneration = generation;
+                    });
                   }
                 },
         ),
@@ -1789,6 +2038,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     : 'Photos its owner shares will appear here.',
               ),
     ];
+    final selection = _chosen == null || _accessLost
+        ? null
+        : _selectionBar(visibleAssets);
     final below = <Widget>[..._moreButton()];
     Widget column(List<Widget> children) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1818,6 +2070,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       children: [
         Expanded(child: scrolled),
         if (question != null) SafeArea(top: false, child: question),
+        ?selection,
       ],
     );
     if (header != null && visibleAssets.isEmpty) {
@@ -1834,7 +2087,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       return AlbumPage(
         fills: widget.fillsPage,
         bar: bar,
-        children: [...above, ...below],
+        children: [...above, ...below, ?selection],
       );
     }
     Widget grid({Widget? top, Widget? header, Widget? footer}) => Focus(
@@ -1850,6 +2103,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             barExtent: top == null ? 0 : barExtent,
             focusableTiles: true,
             scroller: _gridScroller,
+            selectionMode: _chosen != null,
+            selected: _chosen ?? const {},
+            onTap: (item) => _toggleChosen(item.id),
             onOpen: (item) =>
                 item.video ? _openVideo(item.id) : _openStill(item.id),
             sections: [
@@ -1904,6 +2160,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               child: grid(header: column(above), footer: column(below)),
             ),
           ),
+          ?selection,
         ],
       );
     }
@@ -1912,6 +2169,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ...above,
       SizedBox(height: MediaQuery.sizeOf(context).height * 0.48, child: grid()),
       ...below,
+      ?selection,
     ]);
   }
 

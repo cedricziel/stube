@@ -608,27 +608,42 @@ class OwnerAlbumContentsClient {
   }
 
   /// Removes only membership. False means the server skipped this asset.
-  Future<bool> removePhotoFromAlbum(String albumId, String assetId) async {
+  Future<bool> removePhotoFromAlbum(String albumId, String assetId) async =>
+      (await removePhotosFromAlbum(albumId, [assetId])).isEmpty;
+
+  /// Removes only memberships, in one request, and answers which of [assetIds] the server
+  /// skipped.
+  Future<Set<String>> removePhotosFromAlbum(
+    String albumId,
+    List<String> assetIds,
+  ) async {
     final id = _localId(albumId, 'album');
-    final asset = 'stube:photos:asset:${_localId(assetId, 'asset')}';
+    final assets = [
+      for (final asset in assetIds)
+        'stube:photos:asset:${_localId(asset, 'asset')}',
+    ];
+    if (assets.isEmpty ||
+        assets.length > 500 ||
+        assets.toSet().length != assets.length) {
+      throw const FormatException('Expected 1 to 500 distinct photos');
+    }
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     final result = await api.removeAlbumAssets(
       id: id,
-      body: PhotosRemoveAssets(assets: [asset]),
+      body: PhotosRemoveAssets(assets: assets),
     );
     _checkCurrent();
-    if (result.removed.length == 1 &&
-        result.removed.single == asset &&
-        result.skipped.isEmpty) {
-      return true;
+    final skipped = {for (final skip in result.skipped) skip.id};
+    final answered = {...result.removed, ...skipped};
+    if (result.removed.length + result.skipped.length != assets.length ||
+        !assets.every(answered.contains)) {
+      throw const FormatException('Unexpected album removal response');
     }
-    if (result.removed.isEmpty &&
-        result.skipped.length == 1 &&
-        result.skipped.single.id == asset) {
-      return false;
-    }
-    throw const FormatException('Unexpected album removal response');
+    return {
+      for (final (index, asset) in assets.indexed)
+        if (skipped.contains(asset)) assetIds[index],
+    };
   }
 
   /// Changes the supplied album fields, conditional on the revision the owner saw.
