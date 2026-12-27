@@ -159,6 +159,11 @@ A page of the list SHALL be filled with visible notifications only: hidden ones 
 - **WHEN** a caller's notices are visible, hidden and visible, and it lists with `limit=1`
 - **THEN** the pages are the same as if the hidden one did not exist: the newer visible one with a `next_cursor`, then the older one with none
 
+#### Scenario: One visible notice before a hidden one
+
+- **WHEN** a caller has one visible notice and an older one about an album no longer shared, and lists with `limit=1`
+- **THEN** the response holds the visible one and `next_cursor` is null
+
 #### Scenario: Only hidden notices remain
 
 - **WHEN** every notification older than the page is hidden
@@ -310,6 +315,15 @@ For each in-app notification the system SHALL publish in the producing transacti
 
 - **WHEN** A is removed from the household
 - **THEN** A's streams close through the existing re-validation and no further notification event reaches A
+
+### Requirement: Who gained access stays on the server
+
+`newly_viewing` in `dev.stube.core.share.created` names who gained access. It SHALL NOT reach a client: not on the event stream, in activity or in a webhook. `share.created` SHALL stay a server-side event type, and whatever later carries it to clients SHALL drop the member.
+
+#### Scenario: Event stream
+
+- **WHEN** a member who may manage the household streams events while somebody shares a folder
+- **THEN** the stream carries no `share.created` event
 
 ### Requirement: Folder-shared notifications
 

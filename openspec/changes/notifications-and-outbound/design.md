@@ -469,9 +469,11 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 **Who is told about a share.** Every account that can view the object because of it, and could not before, except the sharer: the person, the members of a group, or every member of the household. So a change of role tells nobody, and people who join the household later are not told. Only the share's own transaction knows who had access before, so `dev.stube.core.share.created` gains `actor` and `newly_viewing`, the accounts that gained `view` through this share (both additive). The sending module still checks `view` when it sends.
 
+`newly_viewing` stays on the server. `share.created` is not a client-visible event type today, and no activity or webhook carries it; a change that makes it visible drops the member first. A role change publishes `share.updated`, so it reaches no subscriber of `share.created`.
+
 **Access is checked when the list is read.** A notification with a `subject` exists for its recipient only while the recipient can `view` that subject and the subject's module is on. Otherwise it is absent from the list, `unread_count`, marking read and dismissal. It is kept, and shows again if access returns. This holds for notices written before access ended. It replaces D5's `subject: null`.
 
-**Pages do not tell what is hidden.** The list walks on past hidden rows until the page holds `limit` visible ones or no row is left, and sets `next_cursor` only when a further visible row exists. A short page or a cursor to nothing would tell a former viewer that the subject still exists. Each distinct subject is checked once per request.
+**Pages do not tell what is hidden.** The list walks on past hidden rows until the page holds `limit` visible ones or no row is left, and sets `next_cursor` only when a further visible row exists. A short page or a cursor to nothing would tell a former viewer that the subject still exists. Rows are read in batches and each distinct subject is checked once per request. The list does not stop early: the inbox holds at most 90 days, so the walk is bounded, and no answer depends on how many hidden rows lie behind it.
 
 **The count stays cheap.** `unread_count` walks the unread rows newest first, asks about each distinct subject once per request, remembers the answer, and stops at 100. The field is capped at 100 and clients show "99+". This holds for the list and for the answer to marking read.
 
