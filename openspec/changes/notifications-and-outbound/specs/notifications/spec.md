@@ -8,7 +8,7 @@ Gives every account an inbox of notifications per household: modules and the cor
 
 ### Requirement: Producer API and capability
 
-A module SHALL send notifications only through `ctx.notify()`, which SHALL fail unless it declares `notify`, and is bound to the calling module. `Notify::send` SHALL run in the caller's `HouseholdTx` and fail with `UnknownKind` for a kind the module does not contribute, `Invalid` for an empty or over-long title (120) or body (500), `ModuleDisabled` when the module is off for the household, and `RecipientNotMember` for a non-member. Text is plain text.
+A module SHALL send notifications only through `ctx.notify()`, which SHALL fail unless it declares `notify`, and is bound to the calling module. `Notify::send` SHALL run in the caller's `HouseholdTx` and fail with `UnknownKind` for a kind the module does not contribute, `Invalid` for an empty or over-long title (120) or an over-long body (500), `ModuleDisabled` when the module is off for the household, and `RecipientNotMember` for a non-member.
 
 #### Scenario: Undeclared capability
 
@@ -39,6 +39,15 @@ A module SHALL send notifications only through `ctx.notify()`, which SHALL fail 
 
 - **WHEN** a module sends a 121-character title
 - **THEN** `send` fails with `Invalid` and nothing is stored
+
+### Requirement: Stored text names nothing
+
+A notification's title and body SHALL be plain text that names neither an object nor a person, because a stored name outlives the access to it.
+
+#### Scenario: A notice about an album
+
+- **WHEN** a module sends a notification about an album that somebody added to
+- **THEN** neither title nor body contains the album's name or a person's name
 
 ### Requirement: Kinds and categories
 
@@ -122,23 +131,55 @@ A `NotificationKind` contribution SHALL carry `kind` (`<module>.<name>`, with th
 - **WHEN** an `instance:admin` token without a household calls `GET /api/v1/notifications`
 - **THEN** the response is 403 with problem type `urn:stube:problem:household-required`
 
+### Requirement: Bounded unread count
+
+`unread_count` SHALL count only unread notifications the caller may see, and SHALL be at most 100, where 100 means 100 or more; a client SHALL show it as "99+". The system SHALL check each distinct subject at most once per request and SHALL stop counting at 100.
+
+#### Scenario: Many unread
+
+- **WHEN** a caller has 150 unread notifications about 3 albums it can view
+- **THEN** `unread_count` is 100, each album was checked once, and the web list shows "99+"
+
 ### Requirement: Notification item rendering
 
-Each item SHALL carry `id` (`stube:core:notification:<uuid>`), `kind`, `category`, `title`, `body`, `created_at`, `read_at`, `subject` and `actor`. `subject` SHALL be rendered through object resolution with an authorization check on the caller and be `null` when the caller cannot view it, it is gone or its module is off. `actor` SHALL be `{id, name}`, with `name` omitted once the account left the household.
-
-#### Scenario: Subject no longer visible
-
-- **WHEN** a notification's subject is a file whose share to the caller was revoked
-- **THEN** the item is returned with the stored `title` and `body` and `subject: null`
+Each item SHALL carry `id` (`stube:core:notification:<uuid>`), `kind`, `category`, `title`, `body`, `created_at`, `read_at`, `subject` and `actor`. `subject` SHALL be the live object summary, and `actor` SHALL be `{id, name}` with `name` omitted once the account left the household, or `null`.
 
 #### Scenario: Former member as actor
 
 - **WHEN** the actor of a notification has left the household
 - **THEN** the item's `actor` has the `id` and no `name`
 
+### Requirement: Nothing crosses households
+
+A notification SHALL be written, listed, counted and changed only in the household it belongs to.
+
+#### Scenario: One account in two households
+
+- **WHEN** an account that belongs to H1 and H2 lists with a token bound to H2
+- **THEN** no item, title or count of H1 appears
+
+### Requirement: Access is checked when notifications are read
+
+A notification with a subject SHALL exist for its recipient only while the recipient can view the subject and the subject's module is on for the household. Otherwise it SHALL be absent from the list and from `unread_count`, answer 404 `urn:stube:problem:not-found` on the detail route and on dismissal, and be skipped by marking read. It SHALL be kept until another rule deletes it. A page MAY therefore hold fewer than `limit` items while `next_cursor` is set.
+
+#### Scenario: Access removed after the notice was written
+
+- **WHEN** a notification's subject is an album whose share to the caller was removed, and the caller lists
+- **THEN** the item is absent, `unread_count` does not count it, `GET /api/v1/notifications/{id}` is 404 and no response contains the album's name
+
+#### Scenario: Access returns
+
+- **WHEN** the album is shared with the caller again within the retention time
+- **THEN** the item is listed again, with its earlier read state
+
+#### Scenario: Renamed subject
+
+- **WHEN** the subject is renamed after the notification was written
+- **THEN** the item's `subject` carries the new name
+
 ### Requirement: Notification detail
 
-`GET /api/v1/notifications/{id}` SHALL return the caller's own notification in the item form above, and SHALL return 404 with problem type `urn:stube:problem:not-found` for a missing id, a malformed id, another account's notification or a row that is not in-app.
+`GET /api/v1/notifications/{id}` SHALL return the caller's own notification in the item form above, and SHALL return 404 with problem type `urn:stube:problem:not-found` for a missing id, a malformed id, another account's notification, a row that is not in-app or one whose subject the caller cannot view.
 
 #### Scenario: Own notification
 
@@ -237,44 +278,39 @@ For each in-app notification the system SHALL publish in the producing transacti
 - **WHEN** A is removed from the household
 - **THEN** A's streams close through the existing re-validation and no further notification event reaches A
 
-### Requirement: Share-received notifications
+### Requirement: Folder-shared notifications
 
-On `dev.stube.core.share.created` the system SHALL notify, with kind `core.share-received`, each account the share newly grants access to (the account subject, or the members of a group subject, at most 200) except the sharer, and only if `Authz::list_subjects(object, "view")` lists it. The title SHALL name the sharer and the object, the subject SHALL be the object and `dedup_key` the share id. A whole-household share SHALL notify nobody.
+On `dev.stube.core.share.created` for a `files/folder`, Files SHALL notify, with kind `files.folder-shared`, each account the share newly grants access to (the account subject, or the members of a group subject, at most 200) except the sharer, and only if it can view the folder. The title SHALL be "A folder was shared with you", the subject the folder, the actor the sharer and `dedup_key` the share id. A whole-household share SHALL notify nobody.
 
 #### Scenario: Share with an account
 
-- **WHEN** account X shares album A with account Y
-- **THEN** Y has one `core.share-received` notification naming X and A's title, with subject A
+- **WHEN** account X shares folder F with account Y
+- **THEN** Y has one `files.folder-shared` notification with subject F and actor X, whose stored text names neither
 
 #### Scenario: Share with a group
 
-- **WHEN** X shares album A with a group of three members including X
+- **WHEN** X shares F with a group of three members including X
 - **THEN** the two other members each receive one notification and X receives none
 
-#### Scenario: Recipient cannot view the object
+#### Scenario: Recipient cannot view the folder
 
-- **WHEN** the event's recipient is not listed among the accounts that can view the object, for example because the share expired before delivery
+- **WHEN** the share expired or was removed before the event is delivered
 - **THEN** no notification is created for that recipient
 
-#### Scenario: Any module's object
+#### Scenario: Access removed after the notice
 
-- **WHEN** X shares a Files folder and, separately, a Photos album with account Y
-- **THEN** Y has two `core.share-received` notifications in category `sharing`, governed by one set of channel preferences, and neither module contributed a notification kind for it
+- **WHEN** X removes the share after Y was notified
+- **THEN** Y's list holds neither the item nor the folder's name, and `unread_count` does not count it
 
 #### Scenario: Household-wide share
 
-- **WHEN** X shares album A with the whole household
+- **WHEN** X shares F with the whole household
 - **THEN** no notification is created
 
 #### Scenario: Redelivered event
 
 - **WHEN** the same `share.created` event is delivered twice
 - **THEN** each recipient has exactly one notification
-
-#### Scenario: Revoked share
-
-- **WHEN** a `share.deleted` event is delivered
-- **THEN** existing notifications are unchanged (a past notice is not retracted)
 
 ### Requirement: Member-joined notifications
 
@@ -330,14 +366,14 @@ The open link of a push or email SHALL be `<public_url>/?open=<subject global id
 
 ### Requirement: Retention
 
-The system SHALL delete notifications older than `[notify] retention_days` (default 90, minimum 7) by a daily per-household job in batches of at most 1,000 rows.
+The system SHALL delete notifications older than 90 days (once configurable: `[notify] retention_days`, default 90, minimum 7) by a daily per-household job in batches of at most 1,000 rows.
 
 #### Scenario: Retention
 
-- **WHEN** a notification is 91 days old and the retention is 90 days
+- **WHEN** a notification is 91 days old
 - **THEN** the daily job deletes it
 
-#### Scenario: Minimum retention
+#### Scenario: Minimum retention, once configurable
 
 - **WHEN** `[notify] retention_days = 3` is configured
 - **THEN** startup fails naming `notify.retention_days`

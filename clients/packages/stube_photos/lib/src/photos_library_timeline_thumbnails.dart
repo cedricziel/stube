@@ -23,6 +23,7 @@ class PhotosLibraryTimelineThumbnails extends StatefulWidget {
     this.onHandleMoving,
     this.selectedIds,
     this.onSelect,
+    this.onLongPress,
     this.onOpen,
     this.onOpenVideo,
     this.semanticsEpoch = 0,
@@ -59,6 +60,9 @@ class PhotosLibraryTimelineThumbnails extends StatefulWidget {
 
   /// See [PhotosLibraryTimelineGrid.onSelect].
   final ValueChanged<String>? onSelect;
+
+  /// See [PhotosLibraryTimelineGrid.onLongPress].
+  final ValueChanged<PhotosTimelineBucketItem>? onLongPress;
 
   /// Opens or selects a still.
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
@@ -161,6 +165,7 @@ class _PhotosLibraryTimelineThumbnailsState
           onHandleMoving: widget.onHandleMoving,
           selectedIds: widget.selectedIds,
           onSelect: widget.onSelect,
+          onLongPress: widget.onLongPress,
           onOpen: widget.onOpen,
           onOpenVideo: widget.onOpenVideo,
           semanticsEpoch: widget.semanticsEpoch,

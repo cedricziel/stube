@@ -59,26 +59,39 @@ final class AudienceWarning {
     'everyone who can see it.',
   );
 
-  /// The words when the album is known to be shared with [names].
-  static String sharedWith(String names) =>
+  static const _theirs = AudienceWarning._(
+    AudienceLevel.shared,
+    'This album is shared. Photos you add join it, with their location, for '
+    'everyone who can see it.$_more',
+  );
+
+  // Of an album shared with the person: the audience is not theirs to keep.
+  static const _more = ' Its owner can share it with more people later.';
+
+  /// The words when the album is known to be shared with [names]; [theirs]
+  /// when it is someone else's.
+  static String sharedWith(String names, {bool theirs = false}) =>
       'This album is shared with $names. Photos you add join it, with their '
-      'location, for everyone who can see it.';
+      'location, for everyone who can see it.${theirs ? _more : ''}';
 
   /// The warning for [album]: the stronger one whenever the list says anything
   /// but "owner, not shared", never the softer one for an album that may be
   /// shared.
-  static AudienceWarning of(AlbumListing album) =>
-      _strong(album) ? _shared : _unverified;
+  static AudienceWarning of(AlbumListing album) => !_strong(album)
+      ? _unverified
+      : album.role == 'contributor'
+      ? _theirs
+      : _shared;
 
   static bool _strong(AlbumListing album) =>
       album.shared || album.role != 'owner';
 }
 
-/// An own album the person chose, with the warning that goes with it.
+/// An album the person chose, with the warning that goes with it.
 final class AlbumDestination extends Destination {
   const AlbumDestination._(this.listing);
 
-  /// The album as the own-albums list shows it.
+  /// The album as the list shows it.
   final AlbumListing listing;
 
   @override
@@ -119,12 +132,12 @@ enum AlbumListState {
   unavailable,
 }
 
-/// The destinations on offer for one share: the library only, and the own
-/// albums the person may add to.
+/// The destinations on offer for one share: the library only, and the albums,
+/// own or shared with them, the person may add to.
 final class DestinationOffer {
   DestinationOffer._(this.albums, this.listState, [this._audiences]);
 
-  /// The offer made from [listed], the caller's own albums.
+  /// The offer made from [listed], the caller's albums.
   ///
   /// Only an album with a role that may add is offered. An id listed twice is
   /// offered once, as its strongest listing.
@@ -175,11 +188,16 @@ final class DestinationOffer {
   final AlbumAudiences? _audiences;
 
   /// The warning of [chosen] with the names of who sees it, or null when the plain
-  /// [AudienceWarning] has to do. Only an own album the list reports as shared is asked about.
+  /// [AudienceWarning] has to do. Only an album the list reports as shared is asked about.
   Future<String?> namedWarning(AlbumDestination chosen) async {
-    if (!chosen.shared || chosen.albumRole != 'owner') return null;
+    if (!chosen.shared) return null;
     final names = await _audiences?.audience(chosen.albumId);
-    return names == null ? null : AudienceWarning.sharedWith(names);
+    return names == null
+        ? null
+        : AudienceWarning.sharedWith(
+            names,
+            theirs: chosen.albumRole == 'contributor',
+          );
   }
 
   /// The default: private.

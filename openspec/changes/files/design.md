@@ -540,7 +540,7 @@ Client-architecture's instance Admin app renders an "External storage" section f
 
 ### D26. Notifications (Part C)
 
-Files declares the `notify` capability and contributes one `NotificationKind`. Share notifications are not Files' job: the core's `core.share-received` already notifies on every share, including files and folders, so Files contributes no "shared with you" kind (verification pass, Part C).
+Files declares the `notify` capability and contributes the `NotificationKind` `files.mount-unavailable` here. The second kind, `files.folder-shared`, is specified and built by notifications-and-outbound (D13 and group 33); the core derives no share notice.
 
 | kind                        | category (title)          | defaults (in-app / push / email) | urgency | sent when                                                                                       | recipients                                                                     |
 | --------------------------- | ------------------------- | -------------------------------- | ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -580,7 +580,7 @@ Server-side event data and snapshot records keep the full path and parent for tr
 - **mobile-apps:** the Photos app's backup uses `POST /api/files/v1/folders {space: "home", path: "Photos/<device name>", ensure: true}` (one flat device folder, F31), then uploads and `POST /files` with `on_conflict: "fail"`, treating a 409 whose `existing` file has the same `blake3` as already backed up (`skip_if_same` does the same in one call); listings carry `blake3`; it needs `files:write` and `core:write` scopes.
 - **client-architecture:** the module UI contract members Files relies on (window title and badge setters, open other objects by global ID with open-with dispatch by MIME type, `application/x-stube-object` drag and drop, `ctx.progress` for the upload queue, `StateChange` subscription), the public share page `/s/#<token>` that mounts the Files bundle in link mode, the household Apps admin showing `content_reads`, and an "External storage" section in the instance Admin app on the D25 routes.
 - **distribution:** the TrueNAS app maps each external mount's host dataset read-only into the container at the configured `path`, may map an optional `households` list, uses the id rule `^[a-z0-9][a-z0-9-]{0,23}$`, and documents raising `fs.inotify.max_user_watches`.
-- **notifications-and-outbound:** the `files.mount-unavailable` kind (category `storage`); share notifications for files and folders stay with the core's `core.share-received`.
+- **notifications-and-outbound:** the `files.mount-unavailable` kind (category `storage`); the `files.folder-shared` kind (category `sharing`) is its group 33.
 - **core-foundation:** a module needs read access to `server.data_dir`, `blobs.path`, `blobs.staging_dir` and `server.master_key_file` to refuse overlapping mount paths (D14); either `validate_config` receives them or the core performs this check for any module-declared host path.
 
 ## Risks / Trade-offs

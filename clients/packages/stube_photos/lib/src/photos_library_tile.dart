@@ -184,6 +184,7 @@ class _PhotosLibraryTile extends StatefulWidget {
     this.retry,
     this.onOpen,
     this.onOpenVideo,
+    this.onLongPress,
     this.semanticsEpoch = 0,
     this.tileReturn,
     super.key,
@@ -202,6 +203,9 @@ class _PhotosLibraryTile extends StatefulWidget {
 
   /// Plays a video; without it a video tile is not a button.
   final ValueChanged<PhotosTimelineBucketItem>? onOpenVideo;
+
+  /// Starts choosing with this tile; without it a long press does what a tap does.
+  final ValueChanged<PhotosTimelineBucketItem>? onLongPress;
 
   @override
   State<_PhotosLibraryTile> createState() => _PhotosLibraryTileState();
@@ -325,6 +329,9 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
         ? widget.onOpenVideo
         : widget.onOpen;
     final open = onOpen == null ? null : () => onOpen(item);
+    final select = widget.selected != null || widget.onLongPress == null
+        ? null
+        : () => widget.onLongPress!(item);
     final tile = KeyedSubtree(
       key: ValueKey(widget.semanticsEpoch),
       child: Material(
@@ -343,9 +350,13 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           image: item.kind == 'photo',
           button: open != null,
           onTap: open,
+          customSemanticsActions: select == null
+              ? null
+              : {const CustomSemanticsAction(label: 'Select'): select},
           child: InkWell(
             focusNode: _focus,
             onTap: open,
+            onLongPress: select,
             canRequestFocus: open != null,
             excludeFromSemantics: true,
             child: ExcludeSemantics(

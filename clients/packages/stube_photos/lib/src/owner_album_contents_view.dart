@@ -23,6 +23,7 @@ import 'photos_new_mark.dart';
 import 'photos_people_initials.dart';
 import 'photos_search_albums_controller.dart' show albumCoverAssetId;
 import 'photos_send_copy.dart';
+import 'photos_share_several_panel.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 
@@ -190,6 +191,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// The photos being chosen; null while a tap opens a photo.
   Set<String>? _chosen;
+
+  /// The chosen photos being shared.
+  List<PhotosSendItem>? _sharingChosen;
 
   /// The chosen photos being saved as a ZIP.
   List<String>? _savingChosen;
@@ -1438,6 +1442,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   void _endSelection() {
     _chosen = null;
+    _sharingChosen = null;
     _keepChosen();
   }
 
@@ -1452,6 +1457,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _own(String assetId) =>
       _addedBy.containsKey(assetId) ? _mine(assetId) : _owned;
 
+  /// Starts choosing, with [first] already chosen.
+  void _startChoosing([String? first]) {
+    setState(() {
+      _removalNotice = null;
+      _chosen = {?first};
+    });
+    // After the menu has given the focus back.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _chosen != null) _cancelSelection.requestFocus();
+    });
+  }
+
   void _toggleChosen(String id) {
     final chosen = _chosen;
     if (chosen == null || _removingChosen) return;
@@ -1460,6 +1477,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!chosen.remove(id) && chosen.length < _selectionLimit) chosen.add(id);
     });
   }
+
+  void _closeShare(List<String> keep) => setState(() {
+    if (keep.isEmpty) return _endSelection();
+    _sharingChosen = null;
+    _chosen = {...keep};
+  });
 
   Widget _selectionBar(List<PhotosTimelineBucketItem> visible) {
     final chosen = _chosen!;
@@ -1476,11 +1499,24 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final words = albumItemWords(ids.length, video: video);
     final stays = ids.length == 1 ? 'It stays' : 'They stay';
     final zips = dialog != null && ids.length >= 2;
+    final tooMany = ids.length > photosShareMaxItems;
     return AlbumSelectionBar(
       count: ids.length,
       limit: _selectionLimit,
       onCancel: () => setState(_endSelection),
       cancelFocus: _cancelSelection,
+      shares: widget.copies != null,
+      onShare: idle && own && !tooMany
+          ? () => setState(
+              () => _sharingChosen = [
+                for (final asset in items)
+                  PhotosSendItem(
+                    assetId: asset.id,
+                    video: asset.kind == 'video',
+                  ),
+              ],
+            )
+          : null,
       onAdd: idle && own
           ? () => unawaited(_addChosen(ids, video: video))
           : null,
@@ -1502,12 +1538,22 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       onConfirm: () => unawaited(_removeChosen(ids, words, video: video)),
       onKeep: () => setState(_keepChosen),
       problem: _removalProblem,
-      hint: own
-          ? null
-          : _owned
-          ? 'Only your own photos can be added to another album.'
-          : 'Only photos you added can be removed or added to another album.',
+      hint: !own
+          ? _ownHint
+          : tooMany && widget.copies != null
+          ? photosShareTooMany
+          : null,
     );
+  }
+
+  String get _ownHint {
+    final shares = widget.copies != null;
+    if (_owned) {
+      return 'Only your own photos can be '
+          '${shares ? 'shared or ' : ''}added to another album.';
+    }
+    return 'Only photos you added can be '
+        '${shares ? 'shared, ' : ''}removed or added to another album.';
   }
 
   Future<void> _removeChosen(
@@ -1624,7 +1670,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   bool _closeInner() {
-    if (_savingGeneration == null && _chosen != null) {
+    if (_sharingChosen != null) {
+      setState(() => _sharingChosen = null);
+    } else if (_savingGeneration == null && _chosen != null) {
       // Back waits for a removal that is on its way.
       if (!_removingChosen) {
         setState(_askingRemoval ? _keepChosen : _endSelection);
@@ -1807,6 +1855,23 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         fills: widget.fillsPage,
       );
     }
+    final copies = widget.copies;
+    if (_sharingChosen case final items? when copies != null && !_accessLost) {
+      bool shown() => _current(generation) && identical(items, _sharingChosen);
+      return PhotosShareSeveralPanel(
+        items: items,
+        service: copies,
+        client: OwnerAlbumContentsClient(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: shown,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+        ),
+        isCurrent: shown,
+        close: _closeShare,
+        fills: widget.fillsPage,
+      );
+    }
     final description = widget.album.description.trim();
     final error = _error;
     final matching = _assets.where(_matchesFilter);
@@ -1858,18 +1923,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           label: 'Select photos',
           icon: const Icon(Icons.check_circle_outline),
           menuOnly: true,
-          onPressed: _loading
-              ? null
-              : () => setState(() {
-                  _removalNotice = null;
-                  _chosen = {};
-                  // After the menu has given the focus back.
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && _chosen != null) {
-                      _cancelSelection.requestFocus();
-                    }
-                  });
-                }),
+          onPressed: _loading ? null : _startChoosing,
         ),
       if (_owned && (_assets.isNotEmpty || _favouritesOnly))
         StubeBarAction(
@@ -2106,6 +2160,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             selectionMode: _chosen != null,
             selected: _chosen ?? const {},
             onTap: (item) => _toggleChosen(item.id),
+            longPressLabel: 'Select',
+            onLongPress: _loading || _accessLost
+                ? null
+                : (item) => _startChoosing(item.id),
             onOpen: (item) =>
                 item.video ? _openVideo(item.id) : _openStill(item.id),
             sections: [

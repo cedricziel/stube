@@ -190,4 +190,4 @@ Files SHALL contribute the notification kind `files.mount-unavailable` (category
 #### Scenario: Folder shared with a person
 
 - **WHEN** member A shares folder `Trips` with member B
-- **THEN** B gets exactly one notification, the core's `core.share-received`, and Files sends none
+- **THEN** B gets exactly one notification, `files.folder-shared`, as the notifications change specifies

@@ -32,13 +32,25 @@ An open album has one bar: a back arrow to **Albums**, the album’s name with i
 
 **Current main, unreleased:** not part of Photos 0.1.0, Build 3.
 
-1. In an open album, open **More actions** (⋮) and choose **Select photos**.
+1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**.
 2. Tap the photos.
-3. Below the photos, choose **Add to album**, **Remove from album**, or, on iPhone and iPad and in Hub on a Mac, **Save ZIP**. A ZIP needs two or more photos.
+3. Below the photos, choose **Share**, **Add to album**, **Remove from album**, or, on iPhone and iPad and in Hub on a Mac, **Save ZIP**. A ZIP needs two or more photos.
 
 In an album someone shared with you, you can add to another album and remove only the photos you added. In your own album you can also remove what others added, but you cannot add their photos to another album. While the choice holds a photo that does not allow an action, the action is greyed out and a line says why. Removing asks first. If some photos cannot be added or removed, they stay chosen. **Cancel** or your system Back ends the choice.
 
 ![Two photos chosen in a synthetic album, with the actions below](images/photos-getting-started/album-selection.png)
+
+### Share several photos with another app
+
+**Current main, unreleased:** not part of Photos 0.1.0, Build 3.
+
+Choose photos in the Library or in an album, then **Share**. Pick **Original** or **Preview**, then **Choose where to send**. You can share 50 photos and videos at a time, 500 MB in all. In an album you can share only your own photos.
+
+- **Original** files can include where the photo was taken. **Remove metadata** works for JPEG photos only; if a chosen photo cannot be cleaned, nothing is shared, and **Share previews instead** sends the smaller copies.
+- **Preview** copies of photos carry no location or camera data. Videos are always sent as originals and can include location data.
+- If some cannot be fetched, the app asks before it shares the others, and the failed ones stay chosen.
+
+![The question before two chosen photos are shared](images/photos-getting-started/album-share-several.png)
 
 ### Share an album
 
@@ -252,7 +264,7 @@ The pictures are real renders of the web page with synthetic photos. Regenerate 
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Icons come from the active Flutter SDK's cached Material Icons font; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-selection`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-selection`, `album-share-several`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty

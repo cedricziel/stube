@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -248,6 +249,41 @@ void main() {
       tester.widget<StubeMediaGrid>(find.byType(StubeMediaGrid)).selectionMode,
       isFalse,
     );
+  });
+
+  testWidgets('a long press starts choosing with that photo', (tester) async {
+    await open(tester);
+
+    await tester.longPress(tile(2));
+    await settle(tester);
+
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    // While choosing it does what a tap does.
+    await tester.longPress(tile(1));
+    await settle(tester);
+    expect(find.text('2 selected'), findsOneWidget);
+  });
+
+  testWidgets('choosing is a named action for screen readers', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    const select = CustomSemanticsAction(label: 'Select');
+    final node = tester.getSemantics(tile(1));
+    expect(
+      node.getSemanticsData().customSemanticsActionIds,
+      contains(CustomSemanticsAction.getIdentifier(select)),
+    );
+
+    node.owner!.performAction(
+      node.id,
+      SemanticsAction.customAction,
+      CustomSemanticsAction.getIdentifier(select),
+    );
+    await settle(tester);
+
+    expect(find.text('1 selected'), findsOneWidget);
+    semantics.dispose();
   });
 
   testWidgets('Escape ends the selection and keeps the album open', (

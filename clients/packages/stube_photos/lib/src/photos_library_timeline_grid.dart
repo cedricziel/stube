@@ -74,6 +74,7 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
     this.onSelect,
     this.onOpen,
     this.onOpenVideo,
+    this.onLongPress,
     this.semanticsEpoch = 0,
     this.tileReturn,
     this.headingFocus,
@@ -120,6 +121,9 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
 
   /// Opens or selects a still.
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
+
+  /// Starts selection with a tile of a month that can be selected from.
+  final ValueChanged<PhotosTimelineBucketItem>? onLongPress;
 
   /// Plays a video; without it a video tile is not a button.
   final ValueChanged<PhotosTimelineBucketItem>? onOpenVideo;
@@ -742,7 +746,11 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                               color: theme.colorScheme.surfaceContainerHighest,
                             ),
                           )
-                        : _tile(group.items[row.first + i], group.day),
+                        : _tile(
+                            group.items[row.first + i],
+                            group.day,
+                            selectable: month.selectable,
+                          ),
                   ),
                 ],
               ],
@@ -752,21 +760,25 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     }
   }
 
-  Widget _tile(PhotosTimelineBucketItem item, DateTime day) =>
-      _PhotosLibraryTile(
-        key: ValueKey(PhotosLibraryTileReturn.keyOf(item)),
-        item: item,
-        thumb: widget.imageForAsset?.call(item),
-        onThumbnailDemand: widget.onThumbnailDemand,
-        onThumbnailRelease: widget.onThumbnailRelease,
-        retry: widget.retryForAsset?.call(item),
-        selected: widget.selectedIds?.contains(item.id),
-        onOpen: widget.onOpen,
-        onOpenVideo: widget.onOpenVideo,
-        semanticsEpoch: widget.semanticsEpoch,
-        tileReturn: widget.tileReturn,
-        dayLabel: MaterialLocalizations.of(context).formatFullDate(day),
-      );
+  Widget _tile(
+    PhotosTimelineBucketItem item,
+    DateTime day, {
+    required bool selectable,
+  }) => _PhotosLibraryTile(
+    onLongPress: selectable ? widget.onLongPress : null,
+    key: ValueKey(PhotosLibraryTileReturn.keyOf(item)),
+    item: item,
+    thumb: widget.imageForAsset?.call(item),
+    onThumbnailDemand: widget.onThumbnailDemand,
+    onThumbnailRelease: widget.onThumbnailRelease,
+    retry: widget.retryForAsset?.call(item),
+    selected: widget.selectedIds?.contains(item.id),
+    onOpen: widget.onOpen,
+    onOpenVideo: widget.onOpenVideo,
+    semanticsEpoch: widget.semanticsEpoch,
+    tileReturn: widget.tileReturn,
+    dayLabel: MaterialLocalizations.of(context).formatFullDate(day),
+  );
 }
 
 /// The rows of one layout with what building them needs, made once per change:

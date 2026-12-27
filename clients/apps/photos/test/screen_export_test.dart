@@ -36,6 +36,7 @@ final _screens = {
   'albums',
   'album-contents',
   'album-selection',
+  'album-share-several',
   'album-still-preview',
   'albums-empty',
   'shared-albums',
@@ -281,6 +282,7 @@ void main() {
         screen.startsWith('albums-tab') ||
         screen == 'album-contents' ||
         screen == 'album-selection' ||
+        screen == 'album-share-several' ||
         screen == 'album-new' ||
         screen == 'album-edit' ||
         screen == 'album-still-preview' ||
@@ -326,6 +328,8 @@ void main() {
                   copies:
                       screen == 'album-save' ||
                           screen == 'album-still-preview' ||
+                          screen == 'album-selection' ||
+                          screen == 'album-share-several' ||
                           screen == 'shared-album-photo'
                       ? PhotosSendCopyService(
                           sharer: FakeSharer(),
@@ -491,6 +495,7 @@ void main() {
       case 'album-share':
       case 'album-contents':
       case 'album-selection':
+      case 'album-share-several':
       case 'album-still-preview':
       case 'album-save':
         await tester.pump();
@@ -548,7 +553,7 @@ void main() {
           expect(find.text('Robin'), findsOneWidget);
           expect(find.textContaining('Can view'), findsWidgets);
         }
-        if (screen == 'album-selection') {
+        if (screen == 'album-selection' || screen == 'album-share-several') {
           // Called directly: the capture has no asset for the tap ripple.
           tester
               .widget<AlbumCoverHeader>(find.byType(AlbumCoverHeader))
@@ -565,6 +570,14 @@ void main() {
           }
           await settle(tester);
           expect(find.text('2 selected'), findsOneWidget);
+        }
+        if (screen == 'album-share-several') {
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Share'))
+              .onPressed!
+              .call();
+          await settle(tester);
+          expect(find.text('Choose where to send'), findsOneWidget);
         }
         if (screen == 'album-still-preview' || screen == 'album-save') {
           await _openFirstPhoto(tester);
