@@ -87,9 +87,11 @@ void main() {
   testWidgets('the_albums_button_says_how_many_are_new', (tester) async {
     server.newAlbums = 2;
     final photos = await module(tester);
-    await show(tester, photos, FakeContext());
+    final ctx = FakeContext();
+    await show(tester, photos, ctx);
     await settle(tester);
 
+    expect(ctx.badges.last, 2);
     expect(
       find.descendant(
         of: find.widgetWithText(TextButton, 'Albums'),

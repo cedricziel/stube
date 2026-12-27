@@ -144,6 +144,47 @@ void main() {
     await idle(tester);
   }
 
+  /// The count on the Photos tab of the bar or the rail, if any.
+  Finder tabCount(String count) =>
+      find.descendant(of: find.byType(Badge), matching: find.text(count));
+
+  testWidgets('the Photos tab counts new albums before Photos was opened', (
+    tester,
+  ) async {
+    server.newAlbums = 2;
+    await open(tester);
+    await settle(tester, done: () => tabCount('2').evaluate().isNotEmpty);
+    expect(server.libraryReads(), 0);
+  });
+
+  testWidgets('no count is shown when it cannot be read', (tester) async {
+    server
+      ..newAlbums = 2
+      ..countFails = true;
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    await idle(tester);
+    expect(find.byType(Badge), findsNothing);
+  });
+
+  testWidgets('a household without Photos reads no count', (tester) async {
+    households.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
+    server.newAlbums = 2;
+    await open(tester);
+    await idle(tester);
+    expect(server.countReads, 0);
+  });
+
+  testWidgets('the Photos tab follows what the open Photos pages report', (
+    tester,
+  ) async {
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    server.newAlbums = 3;
+    await openPhotos(tester);
+    await settle(tester, done: () => tabCount('3').evaluate().length == 2);
+  });
+
   Future<void> openSettings(WidgetTester tester) async {
     await tester.tap(inBar('Settings'));
     await settle(

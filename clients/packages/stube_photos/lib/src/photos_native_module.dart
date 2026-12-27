@@ -131,11 +131,14 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       if (!mounted || _ended) return;
       setState(() => _armed = true);
       if (_live && _module._belongsTo(widget.ctx)) {
-        _newAlbums = PhotosNewAlbums(
-          session: _session,
-          httpClient: _module.httpClient,
-          isCurrent: () => _live,
-        )..start();
+        _newAlbums =
+            PhotosNewAlbums(
+                session: _session,
+                httpClient: _module.httpClient,
+                isCurrent: () => _live,
+              )
+              ..addListener(_reportNewAlbums)
+              ..start();
       }
       _openRoute(widget.ctx.route);
     });
@@ -310,6 +313,9 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   final _started = StreamController<void>.broadcast(sync: true);
   final _confirmed = StreamController<void>.broadcast();
   PhotosSearchOffer? _offer;
+
+  /// Tells the host the count too, for its own way into Photos.
+  void _reportNewAlbums() => widget.ctx.window.setBadge(_newAlbums?.value);
 
   /// The counts for the Albums button and switches.
   PhotosNewAlbums? _newAlbums;

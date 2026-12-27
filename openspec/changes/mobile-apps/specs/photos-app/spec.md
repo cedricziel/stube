@@ -1298,3 +1298,18 @@ The app SHALL show light status bar icons while an album's cover lies behind the
 
 - **WHEN** the person scrolls an album until the bar replaces the cover, in the light theme
 - **THEN** the status bar icons turn dark, and light again on scrolling back to the cover
+
+### Requirement: Hub shows what is new in Photos on its tab
+
+While Photos is on for the household, Hub SHALL show on the Photos destination how many albums have something new, the count of the Albums button in Photos, in the bar, the rail and behind More, and a screen reader SHALL hear "2 new". It SHALL read the count at start and when it comes back to the front, at most once a minute, and take what open Photos pages report in between.
+
+#### Scenario: Before Photos was opened
+
+- **WHEN** Hub starts and two shared albums have something new
+- **THEN** the Photos destination shows 2 without opening Photos
+
+#### Scenario: The count cannot be read
+
+- **WHEN** the read fails
+- **THEN** no count is shown
+

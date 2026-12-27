@@ -48,7 +48,8 @@ class StubeDestination {
   final bool keepAlive;
 
   /// How many things in the destination are new, on its icon while above zero; a screen reader
-  /// hears "2 new" with the label. Shown in the bar and the rail, not behind "More".
+  /// hears "2 new" with the label. A destination behind "More" shows it in that list, and
+  /// "More" shows the sum.
   final ValueListenable<int>? newCount;
 
   /// Returns to the view before the one on screen inside this destination. While it is set the top
@@ -302,13 +303,17 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   }
 
   /// The destination's icon, with its count of new things.
-  Widget _icon(StubeDestination destination) {
-    final icon = StubeIcon(destination.icon);
-    final newCount = destination.newCount;
-    if (newCount == null) return icon;
-    return ValueListenableBuilder(
-      valueListenable: newCount,
-      builder: (context, count, _) {
+  Widget _icon(StubeDestination destination) =>
+      _counted(destination.icon, [?destination.newCount]);
+
+  /// The icon [name], badged with the sum of [counts] while above zero.
+  Widget _counted(String name, List<ValueListenable<int>> counts) {
+    final icon = StubeIcon(name);
+    if (counts.isEmpty) return icon;
+    return ListenableBuilder(
+      listenable: Listenable.merge(counts),
+      builder: (context, _) {
+        final count = counts.fold(0, (sum, each) => sum + each.value);
         if (count < 1) return icon;
         final scheme = Theme.of(context).colorScheme;
         final tokens = Theme.of(context).extension<StubeTokens>();
@@ -423,7 +428,14 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                     ),
                   if (_more)
                     NavigationDestination(
-                      icon: _Slot(this, _moreSlot, const StubeIcon('menu')),
+                      icon: _Slot(
+                        this,
+                        _moreSlot,
+                        _counted('menu', [
+                          for (final hidden in destinations.skip(shown.length))
+                            ?hidden.newCount,
+                        ]),
+                      ),
                       label: 'More',
                     ),
                 ],
@@ -491,7 +503,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
           children: <Widget>[
             for (final (index, destination) in destinations.indexed)
               ListTile(
-                leading: StubeIcon(destination.icon),
+                leading: _icon(destination),
                 title: Text(destination.label),
                 selected: index == current,
                 onTap: () => Navigator.of(context).pop(index),

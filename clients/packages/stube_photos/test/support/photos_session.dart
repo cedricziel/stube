@@ -96,6 +96,12 @@ class FakeContext implements host.NativeModuleContext {
   /// Ends the mount, as sign-out or a household switch does.
   void end() => _done.complete();
 
+  /// Every count the module put on its window.
+  final badges = <int?>[];
+
+  @override
+  host.WindowHandle get window => _FakeWindow(badges);
+
   @override
   host.ModuleInfo get module => host.ModuleInfo(id: moduleId, version: '0.1.0');
 
@@ -119,6 +125,19 @@ class FakeContext implements host.NativeModuleContext {
 
   @override
   Stream<host.ModuleRoute> get routeChanges => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} is not used here');
+}
+
+class _FakeWindow implements host.WindowHandle {
+  _FakeWindow(this.badges);
+
+  final List<int?> badges;
+
+  @override
+  void setBadge(int? count) => badges.add(count);
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

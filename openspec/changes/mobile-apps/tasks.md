@@ -607,3 +607,8 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 
 - [x] 54.1 Press and hold a photo to start selection, in the Library and an album, with a named screen-reader action. Failing tests `a long press starts choosing with that photo`, `a_long_press_starts_choosing`.
 - [x] 54.2 Set status bar icons that contrast with what is behind them on the album page. Failing test `the_status_bar_stays_readable_in_the_light`.
+
+## 56. Hub: the count of new albums on the Photos tab (scope `app`)
+
+- [x] 56.1 Read the count in Hub, take the open pages' reports, and show it in the bar, the rail and behind More. Failing tests `the Photos tab counts new albums before Photos was opened`, `the Photos tab follows what the open Photos pages report`, `a count behind More shows on More and in its list`, `reads at most once a minute`.
+

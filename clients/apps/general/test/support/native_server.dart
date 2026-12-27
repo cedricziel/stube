@@ -143,18 +143,47 @@ class NativeServer extends http.BaseClient {
     'content_reads': <String>[],
   };
 
+  /// How many shared albums the count of new albums finds.
+  int newAlbums = 0;
+
+  /// Whether that count cannot be read.
+  bool countFails = false;
+
+  /// How often it was read.
+  int countReads = 0;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     final path = request.url.path;
-    // The read that counts albums with something new, which no test here is
-    // about: the only one that asks for 100 to a page. It stays out of
-    // [requests] and [albumFilter], which follow what the person opened.
+    // The read that counts albums with something new: the only one that asks
+    // for 100 to a page. It stays out of [requests] and [albumFilter], which
+    // follow what the person opened.
     if (path == '/api/photos/v1/albums' &&
         request.method == 'GET' &&
         request.url.queryParameters['limit'] == '100') {
-      return _json({'items': <Object>[]}, request);
+      if (request.url.queryParameters['filter'] != 'shared') {
+        return _json({'items': <Object>[]}, request);
+      }
+      countReads++;
+      if (countFails) return _problem(503, request);
+      return _json({
+        'items': [
+          for (var i = 0; i < newAlbums; i++)
+            {
+              'id': 'stube:photos:album:0190a000-0000-7000-8000-00000000000$i',
+              'owner': 'stube:identity:account:alex',
+              'role': 'viewer',
+              'title': 'New $i',
+              'description': '',
+              'count': 1,
+              'shared': true,
+              'never_opened': true,
+              'updated_at': '2026-01-01T00:00:00Z',
+            },
+        ],
+      }, request);
     }
     requests.add((method: request.method, path: path, household: household));
     const downloads = '/api/photos/v1/downloads';

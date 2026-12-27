@@ -52,6 +52,48 @@ void main() {
     expect(find.text('Page 4'), findsOneWidget);
   });
 
+  testWidgets('a count behind More shows on More and in its list', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final count = ValueNotifier(0);
+    addTearDown(count.dispose);
+    await tester.pumpWidget(
+      app(
+        StubeScaffold(
+          current: 0,
+          onSelected: (_) {},
+          destinations: [
+            ...destinations(4),
+            StubeDestination(
+              label: 'Photos',
+              icon: 'photos',
+              page: const SizedBox.shrink(),
+              newCount: count,
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.byType(Badge), findsNothing);
+    count.value = 2;
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp('2 new')), findsOneWidget);
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Photos'),
+        matching: find.text('2'),
+      ),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
   testWidgets('scaffold_gives_its_bar_up_without_remounting_the_page', (
     tester,
   ) async {
