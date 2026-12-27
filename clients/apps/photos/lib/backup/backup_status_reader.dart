@@ -246,12 +246,13 @@ Future<void> _requireDevice(LedgerDatabase db, String deviceId) async {
 }
 
 // A driver error can carry a statement and its values; only a fixed code and the type leave.
+// Every body here is one statement or one transaction, or only reads, so it can be tried again.
 Future<T> _guard<T>(
   LedgerException Function(String causeType) failure,
   Future<T> Function() body,
 ) async {
   try {
-    return await body();
+    return await whenLedgerUnlocked(body);
   } on LedgerException {
     rethrow;
   } on Object catch (cause, stack) {
