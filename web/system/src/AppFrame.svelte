@@ -136,13 +136,13 @@
 
   .frame.compact {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    /* A percentage limit on the navigation itself would resolve against its own row. */
+    grid-template-rows: fit-content(50%) minmax(0, 1fr);
   }
 
   .frame.compact nav {
     border-block-end: 1px solid var(--line);
     border-inline-end: 0;
-    max-block-size: min(12rem, 35%);
   }
 
   .frame.compact ul {
