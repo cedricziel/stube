@@ -16,12 +16,14 @@
     target,
     locale,
     compact = false,
+    label = messages.label,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
     target: Target;
     locale?: string | undefined;
     compact?: boolean;
+    label?: string | undefined;
   } = $props();
 
   type Note = Outcome;
@@ -85,14 +87,14 @@
 
 {#if compact}
   <IconButton
-    label={messages.label}
-    title={messages.label}
+    {label}
+    title={label}
     icon="download"
     aria-busy={busy || undefined}
     onclick={() => void start()}
   />
 {:else}
-  <Button loading={busy} onclick={() => void start()}>{messages.label}</Button>
+  <Button loading={busy} onclick={() => void start()}>{label}</Button>
 {/if}
 <!-- The note takes a row of its own below the buttons, so that it moves none of them. It is always in
      the page, so that a screen reader which watches it sees the text arrive; it is not a `status`

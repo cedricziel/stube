@@ -390,7 +390,13 @@
     {/if}
     <!-- Last, so that it moves none of the buttons when the photos arrive. -->
     {#if status === "ready" && album && listed.length > 0 && offersDownload(ctx)}
-      <Download {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
+      <Download
+        {api}
+        {signal}
+        target={{ album: album.id }}
+        label="Download album"
+        locale={ctx.session.locale}
+      />
     {/if}
   </div>
   {#if status === "loading"}

@@ -250,10 +250,10 @@
   const reason = $derived(
     othersChosen
       ? canAdd
-        ? "You can add or remove only yours."
-        : "You can remove only yours."
+        ? "You can add or remove only your own photos."
+        : "You can remove only your own photos."
       : canAdd && notMineChosen
-        ? "You can add only yours."
+        ? "You can add only your own photos."
         : "",
   );
   /** The reason's line is held open where one may appear, so that picking moves no photo. */
@@ -1011,6 +1011,7 @@
   /* What Download says hangs below this, over the photos. */
   .chosen {
     position: relative;
+    container-type: inline-size;
   }
   .reason {
     margin: 0;
@@ -1018,6 +1019,12 @@
     color: var(--ink-muted);
     font: var(--type-meta);
     letter-spacing: var(--type-meta-tracking);
+  }
+  /* The narrowest screens need two lines for the longest reason. */
+  @container (max-width: 20rem) {
+    .reason {
+      min-height: 2lh;
+    }
   }
   .more {
     display: flex;

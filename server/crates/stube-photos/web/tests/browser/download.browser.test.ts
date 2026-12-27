@@ -190,19 +190,19 @@ const place = (node: Element): number[] => {
 };
 
 /** Press Download and check that the note comes below every button, flush with the row's left edge, and moves none. */
-async function noteMovesNothing(row: string): Promise<void> {
+async function noteMovesNothing(row: string, name = "Download"): Promise<void> {
   const container = document.querySelector(row);
   if (!container) throw new Error(`no ${row}`);
   const buttons = () => [...container.querySelectorAll(":scope > button")];
   // The button is fetched when first shown, and the row is fitted again once it is there.
-  await screen.findByRole("button", { name: "Download" });
+  await screen.findByRole("button", { name });
   await waitFor(() => {
     fits();
   });
   const before = buttons().map(place);
   expect(before.length).toBeGreaterThan(1);
 
-  await userEvent.click(screen.getByRole("button", { name: "Download" }));
+  await userEvent.click(screen.getByRole("button", { name }));
   const note = await screen.findByText(/Downloading 12 items/);
 
   expect(buttons().map(place)).toEqual(before);
@@ -236,9 +236,9 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
 
   it("the_note_moves_no_button_in_the_album_header", async () => {
     await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
-    await screen.findByRole("button", { name: "Download" });
+    await screen.findByRole("button", { name: "Download album" });
 
-    await noteMovesNothing(".head");
+    await noteMovesNothing(".head", "Download album");
   });
 
   it("a_selection_downloads_from_the_toolbar_and_fits", async () => {
@@ -267,7 +267,7 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
 
   it("an_album_downloads_from_its_header_and_fits", async () => {
     await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
-    const download = await screen.findByRole("button", { name: "Download" });
+    const download = await screen.findByRole("button", { name: "Download album" });
     fits();
 
     await userEvent.click(download);
@@ -301,7 +301,7 @@ describe.runIf(import.meta.env["VITE_CAPTURE"])("The pictures", () => {
     root.style.height = "560px";
     if (select) await selectMonth();
     await userEvent.click(
-      await screen.findByRole("button", { name: "Download" }),
+      await screen.findByRole("button", { name: select ? "Download" : "Download album" }),
     );
     await expect.element(page.getByText(/Downloading 12 items/)).toBeVisible();
     await Promise.all(

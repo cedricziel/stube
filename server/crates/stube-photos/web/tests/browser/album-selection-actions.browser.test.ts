@@ -122,6 +122,10 @@ describe.each([
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
     inside(bar());
     inside(document.querySelector("[data-selection-reason]"));
+    const reason = document.querySelector<HTMLElement>("[data-selection-reason]");
+    if (!reason) throw new Error("no reason");
+    const line = Number.parseFloat(getComputedStyle(reason).lineHeight);
+    if (width >= 390) expect(reason.getBoundingClientRect().height).toBeLessThan(line * 1.5);
     await waitFor(() => {
       inside(named("Download"));
     });

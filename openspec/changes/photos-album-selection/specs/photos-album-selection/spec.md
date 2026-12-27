@@ -2,7 +2,7 @@
 
 ### Requirement: Act on photos picked inside an album
 
-Inside an album, Photos web SHALL let a signed-in member pick any photo they see and SHALL offer **Add to album**, **Download** and **Remove from album** for the choice. An action that does not apply to every picked photo SHALL stay visible but disabled, with a short reason: a member adds to another album only their own photos, and removes only what they may remove. Download SHALL follow the Library where it is offered. A link session SHALL get none of this.
+Inside an album, Photos web SHALL let a signed-in member pick any photo and SHALL offer **Add to album**, **Download** and **Remove from album**. An action that does not apply to every picked photo SHALL stay visible, disabled, with a short reason: a member adds only their own photos elsewhere and removes only what they may. Download SHALL follow the Library; the whole album's button SHALL read **Download album**. A link session SHALL get none of this.
 
 #### Scenario: Add my own photos to another album
 
@@ -28,6 +28,7 @@ Inside an album, Photos web SHALL let a signed-in member pick any photo they see
 
 - **WHEN** B picks two photos, one of them A's, and chooses Download
 - **THEN** a ZIP of both is requested by their ids
+- **AND** the button for the whole album is named Download album
 
 #### Scenario: A link visitor
 

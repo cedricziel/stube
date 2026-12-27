@@ -14,6 +14,7 @@
     target,
     locale,
     compact = false,
+    label,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -21,11 +22,13 @@
     locale?: string | undefined;
     /** Draws the button as an icon. */
     compact?: boolean;
+    /** The button's words where "Download" alone would not say of what. */
+    label?: string | undefined;
   } = $props();
 </script>
 
 <Lazy load={() => import("./DownloadButton.svelte")}>
   {#snippet children({ default: DownloadButton })}
-    <DownloadButton {api} {signal} {target} {locale} {compact} />
+    <DownloadButton {api} {signal} {target} {locale} {compact} {label} />
   {/snippet}
 </Lazy>

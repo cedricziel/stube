@@ -116,7 +116,7 @@ describe("Picked photos of an album", () => {
     expect(action("Add to album").disabled).toBe(true);
     expect(action("Remove from album").disabled).toBe(true);
     expect(await within(bar()).findByRole("button", { name: "Download" })).not.toBeNull();
-    expect(reason()).toBe("You can add or remove only yours.");
+    expect(reason()).toBe("You can add or remove only your own photos.");
     expect(action("Add to album").getAttribute("aria-describedby")).toBeTruthy();
   });
 
@@ -126,7 +126,7 @@ describe("Picked photos of an album", () => {
 
     expect(action("Remove from album").disabled).toBe(false);
     expect(action("Add to album").disabled).toBe(true);
-    expect(reason()).toBe("You can add only yours.");
+    expect(reason()).toBe("You can add only your own photos.");
   });
 
   it("offers_download_to_someone_who_may_only_look", async () => {
@@ -159,6 +159,15 @@ describe("Picked photos of an album", () => {
     await fireEvent.keyDown(list, { key: "End", shiftKey: true });
 
     expect(selected()).toHaveLength(3);
+  });
+
+  it("names_the_two_downloads_apart", async () => {
+    server();
+    await picked(1);
+
+    expect(await screen.findByRole("button", { name: "Download album" })).not.toBeNull();
+    expect(await within(bar()).findByRole("button", { name: "Download" })).not.toBeNull();
+    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(1);
   });
 
   it("offers_no_download_where_the_host_saves_files_itself", async () => {
