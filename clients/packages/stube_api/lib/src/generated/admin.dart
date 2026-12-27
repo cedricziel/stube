@@ -76,6 +76,14 @@ class AdminApi {
     decode: (json) => IdentityProvider.fromJson(json as Map<String, dynamic>),
   );
 
+  /// createRecoveryLink
+  Future<CreatedRecoveryLink> createRecoveryLink({required String id}) =>
+      _client.post<CreatedRecoveryLink>(
+        '/api/v1/admin/accounts/${id}/recovery-link',
+        decode: (json) =>
+            CreatedRecoveryLink.fromJson(json as Map<String, dynamic>),
+      );
+
   /// deleteIdentityProvider
   Future<void> deleteIdentityProvider({required String id}) =>
       _client.delete<void>('/api/v1/admin/identity-providers/${id}');
@@ -101,6 +109,10 @@ class AdminApi {
         decode: (json) =>
             IdentityProviders.fromJson(json as Map<String, dynamic>),
       );
+
+  /// revokeRecoveryLink
+  Future<void> revokeRecoveryLink({required String id}) =>
+      _client.delete<void>('/api/v1/admin/accounts/${id}/recovery-link');
 
   /// setAdminMountHouseholds
   Future<AdminMount> setAdminMountHouseholds({
