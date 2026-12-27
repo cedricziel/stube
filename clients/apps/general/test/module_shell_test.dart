@@ -5,12 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/household_server.dart' show accessFor;
 
 void main() {
   late Phone phone;
@@ -34,7 +37,7 @@ void main() {
 
   tearDown(() => phone.dispose());
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {http.Client? client}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -44,7 +47,7 @@ void main() {
         home: ModuleShell(
           session: session,
           sessions: phone.sessions(),
-          httpClient: list.client,
+          httpClient: client ?? list.client,
           webSession: WebSessionCleanup(FakeCookieStore()),
           onSignInAgain: () => signInAgain++,
           onSignedOut: (_, _) => signedOut++,
@@ -342,6 +345,85 @@ void main() {
     expect(calls, 2);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  Future<void> networkReturns(WidgetTester tester) =>
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'dev.stube.general/reconnect',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('online'),
+        ),
+        (_) {},
+      );
+
+  for (final signal in ['network', 'retry']) {
+    testWidgets('reopened_hub_checks_its_folder after $signal', (tester) async {
+      var online = false;
+      final access = accessFor('stube:identity:household:h1');
+      final server = MockClient((request) async {
+        if (!online) throw http.ClientException('offline');
+        if (request.url.path == '/oauth/token') {
+          return http.Response(
+            jsonEncode({
+              'access_token': access,
+              'refresh_token': 'refresh-SECRET-2',
+              'expires_in': 600,
+            }),
+            200,
+          );
+        }
+        // The 401 is what makes Hub refresh its token.
+        return request.headers['authorization'] == 'Bearer $access'
+            ? http.Response.fromStream(await list.client.send(request))
+            : http.Response(
+                jsonEncode({
+                  'type': 'urn:stube:problem:unauthenticated',
+                  'title': 'Unauthenticated',
+                  'status': 401,
+                }),
+                401,
+                headers: {'content-type': 'application/problem+json'},
+              );
+      });
+      session = (await real(
+        tester,
+        () => AccountSessions(
+          base: phone.accounts,
+          secrets: phone.secrets,
+          hooks: const AccountSignOutHooks.none(),
+          httpClient: server,
+        ).restore([serverAt(home)]),
+      )).sessions.single;
+      expect(session.tokens.household, isNull);
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('dev.stube.general/offline'),
+        (call) async {
+          calls.add(call.method);
+          return null;
+        },
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await open(tester, client: server);
+      await settleOrFail(
+        tester,
+        done: () => find.text('Retry').evaluate().isNotEmpty,
+        what: 'the refused start',
+      );
+      expect(calls, isEmpty);
+      online = true;
+      if (signal == 'network') {
+        await networkReturns(tester);
+      } else {
+        await tester.tap(find.text('Retry'));
+      }
+      await settleOrFail(
+        tester,
+        done: () => calls.isNotEmpty,
+        what: 'the folder check',
+      );
+      expect(calls, ['current']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
   testWidgets('foreground_checks_paired_folder_outside_settings', (
     tester,
   ) async {
@@ -355,13 +437,7 @@ void main() {
       },
     );
     Future<void> online() async {
-      await messenger.handlePlatformMessage(
-        'dev.stube.general/reconnect',
-        const StandardMethodCodec().encodeMethodCall(
-          const MethodCall('online'),
-        ),
-        (_) {},
-      );
+      await networkReturns(tester);
       await tester.pumpAndSettle();
     }
 

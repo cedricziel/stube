@@ -1,0 +1,185 @@
+"""Run a command against a disposable Stube server. Python 3.9+, stdlib, Docker.
+
+usage: python3 scripts/live-server.py path/to/stube -- COMMAND [ARG...]
+
+Starts PostgreSQL in a container and the server on a free loopback port, creates
+a synthetic household with one member, and signs them in as Hub and as a browser.
+COMMAND reads the address, tokens and cookies from the JSON file named by
+STUBE_LIVE. Everything is removed afterwards. The exit status is COMMAND's.
+"""
+import base64
+import contextlib
+import hashlib
+import hmac
+import html
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+HUB = "https://stube.58lab.org/oauth/app-callback/general"
+SCOPES = "openid offline_access core:read core:write files:read files:write"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def totp(secret):
+    digest = hmac.digest(base64.b32decode(secret), struct.pack(">Q", int(time.time()) // 30), "sha1")
+    offset = digest[-1] & 15
+    value = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+    return f"{value % 1000000:06}"
+
+
+def field(page, name):
+    return html.unescape(re.search(f'name="{name}" value="([^"]+)"', page).group(1))
+
+
+def ready(origin):
+    try:
+        build_opener().open(origin + "/readyz", timeout=5).close()
+    except OSError:
+        return False
+    return True
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+class Browser:
+    """One person's browser session on the server at `origin`."""
+
+    def __init__(self, origin):
+        self.origin, self.cookies = origin, {}
+        self.opener = build_opener(NoRedirect)
+
+    def request(self, path, body=None, headers=None):
+        path = path[len(self.origin):] if path.startswith(self.origin + "/") else path
+        sent = {"Origin": self.origin, "Sec-Fetch-Site": "same-origin", **(headers or {})}
+        if self.cookies:
+            sent["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        request = Request(self.origin + path, body, sent)
+        try:
+            response = self.opener.open(request, timeout=30)
+        except HTTPError as error:
+            response = error
+        data = response.read().decode()
+        assert response.status < 400, (path.split("?")[0], response.status)
+        for value in response.headers.get_all("Set-Cookie") or []:
+            name, token = value.split(";")[0].split("=", 1)
+            self.cookies[name] = token
+        self.location = response.headers.get("Location")
+        return data
+
+    def form(self, path, **fields):
+        return self.request(path, urlencode(fields).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+
+    def enrol(self, name, token):
+        self.form("/setup", token=token, username=name, display_name=name.title(), household="Synthetic")
+        page = self.request("/account/security")
+        secret = re.search('id="totp-secret">([^<]+)', page).group(1)
+        self.form("/account/security/password", password=secrets.token_urlsafe(24), code=totp(secret),
+                  enrolment=field(page, "enrolment"), csrf=field(page.split('data-form="password"')[1], "csrf"))
+        self.request("/bff/login")
+        self.request(self.allow(self.location))
+
+    def allow(self, url):
+        """Accept an authorization request. Returns the callback address."""
+        page = self.request(url)
+        if not self.location:
+            self.form("/oauth/authorize", request=field(page, "request"), csrf=field(page, "csrf"),
+                      household=field(page, "household"), decision="allow")
+        return self.location
+
+    def hub_tokens(self):
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        callback = self.allow("/oauth/authorize?" + urlencode({
+            "response_type": "code", "client_id": "stube-app", "redirect_uri": HUB, "scope": SCOPES,
+            "code_challenge": challenge, "code_challenge_method": "S256", "state": secrets.token_hex(8),
+            "nonce": secrets.token_hex(8), "resource": self.origin + "/api"}))
+        assert callback.startswith(HUB), "sign-in was refused"
+        return json.loads(self.form("/oauth/token", grant_type="authorization_code", client_id="stube-app",
+                                    code=parse_qs(urlsplit(callback).query)["code"][0],
+                                    redirect_uri=HUB, code_verifier=verifier))
+
+
+@contextlib.contextmanager
+def server(binary):
+    """A ready server and its data directory."""
+    name, password = "stube_live_" + secrets.token_hex(6), secrets.token_hex(16)
+    db_port, port = free_port(), free_port()
+    with tempfile.TemporaryDirectory(prefix="stube-live-") as work, contextlib.ExitStack() as undo:
+        undo.callback(subprocess.run, ["docker", "rm", "-fv", name], stdout=subprocess.DEVNULL)
+        subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=postgres",
+                        "-p", f"127.0.0.1:{db_port}:5432", "pgvector/pgvector:pg16"],
+                       check=True, stdout=subprocess.DEVNULL)
+
+        def psql(database, *statements):
+            subprocess.run(["docker", "exec", name, "psql", "-qU", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1",
+                            *(arg for s in statements for arg in ("-c", s))], check=True)
+
+        # Over TCP: the image's init-time server listens on the socket only, then restarts.
+        for _ in range(150):
+            if subprocess.run(["docker", "exec", name, "pg_isready", "-qh", "127.0.0.1"], check=False).returncode == 0:
+                break
+            time.sleep(0.2)
+        psql("postgres", f"CREATE ROLE {name} LOGIN PASSWORD '{password}'", f"CREATE DATABASE {name}",
+             f"GRANT CONNECT, CREATE ON DATABASE {name} TO {name}", f"REVOKE TEMPORARY ON DATABASE {name} FROM PUBLIC")
+        psql(name, "CREATE EXTENSION vector")
+        # No developer configuration may leak in, except how this host runs a module's tools.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("STUBE_") or k.startswith("STUBE_MODULES__")}
+        env.update(RUST_LOG="warn", STUBE_SERVER__LISTEN=f"127.0.0.1:{port}",
+                   STUBE_OBSERVABILITY__ADMIN_LISTEN=f"127.0.0.1:{free_port()}",
+                   STUBE_SERVER__DATA_DIR=f"{work}/data",
+                   STUBE_DATABASE__URL=f"postgres://{name}:{password}@127.0.0.1:{db_port}/{name}")
+        log = undo.enter_context(open(f"{work}/server.log", "w+", encoding="utf-8"))
+        process = subprocess.Popen([binary], cwd=work, env=env, stdout=log, stderr=log)
+        undo.callback(process.wait)
+        undo.callback(process.kill)
+        origin = f"http://127.0.0.1:{port}"
+        for _ in range(300):
+            if ready(origin) or process.poll() is not None:
+                break
+            time.sleep(0.2)
+        if not ready(origin):
+            log.seek(0)
+            sys.exit("The server did not become ready.\n" + log.read())
+        yield origin, Path(work)
+
+
+def main():
+    if len(sys.argv) < 4 or sys.argv[2] != "--":
+        sys.exit(__doc__)
+    # A closed terminal or a stopped job must clean up like a finished one.
+    for stop in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(stop, lambda number, _: sys.exit(128 + number))
+    with server(os.path.abspath(sys.argv[1])) as (origin, work):
+        alex = Browser(origin)
+        alex.enrol("alex", (work / "data/setup-token").read_text().strip())
+        live = {"origin": origin, "session": json.loads(alex.request("/bff/session")),
+                "cookies": alex.cookies, "hub": alex.hub_tokens()}
+        file = work / "live.json"
+        file.touch(0o600)
+        file.write_text(json.dumps(live))
+        return subprocess.run(sys.argv[3:], env={**os.environ, "STUBE_LIVE": str(file)}, check=False).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())
