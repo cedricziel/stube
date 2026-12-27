@@ -319,7 +319,7 @@ Requires: files group 35 ("Core: instance-admin routes and module instance setti
 Requires: files group 16 ("Resolver, client surface, settings and member departure"), files group 27 ("External mounts: watching, loss and detach").
 Requires: notifications-and-outbound group 16 ("`stube-notify`: kinds, preferences resolution and `Notify::send`")
 
-- [ ] 37.1 Declare the `notify` capability and contribute `files.mount-unavailable` (category `storage`); prove with `files_contributes_only_mount_unavailable_kind`
+- [ ] 37.1 Declare the `notify` capability and contribute `files.mount-unavailable` (category `storage`); prove with `files_contributes_mount_unavailable_kind`
 - [ ] 37.2 Send `files.mount-unavailable` to owners and admins when an attachment becomes `unavailable` or `removal_held`; prove with `unavailable_mount_notifies_owners_and_admins_once` and `members_get_no_mount_notification`
 
 ## 38. Reconciliation: events, listings, conflicts and links

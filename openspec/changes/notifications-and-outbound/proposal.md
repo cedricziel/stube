@@ -10,6 +10,12 @@ core-foundation reserves the capabilities `notify`, `mail` and `http_outbound` b
 
 Without one shared egress guard, each of these re-implements "fetch a URL safely" or "send a message", and the next module (Calendar with ICS subscriptions and iMIP) would do it a third time.
 
+## Delivery in slices
+
+**Slice 1 ships first and alone:** a person sees in the web desktop that a shared album has new photos (change `photos-album-notices`), with the inbox, its list over REST and MCP, and a switch per category. A second module sender, Files' "a folder was shared with you", follows it; Photos and Files are the two modules that need the core service. Slice 1 sends nothing outside the server and adds no setting.
+
+**Next, open:** the inbox in the Hub app. **Later:** live updates, `mail`, Web Push, `http_outbound` and the new-member notice. Design D13 says what is where.
+
 ## What Changes
 
 - **`http_outbound` provider (new core crate `stube-egress`).** One HTTP client for modules and core crates: schemes, ports and userinfo restricted; private, loopback, link-local and other non-global addresses refused unless the instance configuration allow-lists a range for named callers; a single guarded DNS resolution pinned to the connection plus a peer-address check (DNS rebinding defence); manual redirects re-validated per hop; time, request-size, response-size and concurrency limits that a caller may only tighten; per-module host allowlists from the manifest (`Hosts::Allow`). Identity's one-off guard moves into it.
