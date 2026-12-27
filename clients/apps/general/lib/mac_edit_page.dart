@@ -46,6 +46,7 @@ class _MacEditPageState extends State<MacEditPage> {
   int _revision = 0;
   VoidCallback? _cancel;
   EditOutcome? _outcome;
+  bool _showFailed = false;
   int _bytes = 0;
 
   void _invalidate() {
@@ -62,6 +63,7 @@ class _MacEditPageState extends State<MacEditPage> {
       _invalidate();
       _revision++;
       _bytes = 0;
+      _showFailed = false;
       _outcome = null;
     }
   }
@@ -73,7 +75,7 @@ class _MacEditPageState extends State<MacEditPage> {
   }
 
   Future<void> _send() async {
-    if (_cancel != null || _outcome != null) return;
+    if (_showFailed || _cancel != null || _outcome != null) return;
     final attempt = ++_generation;
     setState(() => _cancel = widget.stop);
     var outcome = EditOutcome.retained;
@@ -141,15 +143,26 @@ class _MacEditPageState extends State<MacEditPage> {
                     'Files version ${widget.consent.review.document.version}',
                 value: 'Show saved copy in Finder',
                 onTap: () async {
+                  final generation = _generation;
                   try {
                     await show();
                   } on Exception {
-                    if (mounted) setState(() => _outcome = EditOutcome.review);
+                    if (generation == _generation) {
+                      setState(() => _showFailed = true);
+                    }
                   }
                 },
               ),
             ],
-            if (widget.canSend)
+            if (_showFailed)
+              Semantics(
+                liveRegion: true,
+                child: const Text(
+                  'Cannot show the saved copy in Finder. Close this review and check again.',
+                ),
+              ),
+            if (widget.canSend &&
+                (!_showFailed || _cancel != null || _outcome != null))
               Semantics(liveRegion: true, child: Text(_message)),
           ],
         ),
@@ -160,7 +173,7 @@ class _MacEditPageState extends State<MacEditPage> {
               onPressed: _stop,
               child: const Text('Stop'),
             )
-          else if (_outcome != null)
+          else if (_showFailed || _outcome != null)
             TextButton(
               autofocus: true,
               onPressed: widget.close,

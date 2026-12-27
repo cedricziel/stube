@@ -105,6 +105,9 @@ void main() {
                   digest(args['bytes'] as Uint8List);
             }
             if (call.method == 'showSibling') {
+              if (!sibling.existsSync()) {
+                throw PlatformException(code: 'missing');
+              }
               opened = true;
               return null;
             }
@@ -492,6 +495,7 @@ void main() {
   for (final scenario in [
     'two_writers_keep_both',
     'receive_only_conflict',
+    'receive_only_missing_saved_copy',
     'reviewed_version_changed_again',
     'local_digest_changed_during_review',
     'denied_resolution_preserves_drafts',
@@ -500,7 +504,7 @@ void main() {
     'saved_sibling_changed',
   ]) {
     testWidgets(scenario, (t) async {
-      final readOnly = scenario == 'receive_only_conflict';
+      final readOnly = scenario.startsWith('receive_only_');
       await pending(t, reduced: readOnly);
       if (scenario == 'denied_then_remote_change') {
         refuseWrite = true;
@@ -547,6 +551,23 @@ void main() {
       final saved = File('${sibling.path}/Trip: notes.txt');
       expect(saved.readAsStringSync(), 'Plane');
       if (readOnly) expect(find.text('Send Mac copy'), findsNothing);
+      if (scenario == 'receive_only_missing_saved_copy') {
+        saved.deleteSync();
+        await tap(t, 'Files version 2');
+        expect(
+          find.text(
+            'Cannot show the saved copy in Finder. Close this review and check again.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('sending'), findsNothing);
+        expect(find.text('Send Mac copy'), findsNothing);
+        await tap(t, 'Close');
+        expect(local, 'Draft');
+        expect(remote, 'Plane');
+        expect(uploads.seen, isEmpty);
+        return;
+      }
       if (readOnly || scenario == 'two_writers_keep_both') {
         await tap(t, 'Keep both');
         expect(local, 'Draft');

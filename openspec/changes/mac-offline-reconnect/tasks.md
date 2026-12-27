@@ -52,7 +52,7 @@ Land each subsection in its own PR. Keep the screen disconnected until the Files
 Regression coverage for 5.1 includes `renamedRollbackEdit` and `saveDuringFinalSwap`. Preserve the resolved spelling and keep both saves when an editor races rollback.
 
 - [x] 5.1 Fail `remote_edit_updates_unchanged_copy`, `editor_race_keeps_displaced_bytes` and `hidden_remote_keeps_local`. Stage verified updates and expose recoverable originals.
-- [x] 5.2 Fail `two_writers_keep_both`, `reviewed_version_changed_again`, `local_digest_changed_during_review` and `denied_resolution_preserves_drafts`. Show both drafts, keep the server sibling outside enrollment and require a fresh decision after another change.
+- [x] 5.2 Fail `receive_only_missing_saved_copy`, `two_writers_keep_both`, `reviewed_version_changed_again`, `local_digest_changed_during_review` and `denied_resolution_preserves_drafts`. Explain how to check again if Finder cannot show a saved copy, including in receive-only sessions. Show both drafts, keep the server sibling outside enrollment and require a fresh decision after another change.
 
 ## 6. Reconnect while Hub is open
 
