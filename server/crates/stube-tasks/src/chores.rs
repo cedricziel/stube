@@ -206,15 +206,20 @@ impl Chores {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
-        if !editors(ctx, &mut self.0).await?.contains(&assignee.uuid()) {
+        let version: Option<i64> =
+            sqlx::query_scalar("SELECT revision FROM chores WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(self.0.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
+        let allowed = editors(ctx, &mut self.0).await?;
+        if !allowed.contains(&self.1.uuid()) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        if !allowed.contains(&assignee.uuid()) {
             return Err(invalid("/assignee"));
         }
-        let version: i64 = sqlx::query_scalar("SELECT revision FROM chores WHERE id=$1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(self.0.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?
-            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let version = version.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
         if version != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }

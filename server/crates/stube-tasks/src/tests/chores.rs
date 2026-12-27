@@ -358,3 +358,44 @@ async fn demoted_caller_cannot_complete_after_open() {
         "2026-12-29"
     );
 }
+
+#[tokio::test]
+async fn demoted_caller_cannot_edit_after_open() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let sam = member(&db, &a, "member").await;
+    let alex = member(&db, &a, "member").await;
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
+    let key = bins(&ctx, &a, sam).await.uuid();
+    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
+        .bind(alex)
+        .bind(a.household())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let assignee = AccountId::from_uuid(sam).unwrap();
+    for id in [key, Uuid::now_v7()] {
+        assert_eq!(
+            service
+                .edit(&ctx, id, "Glass", "2026-12-22", assignee, 0)
+                .await
+                .unwrap_err()
+                .status()
+                .as_u16(),
+            403
+        );
+    }
+    service.into_transaction().commit().await.unwrap();
+    let other = shopper(&a, Role::Member).with_account_id(assignee);
+    let shown = &list(&ctx, &other, &PageRequest::default())
+        .await
+        .unwrap()
+        .items[0];
+    assert_eq!(
+        (shown.title.as_str(), shown.due_on.as_str()),
+        ("Bins", "2026-12-29")
+    );
+}
