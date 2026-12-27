@@ -235,6 +235,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         } on FileSystemException {
           // Unreadable records block a check. Still show what is paired.
         }
+        await _readUnreadable();
         if (!_active(run)) return '';
         final saved = await _stops.current();
         if (!_active(run)) return '';
@@ -281,6 +282,25 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _binding = binding;
     _readStatus();
   });
+
+  String get _paused => [
+    'Syncing is paused until this folder is stopped. Your files are safe.',
+    if (_binding case final binding?) ?_reasons[_stops.held(binding)],
+    'Choose Stop and keep files.',
+  ].join(' ');
+
+  /// Folders that keep unsent drafts Hub could not read.
+  List<String> _unreadable = [];
+
+  /// Before any report: a stalled server must not hide them.
+  Future<void> _readUnreadable() async {
+    try {
+      final names = await _stops.unreadable();
+      if (mounted) setState(() => _unreadable = names);
+    } on Exception {
+      // Documents is out of reach. Keep what is shown.
+    }
+  }
 
   Future<void> _run(
     String message,
@@ -376,6 +396,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _choices = [];
     _message = _ended;
     _show(null);
+    unawaited(_readUnreadable());
   }
 
   Future<void> _receive() => _run('Checking access…', _pass);
@@ -419,8 +440,6 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     // A check can finish this stop just before the button disappears.
     if (binding == null) return;
     _stopping = true;
-    const unsaved =
-        'Could not save an unsent copy. The folder is still paired. Free space and try Stop again.';
     MacPairing? pairing;
     var recorded = true;
     try {
@@ -437,11 +456,12 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         try {
           await _sending;
           await _stops.preserve(binding, pairing, active: () => _active(run));
-        } on FormatException {
-          return 'An unsent copy is damaged, so Hub cannot save it. The folder is still paired and its files are safe.';
+        } on HeldStop catch (why) {
+          return '${_reasons[why]} Then try Stop again. The folder is still paired and its files are safe.';
         } on Object {
-          return unsaved;
+          return 'Could not finish the stop. The folder is still paired and its files are safe. Try Stop again.';
         }
+        await _readUnreadable();
         if (!_active(run)) return '';
         try {
           await _stops.detach(binding, pairing);
@@ -571,6 +591,12 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
                       }),
                     ),
             ),
+          for (final name in _unreadable)
+            StubeValueTile(
+              title: 'An unsent copy could not be read',
+              value:
+                  'Hub kept its data unchanged in Hub Documents / $name. Remove that folder when you no longer need it.',
+            ),
           if (_status case final status?) ?_control(status),
           if (_message.isNotEmpty)
             Semantics(liveRegion: true, child: Text(_message)),
@@ -624,9 +650,12 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
 }
 
 const _channel = MethodChannel('dev.stube.general/offline');
-const _paused =
-    'Syncing is paused until this folder is stopped. Your files are safe. '
-    'Free space if needed, then choose Stop and keep files.';
+
+/// Completed by the caller with what happens to the folder.
+const _reasons = {
+  HeldStop.unopenable: 'Hub cannot open the stored data of an unsent copy, so it cannot keep it. Restart this Mac first.',
+  HeldStop.unsaved: 'Hub could not save an unsent copy in its Documents. Make sure this Mac has free space first.',
+};
 
 const _unconfirmed =
     'Your server did not confirm this Mac, so syncing is paused. Your files are safe. '

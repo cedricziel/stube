@@ -1049,7 +1049,7 @@ void main() {
     await tap(t, 'Stop and keep files');
     await settleOrFail(
       t,
-      done: () => find.textContaining('Free space').evaluate().isNotEmpty,
+      done: () => find.textContaining('free space').evaluate().isNotEmpty,
       what: 'failed recovery',
     );
     expect(binding, isNotNull);
@@ -1057,6 +1057,7 @@ void main() {
 
     await t.pumpWidget(const SizedBox());
     await open(t);
+    expect(find.textContaining('free space'), findsOneWidget);
     final (before, reported) = (downloads, reports.length);
     remote = 'Plane';
     writes = 1;
@@ -1090,6 +1091,102 @@ void main() {
       phone.support.listSync().where((d) => d.path.contains('/Unsent-')),
       isNotEmpty,
     );
+  });
+
+  File damage() {
+    final intent = phone.support
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((f) => f.path.endsWith('/pending/intent'));
+    return intent..writeAsStringSync('{"folder"');
+  }
+
+  testWidgets('stop_with_a_damaged_draft_says_what_it_kept', (t) async {
+    await unsent(t);
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    final intent = damage();
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    full = true;
+    await tap(t, 'Stop and keep files');
+    await settleOrFail(
+      t,
+      done: () => find.textContaining('free space').evaluate().isNotEmpty,
+      what: 'failed copy',
+    );
+    expect(binding, isNotNull);
+    expect(intent.readAsStringSync(), '{"folder"');
+    expect(find.text('An unsent copy could not be read'), findsNothing);
+
+    full = false;
+    await tap(t, 'Stop and keep files');
+    await settleOrFail(
+      t,
+      done: () =>
+          find.text('An unsent copy could not be read').evaluate().isNotEmpty,
+      what: 'explained stop',
+    );
+    expect(binding, isNull);
+    expect(contacts, ['register', 'stopped']);
+    expect(local, 'Draft');
+    expect(find.textContaining('Unreadable-'), findsOneWidget);
+
+    // Still explained after a restart, until the member removes the copy.
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.textContaining('Unreadable-'), findsOneWidget);
+    for (final kept in phone.support.listSync().where(
+      (d) => d.path.contains('/Unreadable-'),
+    )) {
+      kept.deleteSync(recursive: true);
+    }
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.text('An unsent copy could not be read'), findsNothing);
+  });
+
+  testWidgets('stalled_server_never_hides_an_unreadable_draft', (t) async {
+    await unsent(t);
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    damage();
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    contact = Completer<void>();
+    await t.tap(find.text('Stop and keep files'));
+    await settleOrFail(
+      t,
+      done: () => find.textContaining('Unreadable-').evaluate().isNotEmpty,
+      what: 'explanation before the server answers',
+    );
+    expect(contacts, isEmpty);
+    contact!.complete();
+    await settleOrFail(
+      t,
+      done: () => contacts.contains('stopped'),
+      what: 'acknowledgement',
+    );
+  });
+
+  testWidgets('unopenable_draft_never_blames_disk_space', (t) async {
+    await unsent(t);
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    final intent = damage()..deleteSync();
+    Directory(intent.path).createSync();
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    await tap(t, 'Stop and keep files');
+    await settleOrFail(
+      t,
+      done: () => find.textContaining('cannot open').evaluate().isNotEmpty,
+      what: 'named reason',
+    );
+    expect(binding, isNotNull);
+    expect(contacts, isEmpty);
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.textContaining('Syncing is paused'), findsWidgets);
+    expect(find.textContaining('cannot open'), findsOneWidget);
+    expect(find.textContaining('ree space'), findsNothing);
   });
 
   testWidgets('stop_saves_its_intent_before_waiting', (t) async {
