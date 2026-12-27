@@ -17,6 +17,7 @@ use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
+use stube_db::{Db, ModuleTxSource};
 use stube_mcp::approvals::{Approval, Approvals};
 use stube_mcp::audit::{Audit, Memory, Outcome};
 use stube_mcp::auth::{Approved, Membership, Recheck};
@@ -28,8 +29,9 @@ use stube_mcp::confirm::{
 use stube_mcp::endpoint;
 use stube_mcp::pipeline::Dispatch;
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolSpec};
+use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec};
 use stube_sdk::principal::{Jti, Scopes};
+use stube_sdk::scope::TxSource as _;
 use stube_sdk::{
     AccountId, BoxFuture, ClientId, CoreProblem, GlobalId, HouseholdId, ObjectSummary, Principal,
     PrincipalKind, Problem, Role, TokenVerifier,
@@ -60,8 +62,8 @@ impl HouseholdModules for DemoOn {
 }
 
 /// A module that counts its runs and fails with what it is told to.
-#[derive(Default)]
 struct Module {
+    db: Db,
     runs: AtomicUsize,
     fail: Mutex<Option<CoreProblem>>,
 }
@@ -71,16 +73,27 @@ impl Dispatch for Module {
         &'a self,
         _: &'a str,
         _: &'a str,
-        _: &'a dyn ToolCallCtx,
+        ctx: &'a dyn ToolCallCtx,
         _: Value,
     ) -> BoxFuture<'a, Result<Value, Problem>> {
-        self.runs.fetch_add(1, Ordering::SeqCst);
-        let failed = *self.fail.lock().unwrap();
         Box::pin(async move {
-            match failed {
-                Some(problem) => Err(Problem::core(problem)),
-                None => Ok(json!({"done": true})),
+            if let Some(ToolReplay::Stored(value)) = ctx.replay() {
+                return Ok(value.clone());
             }
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            let failed = *self.fail.lock().unwrap();
+            if let Some(problem) = failed {
+                return Err(Problem::core(problem));
+            }
+            let done = json!({"done": true});
+            if let Some(replay) = ctx.replay() {
+                let mut tx = ModuleTxSource::core(self.db.clone())
+                    .begin(ctx.scope())
+                    .await?;
+                replay.complete(&mut tx, &done).await?;
+                tx.commit().await?;
+            }
+            Ok(done)
         })
     }
 }
@@ -111,6 +124,7 @@ fn disconnect_spec() -> ToolSpec {
         .output_schema(json!({"type": "object"}))
         .annotations(ToolAnnotations::new(false, true, true, false))
         .always_confirm()
+        .transactional_replay()
         .build()
         .unwrap()
 }
@@ -224,6 +238,7 @@ impl Harness {
                 stube_db::core_migrations(),
                 stube_identity::migrations(),
                 stube_mcp::migrations(),
+                stube_gateway::migrations(),
             ],
         )
         .await
@@ -238,13 +253,21 @@ impl Harness {
         let audit = Arc::new(Audit::new(rows.clone(), &sealer));
         let stored = Arc::new(Stored(Mutex::new(Some(approval(false)))));
         let seen = Arc::new(Seen(Mutex::new(Some(Vec::new()))));
+        let sealer = Arc::new(sealer);
+        let store: Arc<dyn stube_sdk::Idempotency> = Arc::new(
+            stube_gateway::PgIdempotency::new(test_db.db().clone(), sealer.clone()).unwrap(),
+        );
         let confirm = Confirm::new(
-            Arc::new(sealer),
+            sealer,
             Arc::new(PgNonces::new(test_db.db().clone())),
             stored.clone(),
             seen.clone(),
         );
-        let module = Arc::new(Module::default());
+        let module = Arc::new(Module {
+            db: test_db.db().clone(),
+            runs: AtomicUsize::default(),
+            fail: Mutex::default(),
+        });
         let app = endpoint::router(
             &McpConfig::default(),
             ORIGIN,
@@ -263,7 +286,8 @@ impl Harness {
             module.clone(),
             audit,
         )
-        .layer(axum::Extension(Arc::new(confirm.clone())));
+        .layer(axum::Extension(Arc::new(confirm.clone())))
+        .layer(axum::Extension(store));
         Self {
             test_db,
             app,
@@ -294,7 +318,7 @@ impl Harness {
     fn disconnect(&self, folder: &str, pairing: &str) -> Call<'static> {
         Call {
             tool: "demo_disconnect",
-            args: json!({"folder": folder, "pairing": pairing}),
+            args: json!({"folder": folder, "pairing": pairing, "idempotency_key": "once"}),
             unattended: true,
             ..self.delete()
         }
@@ -841,6 +865,68 @@ async fn tool_missing_from_the_stored_approval_does_not_run() {
     assert_eq!(harness.runs(), 0);
 }
 
+/// The stored approval still lists the tool, but no longer holds the scope it needs.
+#[tokio::test]
+async fn stored_approval_without_the_tools_scope_does_not_run() {
+    let harness = Harness::new().await;
+    let asked = harness.asked().await;
+    harness.stored.0.lock().unwrap().as_mut().unwrap().scopes = vec!["demo:read".to_owned()];
+
+    for (unattended, answer) in [
+        (true, None),
+        (false, None),
+        (false, Some((asked.as_str(), accept()))),
+    ] {
+        let result = harness
+            .send(Call {
+                unattended,
+                answer,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(result["code"], -32602, "{result}");
+    }
+    assert_eq!(harness.runs(), 0);
+}
+
+/// A retry of a finished call answers only while the approval stored now covers the tool.
+#[tokio::test]
+async fn stored_result_is_not_replayed_past_the_approval() {
+    let harness = Harness::new().await;
+    let call = || harness.disconnect(ITEM, OTHER_ITEM);
+    let asked = state(&harness.send(call()).await);
+    let done = harness
+        .send(Call {
+            answer: Some((&asked, accept())),
+            ..call()
+        })
+        .await;
+    assert_eq!(done["structuredContent"]["done"], true, "{done}");
+    assert_eq!(harness.send(call()).await, done);
+
+    let approved = approval(false);
+    let narrowed = Approval {
+        scopes: vec!["demo:read".to_owned()],
+        ..approved.clone()
+    };
+    let unlisted = Approval {
+        tool_snapshot: vec!["demo_delete".to_owned()],
+        ..approved
+    };
+    for stored in [narrowed, unlisted] {
+        *harness.stored.0.lock().unwrap() = Some(stored);
+        let result = harness.send(call()).await;
+        assert_eq!(result["code"], -32602, "{result}");
+    }
+    *harness.stored.0.lock().unwrap() = None;
+    let result = harness.send(call()).await;
+    assert_eq!(
+        problem(&result)["type"],
+        "urn:stube:problem:unauthenticated"
+    );
+    assert_eq!(harness.runs(), 1);
+}
+
 #[tokio::test]
 async fn revoked_approval_runs_nothing_destructive() {
     let harness = Harness::new().await;
@@ -953,6 +1039,7 @@ async fn expired_state_reasks() {
         tool: &tool,
         args: &args,
         args_hmac: [7; 32],
+        replayed: false,
     };
     let caller = Caller {
         principal: &principal,

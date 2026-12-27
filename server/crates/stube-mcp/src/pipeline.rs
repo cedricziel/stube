@@ -117,7 +117,8 @@ impl Pipeline {
 
     /// Calls the tool `name` for `view`, after validating `args` against its input schema
     /// and its result against the output schema. `gate` decides whether a destructive tool
-    /// may run; without one it never does. A stored replay runs nothing, so it passes.
+    /// may run; without one it never does. A stored replay is not asked about
+    /// again, but needs the approval that the call itself would.
     ///
     /// # Errors
     ///
@@ -153,10 +154,8 @@ impl Pipeline {
                 return Err(PipelineError::Problem(Problem::validation(errors)));
             }
         }
-        let confirmed = match ctx.replay() {
-            Some(ToolReplay::Stored(_)) => None,
-            _ => admit(entry, tool, gate, &args).await?,
-        };
+        let replayed = matches!(ctx.replay(), Some(ToolReplay::Stored(_)));
+        let confirmed = admit(entry, tool, gate, &args, replayed).await?;
         let result = self
             .dispatch
             .call(entry.owner(), &tool.action, ctx, args)
@@ -195,6 +194,7 @@ async fn admit(
     tool: &stube_sdk::mcp::ToolSpec,
     gate: Option<Gate<'_>>,
     args: &Value,
+    replayed: bool,
 ) -> Result<Option<uuid::Uuid>, PipelineError> {
     let Some(gate) = gate else {
         return if needs_confirmation(tool) {
@@ -213,6 +213,7 @@ async fn admit(
             .audit
             .arguments_hmac(args)
             .ok_or(PipelineError::Internal)?,
+        replayed,
     };
     match gate
         .confirm
