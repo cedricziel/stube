@@ -81,7 +81,7 @@ pub use changes::{
     AuthzChangeFilter, ChangeFilter, ChangeKind, ChangeSet, Changes, SyncPosition, SyncState,
 };
 pub use conditional::{ETAG_CODINGS, ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed, NotModified};
-pub use content::{Content, ContentMeta, ContentRead, ContentSource};
+pub use content::{Content, ContentGrant, ContentMeta, ContentRead, ContentSource};
 pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
     DuplicateValidator, Validators,

@@ -315,7 +315,8 @@ impl stube_sdk::ContentSource for FileContent {
                 node.media_type,
                 etag,
                 node.content_modified_at,
-            );
+            )
+            .with_hash(hash);
             Ok(stube_sdk::ContentRead::new(meta, read.range, read.body))
         })
     }

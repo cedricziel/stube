@@ -322,6 +322,7 @@ pub(crate) fn module_ctx(
         Arc::new(stube_thumbnails::ModuleThumbnails::new(
             services.blobs.clone(),
             manifest.id,
+            Arc::clone(&services.authz),
         )),
     )
     // The catalog's own service; `mcp` names no trait the context hands out.
