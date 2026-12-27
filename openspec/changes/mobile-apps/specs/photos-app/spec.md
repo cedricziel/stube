@@ -726,6 +726,30 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **WHEN** the signed-in `AccountSession` changes while album contents are open or a contents page or thumbnail is in flight
 - **THEN** the app immediately discards the open album, contents, cursor, and rendered thumbnails, ignores every late prior-session page or thumbnail response, and returns to the new account's owner list without requesting contents or thumbnails until the person deliberately opens an album from that new list
 
+### Requirement: Act on several photos of an album
+
+In an open album the Photos app SHALL let the person choose up to 500 loaded photos and add them to another album, take them out, or save two or more as a ZIP where the app offers ZIP files.
+
+#### Scenario: Own photos
+
+- **WHEN** every chosen photo is the person's own
+- **THEN** adding them to another album and removing them are enabled, and removing asks first, says where the photos stay and sends one request
+
+#### Scenario: Someone else's photo is chosen
+
+- **WHEN** a chosen photo was added by another person
+- **THEN** adding to another album is disabled, removing stays enabled only for the album's owner, and one line says why
+
+#### Scenario: Some photos fail
+
+- **WHEN** the server skips some photos of a removal or an addition
+- **THEN** the app says how many worked and keeps the skipped ones chosen
+
+#### Scenario: Back
+
+- **WHEN** the person uses Back, Escape or Cancel while choosing
+- **THEN** the choice ends and the album stays open
+
 ### Requirement: Conditional owner page validators remain live and exact
 
 A future supported conditional page response MAY reuse only a live body matching the exact active session, album, query, and page. Its validator and body SHALL be discarded together on Back, disposal, album change, or account change; neither is persisted. During an active request, any missing conditional support, validator, or matching body, or an unusable 304, SHALL restart an unconditional fetch from page one.

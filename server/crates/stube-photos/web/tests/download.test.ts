@@ -301,7 +301,7 @@ describe("Download on the album screen", () => {
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
 
     await fireEvent.click(
-      await screen.findByRole("button", { name: "Download" }),
+      await screen.findByRole("button", { name: "Download album" }),
     );
 
     await waitFor(() => {
@@ -318,7 +318,7 @@ describe("Download on the album screen", () => {
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
 
     expect(
-      await screen.findByRole("button", { name: "Download" }),
+      await screen.findByRole("button", { name: "Download album" }),
     ).not.toBeNull();
   });
 
@@ -331,7 +331,7 @@ describe("Download on the album screen", () => {
     await screen.findByText("Photos added to it show up here.");
 
     await vi.dynamicImportSettled();
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download album" })).toBeNull();
   });
 
   it("the_hub_offers_no_download_for_an_album", async () => {
@@ -344,7 +344,7 @@ describe("Download on the album screen", () => {
     await screen.findByRole("button", { name: /Edit/ });
 
     await vi.dynamicImportSettled();
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download album" })).toBeNull();
   });
 });
 

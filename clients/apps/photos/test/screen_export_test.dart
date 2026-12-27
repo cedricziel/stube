@@ -17,6 +17,7 @@ import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/src/album_cover_header.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -34,6 +35,7 @@ final _screens = {
   'connected-sign-in',
   'albums',
   'album-contents',
+  'album-selection',
   'album-still-preview',
   'albums-empty',
   'shared-albums',
@@ -278,6 +280,7 @@ void main() {
     } else if (screen == 'albums' ||
         screen.startsWith('albums-tab') ||
         screen == 'album-contents' ||
+        screen == 'album-selection' ||
         screen == 'album-new' ||
         screen == 'album-edit' ||
         screen == 'album-still-preview' ||
@@ -487,12 +490,20 @@ void main() {
         break;
       case 'album-share':
       case 'album-contents':
+      case 'album-selection':
       case 'album-still-preview':
       case 'album-save':
         await tester.pump();
         await settle(tester);
         tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Family'))
+            .widget<InkWell>(
+              find
+                  .ancestor(
+                    of: find.text('Family'),
+                    matching: find.byType(InkWell),
+                  )
+                  .first,
+            )
             .onTap!
             .call();
         await tester.pump();
@@ -536,6 +547,24 @@ void main() {
           expect(find.text('Sam'), findsOneWidget);
           expect(find.text('Robin'), findsOneWidget);
           expect(find.textContaining('Can view'), findsWidgets);
+        }
+        if (screen == 'album-selection') {
+          // Called directly: the capture has no asset for the tap ripple.
+          tester
+              .widget<AlbumCoverHeader>(find.byType(AlbumCoverHeader))
+              .menu
+              .singleWhere((action) => action.label == 'Select photos')
+              .onPressed!
+              .call();
+          await settle(tester);
+          final grid = tester.widget<StubeMediaGrid>(
+            find.byType(StubeMediaGrid),
+          );
+          for (final item in grid.sections.single.items.take(2)) {
+            grid.onTap!(item);
+          }
+          await settle(tester);
+          expect(find.text('2 selected'), findsOneWidget);
         }
         if (screen == 'album-still-preview' || screen == 'album-save') {
           await _openFirstPhoto(tester);
@@ -603,6 +632,7 @@ Widget _restoredBackup() => MaterialApp(
 bool _onTab(String screen) => const [
   'albums-tab',
   'album-contents',
+  'album-selection',
   'album-new',
   'album-edit',
   'album-still-preview',

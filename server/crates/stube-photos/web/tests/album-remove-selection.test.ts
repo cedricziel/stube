@@ -53,11 +53,11 @@ describe("Selecting photos of an album", () => {
     expect(said(status)).toEqual(["1 selected", "2 selected", "1 selected"]);
   });
 
-  it("is_not_offered_to_anyone_but_the_owner", async () => {
+  it("does_not_let_anyone_but_the_owner_remove_others_photos", async () => {
     server([1, 2], [], "member");
-    await grid();
+    await picked(1);
 
-    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+    expect((removeSelected() as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
