@@ -1,4 +1,9 @@
-import { BlobReader, Uint8ArrayWriter, ZipReader } from "@zip.js/zip.js/index-native.js";
+import {
+  BlobReader,
+  Uint8ArrayWriter,
+  ZipReader,
+  type FileEntry,
+} from "@zip.js/zip.js/index-native.js";
 import type { Directory, Entry } from "./nextcloud.ts";
 
 const limit = 64 * 1024 * 1024;
@@ -6,6 +11,30 @@ const limit = 64 * 1024 * 1024;
 function directory(name: string) {
   const children = new Map<string, Entry>();
   return { kind: "directory" as const, name, children, values: () => children.values() };
+}
+
+// Nextcloud writes only the ZIP format's DOS time, in UTC. The format names no
+// zone and zip.js reads it as local time. An extra field carries an instant.
+function modified(entry: FileEntry) {
+  const instant = [
+    entry.extraFieldExtendedTimestamp,
+    entry.extraFieldNTFS,
+    entry.extraFieldUnixType1,
+    entry.extraFieldPkwareUnix,
+  ].some((field) => field?.lastModDate);
+  if (instant) return entry.lastModDate.getTime();
+  const dos = Number(entry.rawLastModDate);
+  return Math.max(
+    Date.UTC(1980, 0, 1),
+    Date.UTC(
+      1980 + (dos >>> 25),
+      ((dos >>> 21) & 15) - 1,
+      (dos >>> 16) & 31,
+      (dos >>> 11) & 31,
+      (dos >>> 5) & 63,
+      (dos & 31) * 2,
+    ),
+  );
 }
 
 /** The document picker grants a single read. Never extract paths onto the device. */
@@ -50,7 +79,7 @@ export async function archiveFolder(source: File, signal: AbortSignal): Promise<
         if (!entry.directory && prefix === path) {
           if (parent.children.has(name)) throw new Error("Ambiguous path");
           const bytes = await entry.getData(new Uint8ArrayWriter(), { signal });
-          const lastModified = entry.lastModDate.getTime();
+          const lastModified = modified(entry);
           if (!Number.isFinite(lastModified)) throw new Error("Invalid date");
           const file = new File([bytes], name, { lastModified });
           parent.children.set(name, { name, kind: "file", getFile: () => Promise.resolve(file) });

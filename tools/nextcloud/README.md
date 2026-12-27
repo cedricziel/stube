@@ -10,7 +10,8 @@ copy and verification. Browsers without a folder picker also use this route.
 Choose one top-level folder without links or encryption. The ZIP and its
 unpacked contents each have a 64 MiB limit. The limit of 1,000 items includes
 the root and implied folders. Check the snapshot against Nextcloud yourself.
-Later remote edits are outside the preview. To resume, choose the same ZIP
+Later remote edits are outside the preview. Use the ZIP that Nextcloud makes.
+It records times in UTC, and Files reads them that way. To resume, choose the same ZIP
 in the same app profile and follow the confirmation steps below. Clearing
 app storage loses the progress record.
 
