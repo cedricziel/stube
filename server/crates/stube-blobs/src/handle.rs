@@ -318,6 +318,21 @@ impl Blobs for ModuleBlobs {
         })
     }
 
+    fn keep<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        Box::pin(async move {
+            self.own(source)?;
+            self.own(owner)?;
+            refs::keep(self, tx, p, hash, source, owner).await
+        })
+    }
+
     fn release<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

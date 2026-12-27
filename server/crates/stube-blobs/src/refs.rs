@@ -128,6 +128,33 @@ pub(crate) async fn reference_from_scoped(
     attach(blobs, tx, hash, owner, None, hint, unreferenced).await
 }
 
+/// Keeps what `source` holds on the household's account (see [`stube_sdk::Blobs::keep`]).
+pub(crate) async fn keep(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    hash: &BlobHash,
+    source: &GlobalId,
+    owner: &GlobalId,
+) -> Result<stube_sdk::BlobMeta, BlobError> {
+    let unreferenced = lock_blob(tx, hash).await?;
+    let view = match blobs
+        .authz()
+        .check(tx, p, "view", &ObjectRef::from(source))
+        .await
+    {
+        Ok(view) => view,
+        Err(AuthzError::Undeclared { .. }) => false,
+        Err(error) => return Err(BlobError::Backend(error.to_string())),
+    };
+    if p.household_id() != Some(tx.household()) || !view || !references(tx, hash, source).await? {
+        return Err(BlobError::NotFound);
+    }
+    let unreferenced = unreferenced.ok_or(BlobError::NotFound)?;
+    attach(blobs, tx, hash, owner, None, None, unreferenced).await?;
+    Ok(crate::store::BlobStore::metadata_in(tx, hash).await?.0)
+}
+
 /// Retention must not let an editor renew a claim from someone else's private copy.
 pub(crate) async fn retain(
     blobs: &ModuleBlobs,

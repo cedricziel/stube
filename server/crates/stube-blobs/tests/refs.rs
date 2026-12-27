@@ -1157,3 +1157,40 @@ async fn retention_charges_only_the_authorized_owner() {
         .unwrap();
     assert_eq!(held, Vec::new());
 }
+
+#[tokio::test]
+async fn keep_charges_the_household_and_grants_no_claim() {
+    let fx = Fixture::new().await;
+    let (creator, editor) = (fx.member(), fx.member());
+    let hash = fx.upload(&creator, b"budget").await;
+    let (source, target) = (file(), file());
+    let blobs = fx.blobs("files");
+    fx.reference(&creator, &hash, &source, Grant::Claim)
+        .await
+        .unwrap();
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    assert!(matches!(
+        blobs.keep(&mut tx, &editor, &hash, &source, &target).await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.grant(&source);
+    assert!(matches!(
+        blobs.keep(&mut tx, &editor, &hash, &file(), &target).await,
+        Err(BlobError::NotFound)
+    ));
+    blobs
+        .keep(&mut tx, &editor, &hash, &source, &target)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(fx.used(&editor).await, 0);
+    let account = editor.account_id().unwrap();
+    let held = fx
+        .store
+        .check(&TxScope::from_principal(&editor).unwrap(), account, &[hash])
+        .await
+        .unwrap();
+    assert_eq!(held, Vec::new());
+}

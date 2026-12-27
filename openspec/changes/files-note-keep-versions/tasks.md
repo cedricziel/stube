@@ -2,7 +2,7 @@
 
 ## 1. Keep a blob on the household's account
 
-- [ ] 1.1 Start with `keep_charges_the_household_and_grants_no_claim`. Add `Blobs::keep` with a denying default and its WIT mapping.
+- [x] 1.1 Start with `keep_charges_the_household_and_grants_no_claim`. Add `Blobs::keep` with a denying default and its WIT mapping.
 
 ## 2. Keep every save of a note
 
