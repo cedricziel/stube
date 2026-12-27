@@ -5,7 +5,13 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart'
-    show FilesApi, FolderObservation, StubeClient;
+    show
+        FilesApi,
+        FolderObservation,
+        StubeClient,
+        SyncPairingContact,
+        SyncPairingContactRegister,
+        SyncPairingContactStopped;
 
 import 'hashing.dart';
 import 'reviewed_edit.dart';
@@ -327,13 +333,45 @@ final class DesktopFolder {
   /// Forgetting a local binding never depends on server availability.
   Future<bool> disconnected(String folder) => _report(folder, 'disconnected');
 
+  static final _folderId = RegExp(
+    r'^stube:files:folder:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
+  );
+
+  /// Announce this Mac's [pairing] under a preset [label]. A retry after a
+  /// restart passes the saved [key], so the server sees one request. Success
+  /// confirms receipt only, never permission to transfer.
+  Future<void> registerPairing(
+    String folder,
+    String pairing, {
+    required String label,
+    required String key,
+  }) =>
+      _contact(folder, pairing, SyncPairingContactRegister(label: label), key);
+
+  /// Acknowledge that this Mac disconnected [pairing], with the saved [key].
+  Future<void> pairingStopped(
+    String folder,
+    String pairing, {
+    required String key,
+  }) => _contact(folder, pairing, const SyncPairingContactStopped(), key);
+
+  Future<void> _contact(
+    String folder,
+    String pairing,
+    SyncPairingContact event,
+    String key,
+  ) async {
+    _check();
+    if (!_folderId.hasMatch(folder)) throw const FormatException('Folder');
+    await _client.post<void>(
+      '/api/files/v1/folders/${folder.split(':').last}/sync-pairings/$pairing/contact',
+      body: event.toJson(),
+      idempotencyKey: key,
+    );
+  }
+
   Future<bool> _report(String folder, String state) async {
-    if (!_active() ||
-        !RegExp(
-          r'^stube:files:folder:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
-        ).hasMatch(folder)) {
-      return false;
-    }
+    if (!_active() || !_folderId.hasMatch(folder)) return false;
     try {
       await FilesApi(_client).reportFolderSync(
         id: folder.split(':').last,

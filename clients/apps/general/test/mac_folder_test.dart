@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/mac_enrollment.dart';
 import 'package:general/mac_folder.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -36,7 +37,8 @@ void main() {
   late bool denied;
   Completer<void>? download;
   late Map<String, String>? binding;
-  late List<String> reports;
+  late List<String> reports, contacts;
+  late bool full;
   late String local;
   late FakeUploadServer uploads;
   late http.Client transport;
@@ -59,6 +61,8 @@ void main() {
     download = null;
     binding = null;
     reports = [];
+    contacts = [];
+    full = false;
     local = '';
   });
   tearDown(() => phone.dispose());
@@ -133,7 +137,15 @@ void main() {
             }
             local = utf8.decode(args['bytes'] as Uint8List);
             return true;
+          case 'markControlled':
+            return binding = {
+              ...binding!,
+              'controlled': '1',
+              'pairing': args['pairing'] as String,
+            };
           case 'stop':
+            expect(args['identity'], binding!['identity']);
+            expect(args['pairing'], binding!['pairing']);
             binding = null;
             return true;
           default:
@@ -163,6 +175,10 @@ void main() {
         writes++;
         if (loseReply) throw http.ClientException('Lost reply');
         return http.Response('{}', 200);
+      }
+      if (path.endsWith('/contact')) {
+        contacts.add((jsonDecode(request.body) as Map)['kind'] as String);
+        return http.Response('', 204);
       }
       if (request.method == 'POST') {
         reports.add((jsonDecode(request.body) as Map)['state'] as String);
@@ -214,7 +230,8 @@ void main() {
       MaterialApp(
         theme: StubeTheme.light(),
         home: MacFolderPage(
-          documents: () async => phone.support,
+          documents: () async =>
+              full ? throw const FileSystemException('full') : phone.support,
           storage: phone.sessions().durableFor(session),
           session: session,
           household: session.tokens.household!,
@@ -238,6 +255,42 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  Future<void> pending(WidgetTester t, {bool reduced = false}) async {
+    final auth = signedIn();
+    final adoption = await real(
+      t,
+      () => phone.sessions().adopt(
+        serverAt(home),
+        SignInSucceeded(
+          account: auth.account,
+          tokens: TokenSet(
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            expiresAt: auth.tokens.expiresAt,
+            scopes: [
+              ...oauthBaseScopes.where(
+                (scope) => !reduced || scope != 'core:write',
+              ),
+              'files:read',
+              'files:write',
+            ],
+          ),
+        ),
+      ),
+    );
+    session = (adoption as SessionAdopted).session;
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    expect(local, 'Train');
+    local = 'Draft';
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.textContaining('1 pending'), findsOneWidget);
+    expect(uploads.seen, isEmpty);
+    expect(writes, 0);
+  }
+
   testWidgets('mac_confirm_receive_and_stop', (t) async {
     await open(t);
     await tap(t, 'Trip');
@@ -256,6 +309,123 @@ void main() {
     expect(binding, isNull);
     expect(local, 'Edit');
     expect(reports.last, 'disconnected');
+  });
+  MacEnrollment enrollment() => MacEnrollment(
+    phone.sessions().durableFor(session),
+    digest(
+      utf8.encode(
+        jsonEncode([session.record.accountKey, session.tokens.household]),
+      ),
+    ),
+  );
+
+  testWidgets('blocked_stop_pauses_page_and_retries', (t) async {
+    await pending(t);
+    refuseWrite = true;
+    await tap(t, 'Review edit');
+    await t.tap(find.text('Send'));
+    await settleOrFail(
+      t,
+      done: () => find.text('Close').evaluate().isNotEmpty,
+      what: 'denied send that leaves an unsent draft',
+    );
+    await tap(t, 'Close');
+    refuseWrite = false;
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    full = true;
+    await tap(t, 'Stop and keep files');
+    await settleOrFail(
+      t,
+      done: () => find.textContaining('Free space').evaluate().isNotEmpty,
+      what: 'failed recovery',
+    );
+    expect(binding, isNotNull);
+    expect(contacts, isEmpty);
+
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    final (before, reported) = (downloads, reports.length);
+    remote = 'Plane';
+    writes = 1;
+    for (final action in ['Check now', 'Review edit']) {
+      await tap(t, action);
+      await settleOrFail(
+        t,
+        done: () =>
+            find.textContaining('Syncing is paused').evaluate().isNotEmpty,
+        what: '$action refusal',
+      );
+    }
+    expect(find.text('Send'), findsNothing);
+    expect(downloads, before);
+    expect(reports, hasLength(reported));
+    expect(local, 'Draft');
+    expect(binding, isNotNull);
+
+    full = false;
+    await tap(t, 'Stop and keep files');
+    await settleOrFail(t, done: () => binding == null, what: 'disconnect');
+    await settleOrFail(
+      t,
+      done: () => contacts.length == 2,
+      what: 'acknowledgement',
+    );
+    expect(contacts, ['register', 'stopped']);
+    expect(local, 'Draft');
+    expect(
+      phone.support.listSync().where((d) => d.path.contains('/Unsent-')),
+      isNotEmpty,
+    );
+  });
+
+  testWidgets('damaged_pairing_record_still_stops_locally', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    binding = {...binding!, 'controlled': '1', 'pairing': 'lost record'};
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.textContaining('Syncing is paused'), findsOneWidget);
+    final before = downloads;
+    await tap(t, 'Check now');
+    expect(downloads, before);
+    await tap(t, 'Stop and keep files');
+    expect(binding, isNull);
+    expect(contacts, isEmpty);
+    expect(local, 'Train');
+  });
+
+  testWidgets('idle_page_without_folder_reports_old_stop', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    enrollment().beginStop(binding!);
+    final stopping = enrollment().stopping().pending.single;
+    enrollment()
+      ..advance(stopping, StopStage.preserved)
+      ..advance(stopping, StopStage.detached);
+    binding = null;
+    denied = true;
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(contacts, isEmpty);
+    denied = false;
+    final pass = MacReconnect(
+      session: session,
+      household: session.tokens.household!,
+      storage: phone.sessions().durableFor(session),
+      httpClient: transport,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+    );
+    await pass.check();
+    await t.pumpAndSettle();
+    expect(contacts, ['register', 'stopped']);
+    expect(enrollment().stopping().pending, isEmpty);
+    expect(find.text('Trip'), findsOneWidget);
   });
   testWidgets('mac_covered_receive_restores_controls', (t) async {
     download = Completer<void>();
@@ -301,42 +471,6 @@ void main() {
     expect(binding, isNull);
     expect(reports, isEmpty);
   });
-
-  Future<void> pending(WidgetTester t, {bool reduced = false}) async {
-    final auth = signedIn();
-    final adoption = await real(
-      t,
-      () => phone.sessions().adopt(
-        serverAt(home),
-        SignInSucceeded(
-          account: auth.account,
-          tokens: TokenSet(
-            accessToken: accessToken,
-            refreshToken: refreshToken,
-            expiresAt: auth.tokens.expiresAt,
-            scopes: [
-              ...oauthBaseScopes.where(
-                (scope) => !reduced || scope != 'core:write',
-              ),
-              'files:read',
-              'files:write',
-            ],
-          ),
-        ),
-      ),
-    );
-    session = (adoption as SessionAdopted).session;
-    await open(t);
-    await tap(t, 'Trip');
-    await tap(t, 'Create private copy');
-    expect(local, 'Train');
-    local = 'Draft';
-    await t.pumpWidget(const SizedBox());
-    await open(t);
-    expect(find.textContaining('1 pending'), findsOneWidget);
-    expect(uploads.seen, isEmpty);
-    expect(writes, 0);
-  }
 
   for (final scenario in [
     'old_household_cannot_resume',

@@ -227,10 +227,20 @@ final class OfflineDraft {
   /// Export to a fresh private directory before forgetting an unsent edit.
   Future<File> recover(Directory base) async {
     final destination = await base.createTemp('Unsent-');
-    final temp = await File('${destination.path}/.saving')
-        .create(exclusive: true);
-    await temp.writeAsBytes(_bytes, flush: true);
-    final file = await temp.rename('${destination.path}/${document.name}');
+    final File file;
+    try {
+      final temp = await File('${destination.path}/.saving')
+          .create(exclusive: true);
+      await temp.writeAsBytes(_bytes, flush: true);
+      file = await temp.rename('${destination.path}/${document.name}');
+      if (!matches(await file.readAsBytes())) {
+        throw const FileSystemException('Recovery copy differs');
+      }
+    } on Object {
+      // A full disk is retried. Leave no partial copy behind each time.
+      await destination.delete(recursive: true);
+      rethrow;
+    }
     await finish();
     return file;
   }

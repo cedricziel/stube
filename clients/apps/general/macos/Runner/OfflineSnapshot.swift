@@ -153,6 +153,11 @@ struct OfflineSnapshot {
 enum OfflineEnrollment {
   enum Failure: Error { case changed }
 
+  /// A stop names the exact binding it saved, so a late one cannot detach a replacement.
+  static func matches(_ saved: [String: String], identity: String, pairing: String?) -> Bool {
+    saved["identity"] == identity && saved["pairing"] == pairing
+  }
+
   static func mark(_ saved: [String: String], expected: String, pairing: String) throws
     -> [String: String]
   {

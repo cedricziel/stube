@@ -23,6 +23,18 @@ enum MacLabel {
   other,
 }
 
+/// The last proven step of a stop. A restart resumes at the next one.
+enum StopStage {
+  /// Transfers are blocked. Unsent drafts can still be private to Hub.
+  requested,
+
+  /// Every unsent draft is in Documents.
+  preserved,
+
+  /// The native binding is gone, so the acknowledgement is due.
+  detached,
+}
+
 /// A retry sends only these fields, never the local directory or account.
 typedef MacRegistration = ({
   String folder,
@@ -40,6 +52,7 @@ final class MacPairing {
     this._key,
     this._registered,
     this.acknowledgementKey,
+    this.stage,
   );
 
   /// Original folder, destination and directory identity.
@@ -58,6 +71,9 @@ final class MacPairing {
 
   /// Reserved on local Stop. Use only after verified detach and registration.
   final String? acknowledgementKey;
+
+  /// Null until a stop begins.
+  final StopStage? stage;
 
   /// Short display code from the random tail, never used to address requests.
   String get code => id.substring(30).toUpperCase();
@@ -114,7 +130,15 @@ final class MacEnrollment {
         key: native[key] ?? (throw _blocked()),
     });
     if (binding.values.any((v) => v.isEmpty)) throw _blocked();
-    final saved = MacPairing._(binding, _uuid(), label, _uuid(), false, null);
+    final saved = MacPairing._(
+      binding,
+      _uuid(),
+      label,
+      _uuid(),
+      false,
+      null,
+      null,
+    );
     _save(saved);
     final marked = await _channel.invokeMapMethod<String, String>(
       'markControlled',
@@ -133,7 +157,35 @@ final class MacEnrollment {
   /// Preserve the original registration before local recovery or offline detach.
   void beginStop(Map<String, String> native) {
     final saved = read(native) ?? (throw _blocked());
-    _save(saved, stopping: true);
+    if (!saved.stopRequested) _save(saved, stage: StopStage.requested);
+  }
+
+  /// Record a step after verifying it. A stage never moves back.
+  void advance(MacPairing saved, StopStage stage) {
+    final value = reload(saved);
+    final proven = value.stage ?? (throw _blocked());
+    if (stage.index > proven.index) _save(value, stage: stage);
+  }
+
+  /// Report a finished disconnect, then forget it. Only the server's answer
+  /// clears the record, so an unconfirmed report keeps its original key.
+  Future<void> acknowledge(
+    MacPairing saved,
+    Future<void> Function(String key) send,
+  ) async {
+    final value = reload(saved);
+    if (value.stage != StopStage.detached || value.registration != null) {
+      throw _blocked();
+    }
+    await send(value.acknowledgementKey!);
+    _file(reload(saved).binding['name']!).deleteSync();
+  }
+
+  /// The durable state of this exact pairing.
+  MacPairing reload(MacPairing saved) {
+    final value = _load(_file(saved.binding['name']!));
+    if (value.id != saved.id || value._key != saved._key) throw _blocked();
+    return value;
   }
 
   /// Count damaged records separately so unrelated stops can still drain.
@@ -162,14 +214,7 @@ final class MacEnrollment {
     MacPairing saved,
     Future<void> Function(MacRegistration) send,
   ) async {
-    final file = _file(saved.binding['name']!);
-    MacPairing current() {
-      final value = _load(file);
-      if (value.id != saved.id || value._key != saved._key) throw _blocked();
-      return value;
-    }
-
-    var value = current();
+    var value = reload(saved);
     if (value.registration == null) return;
     if (!value.stopRequested) {
       final native = await _channel.invokeMapMethod<String, String>('current', {
@@ -182,19 +227,15 @@ final class MacEnrollment {
         'folder': value.binding['folder'],
         'destination': value.binding['name'],
       });
-      value = current();
+      value = reload(saved);
     }
     final request = value.registration;
     if (request == null) return;
     await send(request);
-    _save(current(), registered: true);
+    _save(reload(saved), registered: true);
   }
 
-  void _save(
-    MacPairing value, {
-    bool registered = false,
-    bool stopping = false,
-  }) {
+  void _save(MacPairing value, {bool registered = false, StopStage? stage}) {
     final data = jsonEncode([
       scope,
       value.binding,
@@ -202,7 +243,8 @@ final class MacEnrollment {
       value.label.name,
       value._key,
       registered || value._registered,
-      value.acknowledgementKey ?? (stopping ? _uuid() : null),
+      value.acknowledgementKey ?? (stage == null ? null : _uuid()),
+      (stage ?? value.stage)?.name,
     ]);
     final file = _file(value.binding['name']!);
     _directory.createSync(recursive: true);
@@ -229,11 +271,13 @@ final class MacEnrollment {
               final String key,
               final bool registered,
               final String? ack,
+              final String? stage,
             ]
             when owner == scope &&
                 _file(name).path == file.path &&
                 _valid.hasMatch(id) &&
                 _valid.hasMatch(key) &&
+                (ack == null) == (stage == null) &&
                 (ack == null || (ack != key && _valid.hasMatch(ack))) &&
                 folder.isNotEmpty &&
                 identity.isNotEmpty) {
@@ -248,6 +292,7 @@ final class MacEnrollment {
             key,
             registered,
             ack,
+            stage == null ? null : StopStage.values.byName(stage),
           );
         }
       }

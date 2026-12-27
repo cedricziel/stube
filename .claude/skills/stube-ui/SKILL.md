@@ -197,6 +197,8 @@ Keep the local stop available from Hub Settings even when Files is unavailable. 
 
 For a reviewed Mac edit, keep the exact document, destination, account, household and directory together in `EditConsent`. Test the page with the actual controller and synthetic transport in General’s `test/mac_edit_integration_test.dart`. Exercise the signed-in entry, grant denial, interruption, recovery and verified history in `test/mac_folder_test.dart`. Check now never consents to a send. Preserve displaced Mac files with a descriptor-relative atomic swap and verify exact spelling after exchange and keep recovery accessible from the pairing. Run the standalone Swift harness in `macos/Tests/OfflineSnapshotTest.swift` on macOS.
 
+Disconnect through `MacStop`, for local Stop and for a stop that Hub resumes after a restart. Save the intent first, export every unsent draft, detach the exact native binding, then acknowledge with the saved key. Call `drain` before reading the current binding, so a detached Mac still reports after sign-in. A binding that `permits` refuses never transfers. Test each interrupted step in General’s `test/mac_stop_test.dart`.
+
 Keep conflict copies outside the paired folder. Only offer a conflict send after comparing a verified sibling and the current Mac entry. Check both again on Send and refresh the folder observation after confirmation.
 
 ## Linux Files

@@ -115,6 +115,9 @@ private enum OfflineCopy {
         saved?["name"] == destination
       else { throw Failure.unavailable }
       if call.method == "stop" {
+        guard let saved, let identity = args["identity"] as? String,
+          OfflineEnrollment.matches(saved, identity: identity, pairing: args["pairing"] as? String)
+        else { throw Failure.unavailable }
         defaults.removeObject(forKey: key)
         return true
       }

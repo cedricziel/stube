@@ -32,6 +32,25 @@ void main() {
         'kind': 'file',
         'name': name,
       }, 'test');
+  test('a failed recovery leaves the draft and no empty folder', () async {
+    final base = Directory.systemTemp.createTempSync();
+    addTearDown(() => base.deleteSync(recursive: true));
+    final documents = Directory('${base.path}/Documents')..createSync();
+    // Longer than a file system entry, so the last step of the export fails.
+    final long = await OfflineDraft.stage(
+      base,
+      folder,
+      (id: id, name: '${'a' * 300}.txt', hash: original, version: 3),
+      [2],
+    );
+    await expectLater(
+      long.recover(documents),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(documents.listSync(), isEmpty);
+    expect(await OfflineDraft.restore(base), isNotNull);
+  });
+
   late Directory temp;
   late OfflineDraft draft;
   late int status, checks, sends;
