@@ -269,7 +269,7 @@
   /** The latest reload of each list; an older answer that arrives later is dropped. */
   const latest = { shares: 0, "share-links": 0 };
 
-  /** Lists again only what a change touched; a failure leaves the list as it was. */
+  /** Keep the previous list on transient failures, but drop both lists on lost access. */
   async function reload(kind: "shares" | "share-links"): Promise<void> {
     const mine = ++latest[kind];
     try {
@@ -285,7 +285,17 @@
       if (mine === latest[kind] && typeof access === "object" && access)
         access = { ...access, shares, names: named };
     } catch (error) {
-      if (!signal.aborted) console.error(error);
+      if (signal.aborted || mine !== latest[kind]) return;
+      if (
+        error instanceof ProblemError &&
+        [401, 403, 404].includes(error.status)
+      ) {
+        access = NONE;
+        created = null;
+        wanted = new Map();
+        return;
+      }
+      console.error(error);
     }
   }
 
@@ -346,7 +356,10 @@
     if (sending) return;
     let etag = share.etag;
     try {
-      for (let sent: string | undefined; wanted.get(id) !== sent;) {
+      for (
+        let sent: string | undefined;
+        wanted.has(id) && wanted.get(id) !== sent;
+      ) {
         sent = wanted.get(id) ?? next;
         let now: Partial<Share> = { role: sent };
         if (etag === undefined) {

@@ -78,9 +78,11 @@ describe("Sharing", () => {
     [REPORT, 200],
     [node(folderId(6), "Trips"), 200],
     [REPORT, 403],
+    [node(folderId(6), "Revoked"), 403],
     [REPORT, 404],
     [REPORT, 412],
   ] as const)("files_member_role ($0.name, $1)", async (item, status) => {
+    const revoked = status === 403 && item.kind === "folder";
     const target = encodeURIComponent(item.id);
     const member = {
       ...shareItem({
@@ -103,7 +105,9 @@ describe("Sharing", () => {
           next_cursor: null,
         },
         [`GET /api/v1/shares?object=${target}&limit=200`]: () =>
-          Response.json({ items, next_cursor: null }),
+          revoked && edits.length > 0
+            ? problem(403, "urn:stube:problem:forbidden")
+            : Response.json({ items, next_cursor: null }),
         [`GET /api/v1/share-links?object=${target}&limit=200`]: {
           items: [],
           next_cursor: null,
@@ -142,7 +146,12 @@ describe("Sharing", () => {
     expect(edits).toEqual([['"1"', { role: "editor" }]]);
     expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
     await waitFor(() => {
-      if (status === 404) expect(role.isConnected).toBe(false);
+      if (revoked) {
+        expect(panel.getByText(/Only people who can share/)).toBeTruthy();
+        expect(panel.queryByText("Grace")).toBeNull();
+        expect(panel.queryByRole("combobox")).toBeNull();
+        expect(panel.queryByRole("button")).toBeNull();
+      } else if (status === 404) expect(role.isConnected).toBe(false);
       else expect(role.textContent).toContain(status === 200 ? "Can edit" : "Can view");
     });
   });
