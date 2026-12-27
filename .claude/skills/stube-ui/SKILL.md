@@ -199,6 +199,8 @@ For a reviewed Mac edit, keep the exact document, destination, account, househol
 
 Disconnect through `MacStop`, for local Stop and for a stop that Hub resumes after a restart. Save the intent first, export every unsent draft, detach the exact native binding, then acknowledge with the saved key. Call `resume` before reading the current binding and `report` after it. A detached Mac then reports after sign-in, and a stalled server never hides Stop. `DesktopFolder` runs its `permit` before every file request, retries and upload chunks included. Call `permitted` right before each native write of staged bytes. Only the state `reported` permits a transfer, and a contact reply never does. Test each interrupted step in General’s `test/mac_stop_test.dart`.
 
+Offer remote stop through `MacRemoteStopPage`, and only after `MacStop.others` answered: a server without pairing support must leave the folder syncing as before. Never preselect a label or enroll without the member’s choice. `MacStop.permit` records a stop that the server reports, and `_checkFolder` then finishes it. Run every kind of check through it. Never register a missing pairing again. Show the label and `pairingCode` that other devices show. Test opt-in, rollback and remote stops in `test/mac_folder_test.dart`.
+
 Keep conflict copies outside the paired folder. Only offer a conflict send after comparing a verified sibling and the current Mac entry. Check both again on Send and refresh the folder observation after confirmation.
 
 ## Linux Files
