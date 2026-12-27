@@ -638,12 +638,20 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 #### Scenario: An open album has one bar
 
-- **WHEN** a person opens an album in Photos or Hub
+- **WHEN** a person opens an album in Photos or Hub in a window at least 600 wide
 - **THEN** one bar replaces the bar of the album list and shows a back arrow named Back to Albums, the album's name, its number of items when known, and its actions in the order Share, Edit, favourites, Refresh
 - **AND** actions that do not fit beside a readable name are behind More actions, last ones first
 - **AND** the photos fill the rest of the page with the side margins and gaps of the Library, and scroll as one page
 - **AND** the album list, albums left behind, and the pages to create, edit and share an album use the same bar or list title and the same side margins
 - **AND** an album someone else shared shows Shared by with their name below its title, and offers Leave album, with its confirmation, behind More actions
+
+#### Scenario: An open album on a phone starts with its cover
+
+- **WHEN** a person opens an album in Photos or Hub in a window narrower than 600
+- **THEN** its cover, read as the preview, reaches from the top of the window under the status bar to about 250 down, with the album's name and, once all items are loaded, the days they were taken and their number on a shade that keeps white words readable over a white picture
+- **AND** Back, Share where the person owns the album, and More actions lie on the cover; every other action of the album is in More actions
+- **AND** scrolling shrinks the cover into a bar with Back, the name, Share and More actions
+- **AND** an album without a cover, or whose cover cannot be read, shows the same on the accent surface, and large text makes the cover taller instead of cutting words
 
 #### Scenario: The bar follows its own tab
 

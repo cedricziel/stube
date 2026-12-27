@@ -23,6 +23,7 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
 import 'support/album_list_line.dart';
+import 'support/album_menu.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
@@ -2245,7 +2246,7 @@ void main() {
         expect(server.requests, hasLength(requests));
         if (denied) {
           server.denyAlbumContents = true;
-          await tester.tap(find.byTooltip('Refresh album contents'));
+          await chooseAlbumAction(tester, 'Refresh album contents');
           await idle(tester);
           expect(find.text('problem'), findsOneWidget);
           expect(find.text('Show description'), findsNothing);
@@ -2610,16 +2611,16 @@ void main() {
 
   testWidgets('denied_album_drops_edit_action', (tester) async {
     await viewHillside(tester);
-    final edit = find.byTooltip('Edit album Hillside');
-    final stale = tester
-        .widget<IconButton>(
-          find.ancestor(of: edit, matching: find.byType(IconButton)),
-        )
-        .onPressed!;
+    final edit = albumAction('Edit album Hillside');
+    await openAlbumMenu(tester);
+    final stale = tester.widget<PopupMenuItem<VoidCallback>>(edit).value!;
     server.denyAlbumContents = true;
-    await tester.tap(find.byTooltip('Refresh album contents'));
+    await tester.tap(albumAction('Refresh album contents'));
     await idle(tester);
+    await openAlbumMenu(tester);
     expect(edit, findsNothing);
+    await tester.tapAt(Offset.zero);
+    await idle(tester);
     final requests = server.requests.length;
     stale();
     await idle(tester);

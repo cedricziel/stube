@@ -136,6 +136,11 @@ void main() {
     await settle(tester);
   }
 
+  /// The top of the open album: a phone's cover, else the page bar.
+  Finder albumTop(Size size) => size.width < 600
+      ? find.byKey(const ValueKey('album-cover-header'))
+      : find.byType(StubePageBar);
+
   Future<void> openAlbum(
     WidgetTester tester, {
     Size size = const Size(390, 844),
@@ -151,20 +156,18 @@ void main() {
 
   testWidgets('open_album_has_one_bar_with_its_name_and_count', (tester) async {
     await openAlbum(tester);
-    expect(find.byType(AppBar), findsOneWidget);
+    final top = albumTop(const Size(390, 844));
+    expect(find.byType(AppBar), findsNothing);
     expect(
-      find.descendant(
-        of: find.byType(StubePageBar),
-        matching: find.text('Hillside'),
-      ),
+      find.descendant(of: top, matching: find.text('Hillside')),
       findsOneWidget,
     );
-    expect(find.text('$_photos items'), findsOneWidget);
+    expect(find.textContaining('$_photos items'), findsOneWidget);
     expect(find.byTooltip('Account'), findsNothing);
 
     await tester.tap(find.byTooltip('Back to Albums'));
     await settle(tester);
-    expect(find.byType(StubePageBar), findsNothing);
+    expect(albumTop(const Size(390, 844)), findsNothing);
     expect(find.byType(AppBar), findsOneWidget);
     expect(find.byTooltip('Account'), findsOneWidget);
   });
@@ -202,18 +205,23 @@ void main() {
         await tester.pump();
         await tester.tap(open);
         await settle(tester);
-        expect(find.byType(AppBar), findsOneWidget);
+        final top = title == 'Hillside'
+            ? albumTop(size)
+            : find.byType(StubePageBar);
         expect(
-          find.descendant(
-            of: find.byType(StubePageBar),
-            matching: find.text(title),
-          ),
+          find.byType(AppBar),
+          title == 'Hillside' && size.width < 600
+              ? findsNothing
+              : findsOneWidget,
+        );
+        expect(
+          find.descendant(of: top, matching: find.text(title)),
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
         await tester.tap(find.byTooltip('Back to Albums'));
         await settle(tester);
-        expect(find.byType(StubePageBar), findsNothing);
+        expect(top, findsNothing);
         expect(find.text('Hillside'), findsOneWidget);
       }
     });
@@ -230,7 +238,7 @@ void main() {
 
     await tester.tap(find.text('Albums').last);
     await settle(tester);
-    expect(find.text('$_photos items'), findsOneWidget);
+    expect(find.textContaining('$_photos items'), findsOneWidget);
     expect(find.byTooltip('Account'), findsNothing);
   });
 
@@ -243,7 +251,8 @@ void main() {
     await tester.pump();
     final tokens = StubeTheme.light().extension<StubeTokens>()!;
     final grid = tester.getRect(find.byType(StubeMediaGrid));
-    expect(grid.top, tester.getRect(find.byType(StubePageBar)).bottom);
+    // The cover reaches the top of the window.
+    expect(grid.top, 0);
     expect(grid.bottom, tester.getRect(find.byType(NavigationBar)).top);
     final tiles = [
       for (final tile in find.byType(StubeMediaTile).evaluate())
