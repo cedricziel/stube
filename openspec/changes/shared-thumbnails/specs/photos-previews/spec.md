@@ -23,12 +23,12 @@ Photos SHALL offer the `thumb` of each picture it processes for the Files file t
 
 ### Requirement: Old previews are handed over without rewriting
 
-A household job SHALL offer existing previews in batches. It SHALL only insert, continue after an interruption, and let the server start and work while it runs.
+A household backfill SHALL offer existing previews, one low-priority job per picture. It SHALL only insert, continue after an interruption, and let the server start and work while it runs.
 
 #### Scenario: Interrupted
 
 - **WHEN** the server stops during the handover and starts again
-- **THEN** the job continues and no preview is recorded twice
+- **THEN** the handover continues and no preview is recorded twice
 
 #### Scenario: A missing blob
 
