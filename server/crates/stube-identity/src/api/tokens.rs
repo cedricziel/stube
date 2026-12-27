@@ -224,19 +224,22 @@ async fn create_app_password(
         )
         .await
         .map_err(app_password_problem)?;
-    let password: &AppPassword = &created.password;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({
-            "id": password.id,
-            "password": created.value.as_str(),
-            "prefix": password.prefix,
-            "name": password.name,
-            "household_id": password.household_id,
-            "scopes": password.scopes,
-        })),
-    )
-        .into_response())
+    let mut body = app_password_json(&created.password);
+    body["password"] = Value::from(created.value.as_str());
+    Ok((StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// An app password as the list shows it, and as creating it answers, without its value.
+fn app_password_json(password: &AppPassword) -> Value {
+    json!({
+        "id": password.id,
+        "prefix": password.prefix,
+        "name": password.name,
+        "household_id": password.household_id,
+        "scopes": password.scopes,
+        "created_at": rfc3339(password.created_at),
+        "last_used_at": password.last_used_at.map(rfc3339),
+    })
 }
 
 async fn list_app_passwords(
@@ -250,20 +253,7 @@ async fn list_app_passwords(
         .list(account)
         .await
         .map_err(app_password_problem)?;
-    let items: Vec<Value> = passwords
-        .iter()
-        .map(|password| {
-            json!({
-                "id": password.id,
-                "prefix": password.prefix,
-                "name": password.name,
-                "household_id": password.household_id,
-                "scopes": password.scopes,
-                "created_at": rfc3339(password.created_at),
-                "last_used_at": password.last_used_at.map(rfc3339),
-            })
-        })
-        .collect();
+    let items: Vec<Value> = passwords.iter().map(app_password_json).collect();
     Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
