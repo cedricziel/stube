@@ -1716,7 +1716,7 @@ pub(crate) mod tests {
             objects: Some(
                 objects
                     .iter()
-                    .map(|object| object.to_string())
+                    .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(","),
             ),
