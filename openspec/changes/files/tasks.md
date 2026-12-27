@@ -352,3 +352,9 @@ Requires: files group 22 ("WebDAV write methods").
 ## 43. Free space over WebDAV
 
 - [x] 43.1 Answer `quota-available-bytes` and `quota-used-bytes` for collections from `Blobs::space` (module contract 1.19); prove with `stube-files` `tests/dav.rs::collections_answer_the_quota_properties_when_asked` and `stube-blobs` `tests/storage.rs::a_member_is_told_nothing_that_depends_on_what_others_hold` and `only_a_manager_is_told_the_free_disk_to_the_byte`, and `tests/dav.rs::an_external_mount_answers_no_quota_properties`, `a_failing_space_lookup_leaves_the_listing`, `space_is_looked_up_only_for_a_listed_managed_collection` and `a_stored_property_cannot_stand_in_for_a_quota_figure`
+
+## 44. Download a folder without holding it in the page
+
+Requires: files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
+
+- [x] 44.1 Hand a folder's ZIP to the browser's own download after asking the route whether it would be refused, and keep the in-page read for link windows; prove with `folder_zip_goes_to_the_browsers_own_download`, `refused_folder_zip_%s_is_said_in_the_page_and_starts_nothing` and the `link-mode.test.ts` case that downloads from a link

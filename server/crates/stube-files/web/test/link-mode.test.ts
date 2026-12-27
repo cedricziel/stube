@@ -90,10 +90,12 @@ describe("Link mode", () => {
 
     // The folder downloads as one ZIP named after it.
     const saved: string[] = [];
+    const from: string[] = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
       saved.push(this.download);
+      from.push(new URL(this.href).protocol);
     });
     const download = [...el.querySelectorAll("button")].find(
       (b) => b.textContent.trim() === "Download folder",
@@ -104,6 +106,8 @@ describe("Link mode", () => {
       expect(saved).toEqual(["Trip.zip"]);
     });
     expect(ctx.calls.api).toContain(archive(TRIP.id));
+    // A link signs its requests in the page, which a browser's own download would not.
+    expect(from).toEqual(["blob:"]);
 
     // Opening a subfolder stays inside the link; the trail starts at its root.
     const listbox = el.querySelector<HTMLElement>("[role=listbox]");
