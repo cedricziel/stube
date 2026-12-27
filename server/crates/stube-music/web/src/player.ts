@@ -7,4 +7,5 @@ export interface Playable {
 
 export interface PlayerHandle {
   play(tracks: Playable[], start: number): void;
+  check(): Promise<void>;
 }
