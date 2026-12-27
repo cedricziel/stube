@@ -262,7 +262,7 @@ Requires: search-and-activity group 10 ("Search REST, MCP and discovery")
 
 ## 35. Notifications tray and Web Push
 
-In phase 1 (notifications-and-outbound design D13) this group needs no Web Push: groups 17 to 19 and 27 are enough, and the group 24 requirement applies from phase 2. An entry shows its title, the live name of its subject and the actor.
+The list without live updates is built first as notifications-and-outbound group 32 (design D13 there). This group adds live updates, toasts, the deep link and, with group 24, Web Push.
 
 Requires: notifications-and-outbound group 17 ("`stube-notify`: list and detail over REST"); notifications-and-outbound group 18 ("`stube-notify`: read and dismiss over REST"); notifications-and-outbound group 19 ("`stube-notify`: preferences"); notifications-and-outbound group 24 ("Web Push: keys, discovery and subscription REST"); notifications-and-outbound group 27 ("Per-recipient event stream end to end"); client-architecture group 22 ("Shared event stream"); client-architecture group 25 ("Background surfaces and mini-player host")
 

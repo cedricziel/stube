@@ -76,7 +76,17 @@ The notification SHALL be of kind `photos.album-photos` in category `photos-albu
 #### Scenario: Access removed later
 
 - **WHEN** B's access to the album is removed after the notification was stored
-- **THEN** B no longer sees the notification, by the notification service's read check
+- **THEN** B's list holds neither the item nor the album's name, and `unread_count` does not count it
+
+#### Scenario: Same outcome over MCP
+
+- **WHEN** an agent acting for B calls `core_list_notifications` before and after the access is removed
+- **THEN** it returns what `GET /api/v1/notifications` returns for B both times
+
+#### Scenario: Another household
+
+- **WHEN** B also belongs to another household and lists there
+- **THEN** no item or count of this album appears
 
 #### Scenario: Album deleted
 

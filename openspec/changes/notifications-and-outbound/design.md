@@ -324,10 +324,10 @@ The row `prefs` holds overrides only: `{"push_preview": false, "categories": {"s
 
 | Kind                      | Category    | Defaults (in-app / push / email) | Source                                          |
 | ------------------------- | ----------- | -------------------------------- | ----------------------------------------------- |
-| `core.share-received`     | `sharing`   | on / on / on                     | `dev.stube.core.share.created`                  |
+| `files.folder-shared` (sent by Files, D13) | `sharing` | on / on / on | `dev.stube.core.share.created`                |
 | `core.member-joined`      | `household` | on / off / off                   | `dev.stube.core.membership.created`             |
 
-**One setting per category.** A person has exactly one setting per channel per category, whichever module's kind produced the notification: kinds of one category share its title and defaults (startup refuses disagreement, D4), so there is one email switch for `sharing`, not one per module. Modules do not contribute their own "shared with you" kinds; they contribute kinds in an existing category only when the event is not a share (for example a failed mount scan under their own category).
+**One setting per category.** A person has exactly one setting per channel per category, whichever module's kind produced the notification: kinds of one category share its title and defaults (startup refuses disagreement, D4), so there is one email switch for `sharing`, not one per module. A "shared with you" notice is its module's own kind in `sharing` (D13 names the first, for Files folders); the core derives none, so one share never gives two notices.
 
 `push_preview` defaults to `true` (the notification reaches only the registered device); people who do not want content on a lock screen turn it off. Email defaults to on for sharing because a family member who rarely opens the web desktop otherwise never sees a share; it is rate limited (D3) and one switch away from off.
 
@@ -378,13 +378,13 @@ interface notify {
 - **Schema owned:** `core.notifications`, `core.notification_preferences`, `core.push_subscriptions`, `core.push_vapid` (`stube-notify`, migration source `core/notify`); `core.mail_outbox` (`stube-mail`, source `core/mail`). `stube-egress` owns no tables.
 - **Emits:** `dev.stube.core.notification.created|read|dismissed` (client-visible, D5). No other event: mail and push outcomes are metrics, not events.
 - **Consumes** (all `Household` scope except the purge which runs in an `InstanceTx` and only deletes):
-  - `dev.stube.core.share.created` → `core.notify-share-created`; `dev.stube.core.membership.created` → `core.notify-member-joined`.
+  - `dev.stube.core.share.created` → the module's own subscriber (D13); `dev.stube.core.membership.created` → `core.notify-member-joined`.
   - `dev.stube.core.membership.removed` → `core.notify-member-removed`: delete that account's notifications, preferences and push subscriptions in that household and `Authz::remove_object` their tuples, so a removed member receives nothing more.
   - `dev.stube.core.household.deleted` → `core.notify-household-purge` and `core.mail-household-purge` (instance scope; enqueue deduplicated batch jobs, as in search-and-activity D9).
   - `dev.stube.core.module.purged` → `core.notify-module-purge`: delete notifications whose kind has that module's prefix.
   - `dev.stube.*.*.deleted` → `core.notify-subject-deleted`: delete notifications whose `subject` is the deleted object.
 - **Job kinds:** `core.notify-deliver`, `core.push-send`, `core.notify-prune` (recurring), `core.notify-household-purge`, `core.notify-module-purge`, `core.mail-send`, `core.mail-prune` (recurring), `core.mail-household-purge`. Queues `notify` and `mail` use the generic queue defaults of jobs-and-events.
-- **Derivation details.** `core.notify-share-created` fires for every share of any object type, because `dev.stube.core.share.created` is emitted by authorization's generic sharing service; Files and Photos shares (files, folders, albums) therefore need no kind of their own, and the title uses the object's own `ObjectResolver` summary. `core.notify-share-created`: recipients are the account subject, or the `member` accounts of a group subject (≤ 200; a household-wide share notifies nobody, because the "who is new" set is the whole household), minus the actor, intersected with `Authz::list_subjects(object, "view")` so only accounts that can now see the object are told; the object title and the actor's name come from the objects' `ObjectResolver`s through the event's host-minted `TxScope`; `dedup_key` is the share id. `core.notify-member-joined`: recipients are `Authz::list_subjects(core/household:<id>, "manage")` minus the new member; title uses the new member's display name and the household name; `dedup_key` is the event id.
+- **Derivation details.** A module's "shared with you" kind derives from `dev.stube.core.share.created` as D13 describes for folders. `core.notify-member-joined`: recipients are `Authz::list_subjects(core/household:<id>, "manage")` minus the new member; title uses the new member's display name and the household name; `dedup_key` is the event id.
 - **Metrics:** `stube_notify_sent_total{kind,outcome}`, `stube_notify_skipped_total{channel,reason}`, `stube_push_deliveries_total{result}`, `stube_mail_deliveries_total{result}`, `stube_mail_outbox_depth`.
 
 ### D11. REST and MCP surface, authorization and idempotency
@@ -449,21 +449,27 @@ max_subscriptions_per_account = 10
 
 Unknown keys fail startup. `mail.password` is a registered secret key (core-foundation D9). `private_allow` is TOML-file only (arrays of tables are not expressible in `STUBE_*` variables). Validation errors name the key (`mail.security`, `notify.web_push.contact`).
 
-### D13. Phase 1: the in-app inbox ships alone
+### D13. Slice 1: one kind, the inbox and the web list
 
-Where D1 to D12 and this section differ, this section holds until phase 2.
+Where D1 to D12 and this section differ, this section holds until a later slice needs more.
 
-**In.** The `notify` part of the SDK contract (task group 3 without `mail`, `http_outbound` and `AccountContacts`), `stube-notify` with its two tables, `Notify::send`, list, detail, read, dismiss, preferences, the two pairs of MCP tools, the per-recipient event stream, retention and lifecycle, and the Dart client. The web tray is client-architecture group 35 without Web Push.
+**In.** The `notify` part of the SDK contract, `stube-notify` with the notification and preference tables, `Notify::send`, list, mark read, dismiss, preferences, the MCP tool `core_list_notifications`, retention and lifecycle, the web list behind the bell, and the Photos album notice (`photos-album-notices`). Then, as a second sender, the Files folder notice.
 
-**Out.** `stube-egress`, `stube-mail`, identity's `AccountContacts` and invitation mail, Web Push, delivery jobs, the admin mail routes, every `[notify]`, `[mail]` and `[http_outbound]` key, and the core kinds of group 21 (`core.share-received`, `core.member-joined`). Group 21 needs no outbound path and can follow on its own.
+**Why core.** Two modules send: Photos (new photos in a shared album) and Files (a folder was shared with you). The inbox, the switches, the access check and the lifecycle are written once.
 
-**Only what exists is shown.** `Channels` has one field, `in_app`. Preferences list that channel only and have no `push_preview`; a patch that names `push`, `email` or `push_preview` is a `validation` problem like any unknown name. Phase 2 adds the fields, which is additive. Discovery has `notifications.href` and no `web_push`. Retention is 90 days, fixed.
+**No type without a user.** `NotificationKind` has `kind`, `category`, `category_title` and `default_channels`; `Channels` has `in_app` only. There is no `urgency`, `ttl`, `Contact`, `AccountContacts`, mail or outbound type, and `mail` and `http_outbound` stay unprovided. Fields arrive with the slice that reads them, which is additive. Preferences list `in_app` only and have no `push_preview`. Retention is 90 days, fixed.
 
-**Access is checked when the list is read.** A notification with a `subject` exists for its recipient only while the recipient can `view` that subject and the subject's module is on. Otherwise it is absent everywhere: the list, `unread_count`, the detail route (404), marking read and dismissal. It is kept, and shows again if access returns. This replaces D5's `subject: null`.
+**Surface.** REST: `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `DELETE /api/v1/notifications/{id}`, `GET|PATCH /api/v1/notifications/preferences`. MCP: `core_list_notifications`, which returns what the REST list returns. There is no detail route yet: the list carries all the web list shows. Marking read, dismissal and preferences have no tool yet; each records a `ParityExemption` saying it waits for a later slice.
 
-**Stored text names nothing.** A title or body holds no name of an object or a person, because a stored name outlives the access to it. The reader sees names from the live `subject` summary and `actor`, both rendered at read time. The producer contract says so, and each producer proves it with a test.
+**The web list fetches.** It loads when the desktop loads, when it is opened and when the page becomes visible. It publishes and subscribes to no notification event, so there is no `core/notification` authorization type yet. Live updates follow with the shell's shared event stream (client-architecture group 22).
 
-**Who sees what.** A notification is its recipient's. No route or tool lets an owner or an administrator read another account's notifications, whether they were read, or when. The household export holds each member's channel switches and nothing else, so whoever may export the household can see who switched a category off. Whoever runs the server can read the database, as with all household data.
+**The Files folder notice.** On `dev.stube.core.share.created` for `files/folder`, Files notifies the account, or the members of the group (at most 200), who can now view the folder, never the sharer. A share with the whole household tells nobody. Kind `files.folder-shared`, category `sharing` ("Shared with you"), title "A folder was shared with you", the folder as subject, the sharer as actor, `dedup_key` the share id. The event gains `actor` (additive). This replaces the core kind `core.share-received`; another module that wants such a notice adds its own kind to `sharing`.
+
+**Access is checked when the list is read.** A notification with a `subject` exists for its recipient only while the recipient can `view` that subject and the subject's module is on. Otherwise it is absent from the list, `unread_count`, marking read and dismissal. It is kept, and shows again if access returns. This holds for notices written before access ended. It replaces D5's `subject: null`.
+
+**Stored text names nothing.** A title or body holds no name of an object or a person, because a stored name outlives the access to it. The reader sees names from the live `subject` summary and `actor`. Each producer proves this with a test.
+
+**Who sees what.** A notification is its recipient's, in the household it was written in. No route or tool lets an owner or an administrator read another account's notifications, whether they were read, or when. The household export holds each member's switches and nothing else, so whoever may export the household can see who switched a category off. Whoever runs the server can read the database, as with all household data.
 
 **When access ends or data goes.**
 
@@ -477,7 +483,7 @@ Where D1 to D12 and this section differ, this section holds until phase 2.
 | The household is deleted, or a module's data is purged | Deleted |
 | 90 days pass | Deleted by the daily job |
 
-**The bell comes last.** The server reports `features.notifications` only from the change that completes the tray and the first producer, so no released build shows a bell that stays empty.
+**The bell comes last.** The server reports `features.notifications` only from the change that sends the first notice, so no released build shows a bell that stays empty.
 
 ## Problem types
 

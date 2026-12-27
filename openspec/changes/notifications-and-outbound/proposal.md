@@ -10,11 +10,11 @@ core-foundation reserves the capabilities `notify`, `mail` and `http_outbound` b
 
 Without one shared egress guard, each of these re-implements "fetch a URL safely" or "send a message", and the next module (Calendar with ICS subscriptions and iMIP) would do it a third time.
 
-## Delivery in two phases
+## Delivery in slices
 
-**Phase 1, the in-app inbox, ships alone.** A person sees in the web desktop that something happened, without anybody configuring anything. Its first producer is the Photos album notice (change `photos-album-notices`). It sends nothing outside the server and adds no setting. Design D13 says what is in it.
+**Slice 1 ships first and alone:** a person sees in the web desktop that a shared album has new photos (change `photos-album-notices`), with the inbox, its list over REST and MCP, and a switch per category. A second module sender, Files' "a folder was shared with you", follows it; Photos and Files are the two modules that need the core service. Slice 1 sends nothing outside the server and adds no setting.
 
-**Phase 2** is everything else here: `http_outbound`, `mail`, Web Push, the `email` and `push` channels, and the core's own share and new-member notices. It waits until the household's operator wants push or mail.
+**Next, open:** the inbox on the phone and in the Hub app. **Later:** live updates, `mail`, Web Push, `http_outbound` and the new-member notice. Design D13 says what is where.
 
 ## What Changes
 

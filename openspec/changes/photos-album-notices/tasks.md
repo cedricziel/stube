@@ -1,6 +1,6 @@
 # Tasks
 
-Requires: `notifications-and-outbound` phase 1, including the web tray.
+Requires: notifications-and-outbound groups 3, 15–19, 22, 32.
 
 ## 1. The notice
 

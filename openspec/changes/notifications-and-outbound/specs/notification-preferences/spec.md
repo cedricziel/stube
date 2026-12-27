@@ -6,11 +6,20 @@ Lets each person decide, per household and per notification category, which chan
 
 ## ADDED Requirements
 
+### Requirement: Only categories with a sender are offered
+
+Preferences SHALL list only categories that have a sender. In slice 1 those are the categories of the module kinds: `photos-albums` from Photos and, once Files sends, `sharing`. The core's `household` category arrives with the new-member notice.
+
+#### Scenario: Photos only
+
+- **WHEN** a member reads preferences before Files sends folder notices
+- **THEN** the only category is `photos-albums`
+
 ### Requirement: Only existing channels are offered
 
-Preferences SHALL list, and a patch SHALL accept, only the channels this server can deliver on at all. In phase 1 that is `in_app`: the response has no `push`, `email` or `push_preview`, and a patch naming one SHALL be a 400 `urn:stube:problem:validation` with a JSON Pointer that changes nothing. The scenarios below that name `push`, `email` or `push_preview` apply from phase 2.
+Preferences SHALL list, and a patch SHALL accept, only the channels this server can deliver on at all. In slice 1 that is `in_app`: the response has no `push`, `email` or `push_preview`, and a patch naming one SHALL be a 400 `urn:stube:problem:validation` with a JSON Pointer that changes nothing. The scenarios below that name `push`, `email` or `push_preview` apply once that channel exists.
 
-#### Scenario: Phase 1 preferences
+#### Scenario: Slice 1 preferences
 
 - **WHEN** a member reads preferences on a server without push and mail
 - **THEN** every category has exactly the channel `in_app` and there is no `push_preview`
