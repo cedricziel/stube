@@ -1,6 +1,6 @@
 [package]
 name = "stube-zip-stream"
-description = "Streams a ZIP64 archive of stored entries to a client without a temporary file."
+description = "Streams a ZIP archive of stored entries to a client without a temporary file."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,14 +12,14 @@ publish.workspace = true
 kind = "helper"
 
 [dependencies]
-async_zip = { workspace = true, default-features = false, features = ["tokio"] }
 bytes = { workspace = true }
-futures-lite = { workspace = true }
+crc32fast = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 time = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros"] }
 
 [lints]
