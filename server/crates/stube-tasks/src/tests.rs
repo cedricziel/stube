@@ -115,6 +115,7 @@ fn context(db: &TestDb) -> ModuleCtx {
         ModuleTxSource::new(db.db().clone(), "tasks").unwrap(),
     ))
     .service::<()>(Capability::Mcp, Arc::new(()))
+    .service::<()>(Capability::Jobs, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),

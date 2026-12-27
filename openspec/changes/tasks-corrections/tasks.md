@@ -22,8 +22,8 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 ## 4. Clear completed and purge expired deletions
 
-- [ ] 4.1 `clear_completed_and_undo` covers one list only and undo; extend `deletion_denied_and_retried`.
-- [ ] 4.2 `purge_removes_expired_deletions` covers the daily job and the 30-day limit on undo. Regenerate clients.
+- [x] 4.1 `clear_completed_and_undo` covers one list only and undo; extend `deletion_denied_and_retried`.
+- [x] 4.2 `purge_removes_expired_deletions` covers the daily job and the 30-day limit on undo. Regenerate clients.
 
 ## 5. Delete an empty list
 

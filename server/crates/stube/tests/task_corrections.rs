@@ -330,6 +330,61 @@ async fn delete_and_undo_parity() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn clear_completed_and_undo() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let trip = f.rest(
+        &user,
+        "POST",
+        "/api/tasks/v1/lists",
+        Some(json!({"name": "Trip"})),
+    );
+    let trip = trip.body["id"].as_str().unwrap();
+    let check = |row: &Value| {
+        let path = format!("{SHOPPING}/{}/checked", id(row));
+        let body = json!({"checked": true, "revision": 0});
+        assert_eq!(f.rest(&user, "PUT", &path, Some(body)).status, 200);
+    };
+    check(&item(&f, &user, "Milk"));
+    item(&f, &user, "Bread");
+    let tent = f.rest(
+        &user,
+        "POST",
+        SHOPPING,
+        Some(json!({"label": "Tent", "list_id": trip})),
+    );
+    check(&tent.body);
+    let clear = format!("{SHOPPING}/clear-completed");
+    let cleared = f.rest(&user, "POST", &clear, Some(json!({})));
+    assert_eq!(cleared.status, 200, "{}", cleared.text);
+    assert_eq!(cleared.body["count"], 1);
+    assert_eq!(labels(&f, &user, SHOPPING), ["Bread"]);
+    let trip_path = format!("{SHOPPING}?list_id={trip}");
+    assert_eq!(labels(&f, &user, &trip_path), ["Tent"]);
+    assert_eq!(undo(&f, &user, &cleared.body).body, json!({"restored": 1}));
+    assert_eq!(labels(&f, &user, SHOPPING), ["Milk", "Bread"]);
+    assert_eq!(rows(&f, &user, SHOPPING)[0]["checked"], true);
+    let named = f.mcp_call(
+        &agent,
+        "tasks_clear_completed",
+        &json!({"list_id": trip, "idempotency_key": "trip"}),
+    );
+    assert_eq!(named.structured()["count"], 1, "{}", named.text);
+    assert_eq!(labels(&f, &user, &trip_path), Vec::<String>::new());
+    let empty = f.rest(&user, "POST", &clear, Some(json!({"list_id": trip})));
+    assert_eq!(empty.body["count"], 0);
+    let foreign = f.rest(
+        &user,
+        "POST",
+        &clear,
+        Some(json!({"list_id": Uuid::now_v7()})),
+    );
+    assert_eq!(foreign.status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn deletion_denied_and_retried() {
     let f = setup().await;
     let user = f.token("user", SCOPES, "/api", f.home);
@@ -367,14 +422,33 @@ async fn deletion_denied_and_retried() {
         deleted.text
     );
     let restore = json!({"id": deleted.structured()["deletion_id"], "idempotency_key": "undo"});
+    let clear = || {
+        f.mcp_call(
+            &agent,
+            "tasks_clear_completed",
+            &json!({"idempotency_key": "clear"}),
+        )
+    };
+    assert_eq!(clear().structured()["count"], 0);
     demote(&f).await;
-    for reply in [remove(), back(), f.rest(&user, "DELETE", &chore_path, None)] {
+    for reply in [
+        remove(),
+        back(),
+        f.rest(&user, "DELETE", &chore_path, None),
+        f.rest(
+            &user,
+            "POST",
+            &format!("{SHOPPING}/clear-completed"),
+            Some(json!({})),
+        ),
+    ] {
         assert_eq!(reply.status, 403, "{}", reply.text);
         assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
         assert!(!reply.idempotency_replayed());
     }
     for reply in [
         tool(),
+        clear(),
         f.mcp_call(&agent, "tasks_undo_delete", &restore),
         f.mcp_call(
             &agent,
@@ -384,5 +458,53 @@ async fn deletion_denied_and_retried() {
     ] {
         assert_eq!(reply.tool_problem()["status"], 403, "{}", reply.text);
     }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn purge_removes_expired_deletions() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let milk = item(&f, &user, "Milk");
+    let bread = item(&f, &user, "Bread");
+    let bins = chore(&f, &user, "Bins");
+    let remove = |path: String| {
+        f.rest(&user, "DELETE", &format!("{path}?revision=0"), None)
+            .body
+    };
+    let old = remove(format!("{SHOPPING}/{}", id(&milk)));
+    let recent = remove(format!("{SHOPPING}/{}", id(&bread)));
+    let old_chore = remove(format!("{CHORES}/{}", id(&bins)));
+    let admin = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
+    for sql in [
+        "UPDATE m_tasks.shopping_items SET deleted_at = now() - interval '31 days' WHERE label = 'Milk'",
+        "UPDATE m_tasks.shopping_items SET deleted_at = now() - interval '29 days' WHERE label = 'Bread'",
+        "UPDATE m_tasks.chores SET deleted_at = now() - interval '31 days'",
+    ] {
+        sqlx::query(sql).execute(&admin).await.unwrap();
+    }
+    assert_eq!(undo(&f, &user, &old).status, 404);
+    assert_eq!(undo(&f, &user, &old_chore).status, 404);
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let due = sqlx::query(
+        "UPDATE core.job_schedules SET next_run_at = now() WHERE name = 'tasks.purge-deleted'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(due.rows_affected(), 1, "the daily purge is scheduled");
+    let count = "SELECT (SELECT count(*) FROM m_tasks.shopping_items)
+        + (SELECT count(*) FROM m_tasks.chores)";
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let left: i64 = sqlx::query_scalar(count).fetch_one(&admin).await.unwrap();
+        if left == 1 {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{left} rows left");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(undo(&f, &user, &recent).body, json!({"restored": 1}));
     f.stop().await;
 }

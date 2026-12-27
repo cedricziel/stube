@@ -1,13 +1,24 @@
-//! Deleting tasks so that it can be undone.
+//! Deleting tasks so that it can be undone, and removing them for good later.
 //!
 //! A deleted row keeps a `deleted_at` mark, which every read skips, and the ID of the
 //! deletion that made it. The ID stays after an undo, so undoing twice changes nothing.
 
+use std::sync::{Arc, OnceLock};
+
 use serde::Serialize;
-use stube_sdk::{CoreProblem, HouseholdTx, Problem, db::sqlx};
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, HouseholdTx, ModuleCtx, Problem, TxScope,
+    db::sqlx,
+    jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
+};
 use uuid::Uuid;
 
-/// What a delete removed.
+const PURGE: &str = "tasks.purge-deleted";
+
+/// The rows one purge transaction removes per table.
+const BATCH: u64 = 500;
+
+/// What a delete or a clear removed.
 #[derive(Debug, Serialize)]
 pub(super) struct Deletion {
     deletion_id: Uuid,
@@ -73,6 +84,27 @@ pub(super) async fn delete(
     })
 }
 
+/// Deletes every completed item of one list, `None` being the original Shopping list.
+pub(super) async fn clear_completed(
+    tx: &mut HouseholdTx,
+    list_id: Option<Uuid>,
+) -> Result<Deletion, Problem> {
+    let list_id = crate::lists::membership(tx, list_id, "shopping").await?;
+    let deletion_id = Uuid::now_v7();
+    let count = sqlx::query(
+        "UPDATE shopping_items SET deleted_at=now(), deletion_id=$1,
+         revision=core.next_version(revision), updated_at=now()
+         WHERE checked AND deleted_at IS NULL AND list_id IS NOT DISTINCT FROM $2",
+    )
+    .bind(deletion_id)
+    .bind(list_id)
+    .execute(tx.conn())
+    .await
+    .map_err(failed)?
+    .rows_affected();
+    Ok(Deletion { deletion_id, count })
+}
+
 /// Brings back what one deletion removed, for 30 days.
 pub(super) async fn restore(tx: &mut HouseholdTx, deletion_id: Uuid) -> Result<Restored, Problem> {
     let known: bool = sqlx::query_scalar(
@@ -103,4 +135,64 @@ pub(super) async fn restore(tx: &mut HouseholdTx, deletion_id: Uuid) -> Result<R
             .rows_affected();
     }
     Ok(Restored { restored })
+}
+
+pub(super) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+    contributions.add(JobKind::new(PURGE, Arc::new(Purge(context))).max_attempts(5));
+    contributions.add(RecurringJob::new(PURGE, PURGE, "23 4 * * *").per_household());
+}
+
+struct Purge(Arc<OnceLock<ModuleCtx>>);
+
+impl JobHandler for Purge {
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.0.clone();
+        Box::pin(async move {
+            let code = |code| ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED);
+            let retry = |reason| JobOutcome::Retry {
+                after: None,
+                code: code(reason),
+            };
+            let Some(ctx) = context.get() else {
+                return retry("not-ready");
+            };
+            let Some(scope) = job.scope() else {
+                return JobOutcome::Permanent {
+                    code: code("wrong-scope"),
+                };
+            };
+            match purge(ctx, &scope).await {
+                Ok(()) => JobOutcome::Done,
+                Err(problem) => {
+                    tracing::warn!(?problem, "tasks.purge-deleted failed");
+                    retry("purge")
+                }
+            }
+        })
+    }
+}
+
+/// Removes the household's expired deletions, a bounded batch per transaction.
+async fn purge(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+    for sql in [
+        "DELETE FROM shopping_items WHERE id IN (SELECT id FROM shopping_items
+         WHERE deleted_at <= now() - interval '30 days' LIMIT $1)",
+        "DELETE FROM chores WHERE id IN (SELECT id FROM chores
+         WHERE deleted_at <= now() - interval '30 days' LIMIT $1)",
+    ] {
+        loop {
+            let mut tx = ctx.begin(scope).await?;
+            let removed = sqlx::query(sql)
+                .bind(BATCH.cast_signed())
+                .execute(tx.conn())
+                .await
+                .map_err(failed)?
+                .rows_affected();
+            tx.commit().await?;
+            if removed < BATCH {
+                break;
+            }
+        }
+    }
+    Ok(())
 }

@@ -5836,6 +5836,7 @@ dependencies = [
  "stube-testkit",
  "stube-web-embed",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
