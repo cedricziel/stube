@@ -187,3 +187,26 @@ describe("The toolbar between a phone and a desktop", () => {
     },
   );
 });
+
+describe("A new note from the keyboard", () => {
+  it.each([880, 390])("starts_and_returns_focus_at_%i_px", async (width) => {
+    const el = await open(width);
+    const opener = button(el, width < 560 ? "Add" : "New note") as HTMLElement;
+    opener.focus();
+    await userEvent.keyboard("{Enter}");
+    if (width < 560)
+      await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("INPUT");
+    });
+    await userEvent.keyboard("Shopping{Enter}");
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Markdown");
+    });
+    await userEvent.keyboard("Milk, eggs");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(opener);
+    });
+  });
+});

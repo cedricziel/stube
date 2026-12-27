@@ -19,6 +19,17 @@ Each Files window holds one draft. **Resume note** brings it back even when
 you select another note. To start another, first check your upload, then
 choose **Discard draft** and confirm. This clears only the local draft.
 
+## Write a new note
+
+Open the folder in Files on the web or in Hub and choose **New note**. In a
+narrow window, it is under **Add** (the plus button). In a mid-sized window,
+it may be under **Upload**. Enter a name, choose **Write note**, type the note
+and choose **Create note**. Files saves it as `<name>.md` in that folder. If
+the name is taken, both files are kept and Files tells you the new name.
+
+**New note** is unavailable where you cannot add files. A window holds one
+draft: if you have one, **New note** reopens it. Create or discard it first.
+
 ## Keep a locked copy on this device
 
 Choose **Keep on device**, enter a long passphrase different from your

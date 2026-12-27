@@ -98,6 +98,8 @@ interface Item {
   full: boolean;
   /** Failed for good: a retry would fail the same way. */
   final: boolean;
+  /** Called once the file exists; a finished item leaves the list before listeners see it. */
+  completed: (() => void) | undefined;
 }
 
 const TASK = "files-upload";
@@ -201,10 +203,11 @@ export class UploadQueue {
     return () => this.#windows.delete(source);
   }
 
-  /** Queues `requests`; answers the id of each item, in order. */
+  /** Queues `requests`; answers the id of each item, in order. `completed` follows each one. */
   add(
     requests: readonly (UploadRequest | ClaimRequest)[],
     source?: symbol,
+    completed?: () => void,
   ): string[] {
     const ids: string[] = [];
     for (const request of requests) {
@@ -223,6 +226,7 @@ export class UploadQueue {
         counted: false,
         full: false,
         final: false,
+        completed,
       };
       this.#items.set(item.id, item);
       ids.push(item.id);
@@ -451,6 +455,7 @@ export class UploadQueue {
   #done(item: Item, parent: string, saved?: string): void {
     if (item.state !== "uploading") return;
     item.state = "done";
+    item.completed?.();
     const renamedTo = saved === nameOf(item.request) ? undefined : saved;
     if (item.source && this.#windows.get(item.source)?.(parent, renamedTo)) return;
     for (const [source, notify] of this.#windows) {
