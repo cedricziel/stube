@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -15,6 +17,7 @@ import 'support/bundled_font.dart';
 import 'support/jpeg_fixtures.dart';
 
 const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c401';
+const _account = 'stube:core:account:';
 const _asset = 'stube:photos:asset:00000000-0000-7000-8000-00000000000';
 
 void main() {
@@ -48,6 +51,9 @@ void main() {
     String title = 'Summer by the lake',
     bool coverRefused = false,
     List<String>? signedOut,
+    List<String>? accounts = const [],
+    bool everyone = false,
+    bool shared = false,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -97,7 +103,11 @@ void main() {
       }
       if (path.endsWith('/albums/${_album.split(':').last}')) {
         return json({
-          'audience': {'everyone': false, 'accounts': <String>[]},
+          if (accounts != null)
+            'audience': {
+              'everyone': everyone,
+              'accounts': [for (final name in accounts) '$_account$name'],
+            },
           'count': days.length,
           'created_at': '2026-01-01T00:00:00Z',
           'description': '',
@@ -108,6 +118,21 @@ void main() {
           'sort': 'taken_desc',
           'title': title,
           'updated_at': '2026-07-20T00:00:00Z',
+        });
+      }
+      if (path == '/api/v1/household/members') {
+        return json({
+          'items': [
+            for (final name in ['Jonas', 'Ilse', 'Kim', 'Lea'])
+              {
+                'id': '$_account${name.toLowerCase()}',
+                'username': name.toLowerCase(),
+                'email': null,
+                'display_name': name,
+                'role': 'member',
+              },
+          ],
+          'next_cursor': null,
         });
       }
       return http.Response('', 404);
@@ -130,7 +155,7 @@ void main() {
               description: '',
               id: _album,
               role: role,
-              shared: false,
+              shared: shared,
               title: title,
               updatedAt: DateTime.utc(2026, 7, 20),
               cover: cover ? '${_asset}9' : null,
@@ -296,8 +321,8 @@ void main() {
     await open(tester);
     await tester.tap(find.byTooltip('More actions'));
     await settle(tester);
+    expect(find.text('Add photos'), findsNothing);
     for (final action in [
-      'Add photos',
       'Edit album Summer by the lake',
       'Show favourites only',
       'Refresh album contents',
@@ -335,15 +360,101 @@ void main() {
     expect(tester.getSize(header).height, 250);
   });
 
+  final row = find.byKey(const ValueKey('album-people-row'));
+  Finder inRow(Finder finder) => find.descendant(of: row, matching: finder);
+  final add = inRow(find.widgetWithText(TextButton, 'Add'));
+
   testWidgets('a_guest_has_no_share_button_and_sees_who_shared', (
     tester,
   ) async {
-    await open(tester, role: 'viewer');
+    await open(tester, role: 'viewer', accounts: null, shared: true);
     expect(find.byTooltip('Share album Summer by the lake'), findsNothing);
+    expect(find.text('12–19 July 2026 · 2 items'), findsOneWidget);
+    expect(inRow(find.text('Shared by Robin')), findsOneWidget);
+    expect(inRow(find.text('R')), findsOneWidget);
+    expect(add, findsNothing);
+  });
+
+  for (final (name, accounts, everyone, words, initials) in [
+    ('nobody', <String>[], false, 'Only you', <String>[]),
+    (
+      'two_people',
+      ['jonas', 'ilse'],
+      false,
+      'Shared with Jonas and Ilse',
+      ['J', 'I'],
+    ),
+    (
+      'more_than_three',
+      ['jonas', 'ilse', 'kim', 'lea'],
+      false,
+      'Shared with Jonas, Ilse and 2 others',
+      ['J', 'I', 'K'],
+    ),
+    (
+      'the_household',
+      <String>[],
+      true,
+      'Shared with everyone at home',
+      <String>[],
+    ),
+  ]) {
+    testWidgets('the_row_names_$name', (tester) async {
+      await open(tester, accounts: accounts, everyone: everyone);
+      expect(inRow(find.text(words)), findsOneWidget);
+      expect(inRow(find.byType(CircleAvatar)), findsNWidgets(initials.length));
+      for (final initial in initials) {
+        expect(inRow(find.text(initial)), findsOneWidget);
+      }
+      // Under the cover, above the pictures.
+      expect(tester.getTopLeft(row).dy, 250);
+    });
+  }
+
+  testWidgets('add_opens_the_picker_from_the_row', (tester) async {
+    await open(tester);
+    expect(tester.getSize(add).height, greaterThanOrEqualTo(48));
     expect(
-      find.text('Shared by Robin · 12–19 July 2026 · 2 items'),
-      findsOneWidget,
+      tester.getTopRight(add).dx,
+      greaterThan(tester.getSize(row).width - 24),
     );
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('Add photos'), findsOneWidget);
+    semantics.dispose();
+    await tester.tap(add);
+    await settle(tester);
+    expect(find.widgetWithText(AppBar, 'Add photos'), findsOneWidget);
+  });
+
+  testWidgets('the_row_fits_large_text_on_a_narrow_phone', (tester) async {
+    await open(
+      tester,
+      size: const Size(320, 640),
+      textScale: 2,
+      accounts: ['jonas', 'ilse', 'kim', 'lea'],
+    );
+    expect(tester.takeException(), isNull);
+    expect(add.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('the_row_follows_a_change_in_sharing', (tester) async {
+    final accounts = <String>[];
+    await open(tester, accounts: accounts);
+    expect(inRow(find.text('Only you')), findsOneWidget);
+    await tester.tap(find.byTooltip('Share album Summer by the lake'));
+    await settle(tester);
+    accounts.add('kim');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.arrow_back).last);
+    await settle(tester);
+    expect(inRow(find.text('Shared with Kim')), findsOneWidget);
+  });
+
+  testWidgets('a_wide_window_has_no_people_row', (tester) async {
+    await open(tester, size: const Size(834, 1194), accounts: ['jonas']);
+    expect(row, findsNothing);
+    expect(find.byTooltip('Add photos'), findsOneWidget);
   });
 
   for (final (name, days, cursor, line) in [

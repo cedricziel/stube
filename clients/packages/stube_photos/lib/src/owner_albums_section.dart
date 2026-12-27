@@ -1627,7 +1627,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         (context, cover) => PhotosAlbumFeatureCard(
           focusNode: album.id == _albumRowId ? _albumRow : null,
           title: album.title,
-          sharedWith: _sharedWith(audience, people),
+          sharedWith: albumSharedWith(audience, people),
           count: AlbumPage.count(album.count),
           people: people,
           cover: cover,
@@ -1635,19 +1635,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         ),
       ),
     );
-  }
-
-  String _sharedWith(AlbumAudience? audience, List<String> people) {
-    if (audience?.everyone ?? false) return 'Shared with everyone at home';
-    return switch (people) {
-      [] => 'Shared',
-      [final one] => 'Shared with $one',
-      [final one, final two] => 'Shared with $one and $two',
-      [final one, final two, final three] =>
-        'Shared with $one, $two and $three',
-      [final one, final two, ...final others] =>
-        'Shared with $one, $two and ${others.length} others',
-    };
   }
 
   /// Nobody asked for this, so a failure says nothing and ends no session.
