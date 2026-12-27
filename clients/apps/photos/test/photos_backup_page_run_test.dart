@@ -703,7 +703,10 @@ void main() {
         'New photos are backed up by themselves',
       );
       final stops = find.textContaining('stops when you leave Photos');
-      final automatic = find.byType(SwitchListTile);
+      final automatic = find.descendant(
+        of: find.byType(AutomaticBackupSwitchTile),
+        matching: find.byType(SwitchListTile),
+      );
 
       Future<PhotosBackup> open(
         WidgetTester tester,
@@ -890,22 +893,15 @@ void main() {
       await tester.tap(_backUpNow);
       await until(tester, () => w.source.reached!.isCompleted, 'the run');
 
-      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
-      await untilShown(
-        tester,
-        find.text('Only while charging'),
-        'the settings',
-      );
-      await tester.tap(find.text('Only while charging'));
+      await untilShown(tester, find.text('Only while charging'), 'the rules');
+      await tester.ensureVisible(find.text('Only while charging'));
       await tester.pump();
       // Nothing can start once the run has ended.
       w.household = 'stube:core:household:01a26f42-0000-7000-8000-000000000000';
-      await tester.tap(
-        find.byKey(const ValueKey('photos-backup-settings-save')),
-      );
+      await tester.tap(find.text('Only while charging'));
+      await tester.pump();
       read.complete();
       await until(tester, () => !backup.busy, 'the run to end');
-      await tester.pageBack();
 
       await untilShown(
         tester,

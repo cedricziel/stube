@@ -512,6 +512,20 @@ void main() {
     expect((await settings.read()).onlyWhileCharging, isTrue);
   });
 
+  test('leaving_videos_out_is_saved_and_can_be_undone', () async {
+    final (backup, settings) = await setUpPhone();
+    expect((await settings.read()).includeVideos, isTrue);
+
+    await settings.save(const PhotosBackupChoices(includeVideos: false));
+
+    expect((await settings.read()).includeVideos, isFalse);
+    expect((await backup.range())!.videosLeftOut, isTrue);
+
+    await settings.save(const PhotosBackupChoices());
+
+    expect((await backup.range())!.videosLeftOut, isFalse);
+  });
+
   test('changed_network_rule_applies_to_the_next_request', () async {
     final (backup, settings) = await setUpPhone();
     w.link = NetworkLink.cellular;

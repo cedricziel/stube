@@ -21,6 +21,7 @@ import 'phone_reports.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
+import 'photos_backup_rules.dart';
 import 'photos_backup_settings_page.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
@@ -97,6 +98,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   DeviceConditions? _conditions;
   var _readingConditions = false;
   PhotosBackupRange? _range;
+  String? _folder;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
@@ -430,6 +432,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _restore = null;
     _heldUp = const [];
     _checkingRestore = false;
+    final folder = found is BackupEnrolled
+        ? await _folderName(found.ledger, found.deviceId)
+        : null;
     // Read before anything is shown, so that a pending check is never missed.
     await _readRestore();
     if (!mounted || generation != _generation) {
@@ -439,6 +444,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     setState(() {
       _found = found;
       _range = range;
+      _folder = folder;
       _pending = pending;
       _start = start;
       _selection = selection;
@@ -460,6 +466,18 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         PendingContinueFound(:final setup) => setup,
         _ => null,
       };
+    } on Object {
+      return null;
+    }
+  }
+
+  static Future<String?> _folderName(
+    BackupLedger ledger,
+    String deviceId,
+  ) async {
+    try {
+      final devices = await ledger.devices();
+      return devices.where((d) => d.id == deviceId).firstOrNull?.name;
     } on Object {
       return null;
     }
@@ -675,6 +693,15 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
         destination: _destination,
+        // Not before the setup is finished, and not while backup is off.
+        rules: _settings == null || _pending != null || _off
+            ? null
+            : PhotosBackupRules(
+                key: ObjectKey(_settings),
+                settings: _settings!,
+                folder: _folder,
+                onChanged: () => unawaited(_readSetup()),
+              ),
         // Without a backup to ask, the screen only shows what the record holds.
         range: backup == null ? const PhotosBackupRange() : _range,
         start: _start,

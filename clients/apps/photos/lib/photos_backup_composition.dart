@@ -627,6 +627,7 @@ base class PhotosBackup {
           sharedAlbums: saved.sharedAlbums ?? const {},
           cellular: saved.policy.cellular,
           onlyWhileCharging: saved.policy.onlyWhileCharging,
+          includeVideos: saved.policy.includeVideos,
           off: saved.off,
         );
       },
@@ -669,6 +670,7 @@ base class PhotosBackup {
           scope,
           cellular: choices.cellular,
           onlyWhileCharging: choices.onlyWhileCharging,
+          includeVideos: choices.includeVideos,
         );
         // Kept only where it is not what the album choice says by itself.
         final phoneAlbums = choices.phoneAlbums;

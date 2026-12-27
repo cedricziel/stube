@@ -4,7 +4,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/automatic_backup.dart';
-import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAlbum;
 import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_settings_page.dart';
@@ -343,20 +342,6 @@ void main() {
     expect(saveAction(tester), isNotNull);
   });
 
-  testWidgets('network and charger rules are saved', (tester) async {
-    await show(tester);
-
-    await tester.tap(find.text('Wi-Fi and mobile data for photos'));
-    await tester.tap(find.text('Only while charging'));
-    await tester.pump();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
-
-    expect(choices.single.cellular, CellularUse.photos);
-    expect(choices.single.onlyWhileCharging, isTrue);
-    expect(choices.single.albums, isNull);
-  });
-
   testWidgets('backup is turned off and on again', (tester) async {
     await show(tester);
 
@@ -377,7 +362,7 @@ void main() {
     tester,
   ) async {
     await show(tester);
-    await tester.tap(find.text('Only while charging'));
+    await tester.tap(find.text('Create my phone albums in Stube'));
     await tester.pump();
 
     await tester.tap(find.text('Turn off backup'));
@@ -388,7 +373,10 @@ void main() {
     expect(
       tester
           .widget<SwitchListTile>(
-            find.widgetWithText(SwitchListTile, 'Only while charging'),
+            find.widgetWithText(
+              SwitchListTile,
+              'Create my phone albums in Stube',
+            ),
           )
           .value,
       isFalse,
