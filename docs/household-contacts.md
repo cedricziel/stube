@@ -40,8 +40,8 @@ Use one fresh idempotency key per change and keep it for retries.
 
 ## Connect
 
-1. On a test server built with `cargo build -p stube --features contacts`,
-   enable Contacts for the household and use HTTPS.
+1. Use a test server with HTTPS. Contacts is on unless a household owner or
+   admin turned it off in **Admin → Apps**.
 2. Each member opens **Settings → App passwords and tokens → Create app password**,
    chooses **Contacts** only and creates a separate password for their phone.
 3. Add a CardDAV account to each phone with that member's username and app
@@ -79,5 +79,5 @@ beyond that so it can be asked for again. Clients requiring addressbook-query, i
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --features contacts --test contacts`. It exercises two
+`cargo test -p stube --test contacts`. It exercises two
 accounts and membership removal. The phone steps above remain a separate check.

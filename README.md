@@ -4,7 +4,7 @@
 
 A modular, self-hosted home server. Stube has a thin Rust core that owns identity, permissions, storage, jobs and search, and feature modules that plug into it. Flutter apps are the mobile clients, and every capability is also exposed to AI agents over the Model Context Protocol (MCP).
 
-In the web desktop, household administrators can enable modules from **Admin → Apps**.
+In the web desktop, household administrators can enable modules from **Admin → Apps**. Calendar is off until an administrator turns it on there; Contacts, like the other apps, is on until turned off.
 
 ![Admin window showing the switches for Files, Music, and Photos](docs/screenshots/admin-apps.png)
 

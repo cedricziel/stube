@@ -29,7 +29,7 @@ To reproduce the file check from the repository root, run
 `uv run docs/calendar/test_pickup.py`. This expands both files with an
 independent reader. It does not exercise a phone or contact a Stube server.
 
-## Two-phone acceptance check with the optional module
+## Two-phone acceptance check
 
 Use fresh test calendars. Connect two separate test members of the same
 household on the two phones. Keep the display zones above.
@@ -65,10 +65,10 @@ attendees, private classifications and additional series are rejected. A
 calendar app may export a valid file outside this narrow profile. Keep the
 original and avoid deleting fields to force an import.
 
-## Import and export through the optional module
+## Import and export
 
-Build the server with `cargo build -p stube --features calendar`. Enable
-Calendar for the test household. GET `/api/calendar/v1/events` or call
+Calendar is off until a household owner or admin turns it on in
+**Admin → Apps**. GET `/api/calendar/v1/events` or call
 `calendar_list_events` with `{}` to find shared series with calendar:read.
 Both return `ids` in ascending UUID order. Use the full global ID for MCP
 and its last UUID segment for REST. Guests cannot list or open series.
@@ -126,8 +126,8 @@ Compatibility with specific phone apps still needs the two-phone check above.
 
 ## Find a pickup on the web
 
-Build the web workspace with `make web` before compiling the Calendar feature.
-When Calendar is enabled, choose **Calendar**. The agenda lists ten shared
+The server image includes the web page. If you build the server yourself, run
+`make web` first. When Calendar is on, choose **Calendar**. The agenda lists ten shared
 series at a time, newest IDs first. Use **Older series** for the next group.
 Use **Later occurrences** and **Earlier occurrences** to page through 40
 pickups at a time. Titles over 120 characters appear shortened. The shared
