@@ -43,9 +43,11 @@ async function reauthPurpose(
 ): Promise<[ReauthPurpose, string?] | null> {
   if (response.status === 401) {
     const problem = await ProblemError.fromResponse(response);
-    if (problem?.type === "urn:stube:problem:step-up-required")
-      return ["step_up"];
-    return path.startsWith(ADMIN_PREFIX) ? ["admin"] : null;
+    // `step_up` renews the household sign-in; admin paths use the admin one.
+    if (path.startsWith(ADMIN_PREFIX)) return ["admin"];
+    return problem?.type === "urn:stube:problem:step-up-required"
+      ? ["step_up"]
+      : null;
   }
   if (response.status === 403) {
     const owner = missingScopeOwner(response);

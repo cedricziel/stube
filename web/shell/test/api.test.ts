@@ -200,6 +200,24 @@ describe("ctx.api.fetch", () => {
     expect(reauth).not.toHaveBeenCalled();
   });
 
+  it("stale_admin_sign_in_asks_for_admin", async () => {
+    // `step_up` would renew the household sign-in, and the retry would fail again.
+    const reauth = vi.fn(() => Promise.resolve(true));
+    const { api: access, requests } = api(
+      () =>
+        requests.length === 1
+          ? problem(401, "urn:stube:problem:step-up-required")
+          : new Response(null, { status: 201 }),
+      { reauth },
+    );
+    const response = await access.fetch(
+      "/api/v1/admin/accounts/a/recovery-link",
+      { method: "POST" },
+    );
+    expect(response.status).toBe(201);
+    expect(reauth).toHaveBeenCalledExactlyOnceWith("admin");
+  });
+
   it("admin_path_with_the_household_token_asks_for_admin", async () => {
     // Without an admin sign-in the server uses the household token there.
     const reauth = vi.fn(() => Promise.resolve(false));
