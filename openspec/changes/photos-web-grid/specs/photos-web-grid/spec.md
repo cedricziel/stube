@@ -156,3 +156,12 @@ The cover SHALL name the other people who can view the album, with up to four in
 
 - **WHEN** someone who may only view the album opens it
 - **THEN** no one else is named on the cover
+
+### Requirement: The grid of an album
+
+The photos of a web album page SHALL be laid out and marked as the timeline's are: rows with a 2 px gap, each photo in its own proportions where the grid is wide and squares where it is narrow, without day headings. The arrow keys SHALL follow the rows.
+
+#### Scenario: Two days in one row
+
+- **WHEN** a wide album holds a landscape and a portrait photo of different days
+- **THEN** they share a row, the landscape one wider
