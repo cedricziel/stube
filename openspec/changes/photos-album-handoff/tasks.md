@@ -6,8 +6,8 @@
 
 ## 2. Open and save from web Photos
 
-- [ ] 2.1 Prove `web_review_opens_only_confirmed_album` and `web_cancel_or_revoke_stays_put` with duplicate names, keyboard cancellation, stale responses, changed account, expiry and revoked access. Add explicit review to Albums using existing controls and local routing. Assert zero download requests before Download.
-- [ ] 2.2 Prove `web_confirmed_album_zip_matches_selection` using distinct synthetic originals and a denied repeat. Check exact ZIP entries, original bytes and omission behavior. Update the guide, review Day and Evening, run affected web and guide tests, `verify` and required CI.
+- [x] 2.1 Prove `web_review_opens_only_confirmed_album` and `web_cancel_or_revoke_stays_put` with duplicate names, keyboard cancellation, stale responses, changed account, expiry and revoked access. Add explicit review to Albums using existing controls and local routing. Assert zero download requests before Download.
+- [x] 2.2 Prove `web_confirmed_album_zip_matches_selection` using distinct synthetic originals and a denied repeat. Check exact ZIP entries, original bytes and omission behavior. Update the guide, review Day and Evening, run affected web and guide tests, `verify` and required CI.
 
 ## 3. Open and save inside Apple Hub
 

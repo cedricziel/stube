@@ -78,7 +78,7 @@ describe("Albums screen", () => {
 
     const region = await screen.findByRole("region", { name: "Albums" });
     expect(region.getAttribute("aria-busy")).toBe("true");
-    expect(within(region).getByRole("progressbar")).not.toBeNull();
+    expect(within(region).getByRole("progressbar", { name: "Loading albums" })).not.toBeNull();
 
     release(pageOf([]));
     expect(await screen.findByText("No albums yet")).not.toBeNull();
