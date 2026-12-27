@@ -5,6 +5,17 @@ import Foundation
 @main
 struct OfflineSnapshotTest {
   static func main() throws {
+    let original = ["folder": "home", "name": "Stube-test", "identity": "1:23"]
+    let pairing = "018f9ace-8123-7abc-b123-123456789abc"
+    let marked = try OfflineEnrollment.mark(original, expected: "1:23", pairing: pairing)
+    precondition(marked["controlled"] == "1" && marked["pairing"] == pairing && marked["identity"] == "1:23")
+    for (binding, expected, id) in [
+      (original, "1:24", pairing), (marked, "1:23", UUID().uuidString),
+      (original, "1:23", "bad"), (marked, "1:23", pairing)
+    ] {
+      precondition((try? OfflineEnrollment.mark(binding, expected: expected, pairing: id)) == nil)
+    }
+
     // Pass a parent on case-sensitive APFS to exercise the ENOENT fallback.
     // Foundation can choose a replacement directory outside TMPDIR.
     let root: URL
