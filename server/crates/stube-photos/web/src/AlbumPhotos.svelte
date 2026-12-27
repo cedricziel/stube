@@ -16,6 +16,8 @@
     createEditKeyHolder,
     createRemoveKeyHolder,
     listAlbumAssets,
+    listFirstAssets,
+    type Visit,
     type AlbumTotals,
     removeAnswer,
     removeFailure,
@@ -66,6 +68,7 @@
     albumRevision = 0,
     onrefresh,
     onshown,
+    visit,
     oncount,
     oncovered,
   }: {
@@ -110,6 +113,8 @@
     onrefresh?: () => Promise<AlbumDetail | null>;
     /** The photos are on screen: after the first page, and when others added more to them. */
     onshown?: () => void;
+    /** What this visit of the album counts as new from; it outlives this list of its photos. */
+    visit: Visit;
     /** How many photos are listed, once the first page is in and whenever that changes. */
     oncount?: (items: readonly TimelineAsset[], whole: boolean, totals: AlbumTotals | null) => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
@@ -255,7 +260,7 @@
     more = "idle";
     moreProblem = null;
     try {
-      const first = await listAlbumAssets(api, id, null, controller.signal);
+      const first = await listFirstAssets(api, id, visit, controller.signal);
       if (mine !== epoch) return;
       items = untaken(first.items);
       nextCursor = first.nextCursor;
@@ -625,7 +630,10 @@
     let said: AlbumTotals | null = null;
     try {
       for (const cursor of used) {
-        const next = await listAlbumAssets(api, id, cursor, controller.signal);
+        const next =
+          cursor === null
+            ? await listFirstAssets(api, id, visit, controller.signal)
+            : await listAlbumAssets(api, id, cursor, controller.signal);
         for (const asset of next.items)
           if (!seen.has(asset.id)) {
             seen.add(asset.id);
@@ -842,6 +850,7 @@
             active={index === active}
             picked={selecting && selection.ids.has(asset.id)}
             selecting={selecting && mayRemove(asset)}
+            fresh={asset.new === true && !visit.neverOpened}
           />
         {/if}
       {/each}

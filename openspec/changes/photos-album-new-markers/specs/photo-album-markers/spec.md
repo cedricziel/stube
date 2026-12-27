@@ -48,6 +48,57 @@ The album list SHALL tell the caller whether an album shared with them was never
 - **WHEN** a person who cannot view the album marks it seen
 - **THEN** the answer is `not-found`
 
+### Requirement: Each listed photo says whether it is new
+
+`GET /albums/{id}/assets` and `photos_list_album_assets` SHALL mark an item `new: true` when it is new to the caller by exactly the album list's rule, and SHALL leave `new` out otherwise. Marks and counts SHALL come from one rule.
+
+#### Scenario: Others add photos
+
+- **WHEN** others add photos after a person looked, and the person lists the album
+- **THEN** those items, on every page, are marked new and no other is
+
+#### Scenario: Never opened
+
+- **WHEN** a person lists a shared album they never marked seen
+- **THEN** no item is marked and `new` is 0
+
+### Requirement: A visit counts from one time
+
+The first page's `totals` SHALL carry `new` (up to 100), `never_opened` and, when marks apply, `new_since`, the time they count from. Later pages SHALL count from it. A first-page request MAY send it back as `new_since`; a malformed or future value SHALL be a validation problem.
+
+#### Scenario: Seen during the visit
+
+- **WHEN** the album is marked seen and read again with the visit's `new_since`
+- **THEN** the marks are the same
+
+#### Scenario: A cursor from before marks
+
+- **WHEN** a cursor that holds no such time is used
+- **THEN** the page is listed without marks
+
+### Requirement: The list and the open album agree on entry
+
+On entering an album, its `new` SHALL equal the number the album list shows for it at that time. Within a visit it SHALL NOT drop because the album was marked seen, so the two differ until the list is read again. This difference is intended.
+
+#### Scenario: Entering
+
+- **WHEN** a person opens an album the list says has three new photos
+- **THEN** the album says three new
+
+### Requirement: The web shows what is new inside an album
+
+The web SHALL mark new tiles, name them "New", and say "3 new" or "99+ new" after the header's counts, until the member leaves the album. For an album never opened it SHALL say "New" there and mark no tile. If `new_since` is refused it SHALL read without it and show no error.
+
+#### Scenario: Leaving and coming back
+
+- **WHEN** a member leaves an album whose photos were marked seen and opens it again
+- **THEN** no tile is marked
+
+#### Scenario: A guest link
+
+- **WHEN** a guest opens a shared link
+- **THEN** nothing is marked new
+
 ### Requirement: An open Photos window on the web stays current
 
 The Photos web app SHALL read what it shows again when the page comes to the front and, while the page is visible, about every 30 s for an open album and every 60 s for the timeline and the album lists. It SHALL NOT ask while the page is hidden, SHALL NOT run two checks at once, and SHALL wait longer after a failed one. A check SHALL keep the member's place.

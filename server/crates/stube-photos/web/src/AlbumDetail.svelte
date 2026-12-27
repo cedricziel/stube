@@ -24,6 +24,8 @@
     offersAdding,
     stamp,
     totalsLine,
+    newVisit,
+    withNews,
     type AlbumDetail as AlbumDetailData,
     type AlbumTotals,
   } from "./albums.ts";
@@ -84,6 +86,10 @@
       // The next visit says it again.
     }
   }
+
+  /** Kept while the screen is on one album, however often its photos are listed again. */
+  let visit = $state.raw(newVisit());
+  let visited: string | null = null;
 
   let section: HTMLElement | undefined = $state();
   let heading: HTMLElement | undefined = $state();
@@ -184,6 +190,10 @@
     controller?.abort();
     current += 1;
     const mine = current;
+    if (wanted !== visited) {
+      visit = newVisit();
+      visited = wanted;
+    }
     editing = false;
     adding = false;
     album = null;
@@ -389,7 +399,10 @@
       {api}
       title={album.title}
       cover={album.cover}
-      contents={whole ? contentsLine(listed, ctx.session.locale) : totalsLine(totals, ctx.session.locale)}
+      contents={withNews(
+        whole ? contentsLine(listed, ctx.session.locale) : totalsLine(totals, ctx.session.locale),
+        totals,
+      )}
       {people}
       everyone={album.audience?.everyone === true}
       bind:heading
@@ -460,6 +473,7 @@
           heading?.focus();
         }}
         onshown={shown}
+        {visit}
         oncount={(items: readonly TimelineAsset[], all: boolean, said: AlbumTotals | null) => {
           listed = items;
           whole = all;

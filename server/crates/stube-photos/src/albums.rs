@@ -4256,7 +4256,7 @@ pub(crate) mod tests {
         assert_eq!(set(&[first, second].concat()), globals(&added));
         // Another device, after the first one looked.
         let (other, totals, _) = marks(&w, &w.carol, None, None, None).await.unwrap();
-        assert!(other.is_empty());
+        assert_eq!(other, Vec::<String>::new());
         assert_eq!(totals["new"].as_i64(), Some(0));
         // The open window reads again from the start.
         let (again, totals, _) = marks(&w, &w.carol, None, None, Some(&since)).await.unwrap();
@@ -4332,7 +4332,7 @@ pub(crate) mod tests {
 
         let (marked, _, _) = marks(&w, &w.carol, Some(1), Some(old), None).await.unwrap();
 
-        assert!(marked.is_empty());
+        assert_eq!(marked, Vec::<String>::new());
     }
 
     #[tokio::test]

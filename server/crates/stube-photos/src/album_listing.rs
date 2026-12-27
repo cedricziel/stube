@@ -57,7 +57,7 @@ struct Row {
     added_by: Uuid,
 }
 
-/// One page of [`list_assets`].
+/// One page of [`list_assets_since`].
 #[derive(Debug)]
 pub(crate) struct AlbumAssets {
     pub(crate) items: Vec<PhotosTimelineBucketItem>,
@@ -66,7 +66,7 @@ pub(crate) struct AlbumAssets {
     pub(crate) totals: Option<PhotosAlbumTotals>,
 }
 
-/// [`list_assets`] in its own household transaction, as the route and the tool call it.
+/// [`list_assets_since`] in its own household transaction, as the route and the tool call it.
 pub(crate) async fn list_album_assets(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -124,14 +124,8 @@ async fn entries(
     })
 }
 
-/// The photos of an album: of the caller's own, those they hold, that are not in the trash and
-/// that they have not hidden (design D8); of one shared with them, those passed on. In the album's `sort` (`taken_desc`, `taken_asc` or
-/// `added_desc`, the greater id first on a tie in the descending orders), with sealed keyset
-/// cursors bound to the caller and the album.
-///
-/// The gate is that of [`readable_album`]. The owner's library is listed once and bounds the
-/// page, so `max_set` caps it and the answer past it is `503 library-too-large`. Clips that
-/// belong to a listed still are not entries of their own, as in the timeline.
+/// [`list_assets_since`] counting from the caller's last look.
+#[cfg(test)]
 pub(crate) async fn list_assets(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -143,9 +137,17 @@ pub(crate) async fn list_assets(
     list_assets_since(ctx, tx, principal, album, page, None, max_set).await
 }
 
-/// [`list_assets`] counting what is new from `new_since`, a `totals.new_since` of an earlier
-/// read, in place of the caller's last look. It applies to the first page; later pages keep
-/// what their cursor carries.
+/// The photos of an album: of the caller's own, those they hold, that are not in the trash and
+/// that they have not hidden (design D8); of one shared with them, those passed on. In the album's `sort` (`taken_desc`, `taken_asc` or
+/// `added_desc`, the greater id first on a tie in the descending orders), with sealed keyset
+/// cursors bound to the caller and the album.
+///
+/// The gate is that of [`readable_album`]. The owner's library is listed once and bounds the
+/// page, so `max_set` caps it and the answer past it is `503 library-too-large`. Clips that
+/// belong to a listed still are not entries of their own, as in the timeline.
+///
+/// What is new counts from `new_since`, a `totals.new_since` of an earlier read, or else from the
+/// caller's last look. It applies to the first page; later pages keep what their cursor carries.
 pub(crate) async fn list_assets_since(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -248,7 +250,7 @@ pub(crate) async fn list_assets_since(
 }
 
 /// The ids of every photo the album shows the caller, in the album's `sort`: the listing of
-/// [`list_assets`] in one read, without paging. The access work of [`Opened::new`] is done once,
+/// [`list_assets_since`] in one read, without paging. The access work of [`Opened::new`] is done once,
 /// so a download of a large album does not repeat it for each page.
 pub(crate) async fn list_ids(
     ctx: &ModuleCtx,

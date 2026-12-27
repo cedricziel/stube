@@ -533,9 +533,12 @@ export async function listAlbumAssets(
   id: string,
   cursor: string | null,
   signal: AbortSignal,
+  newSince?: string,
 ): Promise<AlbumAssetPage> {
   const query = new URLSearchParams();
+  // A later page's cursor carries the time it counts from.
   if (cursor) query.set("cursor", cursor);
+  else if (newSince !== undefined) query.set("new_since", newSince);
   const suffix = query.size > 0 ? `?${query.toString()}` : "";
   const response = await api.fetch(`${restPath(id)}/assets${suffix}`, { signal });
   if (!response.ok) return throwProblem(response, "The photos could not be loaded");
@@ -552,6 +555,43 @@ export async function listAlbumAssets(
     );
   }
   return { items: body.items, nextCursor: body.next_cursor ?? null, totals: body.totals ?? null };
+}
+
+/** What one visit of an album counts as new from; its first read fixes it. */
+export interface Visit {
+  read: boolean;
+  /** The member had not opened the album before: it is new as a whole, so no photo is marked. */
+  neverOpened: boolean;
+  since: string | undefined;
+}
+
+export const newVisit = (): Visit => ({ read: false, neverOpened: false, since: undefined });
+
+/** The first page of an album as `visit` sees it. */
+export async function listFirstAssets(
+  api: ApiAccess,
+  id: string,
+  visit: Visit,
+  signal: AbortSignal,
+): Promise<AlbumAssetPage> {
+  let page: AlbumAssetPage;
+  try {
+    page = await listAlbumAssets(api, id, null, signal, visit.since);
+  } catch (error) {
+    const refused =
+      visit.since !== undefined &&
+      error instanceof ProblemError &&
+      error.errors.some((field) => field.pointer === "/new_since");
+    if (!refused) throw error;
+    visit.since = undefined;
+    page = await listAlbumAssets(api, id, null, signal);
+  }
+  if (!visit.read) {
+    visit.read = true;
+    visit.neverOpened = page.totals?.never_opened === true;
+  }
+  visit.since ??= page.totals?.new_since;
+  return { ...page, totals: page.totals && { ...page.totals, never_opened: visit.neverOpened } };
 }
 
 /** What `POST /albums/{id}/assets` answers. */
@@ -859,6 +899,11 @@ export interface AlbumTotals {
   readonly videos: number;
   readonly first_taken?: string;
   readonly last_taken?: string;
+  /** How many photos are new to the member, counted up to 100. */
+  readonly new?: number;
+  readonly never_opened?: boolean;
+  /** The time `new` counts from, to be sent back as it came. */
+  readonly new_since?: string;
 }
 
 /** Keeps a number with its word and the date range together: a line breaks after "·" or ",". */
@@ -887,6 +932,17 @@ export function totalsLine(totals: AlbumTotals | null, locale: string): string {
     ...(videos > 0 ? [counted(videos, "video")] : []),
   ].join(", ");
   return dates && counts ? `${dates}${NBSP}· ${counts}` : counts;
+}
+
+/** `contents` followed by what of the album is new to the member. */
+export function withNews(contents: string, totals: AlbumTotals | null): string {
+  const count = totals?.new ?? 0;
+  const news = totals?.never_opened
+    ? "New"
+    : count > 0
+      ? `${count > 99 ? "99+" : String(count)}${NBSP}new`
+      : "";
+  return [contents, news].filter(Boolean).join(`${NBSP}· `);
 }
 
 /** [`totalsLine`] of a whole album's items. */
