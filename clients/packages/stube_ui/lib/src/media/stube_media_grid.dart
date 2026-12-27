@@ -83,6 +83,7 @@ class StubeMediaSection {
 class StubeMediaGridScroller {
   final _keys = <int, GlobalKey>{};
   List<StubeMediaSection> _sections = const [];
+  double _covered = 0;
 
   GlobalKey _keyOf(int section) => _keys.putIfAbsent(section, GlobalKey.new);
 
@@ -102,7 +103,7 @@ class StubeMediaGridScroller {
       final top = grid.constraints.precedingScrollExtent + tile.scrollOffset;
       final position = Scrollable.of(context).position;
       final target = math.min(
-        top,
+        top - _covered,
         math.max(
           position.pixels,
           top + tile.mainAxisExtent - position.viewportDimension,
@@ -134,6 +135,8 @@ class StubeMediaGrid extends StatelessWidget {
     this.margin,
     this.header,
     this.footer,
+    this.bar,
+    this.barExtent = 0,
     super.key,
   });
 
@@ -184,15 +187,24 @@ class StubeMediaGrid extends StatelessWidget {
   /// What scrolls with the pictures, below them.
   final Widget? footer;
 
+  /// A sliver above everything, such as a cover that shrinks into a pinned bar.
+  final Widget? bar;
+
+  /// How much of [bar] stays on screen over the pictures.
+  final double barExtent;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final gap = (tokens?.space1 ?? 0) / 2;
-    scroller?._sections = sections;
+    scroller
+      ?.._sections = sections
+      .._covered = barExtent;
     return StubeMediaGridDensity(
       initialColumns: columns,
       builder: (columns) => CustomScrollView(
         slivers: <Widget>[
+          ?bar,
           if (header case final header?) SliverToBoxAdapter(child: header),
           for (final (index, section) in sections.indexed) ...<Widget>[
             if (section.title.isNotEmpty)
