@@ -10,6 +10,7 @@ export 'src/owner_album_contents_view.dart';
 export 'src/owner_albums_section.dart';
 export 'src/photos_album_card.dart';
 export 'src/photos_album_cover.dart';
+export 'src/photos_album_feature_card.dart';
 export 'src/photos_album_row.dart';
 export 'src/photos_jpeg_strip.dart';
 export 'src/photos_library_failure.dart';
