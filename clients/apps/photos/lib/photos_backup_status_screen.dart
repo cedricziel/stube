@@ -682,8 +682,8 @@ class _Restored extends StatelessWidget {
           : restore.heldUp.isNotEmpty
           ? 'Stube can’t read '
                 '${held == null ? 'a shared album you ticked' : 'the shared album “$held”'}'
-                ', so the check stays open. Untick it in Backup settings to '
-                'finish.'
+                ', so the check stays open. Switch it off under '
+                '“Albums on this iPhone” to finish.'
           : status.unanswered
           ? 'The server didn’t answer for some items. Stube checks again later.'
           : 'The check hasn’t finished. Stube checks again later.';

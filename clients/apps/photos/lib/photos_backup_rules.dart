@@ -1,13 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_backup_album_choice.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_network_choice.dart';
 import 'photos_backup_settings_page.dart';
 
-/// Where a set-up backup saves to and when it runs, on the Backup screen. Each change is saved
+/// Where a set-up backup saves to, when it runs and what it takes, on the Backup screen. Each change is saved
 /// as it is made.
 class PhotosBackupRules extends StatefulWidget {
   /// Creates the rules over [settings].
@@ -37,11 +40,17 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   var _saving = false;
   String? _said;
   var _failed = false;
+  Future<List<SharedPhoneAlbum>>? _shared;
 
   @override
   void initState() {
     super.initState();
     unawaited(_read());
+  }
+
+  void _askShared() {
+    final sharedWith = widget.settings.sharedWith;
+    _shared = sharedWith == null ? null : (Future.sync(sharedWith)..ignore());
   }
 
   Future<void> _read() async {
@@ -56,6 +65,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
     setState(() {
       _choices = read;
       _unreadable = read == null;
+      _askShared();
     });
   }
 
@@ -77,6 +87,8 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
       setState(() {
         _choices = next;
         _saving = false;
+        // Who sees the albums depends on which ones backup fills now.
+        _askShared();
         _said = settled
             ? widget.settings.scheduleFailure?.call()?.message
             : 'An upload that was already under way may still finish.';
@@ -90,6 +102,29 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
         _failed = true;
       });
     }
+  }
+
+  // Selected albums with none picked is shown, and not saved.
+  static bool _noAlbum(PhotosBackupChoices choices) =>
+      (choices.albums?.isEmpty ?? false) && choices.sharedAlbums.isEmpty;
+
+  void _pick(PhotosBackupChoices next) {
+    if (_noAlbum(next)) {
+      setState(() {
+        _choices = next;
+        _said = null;
+        _failed = false;
+      });
+      return;
+    }
+    unawaited(
+      _change(
+        (c) => c.copyWith(
+          albums: () => next.albums,
+          sharedAlbums: next.sharedAlbums,
+        ),
+      ),
+    );
   }
 
   @override
@@ -149,6 +184,28 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
               ),
             ],
           ),
+          PhotosBackupAlbumChoice(
+            albums: widget.settings.albums,
+            title: defaultTargetPlatform == TargetPlatform.iOS
+                ? 'Albums on this iPhone'
+                : 'Folders on this phone',
+            switches: true,
+            picked: choices.albums,
+            onChanged: _saving
+                ? null
+                : (picked) => _pick(choices.copyWith(albums: () => picked)),
+            sharedPicked: choices.sharedAlbums,
+            onSharedChanged: (shared) =>
+                _pick(choices.copyWith(sharedAlbums: shared)),
+          ),
+          if (_noAlbum(choices))
+            const StubeMessageBlock.info(
+              message:
+                  'Pick at least one album. Until then, backup stays as it '
+                  'was.',
+            ),
+          if (choices.phoneAlbumsOn)
+            if (_shared case final shared?) SharedPhoneAlbumsNotice(shared),
           Semantics(
             liveRegion: true,
             child: _failed

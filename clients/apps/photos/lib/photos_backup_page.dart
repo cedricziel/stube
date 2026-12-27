@@ -110,6 +110,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   _Notice? _notice;
   PhotosBackupSettings? _settings;
   var _off = false;
+
+  // How often the settings were left: what they changed is read again here.
+  var _settingsVisits = 0;
   Route<void>? _setupRoute;
   NavigatorState? _setupNavigator;
 
@@ -629,6 +632,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       title: 'Backup settings',
       body: (_) => PhotosBackupSettingsPage(settings: settings),
     );
+    if (mounted) setState(() => _settingsVisits++);
   }
 
   @override
@@ -697,7 +701,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         rules: _settings == null || _pending != null || _off
             ? null
             : PhotosBackupRules(
-                key: ObjectKey(_settings),
+                key: ValueKey((_settings, _settingsVisits)),
                 settings: _settings!,
                 folder: _folder,
                 onChanged: () => unawaited(_readSetup()),

@@ -75,8 +75,16 @@ class PhotosBackupAlbumChoice extends StatefulWidget {
     required this.onChanged,
     this.sharedPicked = const {},
     this.onSharedChanged,
+    this.switches = false,
+    this.title = 'What to back up',
     super.key,
   });
+
+  /// Whether each album has a switch, where a change applies at once, rather than a tick.
+  final bool switches;
+
+  /// The heading over the two choices.
+  final String title;
 
   /// Where the albums are read.
   final BackupSetupAlbums albums;
@@ -152,7 +160,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
             changed(selected ? _last : null);
           },
           child: StubeSettingsGroup(
-            title: 'What to back up',
+            title: widget.title,
             children: <Widget>[
               RadioListTile<bool>(
                 key: const ValueKey('photos-backup-albums-all'),
@@ -389,15 +397,13 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
 
   Widget _album(LibraryAlbum album, StubeTokens tokens, {bool shared = false}) {
     final (picked, changed) = _ticks(shared);
-    return CheckboxListTile(
+    return _row(
       key: ValueKey(('photos-backup-album', album.id)),
       value: picked.contains(album.id),
       onChanged: changed == null
           ? null
           : (on) => changed(
-              on ?? false
-                  ? {...picked, album.id}
-                  : picked.difference({album.id}),
+              on ? {...picked, album.id} : picked.difference({album.id}),
             ),
       secondary: ExcludeSemantics(child: _cover(album.coverId, tokens)),
       // An Android folder can be without a name.
@@ -413,6 +419,31 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       ),
     );
   }
+
+  Widget _row({
+    required Key key,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+    required Widget secondary,
+    required Widget title,
+    Widget? subtitle,
+  }) => widget.switches
+      ? SwitchListTile(
+          key: key,
+          value: value,
+          onChanged: onChanged,
+          secondary: secondary,
+          title: title,
+          subtitle: subtitle,
+        )
+      : CheckboxListTile(
+          key: key,
+          value: value,
+          onChanged: onChanged == null ? null : (on) => onChanged(on ?? false),
+          secondary: secondary,
+          title: title,
+          subtitle: subtitle,
+        );
 
   // The ticks a tile reads, and where it sends a change.
   (Set<String>, ValueChanged<Set<String>>?) _ticks(bool shared) {
@@ -435,7 +466,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     bool unlisted = false,
   }) {
     final (picked, changed) = _ticks(shared);
-    return CheckboxListTile(
+    return _row(
       key: ValueKey(('photos-backup-album', id)),
       value: true,
       onChanged: changed == null

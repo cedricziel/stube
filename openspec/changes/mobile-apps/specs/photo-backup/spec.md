@@ -291,6 +291,13 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **AND** "Include videos" says that videos already backed up stay on the server; turning it on again sends the older videos too
 - **AND** while the setup is unfinished or backup is off none of this is offered
 
+#### Scenario: Folders on this phone
+
+- **WHEN** a set-up backup that is on is shown
+- **THEN** below "When to back up" are "All photos" and "Selected albums" under "Folders on this phone", on an iPhone "Albums on this iPhone", each album with its item count and a switch
+- **AND** a switched album is saved at once
+- **AND** with "Selected albums" and nothing switched on, the screen asks for at least one and backup stays as it was
+
 #### Scenario: Failed items
 
 - **WHEN** three items failed because the platform could not read them
@@ -339,7 +346,7 @@ The app SHALL run at most one backup run per device at a time across isolates an
 
 ### Requirement: The person chooses all photos or selected albums
 
-Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. "All photos" SHALL mean the person's own library; iCloud Shared Albums are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
+Backup setup and the Backup screen SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. "All photos" SHALL mean the person's own library; iCloud Shared Albums are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
 
 #### Scenario: Which albums are offered
 
@@ -393,7 +400,7 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 
 ### Requirement: The person can pick iCloud Shared Albums
 
-On an iPhone, backup setup and the backup settings SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. While none is ticked, the listing, the ledger and every count SHALL be as without them.
+On an iPhone, backup setup and the Backup screen SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. While none is ticked, the listing, the ledger and every count SHALL be as without them.
 
 #### Scenario: Nothing is ticked
 
@@ -500,7 +507,7 @@ An item of a shared album that cannot be read from iCloud SHALL be counted and n
 #### Scenario: An album the phone gives no file for
 
 - **WHEN** the phone offers no file for the items of a ticked shared album
-- **THEN** that album says so in the backup settings
+- **THEN** that album says so on the Backup screen
 
 ### Requirement: A shared item that is gone stops waiting
 
@@ -532,7 +539,7 @@ Saving a new choice, or turning backup off, SHALL apply to work under way: a run
 
 ### Requirement: Backup settings can be changed and backup turned off
 
-The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
+The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
 
 #### Scenario: A changed rule applies to what is next
 
@@ -622,23 +629,23 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 
 #### Scenario: The choice changes
 
-- **WHEN** the person saves the backup settings or turns backup on there
-- **THEN** the settings ask again who sees the albums backup fills
+- **WHEN** the person changes the albums on the Backup screen, or saves the backup settings or turns backup on there
+- **THEN** the app asks again who sees the albums backup fills
 
 #### Scenario: Another album
 
 - **WHEN** backup is off, the phone albums setting is off, the phone album is not covered, or this phone did not make the album
 - **THEN** the share screen says nothing about this phone's backup, only that if a phone's backup fills the album, new photos are added and shared too, with their location
 
-#### Scenario: A shared album in the backup settings
+#### Scenario: A shared album on the Backup screen
 
-- **WHEN** the person opens the backup settings and an album backup fills is shared
-- **THEN** the settings name it with "your household" or the number of people, and say that new photos are shared by themselves, with the location they carry
+- **WHEN** the person opens the Backup screen or the backup settings and an album backup fills is shared, with phone albums in Stube on
+- **THEN** it is named with "your household" or the number of people, and say that new photos are shared by themselves, with the location they carry
 
 #### Scenario: Who sees it cannot be read
 
 - **WHEN** the server cannot be asked
-- **THEN** the settings say that the app could not check whether the albums are shared
+- **THEN** they say that the app could not check whether the albums are shared
 
 ### Requirement: A restored server is checked before anything is called backed up
 

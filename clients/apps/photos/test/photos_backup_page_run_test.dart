@@ -349,18 +349,21 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
 
-      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
-      await untilShown(tester, find.text('Selected albums'), 'the settings');
+      await untilShown(tester, find.text('Selected albums'), 'the folders');
+      await tester.ensureVisible(find.text('Selected albums'));
       await tester.tap(find.text('Selected albums'));
       await untilShown(tester, find.text('camera'), 'the albums');
+      await tester.ensureVisible(find.text('camera'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('camera'));
       await tester.pump();
-      await tester.tap(
-        find.byKey(const ValueKey('photos-backup-settings-save')),
-      );
-      await untilShown(
+      // The switches are off while the choice is being saved.
+      await until(
         tester,
-        find.text('Saved. Nothing was deleted.'),
+        () => find
+            .byType(SwitchListTile)
+            .evaluate()
+            .every((e) => (e.widget as SwitchListTile).onChanged != null),
         'the save',
       );
 

@@ -135,7 +135,7 @@ void main() {
       expect(
         find.textContaining(
           'Stube can’t read the shared album “Trip”, so the check stays open. '
-          'Untick it in Backup settings to finish.',
+          'Switch it off under “Albums on this iPhone” to finish.',
         ),
         findsOneWidget,
       );
@@ -147,7 +147,7 @@ void main() {
       expect(
         find.textContaining(
           'Stube can’t read a shared album you ticked, so the check stays '
-          'open. Untick it in Backup settings to finish.',
+          'open. Switch it off under “Albums on this iPhone” to finish.',
         ),
         findsOneWidget,
       );

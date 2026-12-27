@@ -132,8 +132,8 @@ final class PhotosBackupSettings {
 
 enum _Outcome { none, busy, saved, late, failed }
 
-/// The settings of this phone's backup (mobile-apps A36): which albums are backed up, phone
-/// albums in Stube, and turning backup off. The choices are saved when the person presses
+/// The settings of this phone's backup (mobile-apps A36): phone albums in Stube, and turning
+/// backup off. The choices are saved when the person presses
 /// "Save"; turning off and on applies at once. Nothing is deleted by any of it. When it runs is
 /// on the Backup screen itself.
 ///
@@ -182,42 +182,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       if (saved != null) _choices = saved;
     });
   }
-
-  Widget? _sharedNotice(StubeTokens tokens) {
-    if (_shared == null) return null;
-    return FutureBuilder<List<SharedPhoneAlbum>>(
-      future: _shared,
-      builder: (context, read) {
-        final albums = read.data ?? const [];
-        if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-          child: read.hasError
-              ? const StubeMessageBlock.error(
-                  message:
-                      'Stube couldn’t check whether these albums are shared.',
-                )
-              : StubeMessageBlock.info(
-                  message: [
-                    for (final album in albums)
-                      '“${album.title}” is shared with ${_who(album)}.',
-                    'New photos from these albums are shared automatically, '
-                        'with the location they carry.',
-                  ].join('\n'),
-                ),
-        );
-      },
-    );
-  }
-
-  static String _who(SharedPhoneAlbum album) => album.household
-      ? 'your household'
-      : album.people == 1
-      ? '1 person'
-      : '${album.people} people';
-
-  bool get _noAlbum =>
-      (_choices.albums?.isEmpty ?? false) && _choices.sharedAlbums.isEmpty;
 
   /// Runs [change]; once it went through, [then] is what is saved.
   Future<void> _apply(
@@ -331,16 +295,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          PhotosBackupAlbumChoice(
-            albums: widget.settings.albums,
-            picked: _choices.albums,
-            onChanged: busy
-                ? null
-                : (picked) => _change(_choices.copyWith(albums: () => picked)),
-            sharedPicked: _choices.sharedAlbums,
-            onSharedChanged: (shared) =>
-                _change(_choices.copyWith(sharedAlbums: shared)),
-          ),
           StubeSettingsGroup(
             title: 'Albums in Stube',
             children: <Widget>[
@@ -352,7 +306,8 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
                     ? null
                     : (on) => _change(_choices.copyWith(phoneAlbums: on)),
               ),
-              if (_choices.phoneAlbumsOn) ?_sharedNotice(tokens),
+              if (_choices.phoneAlbumsOn)
+                if (_shared case final shared?) SharedPhoneAlbumsNotice(shared),
             ],
           ),
           SizedBox(height: tokens.space4),
@@ -370,12 +325,10 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       ),
       // What a press said stays beside the button, however long the albums are.
       actions: <Widget>[
-        if (_noAlbum)
-          const StubeMessageBlock.info(message: 'Pick at least one album.'),
         said,
         FilledButton(
           key: const ValueKey('photos-backup-settings-save'),
-          onPressed: busy || _noAlbum || _choices == saved
+          onPressed: busy || _choices == saved
               ? null
               : () {
                   final choices = _choices;
@@ -386,6 +339,49 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
           child: Text(busy ? 'Saving…' : 'Save'),
         ),
       ],
+    );
+  }
+}
+
+/// Says which of the albums backup fills others see, or that this could not be asked.
+class SharedPhoneAlbumsNotice extends StatelessWidget {
+  /// The notice over what is being read.
+  const SharedPhoneAlbumsNotice(this.shared, {super.key});
+
+  /// The albums that are shared.
+  final Future<List<SharedPhoneAlbum>> shared;
+
+  static String _who(SharedPhoneAlbum album) => album.household
+      ? 'your household'
+      : album.people == 1
+      ? '1 person'
+      : '${album.people} people';
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return FutureBuilder<List<SharedPhoneAlbum>>(
+      future: shared,
+      builder: (context, read) {
+        final albums = read.data ?? const [];
+        if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+          child: read.hasError
+              ? const StubeMessageBlock.error(
+                  message:
+                      'Stube couldn’t check whether these albums are shared.',
+                )
+              : StubeMessageBlock.info(
+                  message: [
+                    for (final album in albums)
+                      '“${album.title}” is shared with ${_who(album)}.',
+                    'New photos from these albums are shared automatically, '
+                        'with the location they carry.',
+                  ].join('\n'),
+                ),
+        );
+      },
     );
   }
 }
