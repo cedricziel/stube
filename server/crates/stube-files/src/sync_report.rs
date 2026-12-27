@@ -46,7 +46,7 @@ fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
-async fn authorize(
+pub(crate) async fn authorize(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     p: &Principal,
@@ -161,6 +161,13 @@ async fn submit(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
+    finish_observation(tx, completion).await
+}
+
+pub(crate) async fn finish_observation(
+    mut tx: HouseholdTx,
+    completion: Option<Extension<IdempotencyCompletion>>,
+) -> Result<Response, Problem> {
     if let Some(Extension(completion)) = completion {
         completion
             .complete(

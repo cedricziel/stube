@@ -323,6 +323,11 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X DELETE \
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/archive" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Only a signed-in user can report a Mac pairing.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'content-type: application/json' -d '{"kind":"check"}' \
+  "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/contact" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Copying a node requires an authenticated household principal.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'content-type: application/json' -H 'idempotency-key: "verify-copy"' \
