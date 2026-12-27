@@ -8,7 +8,8 @@ Let a household member see and restore every earlier save of a Markdown note.
 
 Files SHALL keep every distinct content displaced from a managed `.md` or
 `.markdown` file, through every writer, from the first overwrite after the
-update, with no count or age limit. Identical bytes SHALL add no version.
+update, with no count or age limit. A file that has such versions SHALL keep
+keeping them under any later name. Identical bytes SHALL add no version.
 
 #### Scenario: Thirty saves
 
@@ -32,8 +33,8 @@ update, with no count or age limit. Identical bytes SHALL add no version.
 
 #### Scenario: A note renamed to another type
 
-- **WHEN** a note with versions is renamed to `name.txt`
-- **THEN** its versions stay listed and restorable
+- **WHEN** a note with versions is renamed to `name.txt` and saved again
+- **THEN** its versions stay listed and restorable, and the displaced text joins them
 
 #### Scenario: Saving by moving a file over the note
 

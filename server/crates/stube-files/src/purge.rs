@@ -288,7 +288,7 @@ async fn delete_batch(
         if kind == Kind::File
             && let Some(bytes) = blob_hash
         {
-            crate::history::discard(ctx, tx, id).await?;
+            crate::history::purge(ctx, tx, id).await?;
             let hash: [u8; 32] = bytes
                 .try_into()
                 .map_err(|_| Problem::core(CoreProblem::Internal))?;

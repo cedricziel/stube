@@ -6,8 +6,8 @@
 
 ## 2. Keep every save of a note
 
-- [ ] 2.1 Start with `every_note_save_is_kept`. Add the migration and append instead of replacing for notes, over REST and WebDAV.
-- [ ] 2.2 Start with `note_versions_survive_moves_and_go_with_the_file`, `a_full_quota_refuses_the_note_save` and `a_note_keeps_the_save_it_had_before_the_update`. Cover trash, move, copy, purge and member departure.
+- [x] 2.1 Start with `every_note_save_is_kept`. Add the migration and append instead of replacing for notes, over REST and WebDAV.
+- [x] 2.2 Start with `note_versions_survive_moves_and_go_with_the_file`, `a_full_quota_refuses_the_note_save` and `a_note_keeps_the_save_it_had_before_the_update`. Cover trash, move, copy, purge and member departure.
 
 ## 3. List and restore
 

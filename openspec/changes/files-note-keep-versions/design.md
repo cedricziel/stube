@@ -7,7 +7,9 @@ which calls `history::retain` under the file lock before it releases the old
 blob. A note appends a row there instead of replacing the single slot. Folder
 sync and the web client write through REST.
 
-A file is a note when it is managed and its name ends in `.md` or `.markdown`.
+A file keeps every save when it is managed and its name ends in `.md` or
+`.markdown`, or it already has versions. Renaming a note therefore never leaves
+some of its history under the old rule.
 
 ## Rows
 
