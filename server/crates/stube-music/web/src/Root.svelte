@@ -165,6 +165,7 @@
     show(ctx.route);
     function refresh() {
       void load();
+      void player.check();
     }
     const unfocus = ctx.window.onStateChange((state) => {
       if (state.focused) refresh();

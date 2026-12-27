@@ -15,6 +15,8 @@ const track = (n: number, title: string) => ({
 });
 const tracks = [track(1, "Moss"), track(2, "Fern"), track(3, "Sage")];
 const album = { id: id("album", 1), title: "Copper Arc" };
+const stream = (n: number) =>
+  `HEAD /api/music/v1/tracks/${id("track", n)}/stream`;
 
 /** A silent mono 8-bit WAV. */
 function silence(seconds: number): string {
@@ -52,10 +54,18 @@ afterEach(async () => {
 
 interface Options {
   seconds?: number;
+  broken?: readonly number[];
+  status?: () => number;
   route?: string;
 }
 
-function open({ seconds = 20, route = "/album/" + album.id }: Options = {}) {
+function open({
+  seconds = 20,
+  broken = [],
+  status = () => 200,
+  route = "/album/" + album.id,
+}: Options = {}) {
+  const head = () => new Response(null, { status: status() });
   const ctx = createTestContext({
     route,
     module: { id: "music", version: "1" },
@@ -66,12 +76,17 @@ function open({ seconds = 20, route = "/album/" + album.id }: Options = {}) {
       },
       "GET /api/music/v1/artists": { items: [] },
       "GET /api/music/v1/tracks": { items: tracks },
+      [stream(1)]: head,
+      [stream(2)]: head,
+      [stream(3)]: head,
     },
   });
   const clip = silence(seconds);
   (ctx.api as { mediaUrl(path: string): string }).mediaUrl = (path) => {
     const n = Number(/5b1(\d)\/stream$/.exec(path)?.[1]);
-    return `${clip}#${String(n)}`;
+    return broken.includes(n)
+      ? `data:audio/wav;base64,bm90IGF1ZGlv#${String(n)}`
+      : `${clip}#${String(n)}`;
   };
   const el = document.createElement("div");
   el.style.height = "700px";
@@ -161,4 +176,65 @@ test("music_keeps_playing_while_browsing_and_stops_on_close", async () => {
   await close();
   expect(element.paused).toBe(true);
   expect(element.hasAttribute("src")).toBe(false);
+});
+
+test("music_skips_a_format_the_browser_cannot_play", async () => {
+  const { ctx, press, playing, player } = open({ broken: [1, 3] });
+  await press("Play album");
+  await playing(2);
+  expect(ctx.calls.toast.map((t) => t.message)).toEqual([
+    "Skipped Moss. This browser can’t play its format.",
+  ]);
+  await press("Next track");
+  await vi.waitFor(() => {
+    expect(player().getByRole("alert").textContent).toContain(
+      "Can’t play Sage. This browser can’t play its format.",
+    );
+  });
+  expect(player().queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("music_retries_a_failure_it_cannot_explain", async () => {
+  const { press, player } = open({ broken: [3], status: () => 500 });
+  await press("Play Sage");
+  await vi.waitFor(() => {
+    expect(player().getByRole("alert").textContent).toContain(
+      "Can’t play Sage. It couldn’t be loaded.",
+    );
+  });
+  await press("Try again");
+  await vi.waitFor(() => {
+    expect(player().getByRole("alert")).toBeTruthy();
+  });
+});
+
+test("music_stops_when_access_is_gone", async () => {
+  let status = 200;
+  const { ui, player, audio, press, playing } = open({
+    status: () => status,
+  });
+  await press("Play album");
+  await playing(1);
+  status = 404;
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => {
+    expect(player().getByRole("alert").textContent).toContain(
+      "This track is no longer available to you.",
+    );
+  });
+  expect(audio().hasAttribute("src")).toBe(false);
+  expect(audio().paused).toBe(true);
+  expect(ui.queryByRole("button", { name: "Next track" })).toBeNull();
+});
+
+test("music_second_player_pauses_the_first", async () => {
+  const first = open();
+  await first.press("Play album");
+  await first.playing(1);
+  const second = open();
+  await second.press("Play album");
+  await second.playing(1);
+  await vi.waitFor(() => {
+    expect(first.audio().paused).toBe(true);
+  });
 });
