@@ -49,7 +49,7 @@ export interface UploadItem {
   readonly state: UploadState;
   /** The problem's title when `failed`. */
   readonly error: string | null;
-  /** False once a retry cannot help: the claim of a shared file ended. */
+  /** False once a retry cannot help: a refused name, or an ended claim of a shared file. */
   readonly retryable: boolean;
 }
 
@@ -96,7 +96,7 @@ interface Item {
   counted: boolean;
   /** Failed on a full quota; resuming the queue retries it. */
   full: boolean;
-  /** Failed for good: only sharing the file again helps. */
+  /** Failed for good: a retry would fail the same way. */
   final: boolean;
 }
 
@@ -111,8 +111,22 @@ const nameOf = (request: Item["request"]): string =>
 const sizeOf = (request: Item["request"]): number =>
   claimed(request) ? request.claim.size : request.file.size;
 
-/** A claim past its end, or one whose end cannot be read: nothing is sent for it. */
-class Unavailable extends Error {}
+/** A failure no retry can change; its message tells the person what to do instead. */
+class Final extends Error {}
+
+/**
+ * The error to report for creating `name`: the server's own reason when it refuses the name.
+ * The name is quoted because a space at either end is otherwise invisible.
+ */
+function refusal(error: unknown, subject: string, name: string): unknown {
+  const field =
+    error instanceof ProblemError
+      ? error.errors.find((e) => e.pointer === "/name")
+      : undefined;
+  return field
+    ? new Final(`The ${subject} “${name}” ${field.detail}. Rename it and add it again.`)
+    : error;
+}
 const EXPIRED = "The shared file expired. Share it to Files again.";
 const GONE = "The shared file is no longer available. Share it to Files again.";
 
@@ -407,7 +421,9 @@ export class UploadQueue {
         },
         signal,
         item.key,
-      );
+      ).catch((error: unknown) => {
+        throw refusal(error, "name", file.name);
+      });
       this.#done(item, parent, saved);
     } catch (error) {
       if (item.state === "cancelled") {
@@ -418,7 +434,7 @@ export class UploadQueue {
       if (!transient(error)) item.key = newKey();
       item.state = "failed";
       item.error = problem?.title ?? "The upload failed.";
-      if (error instanceof Unavailable) {
+      if (error instanceof Final) {
         item.error = error.message;
         item.final = true;
       }
@@ -452,7 +468,7 @@ export class UploadQueue {
     { claim, parent }: ClaimRequest,
     signal: AbortSignal,
   ): Promise<void> {
-    if (claimEnded(claim, this.#now())) throw new Unavailable(EXPIRED);
+    if (claimEnded(claim, this.#now())) throw new Final(EXPIRED);
     try {
       await createFile(
         api,
@@ -468,8 +484,8 @@ export class UploadQueue {
       );
     } catch (error) {
       if (error instanceof ProblemError && error.status === 404)
-        throw new Unavailable(GONE);
-      throw error;
+        throw new Final(GONE);
+      throw refusal(error, "name", claim.name);
     }
     this.#done(item, parent);
   }
@@ -494,7 +510,11 @@ export class UploadQueue {
       const key = `${parent}/${name}`;
       let id = this.#folders.get(key);
       if (!id) {
-        id = ensureFolder(api, parent, name, new AbortController().signal);
+        id = ensureFolder(api, parent, name, new AbortController().signal).catch(
+          (error: unknown) => {
+            throw refusal(error, "folder name", name);
+          },
+        );
         this.#folders.set(key, id);
         id.catch(() => this.#folders.delete(key));
       }

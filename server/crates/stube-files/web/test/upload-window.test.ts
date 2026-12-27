@@ -88,6 +88,25 @@ const button = (el: HTMLElement, label: string): HTMLElement => {
 };
 
 describe("Files uploads", () => {
+  it("a refused name is listed with its reason and no Retry", async () => {
+    const server = fakeServer();
+    server.onRequest = (method, path) =>
+      method === "POST" && path === "/api/files/v1/files"
+        ? problem(400, "urn:stube:problem:validation", "Validation failed", {
+            errors: [{ pointer: "/name", detail: "must not start or end with whitespace" }],
+          })
+        : undefined;
+    const window = open(DOCS, server);
+    await drop(window, [fileOf("notes.txt ", 3)]);
+    await waitFor(() => {
+      expect(window.el.textContent).toContain(
+        "The name “notes.txt ” must not start or end with whitespace.",
+      );
+    });
+    expect(window.el.querySelector('[aria-label="Retry notes.txt "]')).toBeNull();
+    button(window.el, "Clear list").click();
+  });
+
   it.each([false, true])("shows_saved_copy_after_offline_edit (closed: %s)", async (closed) => {
     const window = open();
     const other = open(node(folderId(31), "Other"), window.server);

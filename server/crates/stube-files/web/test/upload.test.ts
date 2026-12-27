@@ -267,6 +267,35 @@ describe("UploadQueue", () => {
     expect(server.files).toEqual([]);
   });
 
+  it.each([
+    ["files", [], "name", " notes.txt", "The name “ notes.txt”"],
+    ["folders", ["Trip "], "folder", "a.bin", "The folder name “Trip ”"],
+  ])(
+    "refused_name_of_%s_says_why_and_offers_no_retry",
+    async (route, path, _, name, subject) => {
+      const { server, queue } = setup();
+      let refused = 0;
+      server.onRequest = (method, url) => {
+        if (method !== "POST" || url !== `/api/files/v1/${route}`) return undefined;
+        refused += 1;
+        return problem(400, "urn:stube:problem:validation", "Validation failed", {
+          errors: [{ pointer: "/name", detail: "must not start or end with whitespace" }],
+        });
+      };
+      const [id] = queue.add([{ file: fileOf(name, 4), parent: DOCS, path }]);
+      await queue.idle();
+      expect(queue.items.at(0)).toMatchObject({
+        state: "failed",
+        retryable: false,
+        error: `${subject} must not start or end with whitespace. Rename it and add it again.`,
+      });
+
+      queue.retry(id ?? "");
+      await queue.idle();
+      expect(refused).toBe(1);
+    },
+  );
+
   it("failed_empty_folders_are_reported", async () => {
     const { server, queue } = setup();
     server.onRequest = (method, path) =>
