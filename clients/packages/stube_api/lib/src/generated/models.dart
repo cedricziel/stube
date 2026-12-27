@@ -4602,6 +4602,37 @@ class SummaryDto {
   };
 }
 
+class SyncPairing {
+  const SyncPairing({
+    required this.label,
+    required this.pairingId,
+    required this.receivedAt,
+    required this.stale,
+    required this.state,
+  });
+
+  factory SyncPairing.fromJson(Map<String, dynamic> json) => SyncPairing(
+    label: json['label'] as String,
+    pairingId: json['pairing_id'] as String,
+    receivedAt: json['received_at'] as String,
+    stale: json['stale'] as bool,
+    state: json['state'] as String,
+  );
+
+  final String label;
+  final String pairingId;
+  final String receivedAt;
+  final bool stale;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'pairing_id': pairingId,
+    'received_at': receivedAt,
+    'stale': stale,
+    'state': state,
+  };
+}
+
 sealed class SyncPairingContact {
   const SyncPairingContact();
 
@@ -4663,6 +4694,21 @@ final class SyncPairingContactStopped extends SyncPairingContact {
 
   @override
   Map<String, dynamic> toJson() => {'kind': 'stopped'};
+}
+
+class SyncPairings {
+  const SyncPairings({required this.items});
+
+  factory SyncPairings.fromJson(Map<String, dynamic> json) => SyncPairings(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => SyncPairing.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<SyncPairing> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
 }
 
 /// One synchronized lyric line.

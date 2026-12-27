@@ -283,6 +283,7 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
+                "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
@@ -324,7 +325,11 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     for route in sync_report::routes() {
         contributions.add(path_ids::describe(route));
     }
+    for route in sync_pairings::read_routes() {
+        contributions.add(path_ids::describe(route));
+    }
     contributions.add(path_ids::describe(sync_pairings::contact_route()));
+    contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
     Ok(())
 }

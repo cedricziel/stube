@@ -46,15 +46,21 @@ fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
+pub(crate) enum Access {
+    View,
+    Transfer,
+    Observe,
+}
+
 pub(crate) async fn authorize(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     p: &Principal,
     id: Uuid,
-    write: bool,
+    access: Access,
 ) -> Result<Uuid, Problem> {
     let owner = crate::spaces::home_owner(p).ok_or_else(missing)?;
-    if write && p.kind() != PrincipalKind::User {
+    if matches!(access, Access::Observe) && p.kind() != PrincipalKind::User {
         return Err(missing());
     }
     sqlx::query(
@@ -77,7 +83,7 @@ pub(crate) async fn authorize(
             .is_some_and(|chain| chain.is_live())
         || !authz.check(tx, p, "own", &folder).await?
         || !authz.check(tx, p, "view", &folder).await?
-        || (write && !authz.check(tx, p, "edit", &folder).await?)
+        || (!matches!(access, Access::View) && !authz.check(tx, p, "edit", &folder).await?)
     {
         return Err(missing());
     }
@@ -86,7 +92,7 @@ pub(crate) async fn authorize(
 
 async fn read(ctx: &ModuleCtx, p: &Principal, id: Uuid) -> Result<FolderSyncReport, Problem> {
     let mut tx = ctx.begin(&TxScope::from_principal(p)?).await?;
-    let owner = authorize(ctx, &mut tx, p, id, false).await?;
+    let owner = authorize(ctx, &mut tx, p, id, Access::View).await?;
     let row: Option<(String, OffsetDateTime, bool)> = sqlx::query_as(
         "SELECT state,received_at,received_at <= clock_timestamp()-interval '2 minutes'
          FROM m_files.sync_reports WHERE folder_id=$1 AND account_id=$2",
@@ -136,7 +142,7 @@ async fn submit(
     body: Bytes,
 ) -> Result<Response, Problem> {
     let mut tx = ctx.begin(&TxScope::from_principal(&p)?).await?;
-    let owner = authorize(&ctx, &mut tx, &p, id, true).await?;
+    let owner = authorize(&ctx, &mut tx, &p, id, Access::Observe).await?;
     if let Some(Extension(stored)) = replay {
         tx.commit().await?;
         return crate::nodes::original(stored);
