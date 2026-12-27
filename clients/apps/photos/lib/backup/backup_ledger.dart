@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'account_scope.dart';
 import 'asset_model.dart';
@@ -1247,12 +1248,17 @@ final class BackupLedger {
   Future<T> _tx<T>(Future<T> Function() body) =>
       _guard(() => _db.transaction(body));
 
-  // No driver exception leaves the ledger (see _mapDriverErrors).
-  Future<T> _guard<T>(Future<T> Function() write) =>
-      _mapDriverErrors(write, (type) => LedgerWriteFailed(causeType: type));
+  // No driver exception leaves the ledger (see _mapDriverErrors). Every write is one statement
+  // or one transaction, which drift rolls back when it fails, so it can be tried again.
+  Future<T> _guard<T>(Future<T> Function() write) => _mapDriverErrors(
+    () => whenLedgerUnlocked(write),
+    (type) => LedgerWriteFailed(causeType: type),
+  );
 
-  Future<T> _read<T>(Future<T> Function() read) =>
-      _mapDriverErrors(read, (type) => LedgerReadFailed(causeType: type));
+  Future<T> _read<T>(Future<T> Function() read) => _mapDriverErrors(
+    () => whenLedgerUnlocked(read),
+    (type) => LedgerReadFailed(causeType: type),
+  );
 
   Future<AssetRow> _require(AssetKey key) async {
     await _requireDevice(key.deviceId);
@@ -1315,6 +1321,34 @@ final class BackupLedger {
 
   /// Closes the database.
   Future<void> close() => _db.close();
+}
+
+/// How long a read or write waits for another connection's lock before it fails.
+const ledgerLockPatience = Duration(seconds: 5);
+
+/// Runs [body], and again while another connection holds the ledger's lock, for at most
+/// [ledgerLockPatience]. The pause between tries lets a connection of this isolate finish, which
+/// SQLite's own busy wait, on the calling thread, never does. [body] is one statement or one
+/// transaction, so that a try that met the lock left nothing behind.
+Future<T> whenLedgerUnlocked<T>(Future<T> Function() body) async {
+  final clock = Stopwatch()..start();
+  var pause = const Duration(milliseconds: 10);
+  while (true) {
+    try {
+      return await body();
+    } on SqliteException catch (e) {
+      // SQLITE_BUSY and SQLITE_LOCKED, whatever the extended code.
+      final code = e.extendedResultCode & 0xff;
+      if ((code != 5 && code != 6) ||
+          clock.elapsed + pause > ledgerLockPatience) {
+        rethrow;
+      }
+      await Future<void>.delayed(pause);
+      pause = pause * 2 > const Duration(milliseconds: 200)
+          ? const Duration(milliseconds: 200)
+          : pause * 2;
+    }
+  }
 }
 
 // Whatever the driver throws (SqliteException, DriftWrappedException,

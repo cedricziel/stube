@@ -218,7 +218,7 @@ When a listed tool is destructive and keeps data inside the household, the conse
 
 ### Requirement: A changed choice applies to the next call
 
-The server SHALL decide whether a destructive tool may run from the stored approval as a whole (its tools, scopes and choice), not from the request-path approval cache. A destructive tool that the stored approval does not list SHALL be treated as unknown.
+The server SHALL decide whether a destructive tool may run from the stored approval as a whole (its tools, scopes and choice), not from the request-path approval cache. A destructive tool that the stored approval does not list, or whose required scopes it does not hold, SHALL be treated as unknown. The same SHALL apply before the server returns the stored result of an earlier destructive call.
 
 #### Scenario: Refused client is approved again
 
@@ -229,6 +229,16 @@ The server SHALL decide whether a destructive tool may run from the stored appro
 
 - **WHEN** the member replaces an approval with one for fewer scopes, and the client calls a destructive tool that only the old one listed, with its old token
 - **THEN** the call returns JSON-RPC error `-32602` and nothing runs, also while the old approval is still cached
+
+#### Scenario: Approval no longer holds the tool's scope
+
+- **WHEN** the stored approval still lists a destructive tool but lacks a scope the tool requires, and the client calls it or answers its open question
+- **THEN** the call returns JSON-RPC error `-32602` and nothing runs
+
+#### Scenario: Finished call is retried after the approval changed
+
+- **WHEN** a destructive call succeeded, the member then revokes the approval or narrows it so that it no longer covers the tool, and the client retries with the same idempotency key
+- **THEN** the stored result is not returned
 
 ### Requirement: The choice ends with the membership
 

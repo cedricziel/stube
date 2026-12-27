@@ -590,6 +590,31 @@ void main() {
     );
   });
 
+  test('an_inline_response_schema_decodes_to_a_non_null_object', () {
+    final document = _document({
+      'get': _operation(
+        'getThing',
+        extra: {
+          'responses': {
+            '200': {
+              'description': 'ok',
+              'content': {
+                'application/json': {
+                  'schema': {'type': 'object'},
+                },
+              },
+            },
+          },
+        },
+      ),
+    });
+
+    expect(
+      emitOperations(document)['things.dart'],
+      contains('decode: (json) => json as Object'),
+    );
+  });
+
   test('the current spec generates exactly the checked-in client', () {
     final document = jsonDecode(
       File('../../../server/openapi.json').readAsStringSync(),

@@ -24,11 +24,11 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 5. Preserve Mac work through interruption
 
-- [ ] 5.1 Fail `detached_ack_after_sign_in`, `restart_at_each_detach_boundary`, `stop_recovery_without_space_blocks_resume`, `offline_stop_retries_ack_after_restart` and `old_ack_cannot_stop_new_pairing`. Bind registration and pending recovery to the local account, household and binding. Reuse local Stop and keep unsent drafts. This unblocks safe disconnect before enabling registration.
+- [x] 5.1 Fail `detached_ack_after_sign_in`, `restart_at_each_detach_boundary`, `stop_recovery_without_space_blocks_resume`, `offline_stop_retries_ack_after_restart` and `old_ack_cannot_stop_new_pairing`. Bind registration and pending recovery to the local account, household and binding. Reuse local Stop and keep unsent drafts. This unblocks safe disconnect before enabling registration.
 
 ## 6. Protect transfers and staged replacements
 
-- [ ] 6.1 Fail `stop_before_staged_install`, `edit_lost_after_contact`, `stop_between_chunks_blocks_publish` and `lost_contact_reply_needs_fresh_read`. Require the individual live check for each transfer request and install. Keep enrollment disabled.
+- [x] 6.1 Fail `stop_before_staged_install`, `edit_lost_after_contact`, `stop_between_chunks_blocks_publish` and `lost_contact_reply_needs_fresh_read`. Require the individual live check for each transfer request and install. Keep enrollment disabled.
 
 ## 7. Honor the request in Mac Hub
 

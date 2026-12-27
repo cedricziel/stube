@@ -141,8 +141,16 @@ assert any(m["id"] == "files" for m in doc["modules"]), doc
 assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protocols"], doc
 # Photos is compiled in by default (the `photos` feature).
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
+# Calendar and Contacts ship in the default build and the image.
+for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
+    found = next(m for m in doc["modules"] if m["id"] == module)
+    assert protocol in found["protocols"], doc
 print("discovery ok:", doc)
 '
+for pair in caldav:calendar carddav:contacts; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/${pair%:*}" | grep -q '^301$'
+  grep -qi "^location: .*/dav/${pair#*:}/" "$work/h"
+done
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"
 # The OpenAPI document is public, 3.1, and does not document itself.
 curl -sf -D "$work/openapi-headers" -o "$work/openapi.json" "http://127.0.0.1:$port/api/openapi.json"
@@ -363,7 +371,7 @@ if grep -qF "$password" "$work/server.log"; then echo "database password leaked 
 echo "verify: ok"
 ```
 
-For builds with Contacts, run `cargo test -p stube --features contacts --test contacts` against the throwaway test database. This checks the optional directory alongside CardDAV, including guest denial through REST and MCP.
+For Contacts changes, run `cargo test -p stube --test contacts` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
 
 ## Verify Flutter iOS builds
 

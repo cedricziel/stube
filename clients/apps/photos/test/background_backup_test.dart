@@ -15,7 +15,12 @@ import 'package:http/testing.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/app_storage.dart' show AppStorage;
 import 'package:photos/background_backup.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_ledger.dart' show LedgerWriteFailed;
+import 'package:photos/backup/backup_policy.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'support/app_fixture.dart';
 import 'support/backup_world.dart';
@@ -139,6 +144,44 @@ void main() {
 
     expect((done, asked, slept), (true, 1, 0));
     expect(w.source.opened, isEmpty);
+  });
+
+  test('a_ledger_that_stays_locked_leaves_the_task_to_try_again', () async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final w = await BackupWorld.create();
+    addTearDown(w.close);
+    await w.register(w.makeBackup());
+    final durable = w.directories.durableFor(
+      backupWorldOrigin,
+      backupWorldAccount,
+    );
+    await AutomaticBackupSwitch(durable, w.scope).write(on: true);
+    final ledger = File('${durable.path}/$backupLedgerFileName');
+    // Reads go on, as they must for the ledger to open; no write gets through.
+    final holder = sqlite3.open(ledger.path)..execute('BEGIN IMMEDIATE');
+    addTearDown(holder.close);
+    Future<bool> attempt() => runScheduledBackupFor(
+      w.session,
+      Directory('${w.dir.path}/app'),
+      w.network,
+      Completer<void>().future,
+      HeadlessBackupParts(
+        source: w.source,
+        stagingSpace: w.space,
+        conditions: () async => const DeviceConditions(
+          network: NetworkState(link: NetworkLink.wifi),
+          charging: true,
+        ),
+      ),
+    );
+
+    // It fails, which `runScheduledBackup` answers to the system as "try again".
+    await expectLater(attempt(), throwsA(isA<LedgerWriteFailed>()));
+    expect(w.filed(), isEmpty);
+
+    holder.execute('COMMIT');
+    expect(await attempt(), isTrue);
+    expect(w.filed().length, 2);
   });
 
   group('a task the system took back', () {

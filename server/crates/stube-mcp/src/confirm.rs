@@ -235,6 +235,9 @@ pub struct Request<'a> {
     pub args: &'a Value,
     /// Their keyed hash.
     pub args_hmac: [u8; 32],
+    /// Whether the call only repeats a stored result. It changes nothing, so the person is
+    /// not asked again, but the approval still has to cover it.
+    pub replayed: bool,
 }
 
 /// How a client can show a question.
@@ -272,13 +275,18 @@ pub enum Decision {
     Ask(Box<InputRequiredResult>),
     /// Do not run it.
     Refuse(Problem),
-    /// The approval stored now does not list the tool.
+    /// The approval stored now does not cover the tool.
     Unapproved,
 }
 
-/// Whether `approval` covers the tool called `name`.
-fn lists(approval: &Approval, name: &str) -> bool {
-    approval.tool_snapshot.iter().any(|tool| tool == name)
+/// Whether `approval` lists the tool of `request` and holds every scope it requires.
+fn covers(approval: &Approval, request: Request<'_>) -> bool {
+    let held: Scopes = approval.scopes.iter().map(String::as_str).collect();
+    approval
+        .tool_snapshot
+        .iter()
+        .any(|tool| tool == request.name)
+        && request.scopes.iter().all(|scope| satisfies(&held, scope))
 }
 
 /// Whether a call of `tool` can put data outside the household; no standing approval
@@ -639,8 +647,11 @@ impl Confirm {
             return Err(Problem::core(CoreProblem::Unauthenticated));
         };
         // The request was let in on a cached approval; the stored one decides as a whole.
-        if !lists(&approval, request.name) {
+        if !covers(&approval, request) {
             return Ok(Decision::Unapproved);
+        }
+        if request.replayed {
+            return Ok(Decision::Run);
         }
         let write = format!("{}:write", request.owner);
         // Guests are not offered the choice, so it stops counting when a member becomes one.
@@ -796,9 +807,12 @@ impl Confirm {
             .and_then(|parts| parts.extensions.get::<Recheck>())
             .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
         let now = recheck.principal().await?;
-        let covered = |scopes: &Scopes| request.scopes.iter().all(|scope| satisfies(scopes, scope));
+        let covered = request
+            .scopes
+            .iter()
+            .all(|scope| satisfies(now.scopes(), scope));
         // The tool runs as the caller it came in with, so that has to be who they still are.
-        if now.membership_role() != before.membership_role() || !covered(now.scopes()) {
+        if now.membership_role() != before.membership_role() || !covered {
             return Ok(Decision::Refuse(
                 Problem::core(CoreProblem::Forbidden).with_detail(format!(
                     "\"{}\" did not run, because your access changed while the question was \
@@ -813,12 +827,7 @@ impl Confirm {
             return Err(Problem::core(CoreProblem::Internal));
         };
         match self.approvals.lookup(household, account, client).await? {
-            Some(approval)
-                if lists(&approval, request.name)
-                    && covered(&approval.scopes.iter().map(String::as_str).collect()) =>
-            {
-                Ok(Decision::Run)
-            }
+            Some(approval) if covers(&approval, request) => Ok(Decision::Run),
             Some(_) => Ok(Decision::Unapproved),
             None => Err(Problem::core(CoreProblem::Unauthenticated)),
         }

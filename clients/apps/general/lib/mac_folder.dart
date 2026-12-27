@@ -14,7 +14,9 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'mac_edit_page.dart';
+import 'mac_enrollment.dart';
 import 'mac_snapshot.dart';
+import 'mac_stop.dart';
 
 /// One private offline copy per account and household on this Mac.
 class MacFolderPage extends StatefulWidget {
@@ -62,6 +64,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   @override
   Directory get _storage => widget.storage;
   @override
+  Future<Directory> Function() get _documents => widget.documents;
+  @override
   void _describe(DateTime? checked, DraftCounts counts) {
     if (checked == null) {
       _summary =
@@ -106,6 +110,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
 
   void _review(VerifiedDocument doc) => unawaited(
     _run('Reading edit…', (_, run) async {
+      if (!_stops.permits(_binding!)) return _paused;
       final local = await _read(doc);
       if (local == null || !_active(run) || digest(local.bytes) == doc.hash) {
         return 'The copy changed. Check again.';
@@ -136,9 +141,10 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     if (!_active(run) || _consent != approved) return EditOutcome.retained;
     final doc = approved.review.document;
     final base = _base(doc.id);
-    final attempt = _attempt = _source(run).reviewedEdit(
+    final source = _source(run);
+    final attempt = _attempt = source.reviewedEdit(
       approved: approved,
-      current: () => _active(run) ? _live : null,
+      current: () => _active(run) && _stops.permits(_binding!) ? _live : null,
       base: base,
       store: DraftUploadStore(base),
       read: () async {
@@ -151,6 +157,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       onProgress: progress,
     );
     try {
+      await _stops.contact(_binding!, source);
       final result = await attempt.attempt(
         recovery: widget.documents,
         resolvingConflict: _conflicts.containsKey(doc),
@@ -180,24 +187,6 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         return '';
       }),
     );
-  }
-
-  Future<void> _recover(int run) async {
-    await _sending;
-    if (!_active(run) || !_drafts.existsSync()) return;
-    for (final base
-        in _drafts.listSync(followLinks: false).whereType<Directory>()) {
-      if (!_active(run)) return;
-      final draft = await OfflineDraft.restore(base);
-      if (draft == null || !_active(run)) continue;
-      if (draft.folder != _binding!['folder'] ||
-          _base(draft.document.id).path != base.path) {
-        throw const FormatException('Unexpected draft');
-      }
-      final documents = await widget.documents();
-      if (!_active(run)) return;
-      await draft.recover(documents);
-    }
   }
 
   @override
@@ -237,17 +226,25 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _stopping = false;
     unawaited(
       _run('Looking for your offline folder…', (source, run) async {
-        final saved = await _channel.invokeMapMethod<String, String>(
-          'current',
-          _args,
-        );
+        await _stops.resume(active: () => _active(run));
         if (!_active(run)) return '';
-        _binding = saved;
+        final saved = await _stops.current();
+        if (!_active(run)) return '';
+        setState(() => _binding = saved);
         if (saved != null) {
-          await _inspect(_journal(), run);
-          return 'Check now for new and updated documents.';
+          try {
+            await _inspect(_journal(), run);
+          } on Object {
+            // A paused folder needs its Stop advice, not its history.
+            if (!_active(run) || _stops.permits(saved)) rethrow;
+          }
+          await _stops.report(source, active: () => _active(run));
+          return _stops.permits(saved)
+              ? 'Check now for new and updated documents.'
+              : _paused;
         }
-        return _list(source);
+        await _stops.report(source, active: () => _active(run));
+        return _active(run) ? _list(source) : '';
       }),
     );
   }
@@ -259,13 +256,11 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         : 'Choose a folder in Home.';
   }
 
-  DesktopFolder _source(int run) => DesktopFolder.forSession(
-    widget.session,
-    httpClient: widget.httpClient,
-    abortTrigger: _abort?.future,
-    isCurrent: () => _active(run),
-    onAuthenticationFailure: widget.onAuthenticationFailure,
-  );
+  @override
+  http.Client get _httpClient => widget.httpClient;
+  @override
+  Future<void> Function(AccountSession) get _failure =>
+      widget.onAuthenticationFailure;
 
   Future<void> _run(
     String message,
@@ -302,7 +297,34 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     });
   }
 
+  /// Finish a recorded stop even when no folder is paired anymore.
+  Future<void> _resume() => _binding != null
+      ? _receive()
+      : _run('Reporting the last stop…', (source, run) async {
+          await _stops.resume(active: () => _active(run));
+          await _stops.report(source, active: () => _active(run));
+          return _choice == null && _active(run) ? _list(source) : '';
+        });
+
+  void _forget() => setState(() {
+    _conflicts.clear();
+    _pending = [];
+    _summary = null;
+    _binding = null;
+    _choices = [];
+    _message = 'Stopped. Files kept on this Mac.';
+  });
+
   Future<void> _receive() => _run('Checking access…', (source, run) async {
+    if (await _stops.resume(active: () => _active(run))) {
+      final gone = _binding != null && await _stops.current() == null;
+      if (!_active(run)) return '';
+      if (gone) _forget();
+      await _stops.report(source, active: () => _active(run));
+      if (gone) return _message;
+    }
+    if (!_active(run)) return '';
+    if (_binding != null && !_stops.permits(_binding!)) return _paused;
     final folder = _binding?['folder'] ?? _choice!.id;
     final result = await _checkFolder(
       source,
@@ -333,43 +355,56 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   });
 
   void _stop() {
+    final binding = _binding;
+    // A check can finish this stop just before the button disappears.
+    if (binding == null) return;
     _stopping = true;
+    const unsaved =
+        'Could not save an unsent copy. The folder is still paired. Free space and try Stop again.';
+    MacPairing? pairing;
+    var recorded = true;
+    try {
+      // Before waiting for a running check, so closing Hub cannot lose it.
+      pairing = _stops.begin(binding);
+    } on Object {
+      recorded = false;
+    }
     unawaited(
       _run('Stopping…', (source, run) async {
-        final folder = _binding!['folder']!;
-        final binding = _binding!;
+        if (!recorded) {
+          return 'Could not save the stop. The folder is still paired. Free space and try again.';
+        }
         try {
-          await _recover(run);
+          await _sending;
+          await _stops.preserve(binding, pairing, active: () => _active(run));
+        } on FormatException {
+          return 'An unsent copy is damaged, so Hub cannot save it. The folder is still paired and its files are safe.';
         } on Object {
-          return 'Could not save an unsent copy. The folder is still paired. Free space and try Stop again.';
+          return unsaved;
         }
         if (!_active(run)) return '';
-        await _channel.invokeMethod<bool>('stop', _args);
         try {
-          MacJournal.open(
-            widget.storage,
-            _scope,
-            folder,
-            binding['name']!,
-            binding['identity']!,
-          ).forget();
+          await _stops.detach(binding, pairing);
         } on Object {
-          // Stopping must still work when local history is damaged.
+          // The folder can be gone although recording that failed.
+          if ((await _stops.current())?['name'] == binding['name']) rethrow;
         }
         if (!_active(run)) return '';
-        setState(() {
-          _conflicts.clear();
-          _pending = [];
-          _summary = null;
-          _binding = null;
-          _choices = [];
-          _message = 'Stopped. Files kept on this Mac.';
-        });
+        _forget();
+        // Local stop also works without access to the server. A damaged pairing
+        // record leaves nothing to acknowledge.
+        var shared = pairing != null || !binding.containsKey('pairing');
         try {
-          if (await source.disconnected(folder)) return _message;
+          if (pairing != null) await _stops.acknowledge(pairing, source);
         } on Object {
-          // Local stop also works without access to the server.
+          shared = false;
         }
+        try {
+          shared = await source.disconnected(binding['folder']!) && shared;
+        } on Object {
+          shared = false;
+        }
+        if (shared) return _message;
         return 'Stopped. Files kept on this Mac. Status could not be shared.';
       }),
     );
@@ -496,6 +531,9 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
 }
 
 const _channel = MethodChannel('dev.stube.general/offline');
+const _paused =
+    'Syncing is paused until this folder is stopped. Your files are safe. '
+    'Free space if needed, then choose Stop and keep files.';
 
 // One journal per account and household. The page owns it throughout review,
 // including while another route covers it. Drain cancelled native work before
@@ -527,7 +565,29 @@ mixin _MacReceive {
   AccountSession get _session;
   String get _household;
   Directory get _storage;
+  Future<Directory> Function() get _documents;
+  http.Client get _httpClient;
+  Future<void> Function(AccountSession) get _failure;
   bool _active(int run);
+
+  /// Asks the server again before each file request of the paired folder.
+  DesktopFolder _source(int run) {
+    late final DesktopFolder source;
+    return source = DesktopFolder.forSession(
+      _session,
+      httpClient: _httpClient,
+      abortTrigger: _abort?.future,
+      isCurrent: () => _active(run),
+      onAuthenticationFailure: _failure,
+      permit: () => _stops.permit(_binding, source),
+    );
+  }
+
+  late final _stops = MacStop(
+    storage: _storage,
+    scope: _scope,
+    documents: _documents,
+  );
   void _describe(DateTime? checked, DraftCounts counts) {}
 
   late final _journalKey = '${_storage.absolute.path}/$_scope';
@@ -559,22 +619,7 @@ mixin _MacReceive {
     household: _household,
     binding: _binding!['identity']!,
   );
-  Directory get _drafts {
-    final key = digest(
-      utf8.encode(
-        jsonEncode([
-          _scope,
-          _binding!['folder'],
-          _binding!['name'],
-          _live.binding,
-        ]),
-      ),
-    );
-    return Directory('${_storage.path}/edit-$key');
-  }
-
-  Directory _base(String id) =>
-      Directory('${_drafts.path}/${digest(utf8.encode(id))}');
+  Directory _base(String id) => MacStop.draft(_storage, _scope, _binding!, id);
 
   Future<LocalEdit?> _read(VerifiedDocument doc) => readMacSnapshot(
     scope: _scope,
@@ -617,9 +662,16 @@ mixin _MacReceive {
     Future<void> Function()? create,
     required void Function(int, int) progress,
   }) async {
+    if (_binding case final binding?) await _stops.contact(binding, source);
     _conflicts.clear();
     final conflicts = <VerifiedDocument, int>{};
     late MacJournal journal;
+    // Every write of downloaded bytes on this Mac.
+    Future<bool?> place(String method, Map<String, Object?> args) async {
+      await source.permitted();
+      return _channel.invokeMethod<bool>(method, args);
+    }
+
     final result = await source.receive(
       folder,
       prepare: () async {
@@ -658,7 +710,7 @@ mixin _MacReceive {
           final local = await _read(old);
           if (!_active(run)) return false;
           if (local != null && digest(local.bytes) == old.hash) {
-            final updated = await _channel.invokeMethod<bool>('update', {
+            final updated = await place('update', {
               ..._args,
               'identity': _live.binding,
               'entry': local.identity,
@@ -699,7 +751,7 @@ mixin _MacReceive {
             // A different file in a previously allocated slot may be an
             // edited recovery copy. Keep it and try the next private slot.
             for (var copy = 0; _active(run); copy++) {
-              final saved = await _channel.invokeMethod<bool>('saveSibling', {
+              final saved = await place('saveSibling', {
                 ..._sibling(doc, copy),
                 'bytes': data,
               });
@@ -719,7 +771,7 @@ mixin _MacReceive {
             return false;
           }
         }
-        return await _channel.invokeMethod<bool>('install', {
+        return await place('install', {
               ..._args,
               'name': node.name,
               'bytes': data,
@@ -744,6 +796,7 @@ final class MacReconnect with _MacReceive {
     required this._session,
     required this._household,
     required this._storage,
+    this._documents = getApplicationDocumentsDirectory,
     required this._httpClient,
     required bool Function() isCurrent,
     required Future<void> Function(AccountSession) onAuthenticationFailure,
@@ -756,8 +809,12 @@ final class MacReconnect with _MacReceive {
   final String _household;
   @override
   final Directory _storage;
+  @override
+  final Future<Directory> Function() _documents;
   final bool Function() _current;
+  @override
   final http.Client _httpClient;
+  @override
   final Future<void> Function(AccountSession) _failure;
   bool _stopped = false;
 
@@ -785,11 +842,11 @@ final class MacReconnect with _MacReceive {
         if (identical(page._session, _session) &&
             page._visible &&
             page._currentRun(page._generation) &&
-            page._binding != null &&
+            (page._binding != null || page._stops.waiting) &&
             page._consent == null &&
             !page._busy &&
             !page._stopping) {
-          final pass = page._receive();
+          final pass = page._resume();
           _abort = page._abort;
           return pass;
         }
@@ -813,18 +870,13 @@ final class MacReconnect with _MacReceive {
   Future<void> _check() async {
     if (!_active(0)) return;
     try {
-      final saved = await _channel.invokeMapMethod<String, String>('current', {
-        'scope': _scope,
-      });
+      final source = _source(0);
+      await _stops.resume(active: () => _active(0));
+      if (!_active(0)) return;
+      final saved = await _stops.current();
+      await _stops.report(source, active: () => _active(0));
       if (!_active(0) || saved == null) return;
       _binding = saved;
-      final source = DesktopFolder.forSession(
-        _session,
-        httpClient: _httpClient,
-        abortTrigger: _abort!.future,
-        isCurrent: () => _active(0),
-        onAuthenticationFailure: _failure,
-      );
       await _checkFolder(source, 0, saved['folder']!, progress: (_, _) {});
     } on Exception {
       // Preserve the last completed observation until another explicit signal.

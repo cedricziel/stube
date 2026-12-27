@@ -359,6 +359,17 @@ The app SHALL run at most one backup run per device at a time across isolates an
 - **AND** when the system takes the task back, for example because the person ended it on the system's progress card, a run that is out of sight ends and the rest goes with the next automatic backup, and a run in front of the person goes on and the screen says again that leaving Photos ends it
 - **AND** the system sees progress inside a large item too, not only between items
 
+### Requirement: A locked backup record is waited for
+A read or write of the backup record that meets another connection's lock SHALL try again for a few seconds without blocking the app. A write is one statement or one transaction, so it is applied once or not at all. A run whose write never gets through SHALL end as failed, which a scheduled run answers as not done so that the system tries it again.
+
+#### Scenario: The status is being read as a run starts
+- **WHEN** the Backup screen is reading the record at the moment a run writes to it
+- **THEN** the write waits and the run goes on, with no "Backup stopped because of an error"
+
+#### Scenario: The record stays locked at night
+- **WHEN** a scheduled run cannot write to the record at all
+- **THEN** it uploads nothing, records nothing twice, and the task is asked for again
+
 ### Requirement: The person chooses all photos or selected albums
 
 Backup setup and the Backup screen SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. "All photos" SHALL mean the person's own library; iCloud Shared Albums are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.

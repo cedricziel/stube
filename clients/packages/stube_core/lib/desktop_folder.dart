@@ -5,7 +5,14 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart'
-    show FilesApi, FolderObservation, StubeClient;
+    show
+        FilesApi,
+        FolderObservation,
+        StubeClient,
+        SyncPairingContact,
+        SyncPairingContactCheck,
+        SyncPairingContactRegister,
+        SyncPairingContactStopped;
 
 import 'hashing.dart';
 import 'reviewed_edit.dart';
@@ -105,6 +112,12 @@ Future<List<int>> verifiedDownload(
   return bytes;
 }
 
+/// The server did not confirm that this Mac may keep syncing. Nothing moves.
+final class TransferBlocked implements Exception {
+  /// A refusal and a failed check mean the same, so there is no detail.
+  const TransferBlocked();
+}
+
 /// Counts from one receive-only pass. No local edit is sent to Files.
 typedef CopyResult = ({
   int verified,
@@ -115,19 +128,22 @@ typedef CopyResult = ({
 
 /// The signed-in household's managed desktop folders.
 final class DesktopFolder {
-  /// Bind to one account and screen lifetime.
+  /// Bind to one account and screen lifetime. [permit] throws unless the next
+  /// file request may leave. It runs before each of them, retries included.
   DesktopFolder({
     required Uri baseUrl,
     required http.Client httpClient,
     Future<void>? abortTrigger,
     required bool Function() isCurrent,
     AccountSessionAuthHandler? auth,
+    Future<void> Function()? permit,
   }) : _session = auth?.session,
        _active = isCurrent,
+       _permit = permit,
        _client = StubeClient(
          baseUrl: baseUrl,
          defaultAbortTrigger: abortTrigger,
-         httpClient: _ActiveTransport(httpClient, isCurrent),
+         httpClient: ActiveTransport(httpClient, isCurrent, permit),
          auth: auth,
        );
 
@@ -138,6 +154,7 @@ final class DesktopFolder {
     Future<void>? abortTrigger,
     required bool Function() isCurrent,
     required Future<void> Function(AccountSession) onAuthenticationFailure,
+    Future<void> Function()? permit,
   }) : this(
          baseUrl: session.server.origin,
          abortTrigger: abortTrigger,
@@ -148,13 +165,22 @@ final class DesktopFolder {
            onAuthenticationFailure: onAuthenticationFailure,
          ),
          isCurrent: isCurrent,
+         permit: permit,
        );
 
+  final Future<void> Function()? _permit;
   final AccountSession? _session;
   final StubeClient _client;
   final bool Function() _active;
   void _check() {
     if (!_active()) throw StateError('Stopped');
+  }
+
+  /// Throws unless staged bytes may be placed on this Mac right now.
+  Future<void> permitted() async {
+    _check();
+    await _permit?.call();
+    _check();
   }
 
   /// List direct managed folders in Home.
@@ -327,13 +353,62 @@ final class DesktopFolder {
   /// Forgetting a local binding never depends on server availability.
   Future<bool> disconnected(String folder) => _report(folder, 'disconnected');
 
-  Future<bool> _report(String folder, String state) async {
-    if (!_active() ||
-        !RegExp(
-          r'^stube:files:folder:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
-        ).hasMatch(folder)) {
+  static final _folderId = RegExp(
+    r'^stube:files:folder:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
+  );
+
+  /// Announce this Mac's [pairing] under a preset [label]. A retry after a
+  /// restart passes the saved [key], so the server sees one request. Success
+  /// confirms receipt only, never permission to transfer.
+  Future<void> registerPairing(
+    String folder,
+    String pairing, {
+    required String label,
+    required String key,
+  }) =>
+      _contact(folder, pairing, SyncPairingContactRegister(label: label), key);
+
+  /// Report that this Mac starts a pass. The answer never permits a transfer.
+  Future<void> pairingSeen(String folder, String pairing) =>
+      _contact(folder, pairing, const SyncPairingContactCheck());
+
+  /// Whether the server still lets [pairing] transfer, read fresh each time.
+  /// Any other state, another pairing or a failed read means no.
+  Future<bool> pairingReported(String folder, String pairing) async {
+    if (!_active() || !_folderId.hasMatch(folder)) return false;
+    try {
+      final row = await FilesApi(_client)
+          .getSyncPairing(id: folder.split(':').last, pairing: pairing);
+      return _active() && row.pairingId == pairing && row.state == 'reported';
+    } on Object {
       return false;
     }
+  }
+
+  /// Acknowledge that this Mac disconnected [pairing], with the saved [key].
+  Future<void> pairingStopped(
+    String folder,
+    String pairing, {
+    required String key,
+  }) => _contact(folder, pairing, const SyncPairingContactStopped(), key);
+
+  Future<void> _contact(
+    String folder,
+    String pairing,
+    SyncPairingContact event, [
+    String? key,
+  ]) async {
+    _check();
+    if (!_folderId.hasMatch(folder)) throw const FormatException('Folder');
+    await _client.post<void>(
+      '/api/files/v1/folders/${folder.split(':').last}/sync-pairings/$pairing/contact',
+      body: event.toJson(),
+      idempotencyKey: key,
+    );
+  }
+
+  Future<bool> _report(String folder, String state) async {
+    if (!_active() || !_folderId.hasMatch(folder)) return false;
     try {
       await FilesApi(_client).reportFolderSync(
         id: folder.split(':').last,
@@ -350,14 +425,43 @@ final class DesktopFolder {
   }
 }
 
-// StubeClient may retry with cached authorization after a transient failure.
-final class _ActiveTransport extends http.BaseClient {
-  _ActiveTransport(this.client, this.active);
+/// Refuses requests outside the owner's lifetime, and asks [permit] before each
+/// one that moves files. It sits below StubeClient, so retries ask again.
+final class ActiveTransport extends http.BaseClient {
+  /// Without a [permit] only the lifetime counts.
+  ActiveTransport(this.client, this.active, this.permit);
+
+  /// The app's transport.
   final http.Client client;
+
+  /// Whether the account, household and screen are still current.
   final bool Function() active;
+
+  /// Throws unless files may move right now.
+  final Future<void> Function()? permit;
+
+  // Everything needs the check except reading metadata and reporting status.
+  static bool _movesFiles(http.BaseRequest request) => request.method == 'GET'
+      ? request.url.path.endsWith('/content')
+      : !RegExp(
+          r'^/api/files/v1/folders/[^/]+/(sync-report|sync-pairings/[^/]+/contact)$',
+        ).hasMatch(request.url.path);
+
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (!active()) throw StateError('Stopped');
+    final permit = this.permit;
+    if (permit != null && _movesFiles(request)) {
+      var aborted = false;
+      final trigger = request is http.Abortable ? request.abortTrigger : null;
+      await Future.any([
+        permit(),
+        ?trigger?.whenComplete(() => aborted = true),
+      ]);
+      // The check takes time. Stop pressed meanwhile must win.
+      if (aborted) throw http.RequestAbortedException(request.url);
+      if (!active()) throw StateError('Stopped');
+    }
     return client.send(request);
   }
 }

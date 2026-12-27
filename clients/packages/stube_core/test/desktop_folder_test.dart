@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -10,6 +11,89 @@ const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
 
 void main() {
+  group('every file request asks for permission', () {
+    late List<String> sent;
+    late bool active;
+    late int asked;
+    ActiveTransport transport(Future<void> Function() permit) =>
+        ActiveTransport(
+          MockClient((request) async {
+            sent.add('${request.method} ${request.url.path}');
+            return http.Response('', 200);
+          }),
+          () => active,
+          () {
+            asked++;
+            return permit();
+          },
+        );
+    http.Request request(String method, String path) =>
+        http.Request(method, Uri.https('example.org', path));
+    setUp(() {
+      sent = [];
+      active = true;
+      asked = 0;
+    });
+
+    for (final (method, path) in [
+      ('GET', '/api/files/v1/files/f/content'),
+      ('PUT', '/api/files/v1/files/f/content'),
+      ('POST', '/api/v1/blobs/check'),
+      ('POST', '/api/v1/uploads'),
+      ('HEAD', '/api/v1/uploads/u'),
+      ('PATCH', '/api/v1/uploads/u'),
+      ('POST', '/api/files/v1/anything-new'),
+    ]) {
+      test('$method $path', () async {
+        final refusing = transport(() async => throw const TransferBlocked());
+        for (var attempt = 1; attempt <= 2; attempt++) {
+          await expectLater(
+            refusing.send(request(method, path)),
+            throwsA(isA<TransferBlocked>()),
+          );
+          expect(asked, attempt);
+        }
+        expect(sent, isEmpty);
+      });
+    }
+
+    for (final (method, path) in [
+      ('GET', '/api/files/v1/folders/f/children'),
+      ('GET', '/api/files/v1/folders/f/sync-pairings/p'),
+      ('POST', '/api/files/v1/folders/f/sync-pairings/p/contact'),
+      ('POST', '/api/files/v1/folders/f/sync-report'),
+    ]) {
+      test('$method $path needs none', () async {
+        await transport(() async => throw const TransferBlocked())
+            .send(request(method, path));
+        expect((asked, sent.length), (0, 1));
+      });
+    }
+
+    test('an abort during the check wins, even if it never answers', () async {
+      final abort = Completer<void>();
+      final sending = transport(() => Completer<void>().future).send(
+        http.AbortableRequest(
+          'PUT',
+          Uri.https('example.org', '/api/files/v1/files/f/content'),
+          abortTrigger: abort.future,
+        ),
+      );
+      abort.complete();
+      await expectLater(sending, throwsA(isA<http.RequestAbortedException>()));
+      expect(sent, isEmpty);
+    });
+
+    test('a household change during the check wins', () async {
+      await expectLater(
+        transport(() async => active = false)
+            .send(request('PATCH', '/api/v1/uploads/u')),
+        throwsStateError,
+      );
+      expect(sent, isEmpty);
+    });
+  });
+
   late DesktopFolder source;
   late bool active, denied, stop, changed, hidden;
   late List<String> installed, reports;

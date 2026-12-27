@@ -21,6 +21,7 @@ use stube_sdk::{
         PartialSchema as _,
         openapi::{
             Components, Content, Ref, Required, Response as ApiResponse,
+            header::Header,
             path::{OperationBuilder, Parameter, ParameterIn},
             request_body::RequestBody,
             schema::{ObjectBuilder, Schema, Type},
@@ -201,22 +202,29 @@ pub(super) fn routes() -> [RouteSpec; 3] {
             )))
             .build()
     };
-    let operation = |name, schema, description| {
+    let operation = |name, schema, description, etag_header: bool| {
         let mut response = ApiResponse::new(description);
         response.content.insert(
             "application/json".into(),
             Content::new(Some(Ref::from_schema_name(schema))).into(),
         );
+        if etag_header {
+            response.headers.insert(
+                "ETag".into(),
+                Header::new(ObjectBuilder::new().schema_type(Type::String)).into(),
+            );
+        }
         OperationBuilder::new()
             .operation_id(Some(name))
             .tag("calendar")
             .response("200", response)
     };
-    let op =
-        |name, schema| {
-            operation(name, schema, "The quoted ETag identifies this revision")
-                .parameter(parameter("id", ParameterIn::Path, Required::True))
-        };
+    let mut id = parameter("id", ParameterIn::Path, Required::True);
+    id.description = Some("The event's UUIDv7, the last part of its global ID".into());
+    let op = |name, schema, etag_header| {
+        let description = "The quoted ETag identifies this revision";
+        operation(name, schema, description, etag_header).parameter(id.clone())
+    };
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
     body.content.insert(
@@ -233,6 +241,7 @@ pub(super) fn routes() -> [RouteSpec; 3] {
                 "listCalendarEvents",
                 "CalendarListing",
                 "Shared event identifiers",
+                false,
             )
             .build(),
         )
@@ -242,7 +251,7 @@ pub(super) fn routes() -> [RouteSpec; 3] {
             Method::GET,
             PATH,
             get(export),
-            op("getCalendarEvent", "CalendarEvent").build(),
+            op("getCalendarEvent", "CalendarEvent", false).build(),
         )
         .with_components(schemas.clone()),
         RouteSpec::new(
@@ -250,7 +259,7 @@ pub(super) fn routes() -> [RouteSpec; 3] {
             Method::PUT,
             PATH,
             put(import),
-            op("putCalendarEvent", "CalendarRevision")
+            op("putCalendarEvent", "CalendarRevision", true)
                 .parameter(parameter("If-Match", ParameterIn::Header, Required::False))
                 .request_body(Some(body))
                 .build(),

@@ -6,6 +6,7 @@ Download one Nextcloud folder as a ZIP and save it on your device. In
 General, open **Files → Upload → Preview Nextcloud folder → Choose ZIP**.
 Select the saved ZIP in the document picker. Stay in Files for the preview,
 copy and verification. Browsers without a folder picker also use this route.
+Browsers with one offer **Choose ZIP** beside **Choose folder**.
 
 Choose one top-level folder without links or encryption. The ZIP and its
 unpacked contents each have a 64 MiB limit. The limit of 1,000 items includes
@@ -21,8 +22,11 @@ Make one Nextcloud folder available offline and let sync finish. In Files,
 choose **Upload → Preview Nextcloud folder → Choose folder** and grant read
 access. This action appears in browsers with a directory picker, such as
 desktop Chromium over HTTPS. Review the counts and excluded paths. A skipped
-folder excludes its contents. Hidden local files may be included. Stube cannot
-see what Nextcloud left out of the local folder or confirm available space.
+folder excludes its contents. Hidden local files may be included. The
+Nextcloud client's own journal and log files are excluded. The browser leaves
+some names out without listing them, such as `desktop.ini`, `Thumbs.db` and
+names with `:` or `?`. If the folder holds any, use a ZIP. Stube cannot see
+what Nextcloud left out of the local folder or confirm available space.
 Close the preview to discard it. Preview sends no data and needs no password.
 
 ## Confirm and verify either source

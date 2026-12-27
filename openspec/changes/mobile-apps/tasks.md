@@ -341,6 +341,7 @@ A signed-in General session exists only after group 40; before it the app has no
 - [x] 25.17 Copy a ready-to-use iPhone shortcut link from Modules. Tests: `copy_shortcut_retries_and_round_trips`, `shortcut_requires_an_eligible_tab`.
 - [x] 25.18 Copy an app shortcut link for Android and keep the normal review step. Tests: `android_shortcut_round_trips_into_review`, `desktop_keeps_the_web_address_only`.
 - [x] 25.19 Submit a module filter to return to a single matching Hub tab. Tests: `submit_module_filter_returns_to_files`, `stale_module_filter_cannot_reopen_files`
+- [x] 25.20 Back in Hub's top bar while hosted Files has an earlier view, for platforms without a system Back. Tests: `files_offers_back_in_the_bar_while_there_is_an_earlier_view`, `scaffold_offers_back_only_for_the_destination_that_has_one`.
 
 ## 26. General app: links and share intents (scope `ui`)
 
@@ -583,3 +584,7 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 ## 49. Set a photo as album cover (scope `app-photos`)
 
 - [x] 49.1 Offer "Set as album cover" on an open photo or video of an owned album, with the sheet, Undo and "Use the newest photo". Failing tests `apps/photos/test/album_cover_test.dart`.
+
+## 50. Photos app: a locked backup record (scope `app-photos`)
+
+- [x] 50.1 Wait for another connection's lock on the backup record, for writes, status reads and a new record. Failing tests `a_run_starts_although_the_status_is_being_read`, `a_transaction_that_cannot_commit_is_done_again_as_a_whole`, `the_status_waits_for_a_writer_to_commit`, `a_new_ledger_waits_for_a_lock_like_an_existing_one`; guard `a_ledger_that_stays_locked_leaves_the_task_to_try_again`.
