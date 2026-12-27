@@ -120,9 +120,14 @@ class PhotosApi {
     required String id,
     String? cursor,
     int? limit,
+    String? newSince,
   }) => _client.get<PhotosAlbumAssetPage>(
     '/api/photos/v1/albums/${id}/assets',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'new_since': newSince?.toString(),
+    },
     decode: (json) =>
         PhotosAlbumAssetPage.fromJson(json as Map<String, dynamic>),
   );
@@ -132,9 +137,14 @@ class PhotosApi {
     required String id,
     String? cursor,
     int? limit,
+    String? newSince,
   }) => _client.pages(
     '/api/photos/v1/albums/${id}/assets',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'new_since': newSince?.toString(),
+    },
     item: (json) =>
         PhotosTimelineBucketItem.fromJson(json as Map<String, dynamic>),
   );
