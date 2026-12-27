@@ -414,9 +414,9 @@ fn parser_telemetry(spans: &[SpanData]) -> Vec<String> {
             .any(|kv| kv.value.as_str().starts_with("nom_exif"))
     };
     let serious = |attributes: &[opentelemetry::KeyValue]| {
-        attributes.iter().any(|kv| {
-            kv.key.as_str() == "level" && matches!(&*kv.value.as_str(), "WARN" | "ERROR")
-        })
+        attributes
+            .iter()
+            .any(|kv| kv.key.as_str() == "level" && matches!(&*kv.value.as_str(), "WARN" | "ERROR"))
     };
     spans
         .iter()
