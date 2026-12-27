@@ -116,6 +116,46 @@ describe("Phone layout", () => {
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
   });
 
+  // The app's bar has its own Back, so Files' control to the parent must not look like it.
+  it("in_the_app_the_way_to_the_parent_is_up_not_back", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      route: `/folder/${DOCS.id}`,
+      save: vi.fn(),
+      api: {
+        ...SPACES,
+        ...folder(ROOT, [DOCS]),
+        ...folder(DOCS, [node(fileId(9), "tax.pdf")], [ROOT]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+
+    await listOf(el, fileId(9));
+    const button = (label: string): HTMLButtonElement | null =>
+      el.querySelector(`button[aria-label="${label}"]`);
+    const press = (label: string): void => {
+      const target = button(label);
+      if (!target) throw new Error(`no ${label}`);
+      fireEvent.click(target);
+    };
+    expect(button("Back")).toBeNull();
+
+    // Open details are closed by Back; nothing goes up until they are gone.
+    press("Details");
+    await waitFor(() => {
+      expect(button("Back")).not.toBeNull();
+    });
+    expect(button("Up a folder")).toBeNull();
+    press("Back");
+    await waitFor(() => {
+      expect(button("Up a folder")).not.toBeNull();
+    });
+    press("Up a folder");
+    expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
+  });
+
   it("overlapping_presses_cannot_reopen_old_note_actions", async () => {
     const el = document.createElement("div");
     document.body.append(el);
