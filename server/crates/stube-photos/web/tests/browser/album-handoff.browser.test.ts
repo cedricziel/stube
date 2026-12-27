@@ -20,7 +20,23 @@ const decoy = album(1, {
   id: "stube:photos:album:01a2b519-7207-7406-ba8d-b7aa7976deea",
 });
 const action = (name: string) => screen.findByRole("button", { name });
-const press = async (name: string) => userEvent.click(await action(name));
+async function press(name: string): Promise<void> {
+  // On a narrow window the suggestion is in the title line's menu.
+  if (name === review) {
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name }) ?? screen.queryByRole("button", { name: "More album actions" }),
+      ).not.toBeNull();
+    });
+    const menu = screen.queryByRole("button", { name: "More album actions" });
+    if (menu) {
+      await userEvent.click(menu);
+      await userEvent.click(await screen.findByRole("menuitem", { name }));
+      return;
+    }
+  }
+  await userEvent.click(await action(name));
+}
 const expires = () => new Date(Date.now() + 120_000).toISOString();
 
 function delayed() {
@@ -77,7 +93,7 @@ afterEach(() => {
 it("web_review_opens_only_confirmed_album", async () => {
   await page.viewport(390, 844);
   const app = setup();
-  await action(review);
+  await action("More album actions");
   expect(app.reads()).toBe(0);
   await press(review);
   const dialog = within(await screen.findByRole("dialog"));
@@ -136,7 +152,7 @@ it("web_cancel_or_revoke_stays_put", async () => {
   });
   pending.resolve(json(app.suggestion));
   await waitFor(() => {
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: review }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More album actions" }));
   });
   expect(app.ctx.calls.navigate).toEqual([]);
   expect(app.plans).toEqual([]);

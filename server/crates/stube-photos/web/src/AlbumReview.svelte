@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Dialog } from "@stube/ui";
+  import { Button, Dialog, MenuButton } from "@stube/ui";
   import { albumPath, getAlbum, parseAlbumRoute } from "./albums.ts";
 
   let {
@@ -122,7 +122,16 @@
   }
 </script>
 
-<Button variant="quiet" onclick={() => check()}>Review suggestion</Button>
+<!-- Where the title's line has no room for both, the suggestion moves into a menu. -->
+<span class="named"><Button variant="quiet" onclick={() => check()}>Review suggestion</Button></span>
+<span class="in-menu">
+  <MenuButton
+    label="More album actions"
+    icon="menu"
+    variant="quiet"
+    items={[{ id: "review", label: "Review suggestion", onselect: () => void check() }]}
+  />
+</span>
 <Dialog bind:open title="Review suggested album" onclose={clear}>
   <div use:watchCancel>
     {#if unavailable}
@@ -155,6 +164,18 @@
 </Dialog>
 
 <style>
+  .in-menu {
+    display: none;
+  }
+  /* The width the title and both named buttons need; `head` is the Albums title line. */
+  @container head (max-width: 26rem) {
+    .named {
+      display: none;
+    }
+    .in-menu {
+      display: contents;
+    }
+  }
   dl,
   dd {
     margin: 0;
