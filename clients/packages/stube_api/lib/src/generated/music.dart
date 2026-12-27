@@ -151,6 +151,9 @@ class MusicApi {
   );
 
   /// streamTrack
-  Future<Stream<List<int>>> streamTrack({required String id}) =>
-      _client.getStream('/api/music/v1/tracks/${id}/stream');
+  Future<Stream<List<int>>> streamTrack({required String id, bool? download}) =>
+      _client.getStream(
+        '/api/music/v1/tracks/${id}/stream',
+        query: {'download': download?.toString()},
+      );
 }

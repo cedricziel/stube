@@ -9998,7 +9998,7 @@
     },
     "/api/music/v1/tracks/{id}/stream": {
       "get": {
-        "description": "The track's original bytes, with a strong ETag.",
+        "description": "The track's original bytes, with a strong ETag. Honours one byte `Range`, `If-Range` and `If-None-Match`.",
         "operationId": "streamTrack",
         "parameters": [
           {
@@ -10008,6 +10008,14 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -10022,6 +10030,20 @@
               }
             },
             "description": "The whole track"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range"
+          },
+          "304": {
+            "description": "The track is unchanged"
           },
           "401": {
             "content": {
@@ -10045,6 +10067,9 @@
           },
           "404": {
             "description": "The track is missing or not visible"
+          },
+          "416": {
+            "description": "The range lies outside the track"
           },
           "429": {
             "content": {
@@ -10072,7 +10097,7 @@
         ]
       },
       "head": {
-        "description": "The track's original bytes, with a strong ETag.",
+        "description": "The track's original bytes, with a strong ETag. Honours one byte `Range`, `If-Range` and `If-None-Match`.",
         "operationId": "headTrackStream",
         "parameters": [
           {
@@ -10082,6 +10107,14 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -10096,6 +10129,20 @@
               }
             },
             "description": "The whole track"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range"
+          },
+          "304": {
+            "description": "The track is unchanged"
           },
           "401": {
             "content": {
@@ -10119,6 +10166,9 @@
           },
           "404": {
             "description": "The track is missing or not visible"
+          },
+          "416": {
+            "description": "The range lies outside the track"
           },
           "429": {
             "content": {
