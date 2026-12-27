@@ -391,6 +391,37 @@ async fn stored_version_and_refs(world: &World, id: Uuid) -> (i64, i64) {
     (version, refs)
 }
 
+/// A preview goes with its file's content reference: a trashed file keeps both, and a
+/// permanent delete releases them.
+#[tokio::test]
+async fn a_trashed_file_keeps_its_content_reference_until_deleted_for_good() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+
+    for (path, references) in [("nodes", 1), ("trash", 0)] {
+        let (status, _, _) = send(
+            world.app(&world.alice),
+            Method::DELETE,
+            &format!("/api/files/v1/{path}/{id}"),
+            TOKEN,
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{path}");
+
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        let held: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.blob_refs WHERE owner_id = $1")
+                .bind(id)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(held, references, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn replace_retry_with_same_key_bumps_content_version_once() {
     let world = World::new().await;
