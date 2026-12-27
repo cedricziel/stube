@@ -8,7 +8,7 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 2. Distinguish two reported Macs
 
-- [ ] 2.1 Fail `single_pairing_is_scoped`, `pairings_two_macs_one_home` and `pairings_hidden_from_shared_editor_and_other_home`. Prove collection and single-row reads, including files_sync_pairings parity including stale and missing rows. Update stube-module and regenerate with make api-client. This lets the owner identify separate observations.
+- [x] 2.1 Fail `single_pairing_is_scoped`, `pairings_two_macs_one_home` and `pairings_hidden_from_shared_editor_and_other_home`. Prove collection and single-row reads, including files_sync_pairings parity including stale and missing rows. Update stube-module and regenerate with make api-client. This lets the owner identify separate observations.
 
 ## 2a. Require confirmation even for unattended agents
 
