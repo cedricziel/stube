@@ -132,7 +132,7 @@ Where the caller holds `share` on the root of the space, and the folder's path r
 
 ### Requirement: Access from above is said once
 
-The folder and its ancestors SHALL be asked together. When any of them is shared or has such a link, one line above the list SHALL say so, naming the first of those shared with and counting the others, and rows SHALL show only what an item adds. In a shared space the line SHALL say "Everyone at home can see what's in here", whether or not the caller may share there.
+The folder and its ancestors SHALL be asked together. When any of them is shared or has such a link, one line above the list SHALL say so, naming the first of those shared with and counting the others, and rows SHALL show only what an item adds. In a shared space the line SHALL say "Everyone at home can see what's in here", whether or not the caller may share there, but only once it is known that the caller may not share, or the first read of the folder and its ancestors has answered.
 
 #### Scenario: A shared parent
 
@@ -151,12 +151,17 @@ The folder and its ancestors SHALL be asked together. When any of them is shared
 
 ### Requirement: Never an empty cell for an unknown answer
 
-Rows SHALL be asked about at most 100 at a time, those in view first, following each answer to its last page. A row not answered yet SHALL say it is loading. If a request fails there SHALL be no column and no line about shares or links. A change of sharing in Details SHALL be reflected without reloading the window.
+Rows SHALL be asked about at most 100 at a time, those in view first, following each answer to its last page. A row not answered yet SHALL say it is loading. If the permission check or a read fails there SHALL be no column and no line at all, in a shared space too. A change of sharing in Details SHALL be reflected without reloading the window.
 
 #### Scenario: A long folder
 
 - **WHEN** a folder holds 250 items
 - **THEN** only the rows in view and their hundred are asked about, and the rest when scrolled to
+
+#### Scenario: Family while still reading
+
+- **WHEN** a person who may share opens the Family space and the first read has not answered
+- **THEN** there is no line yet
 
 #### Scenario: A failed request
 

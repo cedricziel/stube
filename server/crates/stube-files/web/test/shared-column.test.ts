@@ -237,6 +237,82 @@ describe("Who can see what", () => {
     });
   });
 
+  it("drops_familys_line_too_when_a_request_fails", async () => {
+    const family = node(FAMILY, "");
+    let fail = (): void => undefined;
+    const answered = new Promise<Response>((resolve) => {
+      fail = () => {
+        resolve(problem(500, "about:blank"));
+      };
+    });
+    const { el } = open(
+      {
+        ...folder(family, [TAXES]),
+        ...mayShare,
+        ...about([FAMILY], [], [link(FAMILY)]),
+        [listed("shares", [TAXES.id])]: () => answered,
+        [listed("share-links", [TAXES.id])]: paged([]),
+      },
+      `/folder/${FAMILY}`,
+    );
+
+    await until(() => {
+      expect(line(el)).toBe("Everyone at home can see what's in here. Anyone with the link can see it");
+    });
+    fail();
+    await until(() => {
+      expect(line(el)).toBe("");
+    });
+    expect(heading(el)).toBeNull();
+  });
+
+  it("holds_familys_line_until_the_first_read_has_answered", async () => {
+    const family = node(FAMILY, "");
+    let answer = (): void => undefined;
+    const answered = new Promise<Response>((resolve) => {
+      answer = () => {
+        resolve(Response.json(paged([])));
+      };
+    });
+    const { el, ctx } = open(
+      {
+        ...folder(family, [TAXES]),
+        ...mayShare,
+        ...about([TAXES.id]),
+        [listed("shares", [FAMILY])]: () => answered,
+        [listed("share-links", [FAMILY])]: paged([link(FAMILY)]),
+      },
+      `/folder/${FAMILY}`,
+    );
+
+    await until(() => {
+      expect(ctx.calls.api).toContain(listed("shares", [FAMILY]));
+    });
+    expect(line(el)).toBe("");
+    answer();
+    await until(() => {
+      expect(line(el)).toBe("Everyone at home can see what's in here. Anyone with the link can see it");
+    });
+  });
+
+  it("says_nothing_in_family_when_the_permission_check_fails", async () => {
+    const family = node(FAMILY, "");
+    const { el, ctx } = open(
+      {
+        ...folder(family, [TAXES]),
+        "POST /api/v1/authz/check": () => problem(500, "about:blank"),
+      },
+      `/folder/${FAMILY}`,
+    );
+
+    await until(() => {
+      expect(ctx.calls.api).toContain("POST /api/v1/authz/check");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(row(el, TAXES.id)).not.toBeNull();
+    expect(line(el)).toBe("");
+  });
+
   it("follows_the_cursor_before_drawing_and_asks_a_hundred_at_a_time", async () => {
     const many = Array.from({ length: 250 }, (_, i) =>
       node(fileId(1000 + i), `f${String(i).padStart(3, "0")}.txt`),

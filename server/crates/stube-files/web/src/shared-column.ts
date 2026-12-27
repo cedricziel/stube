@@ -61,6 +61,7 @@ export class SharedColumn {
   #asked = new Set<string>();
   #above: Answer | null = null;
   #mayShare = false;
+  #mayNot = false;
   #failed = false;
   #names = new Map<string, string>();
   #members: Promise<void> | null = null;
@@ -87,6 +88,7 @@ export class SharedColumn {
       this.#rows = new Map();
       this.#above = null;
       this.#mayShare = false;
+      this.#mayNot = false;
     }
     this.#folder = folder;
     this.#trail = trail.map((node) => node.id);
@@ -153,6 +155,7 @@ export class SharedColumn {
       // Sharing is inherited downward: who may share the root may share all below it.
       if (!(await allowed(this.#api, "share", space.root, own))) {
         this.#mayShare = false;
+        this.#mayNot = true;
         this.#rows = new Map();
         this.#above = null;
         this.#publish();
@@ -167,6 +170,7 @@ export class SharedColumn {
         linked: new Set(answers.flatMap((a) => [...a.linked])),
       };
       this.#mayShare = true;
+      this.#mayNot = false;
       this.#publish();
       this.need(this.#visible, this.#order);
     } catch (error) {
@@ -255,9 +259,12 @@ export class SharedColumn {
   }
 
   #line(): string {
+    // A line that leaves something out looks complete: none until the check said no or the
+    // first read answered, and none after a failure.
+    if (this.#failed || (!this.#mayNot && !this.#above)) return "";
     const family = this.#space?.kind === "shared";
     const said = family ? [FAMILY] : [];
-    const above = this.#failed ? null : this.#above;
+    const above = this.#above;
     if (above) {
       // Family's line has said the household already.
       const people = this.#people(above.shares).filter(
