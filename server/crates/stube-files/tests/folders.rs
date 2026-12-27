@@ -465,13 +465,14 @@ async fn ensure_does_not_reveal_an_invisible_space_with_a_bad_path() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
 }
 
-/// What a listed folder says it holds, by name: `(without a leading dot, with one)`.
+/// What a listed folder says it holds, by name: `(without a leading dot, with one)`, the
+/// second absent once the first is at the cap.
 #[expect(clippy::unwrap_used, reason = "a fixture fails the test by panicking")]
 async fn counts(
     ctx: &stube_sdk::ctx::ModuleCtx,
     principal: &stube_sdk::Principal,
     folder: Uuid,
-) -> std::collections::BTreeMap<String, Option<(u32, u32)>> {
+) -> std::collections::BTreeMap<String, Option<(u32, Option<u32>)>> {
     folders::children(ctx, principal, folder, query(None, 200))
         .await
         .unwrap()
@@ -509,13 +510,13 @@ async fn a_folder_says_how_much_is_in_it_without_the_trash() {
 
     let said = counts(&ctx, &alice, root).await;
 
-    assert_eq!(said["full"], Some((2, 1)));
-    assert_eq!(said["empty"], Some((0, 0)));
+    assert_eq!(said["full"], Some((2, Some(1))));
+    assert_eq!(said["empty"], Some((0, Some(0))));
     assert_eq!(said["note.txt"], None);
 }
 
 #[tokio::test]
-async fn a_count_stops_at_a_thousand_with_hidden_names_counted_apart() {
+async fn a_count_stops_at_a_thousand_and_then_leaves_hidden_names_uncounted() {
     let db = migrated().await;
     let h = household(db.db(), "A").await;
     let alice = member(db.db(), h, "member").await;
@@ -523,7 +524,7 @@ async fn a_count_stops_at_a_thousand_with_hidden_names_counted_apart() {
     let (space, root) = home(&ctx, &alice).await;
     {
         let mut tx = begin(db.db(), h).await;
-        for (name, shown, hidden) in [("over", 1005, 3), ("under", 998, 5)] {
+        for (name, shown, hidden) in [("over", 1005, 3), ("at", 1000, 3), ("under", 999, 5)] {
             let folder = linked_folder(&mut tx, &alice, space, root, name).await;
             sqlx::query(
                 "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
@@ -546,8 +547,9 @@ async fn a_count_stops_at_a_thousand_with_hidden_names_counted_apart() {
 
     let said = counts(&ctx, &alice, root).await;
 
-    assert_eq!(said["over"], Some((1000, 3)));
-    assert_eq!(said["under"], Some((998, 5)));
+    assert_eq!(said["over"], Some((1000, None)));
+    assert_eq!(said["at"], Some((1000, None)));
+    assert_eq!(said["under"], Some((999, Some(5))));
 }
 
 #[tokio::test]
@@ -586,7 +588,7 @@ async fn someone_who_may_see_only_a_subfolder_learns_nothing_about_its_parent() 
     let said = counts(&ctx, &bob, shared).await;
     assert_eq!(
         said.into_iter().collect::<Vec<_>>(),
-        [("inner".to_owned(), Some((1, 0)))]
+        [("inner".to_owned(), Some((1, Some(0))))]
     );
 }
 
@@ -620,5 +622,5 @@ async fn an_empty_mounted_folder_gives_no_number() {
     let said = counts(&ctx, &alice, root).await;
 
     assert_eq!(said["unread"], None);
-    assert_eq!(said["read"], Some((1, 0)));
+    assert_eq!(said["read"], Some((1, Some(0))));
 }

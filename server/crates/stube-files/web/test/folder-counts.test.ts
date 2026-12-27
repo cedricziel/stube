@@ -23,7 +23,8 @@ const holding = (id: number, name: string, shown: number, hidden = 0): FileNode 
 const MANY = holding(3, "Many", 128, 2);
 const ONE = holding(4, "One", 1);
 const NONE = holding(5, "None", 0, 3);
-const FULL = holding(6, "Full", 1000, 3);
+// At the cap the server leaves the hidden entries uncounted.
+const FULL = { ...holding(6, "Full", 1000), child_count: { shown: 1000 } };
 const NEARLY = holding(7, "Nearly", 998, 5);
 const UNREAD = node(folderId(8), "Unread", { modified_at: "2026-07-12T10:00:00Z" });
 const ALL = [MANY, ONE, NONE, FULL, NEARLY, UNREAD];
@@ -82,6 +83,7 @@ describe("What a folder holds", () => {
     });
     expect(text(NONE, ".size")).toBe("3 items");
     expect(text(NEARLY, ".size")).toBe("999+ items");
+    expect(text(FULL, ".size")).toBe("999+ items");
   });
 
   it("follows_the_date_under_the_name", async () => {

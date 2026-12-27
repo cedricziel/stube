@@ -37,7 +37,7 @@ export interface FileNode {
    * What a folder holds, without and with a leading dot; only a listing says it. Each number
    * stops at 1000, which means 1000 or more.
    */
-  readonly child_count?: { readonly shown: number; readonly hidden: number };
+  readonly child_count?: { readonly shown: number; readonly hidden?: number };
 }
 
 export interface Page<T> extends Paged<T> {

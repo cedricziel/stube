@@ -62,12 +62,17 @@ A list narrower than 560 px, and so every list in a window below that width, SHA
 
 ### Requirement: The listing counts what a folder holds
 
-A folder listing SHALL give each folder in it `child_count`: `shown` and `hidden`, its live entries without and with a leading dot, the trash left out, each stopping at 1000 for 1000 or more. No count SHALL cover anything the caller cannot open. An empty folder of an external mount SHALL have none.
+A folder listing SHALL give each folder in it `child_count`: `shown` and `hidden`, its live entries without and with a leading dot, the trash left out, each stopping at 1000 for 1000 or more. When `shown` is 1000, `hidden` SHALL be left out and not counted. No count SHALL cover anything the caller cannot open. An empty folder of an external mount SHALL have none.
 
 #### Scenario: A shared subfolder
 
 - **WHEN** a person may view only a subfolder
 - **THEN** they get counts for the folders in it and none for its parent
+
+#### Scenario: A very full folder
+
+- **WHEN** a folder holds 1000 or more entries without a leading dot
+- **THEN** its count has `shown` 1000 and no `hidden`
 
 #### Scenario: A mount not read yet
 

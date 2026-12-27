@@ -51,8 +51,10 @@ pub struct NodeItem {
 pub struct ChildCount {
     /// Entries whose name does not start with a dot.
     pub shown: u32,
-    /// Entries whose name starts with a dot.
-    pub hidden: u32,
+    /// Entries whose name starts with a dot. Left out once `shown` is at the cap: the total
+    /// is "that many or more" whatever they add, and counting them reads the whole folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<u32>,
 }
 
 impl ChildCount {

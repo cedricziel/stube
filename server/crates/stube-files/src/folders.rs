@@ -158,33 +158,35 @@ async fn count_children(
     if folders.is_empty() {
         return Ok(());
     }
-    let counts: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-        "SELECT p.id, \
-           (SELECT count(*) FROM (SELECT 1 FROM m_files.nodes n \
+    let counts: Vec<(Uuid, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT p.id, s.shown, \
+           CASE WHEN s.shown < $2 THEN \
+             (SELECT count(*) FROM (SELECT 1 FROM m_files.nodes n \
+                WHERE n.household_id = core.current_household() AND n.parent_id = p.id \
+                  AND n.trashed_at IS NULL AND n.name_key LIKE '.%' LIMIT $2) h) \
+           END \
+         FROM unnest($1::uuid[]) AS p(id) \
+         CROSS JOIN LATERAL (SELECT count(*) AS shown FROM (SELECT 1 FROM m_files.nodes n \
               WHERE n.household_id = core.current_household() AND n.parent_id = p.id \
-                AND n.trashed_at IS NULL AND n.name_key NOT LIKE '.%' LIMIT $2) s), \
-           (SELECT count(*) FROM (SELECT 1 FROM m_files.nodes n \
-              WHERE n.household_id = core.current_household() AND n.parent_id = p.id \
-                AND n.trashed_at IS NULL AND n.name_key LIKE '.%' LIMIT $2) h) \
-         FROM unnest($1::uuid[]) AS p(id)",
+                AND n.trashed_at IS NULL AND n.name_key NOT LIKE '.%' LIMIT $2) l) s",
     )
     .bind(&folders)
     .bind(i64::from(ChildCount::CAP))
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let counts: HashMap<Uuid, (i64, i64)> = counts
+    let counts: HashMap<Uuid, (i64, Option<i64>)> = counts
         .into_iter()
         .map(|(id, shown, hidden)| (id, (shown, hidden)))
         .collect();
     let capped = |n: i64| u32::try_from(n).unwrap_or(ChildCount::CAP);
     for (id, item) in items {
         if let Some(&(shown, hidden)) = counts.get(id)
-            && (item.origin != "external" || shown + hidden > 0)
+            && (item.origin != "external" || shown + hidden.unwrap_or(0) > 0)
         {
             item.child_count = Some(ChildCount {
                 shown: capped(shown),
-                hidden: capped(hidden),
+                hidden: hidden.map(capped),
             });
         }
     }
@@ -347,8 +349,8 @@ pub fn routes() -> Vec<RouteSpec> {
             "The live children of a folder. A folder among them carries `child_count`: \
              `shown` counts its entries whose name does not start with a dot, `hidden` those \
              whose name does, both without the trash. Each stops at 1000, which means 1000 \
-             or more; add them for a total that includes hidden entries, and read a sum of \
-             1000 or more the same way. An empty folder of an external mount has no \
+             or more; `hidden` is left out when `shown` is 1000. Add them for a total that \
+             includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no \
              `child_count`.",
         ))
         .tag("files")
