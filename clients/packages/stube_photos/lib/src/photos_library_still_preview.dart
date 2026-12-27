@@ -262,6 +262,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     this.backLabel = 'Back to Library',
     this.viewOnly = false,
     this.removal,
+    this.onSetCover,
     this.notice,
     this.attribution,
     this.onMove,
@@ -340,6 +341,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// Offers "Remove from album" when set.
   final AlbumPhotoRemoval? removal;
+
+  /// Offers "Set as album cover" under More actions of a photo that can leave its album.
+  final VoidCallback? onSetCover;
 
   /// A short word from the viewer's owner over the photo, such as that more photos are loading.
   final String? notice;
@@ -1344,6 +1348,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     MenuAnchor(
       childFocusNode: _moreFocus,
       menuChildren: [
+        if (widget.onSetCover case final setCover?)
+          MenuItemButton(
+            onPressed: setCover,
+            child: const Text('Set as album cover'),
+          ),
         if (!widget.viewOnly)
           MenuItemButton(
             onPressed: _chooseAlbum,

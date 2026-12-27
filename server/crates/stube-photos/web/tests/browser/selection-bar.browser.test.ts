@@ -16,7 +16,8 @@ afterEach(async () => {
 
 const photo = (n: number) => ({
   id: `stube:photos:asset:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`,
-  taken_local: "2026-09-12 10:00:00.0",
+  // Its own minute: a tile's label must stay unique, or a click on it can match the others.
+  taken_local: `2026-09-12 10:${String(n % 60).padStart(2, "0")}:00.0`,
   w: 320,
   h: 240,
   kind: "photo",
