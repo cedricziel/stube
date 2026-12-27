@@ -1,6 +1,7 @@
 //! Check evaluation (design D5): expand the principal into its subject set, then walk
 //! the object's permission graph. Every error denies.
 
+use crate::declines::not_left;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -525,6 +526,30 @@ impl Engine {
         Ok(found.is_some())
     }
 
+    /// Whether `object` has a tuple of `relation` naming `subject`.
+    pub(crate) async fn has_relation(
+        &self,
+        tx: &mut HouseholdTx,
+        object: &ObjectRef,
+        relation: &str,
+        subject: &SubjectRef,
+    ) -> Result<bool, AuthzError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+                AND relation = $4 AND subject_type = $5 AND subject_id = $6)",
+        )
+        .bind(tx.household().uuid())
+        .bind(&object.type_name)
+        .bind(object.id)
+        .bind(relation)
+        .bind(&subject.type_name)
+        .bind(subject.id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(internal)
+    }
+
     /// Whether an unexpired tuple of `object` names exactly `subject`, behind
     /// `Authz::has_subject`.
     ///
@@ -803,27 +828,33 @@ struct Walk<'s> {
 /// One probe: an unexpired tuple on the object with one of the relations naming a
 /// subject in the set.
 /// It yields the longest-lived granting tuple's expiry: any one of them grants.
-const DIRECT_LIVE: &str = "SELECT true, expires_at FROM core.authz_tuples \
+const DIRECT_LIVE: &str = concat!(
+    "SELECT true, expires_at FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
-    ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8))",
+    not_left!("$6"),
+    " ORDER BY expires_at DESC NULLS FIRST LIMIT 1"
+);
 
 /// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
-const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+const DIRECT_WITH_REMOVED: &str = concat!(
+    "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp())) \
-    OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+    not_left!("$6"),
+    ") OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > removed_at)), NULL::timestamptz";
+      AND (expires_at IS NULL OR expires_at > removed_at)), NULL::timestamptz"
+);
 
 /// The objects the unexpired direct tupleset tuples of the object point at.
 const TUPLESET_LIVE: &str = "SELECT subject_type, subject_id, expires_at FROM core.authz_tuples \
@@ -1057,13 +1088,16 @@ impl Walk<'_> {
 }
 
 /// [`DIRECT_LIVE`], also naming the tuple that grants, for an explanation.
-const DIRECT_TRACE: &str = "SELECT id, expires_at FROM core.authz_tuples \
+const DIRECT_TRACE: &str = concat!(
+    "SELECT id, expires_at FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
-    ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8))",
+    not_left!("$6"),
+    " ORDER BY expires_at DESC NULLS FIRST LIMIT 1"
+);
 
 /// One evaluation that records every node instead of short-circuiting or memoising.
 struct TraceWalk<'s> {

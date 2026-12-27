@@ -279,6 +279,10 @@ class CoreApi {
   /// getUiManifest
   Future<void> getUiManifest() => _client.get<void>('/api/v1/ui/manifest');
 
+  /// leaveShare
+  Future<void> leaveShare({required String id}) =>
+      _client.post<void>('/api/v1/shares/${id}/leave');
+
   /// listAppPasswords
   Future<void> listAppPasswords() =>
       _client.get<void>('/api/v1/me/app-passwords');

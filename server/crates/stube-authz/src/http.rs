@@ -342,6 +342,7 @@ pub fn contribute(
             crate::events::SHARE_CREATED,
             crate::events::SHARE_UPDATED,
             crate::events::SHARE_DELETED,
+            crate::events::SHARE_LEFT,
         ] {
             contributions.add(stube_sdk::EventType::new(type_));
         }
