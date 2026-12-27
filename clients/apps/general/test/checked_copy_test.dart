@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -16,6 +17,7 @@ const nested = 'stube:files:folder:00000000-0000-4000-8000-000000000003';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late DesktopFolder source;
+  late http.Client server;
   late List<String> calls;
   late bool corrupt, denied, active, changed, stop;
   setUp(() {
@@ -26,7 +28,7 @@ void main() {
     source = DesktopFolder(
       baseUrl: Uri.https('example.org'),
       isCurrent: () => active,
-      httpClient: MockClient((req) async {
+      httpClient: server = MockClient((req) async {
         expect(req.method, 'GET');
         final path = req.url.path;
         if (path.endsWith('/content')) {
@@ -102,8 +104,96 @@ void main() {
           },
         );
   });
-  Future<String> run() async =>
-      checkedCopy(source, (await source.folders()).single, () => active);
+  Future<String> run() async => checkedCopy(
+    source,
+    (await source.folders()).single,
+    () => active,
+    CheckedCopyLifetime(),
+  );
+  for (final stall in ['listing', 'download before headers', 'download body']) {
+    testWidgets('stops a stalled $stall', (tester) async {
+      final download = stall != 'listing';
+      final streaming = stall == 'download body';
+      final lifetime = CheckedCopyLifetime();
+      final reply = Completer<void>();
+      final body = streaming ? StreamController<List<int>>() : null;
+      var aborted = false;
+      final stalled = DesktopFolder(
+        baseUrl: Uri.https('example.org'),
+        isCurrent: () => !lifetime.stopped,
+        httpClient: MockClient.streaming((request, _) async {
+          final path = request.url.path;
+          if (download
+              ? path.endsWith('/content')
+              : path.contains(nested.split(':').last)) {
+            if (request case http.Abortable(:final abortTrigger?)) {
+              unawaited(
+                abortTrigger.then((_) {
+                  aborted = true;
+                }),
+              );
+            }
+            if (body != null) return http.StreamedResponse(body.stream, 200);
+            await reply.future;
+          }
+          return server.send(http.Request('GET', request.url));
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: CheckedCopyPage(
+            source: stalled,
+            active: () => !lifetime.stopped,
+            lifetime: lifetime,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Trip'));
+      await tester.pump();
+      expect(calls.last, download ? 'create' : 'enter');
+      if (download) {
+        if (body != null) expect(body.hasListener, isTrue);
+        lifetime.stop();
+      } else {
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      await tester.pump();
+      expect(aborted, isTrue);
+      expect(calls, [
+        'choose',
+        'enter',
+        if (download) ...['create', 'close'],
+        'leave',
+        'finish',
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: CheckedCopyPage(
+            source: source,
+            active: () => active,
+            lifetime: CheckedCopyLifetime(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Trip'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1 verified'), findsOneWidget);
+      final completed = calls.toList();
+      reply.complete();
+      if (body != null) {
+        expect(body.hasListener, isFalse);
+        body.add([1]);
+        unawaited(body.close());
+      }
+      await tester.pump();
+      expect(calls, completed);
+    });
+  }
   test('checks reopened nested files', () async {
     expect(await run(), contains('1 verified'));
     expect(calls, [
@@ -142,7 +232,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
-        home: CheckedCopyPage(source: source, active: () => active),
+        home: CheckedCopyPage(
+          source: source,
+          active: () => active,
+          lifetime: CheckedCopyLifetime(),
+        ),
       ),
     );
     await tester.pumpAndSettle();

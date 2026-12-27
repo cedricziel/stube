@@ -24,3 +24,8 @@ Hub on Mac SHALL offer a destination picker for a managed direct Home folder, di
 
 - **WHEN** a listing or read returns HTTP 404 with type `urn:stube:problem:not-found` or the account route expires
 - **THEN** denied bytes never count and no further work continues under another account
+
+#### Scenario: Stop a stalled copy
+
+- **WHEN** the member leaves the route or changes accounts while a listing or download stalls
+- **THEN** Hub cancels the request and releases the destination without waiting for the server, and late responses cannot write to or close a subsequent copy

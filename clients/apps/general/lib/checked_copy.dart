@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,14 +10,53 @@ import 'package:stube_ui/stube_ui.dart';
 
 const _disk = MethodChannel('dev.stube.general/checked');
 
+/// One account route, with at most one network operation in flight.
+final class CheckedCopyLifetime {
+  Completer<void>? _pending;
+  bool _stopped = false;
+
+  /// A retired route can never resume, even after a failed account switch.
+  bool get stopped => _stopped;
+
+  /// Wake the traversal so its own finally blocks release the native stack.
+  void stop() {
+    if (_stopped) return;
+    _stopped = true;
+    _pending?.complete();
+  }
+
+  Completer<void> _begin() {
+    if (_stopped) throw StateError('Stopped');
+    return _pending = Completer<void>();
+  }
+
+  Future<List<FilesNode>> _listing(
+    Future<List<FilesNode>> Function(Future<void>) read,
+  ) async {
+    final abort = _begin();
+    try {
+      return await Future.any([
+        read(abort.future),
+        abort.future.then<List<FilesNode>>((_) => throw StateError('Stopped')),
+      ]);
+    } finally {
+      _pending = null;
+    }
+  }
+
+  Future<List<FilesNode>> _folders(DesktopFolder source) =>
+      _listing((abort) => source.folders(abortTrigger: abort));
+}
+
 /// Copy only while the account route that opened the picker remains current.
 Future<String> checkedCopy(
   DesktopFolder source,
   FilesNode folder,
   bool Function() active,
+  CheckedCopyLifetime lifetime,
 ) async {
   void check() {
-    if (!active()) throw StateError('Stopped');
+    if (lifetime.stopped || !active()) throw StateError('Stopped');
   }
 
   Future<T?> disk<T>(String method, [Object? value]) {
@@ -30,8 +71,21 @@ Future<String> checkedCopy(
   Future<void> save(FilesNode item, String path) async {
     await disk<void>('create', item.name);
     try {
-      await for (final chunk in source.original(item)) {
-        await disk<void>('append', Uint8List.fromList(chunk));
+      check();
+      final abort = lifetime._begin();
+      final chunks = StreamIterator(
+        source.original(item, abortTrigger: abort.future),
+      );
+      // Cancel wakes moveNext even if the socket never closes. An append
+      // already on the native channel still finishes before close.
+      abort.future.then((_) => chunks.cancel()).ignore();
+      try {
+        while (await chunks.moveNext()) {
+          await disk<void>('append', Uint8List.fromList(chunks.current));
+        }
+      } finally {
+        lifetime._pending = null;
+        chunks.cancel().ignore();
       }
       await disk<void>('reopen');
       final hash = Blake3Hasher();
@@ -50,8 +104,11 @@ Future<String> checkedCopy(
     }
   }
 
+  Future<List<FilesNode>> listing(String id) =>
+      lifetime._listing((abort) => source.contents(id, abortTrigger: abort));
+
   Future<void> visit(FilesNode parent, String prefix) async {
-    final items = await source.contents(parent.id);
+    final items = await listing(parent.id);
     for (final item in items) {
       check();
       final path = '$prefix${item.name}';
@@ -82,7 +139,7 @@ Future<String> checkedCopy(
       }
     }
     check();
-    final after = await source.contents(parent.id);
+    final after = await listing(parent.id);
     Object signature(FilesNode n) =>
         (n.id, n.name, n.managed, n.blake3, n.contentVersion);
     if (!listEquals(
@@ -97,9 +154,8 @@ Future<String> checkedCopy(
   if (name == null) return 'No copy made.';
   try {
     check();
-    if (!(await source.folders()).any(
-      (n) => n.id == folder.id && n.name == folder.name,
-    )) {
+    if (!(await lifetime._folders(source))
+        .any((n) => n.id == folder.id && n.name == folder.name)) {
       throw const FormatException();
     }
     await visit(folder, '${folder.name}/');
@@ -122,6 +178,7 @@ class CheckedCopyPage extends StatefulWidget {
   const CheckedCopyPage({
     required this.source,
     required this.active,
+    required this.lifetime,
     super.key,
   });
 
@@ -131,21 +188,36 @@ class CheckedCopyPage extends StatefulWidget {
   /// Whether this route can still access that household.
   final bool Function() active;
 
+  /// Ends when the account changes or the route closes.
+  final CheckedCopyLifetime lifetime;
+
   @override
   State<CheckedCopyPage> createState() => _CheckedCopyPageState();
 }
 
 class _CheckedCopyPageState extends State<CheckedCopyPage> {
-  late final _folders = widget.source.folders();
+  late final _folders = widget.lifetime._folders(widget.source);
+
+  @override
+  void dispose() {
+    widget.lifetime.stop();
+    super.dispose();
+  }
+
   String? _report;
   bool _busy = false;
-  bool _active() => mounted && widget.active();
+  bool _active() => mounted && !widget.lifetime.stopped && widget.active();
 
   Future<void> _copy(FilesNode folder) async {
     if (_busy || !_active()) return;
     setState(() => _busy = true);
     try {
-      _report = await checkedCopy(widget.source, folder, _active);
+      _report = await checkedCopy(
+        widget.source,
+        folder,
+        _active,
+        widget.lifetime,
+      );
     } on Object {
       _report = 'Copy interrupted. Check the destination for partial files.';
     }

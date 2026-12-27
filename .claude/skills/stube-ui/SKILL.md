@@ -187,7 +187,7 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 ## Mac checked copies
 
-Keep Settings → Checked folder copy on the signed-in account route. Use DesktopFolder.contents and original for paged listings and streamed reads. Verify reopened bytes through the checked channel. Keep the picker grant and local files separate from offline pairing.
+Keep Settings → Checked folder copy on the signed-in account route. Use DesktopFolder.contents and original for paged listings and streamed reads. Pass the route lifetime’s abort trigger through listings and downloads. Stop it on account changes and route exit so only the traversal unwinds the native stack. Verify reopened bytes through the checked channel. Keep the picker grant and local files separate from offline pairing.
 
 ## Mac offline folder
 

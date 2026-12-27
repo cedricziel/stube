@@ -154,38 +154,50 @@ final class DesktopFolder {
   }
 
   /// List direct managed folders in Home.
-  Future<List<FilesNode>> folders() async {
+  Future<List<FilesNode>> folders({Future<void>? abortTrigger}) async {
     _check();
-    final result = await choices(_client, guard: _check);
+    final result = await choices(
+      _client,
+      guard: _check,
+      abortTrigger: abortTrigger,
+    );
     _check();
     return result.where((node) => safeName(node.name)).toList();
   }
 
   /// Read every page of a folder for a one-time recursive copy.
-  Future<List<FilesNode>> contents(String folder) async {
+  Future<List<FilesNode>> contents(
+    String folder, {
+    Future<void>? abortTrigger,
+  }) async {
     _check();
     final items = await children(
       FilesBackupClient(_client),
       folder,
       guard: _check,
+      abortTrigger: abortTrigger,
     );
     _check();
     return items;
   }
 
   /// Stream a managed original without the offline editor's size limit.
-  Stream<List<int>> original(FilesNode node) async* {
+  Stream<List<int>> original(
+    FilesNode node, {
+    Future<void>? abortTrigger,
+  }) async* {
     _check();
     if (!node.managed || node.kind != 'file') {
       throw ArgumentError('Expected managed file');
     }
     final stream = await _client.getStream(
       '/api/files/v1/files/${node.id.split(':').last}/content',
+      abortTrigger: abortTrigger,
     );
-    await for (final chunk in stream) {
+    yield* stream.map((chunk) {
       _check();
-      yield chunk;
-    }
+      return chunk;
+    });
   }
 
   /// Bind a single Send to the displayed copy and a fresh Home listing.

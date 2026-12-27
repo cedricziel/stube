@@ -149,6 +149,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
   Route<void>? _accountRoute;
+  CheckedCopyLifetime? _copyLifetime;
   Route<void>? _modulesRoute;
   Route<void>? _linkRoute;
   NavigatorState? _navigator;
@@ -223,7 +224,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   @override
+  void didUpdateWidget(ModuleShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.session, oldWidget.session)) _copyLifetime?.stop();
+  }
+
+  @override
   void dispose() {
+    _copyLifetime?.stop();
     WidgetsBinding.instance.removeObserver(this);
     widget.incomingLinks?.removeListener(_linksChanged);
     _modules.removeListener(_linksChanged);
@@ -474,10 +482,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         !_signingOut &&
         _switching == null &&
         (household == null || _isCurrentHousehold(household.id));
-    bool copying() => current() && home != null && _isCurrentHousehold(home);
+    final lifetime = _copyLifetime = copy ? CheckedCopyLifetime() : null;
+    bool copying() =>
+        lifetime != null &&
+        !lifetime.stopped &&
+        current() &&
+        home != null &&
+        _isCurrentHousehold(home);
     route = MaterialPageRoute<void>(
-      builder: (context) => copy
+      builder: (context) => lifetime != null
           ? CheckedCopyPage(
+              lifetime: lifetime,
               source: DesktopFolder.forSession(
                 session,
                 httpClient: widget.httpClient,
@@ -517,7 +532,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _accountRoute = route;
     unawaited(
       navigator.push(route).whenComplete(() {
-        if (_accountRoute == route) _accountRoute = null;
+        lifetime?.stop();
+        if (_accountRoute == route) {
+          _accountRoute = null;
+          _copyLifetime = null;
+        }
       }),
     );
   }
@@ -896,9 +915,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return message;
   }
 
-  /// Drops every link that waits, is being checked or waits for the person to review, from either
-  /// intake: the household or account it was meant for is going away.
-  void _dropLinks() {
+  /// Stop work tied to the departing household or account.
+  void _dropAccountWork() {
+    _copyLifetime?.stop();
     _searchQuery = '';
     _intakeRun++;
     widget.incomingLinks?.clear();
@@ -1179,7 +1198,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<void> _endSession(AccountSession session) async {
-    _dropLinks();
+    _dropAccountWork();
     _retireMounts();
     final custom = widget.onAuthenticationFailure;
     if (custom != null) return custom(session);
@@ -1230,7 +1249,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
-    _dropLinks();
+    _dropAccountWork();
     _generation++;
     _retireMounts(notify: false);
     setState(() => _switching = target);
@@ -1380,7 +1399,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onSignedOut: widget.onSignedOut,
       onSigningOutChanged: (busy) {
         if (busy) {
-          _dropLinks();
+          _dropAccountWork();
           _retireMounts(notify: false);
         }
         setState(() => _signingOut = busy);
