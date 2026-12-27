@@ -38,6 +38,7 @@ class StubeClient {
     required this.baseUrl,
     http.Client? httpClient,
     this.bearerToken,
+    this.defaultAbortTrigger,
     this.auth,
   }) : _http = httpClient ?? http.Client();
 
@@ -50,6 +51,9 @@ class StubeClient {
   /// Refreshes the access token on a 401 `unauthenticated` and reacts to
   /// `step-up-required`; when set, it supplies the bearer token.
   final AuthHandler? auth;
+
+  /// Cancels requests without a more specific per-operation trigger.
+  final Future<void>? defaultAbortTrigger;
 
   final http.Client _http;
 
@@ -224,6 +228,7 @@ class StubeClient {
     int? contentLength,
     Future<void>? abortTrigger,
   }) async {
+    abortTrigger ??= defaultAbortTrigger;
     final uri = _sameOriginUri(path);
     for (final name in headers.keys) {
       if (_reservedHeaders.contains(name.toLowerCase())) {
@@ -347,6 +352,7 @@ class StubeClient {
     bool streamResponse = false,
     Future<void>? abortTrigger,
   }) async {
+    abortTrigger ??= defaultAbortTrigger;
     final uri = _uri(path, query);
     final unsafe = method != 'GET';
     // One key for the whole call, so a retry after a refresh is the same
@@ -430,6 +436,8 @@ class StubeClient {
           return null as T;
         }
         return decoded as T;
+      } on http.RequestAbortedException {
+        rethrow;
       } on http.ClientException {
         if (unsafe && !transportRetried) {
           transportRetried = true;

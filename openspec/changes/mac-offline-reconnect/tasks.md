@@ -56,5 +56,8 @@ Regression coverage for 5.1 includes `renamedRollbackEdit` and `saveDuringFinalS
 
 ## 6. Reconnect while Hub is open
 
-- [ ] 6.1 Fail `foreground_and_reconnect_coalesce`, `stop_cancels_queued_pass` and `former_member_cannot_resume`. Schedule one authorized pass per binding and document foreground limits.
+Land 6.1a and 6.1b in dependency order as separate PRs.
+
+- [x] 6.1a Fail `foreground_and_reconnect_coalesce`, `stop_cancels_queued_pass`, `former_member_cannot_resume`, `manual_and_reconnect_coalesce`, `idle_page_receives_on_reconnect`, `opening_page_aborts_stalled_reconnect` and `stop_during_reconnect`. Share one authorized receive-only pass per binding between manual and foreground checks.
+- [ ] 6.1b Fail `foreground_checks_paired_folder_outside_settings`, `reconnect_during_review_never_sends` and `old_household_cannot_resume`. Connect foreground and network recovery signals to the active account and document foreground limits.
 - [ ] 6.2 Fail `mac_conflict_visible_to_owner_only`. Verify REST, MCP, web and embedded Files observations and denial with synthetic data. Record real Mac offline restart, reconnect, Finder and second-client evidence separately on #1824. Run focused Rust, Dart, native and web tests, make check, visual and spec checks, verify and all applicable required CI.
