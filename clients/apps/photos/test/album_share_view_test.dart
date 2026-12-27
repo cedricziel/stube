@@ -272,7 +272,7 @@ void main() {
       final share = find.bySemanticsLabel('Share: $name');
       await open(tester, sharing: roles, filledByBackup: (_) => pending.future);
 
-      expect(find.text('Only you'), findsOneWidget);
+      expect(find.text('Not shared with anyone at home'), findsOneWidget);
       expect(warning, findsNothing);
       if (share.evaluate().isNotEmpty) await tap(tester, share);
       expect(roles.sent, isEmpty);

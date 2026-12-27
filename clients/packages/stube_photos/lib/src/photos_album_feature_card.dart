@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_people_initials.dart';
+
 /// One album large across the grid: its cover edge to edge, with who it is
 /// shared with, the title and the count on a dark fade at the bottom.
 ///
@@ -133,30 +135,7 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
                                 ),
                               ),
                               // The words above name them already.
-                              ExcludeSemantics(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: tokens.space1,
-                                  children: [
-                                    for (final name
-                                        in people
-                                            .where((name) => name.isNotEmpty)
-                                            .take(3))
-                                      CircleAvatar(
-                                        radius: tokens.space4,
-                                        backgroundColor:
-                                            theme.colorScheme.primaryContainer,
-                                        foregroundColor: theme
-                                            .colorScheme
-                                            .onPrimaryContainer,
-                                        child: Text(
-                                          name.characters.first.toUpperCase(),
-                                          textScaler: TextScaler.noScaling,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
+                              PhotosPeopleInitials(people),
                             ],
                           ),
                         ),
