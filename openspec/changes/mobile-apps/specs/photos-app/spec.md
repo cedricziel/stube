@@ -657,7 +657,8 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **THEN** its cover, read as the preview, reaches from the top of the window under the status bar to about 250 down, with the album's name and, once all items are loaded, the days they were taken and their number on a shade that keeps white words readable over a white picture
 - **AND** Back, Share where the person owns the album, and More actions lie on the cover, each on its own dark disc that keeps its icon at 3:1 over a white picture, with only a short shade behind the status bar; every other action of the album is in More actions
 - **AND** scrolling shrinks the cover into a bar with Back, the name, Share and More actions
-- **AND** a row below the cover says who the album is shared with, or Shared by with the owner's name, or Only you, with up to three initials, and offers Add where the person may add; Add is then not in More actions
+- **AND** a row below the cover says who the album is shared with, or Shared by with the owner's name, or Not shared with anyone at home, with up to three initials, and offers Add where the person may add; Add is then not in More actions
+- **AND** where the audience cannot be read, the row says Shared if the list said so and sharing was not opened since, and otherwise no words; the app never says an album is not shared unless the server's audience says so
 - **AND** an album without a cover, or whose cover cannot be read, shows the same on the accent surface, and large text makes the cover taller instead of cutting words
 
 #### Scenario: The bar follows its own tab

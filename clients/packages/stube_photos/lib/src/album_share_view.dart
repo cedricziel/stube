@@ -516,7 +516,9 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       StubeSettingsGroup(
         title: 'Who can see it',
         children: [
-          if (shares.isEmpty) const ListTile(title: Text('Only you')),
+          // Guest links are not listed here, so this speaks for home alone.
+          if (shares.isEmpty)
+            const ListTile(title: Text('Not shared with anyone at home')),
           for (final share in shares)
             _sharedRow(
               share,

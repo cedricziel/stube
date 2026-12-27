@@ -54,6 +54,7 @@ void main() {
     List<String>? accounts = const [],
     bool everyone = false,
     bool shared = false,
+    bool Function()? audienceFails,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -102,6 +103,7 @@ void main() {
         });
       }
       if (path.endsWith('/albums/${_album.split(':').last}')) {
+        if (audienceFails?.call() ?? false) return http.Response('', 503);
         return json({
           if (accounts != null)
             'audience': {
@@ -376,7 +378,7 @@ void main() {
   });
 
   for (final (name, accounts, everyone, words, initials) in [
-    ('nobody', <String>[], false, 'Only you', <String>[]),
+    ('nobody', <String>[], false, 'Not shared with anyone at home', <String>[]),
     (
       'two_people',
       ['jonas', 'ilse'],
@@ -440,7 +442,7 @@ void main() {
   testWidgets('the_row_follows_a_change_in_sharing', (tester) async {
     final accounts = <String>[];
     await open(tester, accounts: accounts);
-    expect(inRow(find.text('Only you')), findsOneWidget);
+    expect(inRow(find.text('Not shared with anyone at home')), findsOneWidget);
     await tester.tap(find.byTooltip('Share album Summer by the lake'));
     await settle(tester);
     accounts.add('kim');
@@ -450,6 +452,40 @@ void main() {
     await settle(tester);
     expect(inRow(find.text('Shared with Kim')), findsOneWidget);
   });
+
+  // Words that say nobody else sees the album may only come from the server.
+  final notShared = find.textContaining('Not shared');
+
+  testWidgets('a_failed_read_after_sharing_claims_nothing', (tester) async {
+    var fails = false;
+    await open(tester, audienceFails: () => fails);
+    await tester.tap(find.byTooltip('Share album Summer by the lake'));
+    await settle(tester);
+    fails = true;
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.arrow_back).last);
+    await settle(tester);
+    expect(notShared, findsNothing);
+    // What the person may do is still offered.
+    expect(add, findsOneWidget);
+  });
+
+  for (final (name, shared, words) in [
+    ('shared', true, 'Shared'),
+    ('not_known_to_be_shared', false, null),
+  ]) {
+    testWidgets('an_audience_that_cannot_be_read_of_an_album_$name', (
+      tester,
+    ) async {
+      await open(tester, shared: shared, audienceFails: () => true);
+      expect(notShared, findsNothing);
+      expect(
+        find.text('Shared'),
+        words == null ? findsNothing : findsOneWidget,
+      );
+    });
+  }
 
   testWidgets('a_wide_window_has_no_people_row', (tester) async {
     await open(tester, size: const Size(834, 1194), accounts: ['jonas']);

@@ -199,6 +199,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Who can see the album, when the account may add to it.
   AlbumAudience? _audience;
 
+  /// Whether [_audience] is what the last read said. An older answer still
+  /// says whether the person may add, but not who sees the album.
+  bool _audienceCurrent = false;
+  int _audienceReads = 0;
+
+  /// Whether sharing was open, after which the list's word on it is old.
+  bool _sharingSeen = false;
+
   /// The account that added each loaded photo; empty where the server does not say.
   final _addedBy = <String, String>{};
 
@@ -513,8 +521,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   Future<void> _readAudience() async {
     final session = widget.session;
+    final read = ++_audienceReads;
     bool current() =>
         mounted &&
+        read == _audienceReads &&
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     AlbumAudience? audience;
@@ -529,10 +539,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         widget.album.id,
       );
     } on Object {
-      // Adding is not offered; the album's own read says what is wrong with it.
+      // Nothing is claimed about who sees it; what the person may do stays.
+      if (current()) setState(() => _audienceCurrent = false);
+      return;
     }
     if (!current()) return;
-    setState(() => _audience = audience);
+    setState(() {
+      _audience = audience;
+      _audienceCurrent = audience != null;
+    });
     // They are named under the cover.
     if (audience != null && audience.accounts.isNotEmpty) {
       unawaited(_loadNames());
@@ -1296,7 +1311,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   void _closeSharing() {
-    setState(() => _sharing = false);
+    setState(() {
+      _sharing = false;
+      _sharingSeen = true;
+      _audienceCurrent = false;
+    });
     // The row names who can see it now.
     unawaited(_readAudience());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1678,29 +1697,32 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Who the album is shared with, and Add where the person may.
   Widget _peopleRow(StubeBarAction? add) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final audience = _audience;
+    final audience = _audienceCurrent ? _audience : null;
     final names = _names;
     final people = [
       if (_owned && audience != null && !audience.everyone && names != null)
         for (final id in audience.accounts) albumPersonName(names, id),
       if (!_owned) ?widget.ownerName,
     ];
-    final String words;
+    // Null where nothing is known.
+    final String? words;
     if (!_owned) {
       final owner = widget.ownerName;
       words = owner == null ? 'Shared with you' : 'Shared by $owner';
-    } else if (audience == null
-        ? !widget.album.shared
-        : !audience.everyone && audience.accounts.isEmpty) {
-      words = 'Only you';
+    } else if (audience == null) {
+      words = widget.album.shared && !_sharingSeen ? 'Shared' : null;
+    } else if (!audience.everyone && audience.accounts.isEmpty) {
+      // Guest links are not part of the audience.
+      words = 'Not shared with anyone at home';
     } else {
       words = albumSharedWith(audience, people);
     }
+    if (words == null && add == null) return const SizedBox.shrink();
     final who = Row(
       spacing: tokens.space2,
       children: [
         if (people.isNotEmpty) PhotosPeopleInitials(people),
-        Expanded(child: Text(words)),
+        Expanded(child: Text(words ?? '')),
       ],
     );
     final button = add == null
