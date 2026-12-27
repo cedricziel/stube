@@ -1,9 +1,11 @@
-//! Sending: one row in the caller's transaction, or nothing.
+//! Sending and reading: both happen in the caller's transaction, or not at all.
 
 use std::sync::Arc;
 
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::notify::{NewNotification, NotificationId, Notify, NotifyError, SendOutcome};
+use stube_sdk::notify::{
+    NewNotification, NotificationId, Notify, NotifyError, SendOutcome, SubjectRead,
+};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{BoxFuture, CORE_ID};
 use uuid::Uuid;
@@ -114,6 +116,28 @@ impl NotifyService {
     }
 }
 
+/// Marks what `read.recipient` has not read about `read.subject`, of the module's kinds.
+async fn mark_read(tx: &mut HouseholdTx, read: SubjectRead) -> Result<u64, NotifyError> {
+    // An empty module would match the kinds that start with a dot, and say nothing useful.
+    if read.module.is_empty() {
+        return Err(NotifyError::Invalid("module".to_owned()));
+    }
+    let household = tx.household();
+    let marked = sqlx::query(
+        "UPDATE core.notifications SET read_at = now() \
+         WHERE household_id = $1 AND account_id = $2 AND subject = $3 \
+         AND read_at IS NULL AND starts_with(kind, $4)",
+    )
+    .bind(household.uuid())
+    .bind(read.recipient.uuid())
+    .bind(read.subject.to_string())
+    .bind(format!("{}.", read.module))
+    .execute(tx.conn())
+    .await
+    .map_err(storage)?;
+    Ok(marked.rows_affected())
+}
+
 #[expect(clippy::needless_pass_by_value, reason = "used with `map_err`")]
 fn storage(error: sqlx::Error) -> NotifyError {
     NotifyError::Storage(error.to_string())
@@ -130,5 +154,13 @@ impl Notify for NotifyService {
         notification: NewNotification,
     ) -> BoxFuture<'a, Result<SendOutcome, NotifyError>> {
         Box::pin(self.deliver(tx, notification))
+    }
+
+    fn mark_subject_read<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        read: SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, NotifyError>> {
+        Box::pin(mark_read(tx, read))
     }
 }

@@ -864,7 +864,7 @@ mod tests {
         BlobError, BlobHash, BlobMeta, BlobRead, ByteRange, ByteStream, Grant, PutReceipt,
     };
     use crate::ids::AccountId;
-    use crate::notify::{NewNotification, NotifyError, SendOutcome};
+    use crate::notify::{NewNotification, NotifyError, SendOutcome, SubjectRead};
     use crate::{Manifest, Module};
 
     struct NoSealer;
@@ -1144,6 +1144,14 @@ mod tests {
         ) -> BoxFuture<'a, Result<SendOutcome, NotifyError>> {
             Box::pin(async { Ok(SendOutcome::Suppressed) })
         }
+
+        fn mark_subject_read<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: SubjectRead,
+        ) -> BoxFuture<'a, Result<u64, NotifyError>> {
+            Box::pin(async { Ok(0) })
+        }
     }
 
     fn notify_ctx(capabilities: &'static [Capability]) -> ModuleCtx {
@@ -1169,6 +1177,18 @@ mod tests {
                 capability: "notify",
             }
         );
+    }
+
+    #[test]
+    fn subject_read_is_bound_to_module_id() {
+        let bound = ModuleNotify::new("photos", Arc::new(Sends));
+        let subject = "stube:files:folder:0190aa00-0000-7000-8000-000000000001"
+            .parse()
+            .unwrap();
+        let mut read = SubjectRead::new(AccountId::new(), subject);
+        read.module = "files".to_owned();
+
+        assert_eq!(bound.bind(read).module, "photos");
     }
 
     #[test]

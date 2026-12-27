@@ -531,7 +531,8 @@ async fn admin_sees_disabled_without_surface() {
     assert_eq!(by_id("notes")["enabled"], true);
     assert_eq!(by_id("notes")["surface"]["nav"]["name"], "Notes");
     assert_eq!(by_id("tasks")["enabled"], false);
-    // A disabled module carries no surface, so an old name cannot leak.
+    // A disabled module carries no surface, but whoever manages it still reads its name.
+    assert_eq!(by_id("tasks")["name"], "Tasks");
     assert!(by_id("tasks").get("surface").is_none(), "{}", answer.body);
 }
 

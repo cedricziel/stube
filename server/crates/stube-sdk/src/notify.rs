@@ -275,6 +275,30 @@ impl From<NotifyError> for Problem {
     }
 }
 
+/// Somebody looked at `subject`: their notifications about it are done with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SubjectRead {
+    /// Whose notifications.
+    pub recipient: AccountId,
+    /// What they looked at.
+    pub subject: GlobalId,
+    /// The calling module, whose kinds alone change. `ctx.notify()` sets it.
+    pub module: String,
+}
+
+impl SubjectRead {
+    /// `recipient` looked at `subject`.
+    #[must_use]
+    pub const fn new(recipient: AccountId, subject: GlobalId) -> Self {
+        Self {
+            recipient,
+            subject,
+            module: String::new(),
+        }
+    }
+}
+
 /// The notification service, as a module reaches it through `ctx.notify()`.
 pub trait Notify: Send + Sync {
     /// Sends in the caller's transaction: nothing is stored unless it commits.
@@ -287,6 +311,18 @@ pub trait Notify: Send + Sync {
         tx: &'a mut HouseholdTx,
         notification: NewNotification,
     ) -> BoxFuture<'a, Result<SendOutcome, NotifyError>>;
+
+    /// Marks the recipient's unread notifications of the calling module's kinds about
+    /// the subject read, in the caller's transaction. Returns how many changed.
+    ///
+    /// # Errors
+    ///
+    /// [`NotifyError::Storage`].
+    fn mark_subject_read<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        read: SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, NotifyError>>;
 }
 
 /// [`Notify`] bound to the module that asked for it: it refuses another module's kinds
@@ -309,6 +345,11 @@ impl ModuleNotify {
         }
         notification.validate()
     }
+
+    pub(crate) fn bind(&self, mut read: SubjectRead) -> SubjectRead {
+        self.module.clone_into(&mut read.module);
+        read
+    }
 }
 
 impl std::fmt::Debug for ModuleNotify {
@@ -329,6 +370,14 @@ impl Notify for ModuleNotify {
             Ok(()) => self.notify.send(tx, notification),
             Err(error) => Box::pin(async { Err(error) }),
         }
+    }
+
+    fn mark_subject_read<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        read: SubjectRead,
+    ) -> BoxFuture<'a, Result<u64, NotifyError>> {
+        self.notify.mark_subject_read(tx, self.bind(read))
     }
 }
 

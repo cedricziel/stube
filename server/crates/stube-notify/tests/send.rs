@@ -1,4 +1,4 @@
-//! `Notify::send` against PostgreSQL (notifications-and-outbound tasks 15.2 and 16.3).
+//! `Notify::send` against PostgreSQL (notifications-and-outbound tasks 15.2, 16.3 and 16.5).
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
@@ -12,9 +12,11 @@ use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
 use stube_notify::{Catalog, NotifyService};
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::notify::{NewNotification, NotificationKind, Notify, NotifyError, SendOutcome};
+use stube_sdk::notify::{
+    NewNotification, NotificationKind, Notify, NotifyError, SendOutcome, SubjectRead,
+};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
-use stube_sdk::{AccountId, BoxFuture, HouseholdId, Problem};
+use stube_sdk::{AccountId, BoxFuture, GlobalId, HouseholdId, Problem};
 
 const KIND: &str = "photos.album-photos";
 
@@ -240,4 +242,101 @@ async fn notification_rows_of_other_household_are_invisible_under_rls() {
                 .unwrap();
         assert_eq!(visible, 0, "{table}");
     }
+}
+
+async fn unread(world: &World) -> Vec<(uuid::Uuid, String, String)> {
+    sqlx::query_as(
+        "SELECT account_id, kind, subject FROM core.notifications WHERE read_at IS NULL \
+         ORDER BY account_id, kind, subject",
+    )
+    .fetch_all(&world.admin)
+    .await
+    .unwrap()
+}
+
+fn album() -> GlobalId {
+    format!("stube:photos:album:{}", uuid::Uuid::now_v7())
+        .parse()
+        .unwrap()
+}
+
+fn read_by(recipient: AccountId, subject: GlobalId) -> SubjectRead {
+    let mut read = SubjectRead::new(recipient, subject);
+    "photos".clone_into(&mut read.module);
+    read
+}
+
+#[tokio::test]
+async fn subject_read_marks_only_that_recipient_subject_and_module() {
+    let world = world().await;
+    let ann = member(&world, world.household).await;
+    let ben = member(&world, world.household).await;
+    // `photos-extra` starts with the reading module's id and is another module.
+    let kinds = [KIND, "photos-extra.notice", "files.notice"];
+    let catalog: Catalog = kinds
+        .map(|kind| NotificationKind::new(kind, "news", "News"))
+        .into_iter()
+        .collect();
+    let service = NotifyService::new(catalog, Arc::new(Modules(true)));
+    let (seen, other) = (album(), album());
+    let mut tx = begin(&world, world.household).await;
+    for (recipient, kind, subject) in [
+        (ann, KIND, &seen),
+        (ann, KIND, &other),
+        (ann, "photos-extra.notice", &seen),
+        (ann, "files.notice", &seen),
+        (ben, KIND, &seen),
+    ] {
+        let mut notification = NewNotification::new(recipient, kind, "News");
+        notification.subject = Some(subject.clone());
+        service.send(&mut tx, notification).await.unwrap();
+    }
+
+    let marked = service
+        .mark_subject_read(&mut tx, read_by(ann, seen.clone()))
+        .await;
+
+    assert_eq!(marked, Ok(1));
+    tx.commit().await.unwrap();
+    let left = unread(&world).await;
+    assert_eq!(left.len(), 4, "{left:?}");
+    assert!(
+        !left.contains(&(ann.uuid(), KIND.to_owned(), seen.to_string())),
+        "{left:?}"
+    );
+}
+
+#[tokio::test]
+async fn rolled_back_subject_read_leaves_it_unread() {
+    let world = world().await;
+    let ann = member(&world, world.household).await;
+    let service = service(true);
+    let subject = album();
+    let mut tx = begin(&world, world.household).await;
+    let mut notification = notice(ann);
+    notification.subject = Some(subject.clone());
+    service.send(&mut tx, notification).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = begin(&world, world.household).await;
+    let marked = service
+        .mark_subject_read(&mut tx, read_by(ann, subject))
+        .await;
+    assert_eq!(marked, Ok(1));
+
+    drop(tx);
+
+    assert_eq!(unread(&world).await.len(), 1);
+}
+
+#[tokio::test]
+async fn subject_read_without_a_module_is_refused() {
+    let world = world().await;
+    let ann = member(&world, world.household).await;
+    let mut tx = begin(&world, world.household).await;
+
+    let marked = service(true)
+        .mark_subject_read(&mut tx, SubjectRead::new(ann, album()))
+        .await;
+
+    assert!(matches!(marked, Err(NotifyError::Invalid(_))), "{marked:?}");
 }

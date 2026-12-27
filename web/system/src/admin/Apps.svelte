@@ -10,8 +10,7 @@
 
   interface App {
     readonly id: string;
-    /** The nav name, kept after turning the app off, which drops its surface. */
-    name: string;
+    readonly name: string;
     enabled: boolean;
     /** Ids of the apps whose content this one may read. */
     readonly reads: readonly string[];
@@ -37,7 +36,7 @@
     );
     apps = items.map((m) => ({
       id: m.id,
-      name: m.surface?.nav?.name ?? m.id,
+      name: m.name ?? m.id,
       enabled: m.enabled,
       // `files/file` is read from Files: the type's prefix is the owning module.
       reads: [
@@ -48,22 +47,16 @@
     }));
   }
 
-  /** Current names, so a reader's line follows an app renamed by turning it on. */
   const nameOf = (id: string) => apps.find((a) => a.id === id)?.name ?? id;
 
   async function toggle(app: App, enabled: boolean): Promise<void> {
     saving.add(app.id);
     failure = null;
     try {
-      const { data } = await call<HouseholdModule | undefined>(
-        ctx.api,
-        "PUT",
-        path(app),
-        { body: { enabled }, signal: ctx.signal },
-      );
-      // Turning an app on brings back its surface and so its name.
-      const name = data?.surface?.nav?.name;
-      if (name) app.name = name;
+      await call(ctx.api, "PUT", path(app), {
+        body: { enabled },
+        signal: ctx.signal,
+      });
       ctx.toast(
         `${app.name} is ${enabled ? "on" : "off"}. Members' docks update when they next load Stube.`,
       );

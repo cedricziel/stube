@@ -4,7 +4,7 @@ Household managers in Hub can review the roster but need to leave the app to inv
 
 ## What Changes
 
-Offer a confirmed one-use member invitation in Household members. Let the person choose a recipient with the system share sheet.
+Offer a confirmed one-use member invitation in Household members. Let the person choose a recipient with the system share sheet. List pending invitations so a manager can revoke a link sent to the wrong person.
 
 ## Capabilities
 

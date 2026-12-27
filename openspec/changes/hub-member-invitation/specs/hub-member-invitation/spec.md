@@ -23,3 +23,23 @@ Hub SHALL offer the current household's owners and admins a confirmed member inv
 #### Scenario: Retry window elapsed
 - **WHEN** a manager retries after the gateway's 24-hour replay window
 - **THEN** Hub sends no request under the expired key and requires separate confirmation for a new invitation
+
+### Requirement: Revoke a pending invitation
+
+Hub SHALL show the current household's owners and admins the pending invitations without their links and let them revoke one after confirmation.
+
+#### Scenario: Revoke
+- **WHEN** a manager confirms revoking a pending invitation
+- **THEN** Hub revokes it and it leaves the list
+
+#### Scenario: No longer pending
+- **WHEN** the invitation was used, revoked or expired before the confirmation
+- **THEN** Hub says so and does not report a revocation
+
+#### Scenario: Lost reply
+- **WHEN** no confirmation arrives and the manager retries
+- **THEN** Hub reads the list again and reports only what it can confirm
+
+#### Scenario: Denied
+- **WHEN** listing or revoking returns HTTP 403 with problem type `urn:stube:problem:forbidden`
+- **THEN** Hub removes the list and offers no revocation

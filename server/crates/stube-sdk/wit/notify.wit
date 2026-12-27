@@ -28,4 +28,7 @@ interface notify-types {
 interface notify {                  // host import; needs the `notify` capability
   use notify-types.{new-notification, send-outcome, notify-error};
   send: func(notification: new-notification) -> result<send-outcome, notify-error>;
+  // Marks `recipient`'s unread notifications of the calling module about `subject` read
+  // and returns how many changed.
+  mark-subject-read: func(recipient: string, subject: string) -> result<u64, notify-error>;
 }
