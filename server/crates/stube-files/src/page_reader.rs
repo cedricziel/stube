@@ -57,6 +57,15 @@ pub trait ReadPage: Send + Sync + fmt::Debug {
         page: u32,
         cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
     ) -> BoxFuture<'a, Page>;
+
+    /// Whether the PDF has page `page`, without reading it; true when it cannot tell.
+    fn has_page<'a>(
+        &'a self,
+        input: &'a Path,
+        work: &'a Path,
+        page: u32,
+        cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    ) -> BoxFuture<'a, bool>;
 }
 
 /// `pdftoppm` and `tesseract`, run through the sandbox launcher.
@@ -107,20 +116,16 @@ impl SandboxReader {
         stube_sandbox::run(&self.runner, limits, cancelled, request).await
     }
 
-    async fn render_and_read(
+    /// Renders page `page` to `work/page.pgm`.
+    async fn render(
         &self,
         input: &Path,
         work: &Path,
         page: u32,
-        cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
-    ) -> Page {
-        let bitmap = work.join("page.pgm");
-        let text_dir = work.join("text");
+        cancelled: BoxFuture<'static, ()>,
+    ) -> Result<Vec<u8>, Failure> {
         // The bitmap of the page before must never be read as this one.
-        let _ = tokio::fs::remove_file(&bitmap).await;
-        if tokio::fs::create_dir_all(&text_dir).await.is_err() {
-            return Page::Busy;
-        }
+        let _ = tokio::fs::remove_file(work.join("page.pgm")).await;
         let number = page.to_string();
         let mut arguments = [
             "-q",
@@ -137,15 +142,28 @@ impl SandboxReader {
         .to_vec();
         arguments.push(input.to_string_lossy().into_owned());
         arguments.push(work.join("page").to_string_lossy().into_owned());
-        let rendered = self
-            .run(
-                RENDER_TIME,
-                BITMAP_BYTES,
-                cancelled(),
-                quiet(&self.pdftoppm, "page-image", input, work, arguments),
-            )
-            .await;
-        match rendered {
+        self.run(
+            RENDER_TIME,
+            BITMAP_BYTES,
+            cancelled,
+            quiet(&self.pdftoppm, "page-image", input, work, arguments),
+        )
+        .await
+    }
+
+    async fn render_and_read(
+        &self,
+        input: &Path,
+        work: &Path,
+        page: u32,
+        cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    ) -> Page {
+        let bitmap = work.join("page.pgm");
+        let text_dir = work.join("text");
+        if tokio::fs::create_dir_all(&text_dir).await.is_err() {
+            return Page::Busy;
+        }
+        match self.render(input, work, page, cancelled()).await {
             Ok(_) => {}
             Err(Failure::Exited(PAST_THE_END)) => return Page::End,
             Err(failure) => return failed(&failure),
@@ -179,6 +197,19 @@ impl ReadPage for SandboxReader {
         cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
     ) -> BoxFuture<'a, Page> {
         Box::pin(self.render_and_read(input, work, page, cancelled))
+    }
+
+    fn has_page<'a>(
+        &'a self,
+        input: &'a Path,
+        work: &'a Path,
+        page: u32,
+        cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let rendered = self.render(input, work, page, cancelled()).await;
+            !matches!(rendered, Err(Failure::Exited(PAST_THE_END)))
+        })
     }
 }
 

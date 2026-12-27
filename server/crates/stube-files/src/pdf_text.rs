@@ -460,7 +460,7 @@ async fn defer(
 static BUSY_STREAKS: Mutex<BTreeMap<Vec<u8>, u32>> = Mutex::new(BTreeMap::new());
 
 /// Counts a pause on `hash`; true when it is the [`BUSY_LIMIT`]th in a row, and starts over.
-fn note_busy(hash: &[u8]) -> bool {
+pub(crate) fn note_busy(hash: &[u8]) -> bool {
     let mut streaks = BUSY_STREAKS.lock().unwrap_or_else(PoisonError::into_inner);
     let count = streaks.entry(hash.to_vec()).or_insert(0);
     *count += 1;
@@ -472,7 +472,7 @@ fn note_busy(hash: &[u8]) -> bool {
 }
 
 /// Forgets the pauses on `hash`: something else happened to it.
-fn forget_busy(hash: &[u8]) {
+pub(crate) fn forget_busy(hash: &[u8]) {
     BUSY_STREAKS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -554,37 +554,49 @@ async fn read_text(
 
 #[derive(Debug, thiserror::Error)]
 #[error("a stored blob hash must be 32 bytes")]
-struct InvalidHash;
+pub(crate) struct InvalidHash;
 
-async fn copy_and_extract(
+/// What copying one stored PDF to scratch gave.
+pub(crate) enum Copied {
+    /// The copy and the private directory its programs write to, both absolute.
+    Ready(PathBuf, PathBuf),
+    /// The content does not start like a PDF: an age-encrypted file that merely carries a
+    /// `.pdf` name lands here.
+    NotPdf,
+    /// Larger than [`MAX_PDF_BYTES`].
+    TooBig,
+    /// The storage could not give the file.
+    Later,
+    /// Scratch is short.
+    Busy,
+}
+
+/// Copies the PDF in `body` to `source` in scratch and makes the work directory `output`.
+pub(crate) async fn copy_pdf(
     scratch: &dyn stube_sdk::scratch::Scratch,
     source: &str,
     output: &str,
     mut body: stube_sdk::ByteStream,
-    extract: &dyn Extract,
-    cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
-) -> Read {
+) -> Copied {
     const MAGIC: &[u8] = b"%PDF-";
     let mut head: Vec<u8> = Vec::new();
     while head.len() < MAGIC.len() {
         match body.next().await {
             Some(Ok(chunk)) => head.extend_from_slice(&chunk),
-            Some(Err(_)) => return Read::Later,
+            Some(Err(_)) => return Copied::Later,
             None => break,
         }
     }
     if !head.starts_with(MAGIC) {
-        // Never given to the extractor and never logged: an age-encrypted file that merely
-        // carries a `.pdf` name lands here.
-        return Read::Words(Status::NotPdf, String::new());
+        return Copied::NotPdf;
     }
     if stube_sdk::scratch::validate_rel_path(source).is_err()
         || scratch.usage().used >= scratch.usage().quota
     {
-        return Read::Busy;
+        return Copied::Busy;
     }
     let Ok(mut file) = scratch.create(source).await else {
-        return Read::Busy;
+        return Copied::Busy;
     };
     let mut written = 0_u64;
     let mut chunk = Some(bytes::Bytes::from(head));
@@ -592,24 +604,24 @@ async fn copy_and_extract(
         let Some(part) = chunk.take() else { break };
         written = written.saturating_add(u64::try_from(part.len()).unwrap_or(u64::MAX));
         if !i64::try_from(written).is_ok_and(|written| written <= MAX_PDF_BYTES) {
-            return Read::Words(Status::TooBig, String::new());
+            return Copied::TooBig;
         }
         if file.write_all(&part).await.is_err() {
-            return Read::Busy;
+            return Copied::Busy;
         }
         match body.next().await {
             Some(Ok(next)) => chunk = Some(next),
-            Some(Err(_)) => return Read::Later,
+            Some(Err(_)) => return Copied::Later,
             None => break,
         }
     }
     if file.flush().await.is_err() {
-        return Read::Busy;
+        return Copied::Busy;
     }
     drop(file);
     let work = scratch.dir().join(output);
     if tokio::fs::create_dir_all(&work).await.is_err() {
-        return Read::Busy;
+        return Copied::Busy;
     }
     #[cfg(unix)]
     {
@@ -618,14 +630,33 @@ async fn copy_and_extract(
             .await
             .is_err()
         {
-            return Read::Busy;
+            return Copied::Busy;
         }
     }
-    let Ok(input) = scratch.dir().join(source).canonicalize() else {
-        return Read::Busy;
-    };
-    let Ok(work) = work.canonicalize() else {
-        return Read::Busy;
+    match (
+        scratch.dir().join(source).canonicalize(),
+        work.canonicalize(),
+    ) {
+        (Ok(input), Ok(work)) => Copied::Ready(input, work),
+        _ => Copied::Busy,
+    }
+}
+
+async fn copy_and_extract(
+    scratch: &dyn stube_sdk::scratch::Scratch,
+    source: &str,
+    output: &str,
+    body: stube_sdk::ByteStream,
+    extract: &dyn Extract,
+    cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
+) -> Read {
+    let (input, work) = match copy_pdf(scratch, source, output, body).await {
+        Copied::Ready(input, work) => (input, work),
+        // Never given to the extractor and never logged.
+        Copied::NotPdf => return Read::Words(Status::NotPdf, String::new()),
+        Copied::TooBig => return Read::Words(Status::TooBig, String::new()),
+        Copied::Later => return Read::Later,
+        Copied::Busy => return Read::Busy,
     };
     match extract.extract(&input, &work, cancelled()).await {
         Raw::Output(bytes) => {
@@ -757,7 +788,7 @@ async fn job_run(slot: Slot, job: JobCtx, counts: Counts) -> JobOutcome {
     }
 }
 
-fn error_code(name: &'static str) -> ErrorCode {
+pub(crate) fn error_code(name: &'static str) -> ErrorCode {
     ErrorCode::new(name).unwrap_or(ErrorCode::PANICKED)
 }
 

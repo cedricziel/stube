@@ -11,12 +11,22 @@
 pub mod common;
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{begin, capture, household, migrated};
+use common::{
+    FakeBlobs, FixedSettings, RecordedJobs, begin, capture, context_with_services,
+    file_with_content, folder, household, migrated, space,
+};
 use stube_files::FilesConfig;
-use stube_files::page_reader::{Page, ReadPage as _, SandboxReader};
+use stube_files::content_text;
+use stube_files::page_reader::{Page, ReadPage, SandboxReader};
+use stube_files::scan_job::{self, Budget, Counts, Report};
 use stube_files::scan_text::{self, Scanned, Status};
+use stube_sdk::db::sqlx;
+use stube_sdk::scope::TxScope;
+use stube_sdk::{BoxFuture, ModuleCtx};
+use uuid::Uuid;
 
 const LETTER: &[u8] = include_bytes!("../testdata/pdf/scan-letter.pdf");
 const SIDEWAYS: &[u8] = include_bytes!("../testdata/pdf/scan-sideways.pdf");
@@ -29,7 +39,7 @@ async fn read_page(reader: &SandboxReader, pdf: &[u8], page: u32) -> (Page, temp
     std::fs::write(&input, pdf).unwrap();
     let work = dir.path().join("work");
     std::fs::create_dir(&work).unwrap();
-    let never = || -> stube_sdk::BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
+    let never = || -> BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
     let read = reader.read(&input, &work, page, &never).await;
     (read, dir)
 }
@@ -76,6 +86,408 @@ async fn a_row_is_held_per_household_and_hash() {
         scanned("Hecke", 2)
     );
     tx.commit().await.unwrap();
+}
+
+/// Reads the pages written in the file itself, after the magic line, split by `|`. `BAD` is a
+/// page that hits a limit and `GONE` a sandbox that cannot run.
+#[derive(Debug, Default)]
+struct Pages {
+    /// The pages asked for, as their content, and past the end as `""`.
+    read: Mutex<Vec<String>>,
+}
+
+fn pages_of(input: &Path) -> Vec<String> {
+    let body = std::fs::read_to_string(input).unwrap();
+    let body = body.trim_start_matches("%PDF-1.4\n");
+    body.split('|').map(str::to_owned).collect()
+}
+
+impl ReadPage for Pages {
+    fn read<'a>(
+        &'a self,
+        input: &'a Path,
+        work: &'a Path,
+        page: u32,
+        _: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    ) -> BoxFuture<'a, Page> {
+        assert!(work.is_dir() && input.is_absolute());
+        let text = pages_of(input).into_iter().nth(page as usize - 1);
+        self.read
+            .lock()
+            .unwrap()
+            .push(text.clone().unwrap_or_default());
+        let answer = match text.as_deref() {
+            None => Page::End,
+            Some("BAD") => Page::Skipped,
+            Some("GONE") => Page::Pause,
+            Some(text) => Page::Text(text.as_bytes().to_vec()),
+        };
+        Box::pin(async move { answer })
+    }
+
+    fn has_page<'a>(
+        &'a self,
+        input: &'a Path,
+        _: &'a Path,
+        page: u32,
+        _: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    ) -> BoxFuture<'a, bool> {
+        let has = page as usize <= pages_of(input).len();
+        Box::pin(async move { has })
+    }
+}
+
+struct World {
+    db: stube_db::testing::TestDb,
+    home: stube_sdk::HouseholdId,
+    ctx: ModuleCtx,
+    jobs: Arc<RecordedJobs>,
+    blobs: Arc<FakeBlobs>,
+    space: Uuid,
+    dir: Uuid,
+    counts: Counts,
+}
+
+impl World {
+    async fn new() -> Self {
+        Self::with_settings(serde_json::json!({})).await
+    }
+
+    async fn with_settings(household_settings: serde_json::Value) -> Self {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let blobs = Arc::new(FakeBlobs::default());
+        let jobs = Arc::new(RecordedJobs::default());
+        let settings = Arc::new(FixedSettings {
+            household: household_settings,
+        });
+        let ctx = context_with_services(
+            db.db(),
+            blobs.clone(),
+            serde_json::Value::Null,
+            settings,
+            jobs.clone(),
+        );
+        let mut tx = begin(db.db(), home).await;
+        let (space, root) = space(&mut tx).await;
+        let dir = folder(&mut tx, space, root, "Belege").await;
+        tx.commit().await.unwrap();
+        Self {
+            db,
+            home,
+            ctx,
+            jobs,
+            blobs,
+            space,
+            dir,
+            counts: Counts::default(),
+        }
+    }
+
+    /// A managed PDF of these pages that the PDF reader recorded as `status`.
+    async fn file(&self, name: &str, pages: &str, status: content_text::Status) -> (Uuid, Vec<u8>) {
+        let bytes = format!("%PDF-1.4\n{pages}").into_bytes();
+        let mut hash = [0_u8; 32];
+        hash[..16].copy_from_slice(Uuid::now_v7().as_bytes());
+        let blob = self.blobs.store(hash, &bytes, Some("application/pdf"));
+        (self.node(name, &blob, status).await, blob)
+    }
+
+    async fn node(&self, name: &str, hash: &[u8], status: content_text::Status) -> Uuid {
+        let mut tx = begin(self.db.db(), self.home).await;
+        let id = file_with_content(
+            &mut tx,
+            self.space,
+            self.dir,
+            name,
+            hash,
+            Some("application/pdf"),
+            100,
+        )
+        .await;
+        content_text::store(&mut tx, hash, status, "")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    /// A scan: a PDF without a text layer.
+    async fn scan(&self, name: &str, pages: &str) -> Vec<u8> {
+        self.file(name, pages, content_text::Status::NoText).await.1
+    }
+
+    async fn run(&self, reader: &dyn ReadPage, budget: Budget) -> Report {
+        let cancelled = || -> BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
+        let scope = TxScope::for_job(self.home, scan_job::JOB);
+        scan_job::run(&self.ctx, &scope, reader, &cancelled, &self.counts, budget)
+            .await
+            .unwrap()
+    }
+
+    async fn sql(&self, statement: &'static str) {
+        let mut tx = begin(self.db.db(), self.home).await;
+        sqlx::query(statement).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn stored(&self, hash: &[u8]) -> Option<(String, String)> {
+        let mut tx = begin(self.db.db(), self.home).await;
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT status, text FROM m_files.scan_text \
+             WHERE household_id = core.current_household() AND blob_hash = $1",
+        )
+        .bind(hash)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    fn count(&self, status: &str) -> u64 {
+        self.counts
+            .get_or_create(&vec![("status".to_owned(), status.to_owned())])
+            .get()
+    }
+}
+
+fn row(status: &str, text: &str) -> (String, String) {
+    (status.to_owned(), text.to_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_is_read_and_its_document_asked_for() {
+    let w = World::new().await;
+    let (id, hash) = w
+        .file(
+            "Zaun.pdf",
+            "Der Zaun-|pfosten",
+            content_text::Status::NoText,
+        )
+        .await;
+
+    let report = w.run(&Pages::default(), Budget::RUN).await;
+
+    assert_eq!(report.finished, vec![Status::Read]);
+    assert_eq!(
+        w.stored(&hash).await.unwrap(),
+        row("read", "Der Zaun-pfosten Zaunpfosten")
+    );
+    let index = w.jobs.of_kind("files.index");
+    assert_eq!(index.len(), 1);
+    assert!(index[0].payload.contains(&id.to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_protected_or_encrypted_file_is_never_read() {
+    use content_text::Status as Pdf;
+
+    let w = World::new().await;
+    for (name, status) in [
+        ("protected.pdf", Pdf::Protected),
+        ("bill.pdf", Pdf::NotPdf),
+        ("broken.pdf", Pdf::Failed),
+        ("big.pdf", Pdf::TooBig),
+        ("later.pdf", Pdf::Later),
+        ("text.pdf", Pdf::Text),
+    ] {
+        w.file(name, "Geheim", status).await;
+    }
+    let reader = Pages::default();
+
+    let report = w.run(&reader, Budget::RUN).await;
+
+    assert_eq!(report.finished, Vec::<Status>::new());
+    assert!(reader.read.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn existing_scans_are_worked_off_newest_first() {
+    let w = World::new().await;
+    for name in ["mittel", "neu", "alt"] {
+        w.scan(&format!("{name}.pdf"), name).await;
+    }
+    w.sql("UPDATE m_files.nodes SET modified_at = now() + interval '1 day' WHERE name = 'neu.pdf'")
+        .await;
+    w.sql("UPDATE m_files.nodes SET modified_at = now() - interval '1 day' WHERE name = 'alt.pdf'")
+        .await;
+    let reader = Pages::default();
+    // No time to start a second file.
+    let one = Budget {
+        time: Duration::ZERO,
+        ..Budget::RUN
+    };
+
+    for left in [true, true, false] {
+        assert_eq!(w.run(&reader, one).await.more, left);
+    }
+
+    let mut read = reader.read.lock().unwrap().clone();
+    read.retain(|page| !page.is_empty());
+    assert_eq!(read, ["neu", "mittel", "alt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_past_the_limit_end_as_partial() {
+    let w = World::new().await;
+    let pages = |count| {
+        (1..=count)
+            .map(|n| format!("wort{n}"))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let long = w.scan("lang.pdf", &pages(40)).await;
+    let full = w.scan("genau.pdf", &pages(30)).await;
+    let reader = Pages::default();
+
+    w.run(&reader, Budget::RUN).await;
+
+    let (status, text) = w.stored(&long).await.unwrap();
+    assert_eq!(status, "partial");
+    assert!(text.ends_with("wort30"), "{text}");
+    assert_eq!(w.stored(&full).await.unwrap().0, "read");
+    assert!(!reader.read.lock().unwrap().contains(&"wort31".to_owned()));
+
+    // Nor is a file worked on past its time; what was read so far is kept.
+    let slow = w.scan("zeit.pdf", "erste|zweite").await;
+    let budget = Budget {
+        file_time: Duration::ZERO,
+        ..Budget::RUN
+    };
+    w.run(&reader, budget).await;
+    assert_eq!(w.stored(&slow).await.unwrap(), row("partial", "erste"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_bad_page_does_not_lose_the_others() {
+    let w = World::new().await;
+    let hash = w.scan("a.pdf", "Zaunpfosten|BAD|Hecke").await;
+
+    w.run(&Pages::default(), Budget::RUN).await;
+
+    assert_eq!(
+        w.stored(&hash).await.unwrap(),
+        row("partial", "Zaunpfosten Hecke")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_scan_is_not_read_again() {
+    let w = World::new().await;
+    let bad = w.scan("kaputt.pdf", "BAD|BAD").await;
+    let blank = w.scan("leer.pdf", " ").await;
+    let reader = Pages::default();
+
+    w.run(&reader, Budget::RUN).await;
+    let reads = reader.read.lock().unwrap().len();
+    let again = w.run(&reader, Budget::RUN).await;
+
+    assert_eq!(w.stored(&bad).await.unwrap(), row("failed", ""));
+    assert_eq!(w.stored(&blank).await.unwrap(), row("no-words", ""));
+    assert_eq!(again.finished, Vec::<Status>::new());
+    assert_eq!(reader.read.lock().unwrap().len(), reads);
+    assert_eq!(w.jobs.of_kind("files.index").len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_storage_cannot_give_is_tried_later() {
+    let w = World::new().await;
+    let hash = [9_u8; 32];
+    w.node("weg.pdf", &hash, content_text::Status::NoText).await;
+    let reader = Pages::default();
+
+    let first = w.run(&reader, Budget::RUN).await;
+    let second = w.run(&reader, Budget::RUN).await;
+
+    assert_eq!(first.finished, vec![Status::Later]);
+    assert_eq!(second.finished, Vec::<Status>::new(), "not before its time");
+    assert_eq!(w.stored(&hash).await.unwrap(), row("later", ""));
+    w.sql("UPDATE m_files.scan_text SET retry_after = now() - interval '1 second'")
+        .await;
+    w.blobs
+        .store(hash, b"%PDF-1.4\nZaunpfosten", Some("application/pdf"));
+    assert_eq!(
+        w.run(&reader, Budget::RUN).await.finished,
+        vec![Status::Read]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandbox_that_is_gone_pauses_the_run_and_stores_nothing() {
+    let w = World::new().await;
+    let hash = w.scan("a.pdf", "Zaunpfosten|GONE").await;
+
+    let report = w.run(&Pages::default(), Budget::RUN).await;
+
+    assert!(report.paused && report.more);
+    assert_eq!(w.stored(&hash).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raised_version_keeps_the_old_words_meanwhile() {
+    let w = World::new().await;
+    let hash = w.scan("a.pdf", "Zaunpfosten").await;
+    w.run(&Pages::default(), Budget::RUN).await;
+    let raised = Budget {
+        version: scan_text::READER_VERSION + 1,
+        ..Budget::RUN
+    };
+    let mut blob = [0_u8; 32];
+    blob.copy_from_slice(&hash);
+
+    // The new reader cannot run yet: the old words stay.
+    w.blobs
+        .store(blob, b"%PDF-1.4\nGONE", Some("application/pdf"));
+    w.run(&Pages::default(), raised).await;
+    assert_eq!(w.stored(&hash).await.unwrap(), row("read", "Zaunpfosten"));
+
+    w.blobs
+        .store(blob, b"%PDF-1.4\nHecke", Some("application/pdf"));
+    w.run(&Pages::default(), raised).await;
+    assert_eq!(w.stored(&hash).await.unwrap(), row("read", "Hecke"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_scan_loses_its_text() {
+    let w = World::new().await;
+    let hash = w.scan("a.pdf", "Zaunpfosten").await;
+    w.run(&Pages::default(), Budget::RUN).await;
+    w.sql("UPDATE m_files.nodes SET trashed_at = now() WHERE name = 'a.pdf'")
+        .await;
+
+    let report = w.run(&Pages::default(), Budget::RUN).await;
+
+    assert_eq!(report.swept, 1);
+    assert_eq!(w.stored(&hash).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_read_while_the_setting_is_off() {
+    let w = World::with_settings(serde_json::json!({"read_scans": false})).await;
+    let hash = w.scan("a.pdf", "Zaunpfosten").await;
+    let reader = Pages::default();
+
+    let report = w.run(&reader, Budget::RUN).await;
+
+    assert_eq!(report.finished, Vec::<Status>::new());
+    assert!(reader.read.lock().unwrap().is_empty());
+    assert_eq!(w.stored(&hash).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_counter_counts_scans_by_outcome() {
+    let w = World::new().await;
+    w.scan("a.pdf", "Zaunpfosten").await;
+    w.scan("b.pdf", "BAD").await;
+    w.scan("c.pdf", "Hecke|BAD").await;
+
+    w.run(&Pages::default(), Budget::RUN).await;
+
+    assert_eq!(
+        [w.count("read"), w.count("failed"), w.count("partial")],
+        [1, 1, 1]
+    );
 }
 
 #[tokio::test]
