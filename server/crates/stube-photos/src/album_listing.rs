@@ -131,9 +131,9 @@ pub(crate) async fn list_assets(
             })
         })
         .transpose()?;
-    // Counted over the listing's own statement, so that the two cannot differ, and only once.
+    // Only once: a later page is of the same album.
     let totals = match after {
-        None => Some(opened.totals(tx, &sort, album).await?),
+        None => Some(opened.totals(tx, album).await?),
         Some(_) => None,
     };
     let limit = i64::from(page.limit());
@@ -239,26 +239,31 @@ fn statement(sort: &str, select: &str) -> String {
 }
 
 impl Opened {
-    /// The counts and dates of everything the listing shows.
+    /// The counts and dates of everything the listing shows: the rows [`statement`] keeps,
+    /// those of an item that is not in the trash, without what only a page needs.
     async fn totals(
         &self,
         tx: &mut HouseholdTx,
-        sort: &str,
         album: Uuid,
     ) -> Result<PhotosAlbumTotals, Problem> {
-        let listed = statement(sort, "a.kind, a.taken_local");
-        let counted = format!(
-            "SELECT count(*) FILTER (WHERE kind <> 'video'), \
-             count(*) FILTER (WHERE kind = 'video'), min(taken_local), max(taken_local) \
-             FROM ({listed}) AS listed"
-        );
-        let rows: Vec<(
+        let (photos, videos, first, last): (
             i64,
             i64,
             Option<PrimitiveDateTime>,
             Option<PrimitiveDateTime>,
-        )> = self.rows(tx, &counted, album, None, i64::MAX).await?;
-        let (photos, videos, first, last) = rows.into_iter().next().unwrap_or_default();
+        ) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE a.kind <> 'video'), \
+             count(*) FILTER (WHERE a.kind = 'video'), min(a.taken_local), max(a.taken_local) \
+             FROM m_photos.assets a \
+             WHERE a.household_id = core.current_household() AND a.id = ANY($1) \
+               AND a.trashed_at IS NULL \
+               AND a.id IN (SELECT i.asset_id FROM album_items i WHERE i.album_id = $2)",
+        )
+        .bind(&self.entries.shown.ids)
+        .bind(album)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
         Ok(PhotosAlbumTotals {
             photos,
             videos,
