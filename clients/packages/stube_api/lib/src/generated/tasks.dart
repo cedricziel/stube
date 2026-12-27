@@ -80,7 +80,7 @@ class TasksApi {
     required int revision,
   }) => _client.delete<DeletedTaskList>(
     '/api/tasks/v1/lists/${id}',
-    query: {'revision': revision?.toString()},
+    query: {'revision': revision.toString()},
     decode: (json) => DeletedTaskList.fromJson(json as Map<String, dynamic>),
   );
 
