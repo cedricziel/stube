@@ -150,6 +150,20 @@ A `NotificationKind` contribution SHALL carry `kind` (`<module>.<name>`, with th
 - **WHEN** an `instance:admin` token without a household calls `GET /api/v1/notifications`
 - **THEN** the response is 403 with problem type `urn:stube:problem:household-required`
 
+### Requirement: Pages show nothing of hidden notifications
+
+A page of the list SHALL be filled with visible notifications only: hidden ones SHALL NOT shorten it, and `next_cursor` SHALL be set only when another visible notification follows. The same holds for the MCP list.
+
+#### Scenario: Hidden notice between two visible ones
+
+- **WHEN** a caller's notices are visible, hidden and visible, and it lists with `limit=1`
+- **THEN** the first page holds the newer visible one and the second the older one, with no `next_cursor` after it
+
+#### Scenario: Only hidden notices remain
+
+- **WHEN** every notification older than the page is hidden
+- **THEN** `next_cursor` is absent, as if they had been deleted
+
 ### Requirement: Bounded unread count
 
 `unread_count` SHALL count only unread notifications the caller may see, and SHALL be at most 100, where 100 means 100 or more; a client SHALL show it as "99+". The system SHALL check each distinct subject at most once per request and SHALL stop counting at 100.

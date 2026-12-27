@@ -471,6 +471,8 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 **Access is checked when the list is read.** A notification with a `subject` exists for its recipient only while the recipient can `view` that subject and the subject's module is on. Otherwise it is absent from the list, `unread_count`, marking read and dismissal. It is kept, and shows again if access returns. This holds for notices written before access ended. It replaces D5's `subject: null`.
 
+**Pages do not tell what is hidden.** The list walks on past hidden rows until the page holds `limit` visible ones or no row is left, and sets `next_cursor` only when a further visible row exists. A short page or a cursor to nothing would tell a former viewer that the subject still exists. Each distinct subject is checked once per request.
+
 **The count stays cheap.** `unread_count` walks the unread rows newest first, asks about each distinct subject once per request, remembers the answer, and stops at 100. The field is capped at 100 and clients show "99+". This holds for the list and for the answer to marking read.
 
 **Stored text names nothing.** A title or body holds no name of an object or a person, because a stored name outlives the access to it. The reader sees names from the live `subject` summary and `actor`. Each producer proves this with a test.
