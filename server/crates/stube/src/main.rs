@@ -133,5 +133,12 @@ fn default_build_ships_calendar_and_contacts() {
                     && claim.name() == protocol
                     && claim.target() == target)
         );
+        // A household export must not leave these out.
+        assert!(
+            contributions
+                .get::<Box<dyn stube_sdk::exports::Exporter>>()
+                .any(|(owner, _)| owner == id),
+            "{id} has no exporter"
+        );
     }
 }

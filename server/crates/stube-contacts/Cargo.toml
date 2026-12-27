@@ -20,6 +20,7 @@ serde_json.workspace = true
 quick-xml.workspace = true
 stube-dav.workspace = true
 axum = { workspace = true, default-features = false, features = ["query"] }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
 http.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true

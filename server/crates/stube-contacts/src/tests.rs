@@ -50,6 +50,7 @@ use stube_db::{
 };
 use stube_sdk::{
     AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
+    TxScope,
     authz::Authz,
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     principal::{Jti, Role, Scopes},
@@ -561,4 +562,62 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
     arrived.sort();
     let all: Vec<_> = (100..200).map(|i| i.to_string()).collect();
     assert_eq!(arrived, all, "every card exactly once");
+}
+
+#[derive(Default)]
+struct Archive(std::collections::BTreeMap<String, Vec<u8>>);
+
+impl stube_sdk::exports::ExportSink for Archive {
+    fn file<'a>(
+        &'a mut self,
+        path: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::exports::FileWriter<'a>, stube_sdk::Problem>>
+    {
+        let file = self.0.entry(path.to_owned()).or_default();
+        Box::pin(async move { Ok(stube_sdk::exports::FileWriter::new(file)) })
+    }
+}
+
+#[tokio::test]
+async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
+    use stube_sdk::exports::{ExportTarget, Exporter as _};
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    // A card without a final newline must still end where the next one begins.
+    let second = CARD.replace("UID:shop", "UID:school").trim_end().to_owned();
+    let mut members = Vec::new();
+    for (name, cards) in [
+        ("A", vec![("b.vcf", CARD), ("a.vcf", second.as_str())]),
+        ("B", vec![("other.vcf", CARD)]),
+    ] {
+        let member = user(homes.create(name).await.unwrap().id, Role::Member);
+        let mut book = Book::open(&ctx, &member).await.unwrap();
+        for (href, card) in cards {
+            book.create(href, &Card::parse(card).unwrap())
+                .await
+                .unwrap();
+        }
+        book.commit().await.unwrap();
+        members.push(member);
+    }
+    let scope = TxScope::from_principal(&members[0]).unwrap();
+    let mut archive = Archive::default();
+    Contacts::default()
+        .export(&ctx, &scope, ExportTarget::Household, &mut archive)
+        .await
+        .unwrap();
+    assert_eq!(
+        archive.0.into_iter().collect::<Vec<_>>(),
+        [(
+            "contacts/household.vcf".to_owned(),
+            format!("{second}\r\n{CARD}").into_bytes()
+        )]
+    );
+    let mut own = Archive::default();
+    let account = ExportTarget::Account(members[0].account_id().unwrap());
+    Contacts::default()
+        .export(&ctx, &scope, account, &mut own)
+        .await
+        .unwrap();
+    assert!(own.0.is_empty());
 }

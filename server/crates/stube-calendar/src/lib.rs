@@ -1,6 +1,7 @@
 //! A single shared calendar in each participating household.
 mod api;
 mod dav;
+mod export;
 use stube_ical::Series;
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
@@ -11,7 +12,7 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-/// The optional household Calendar module.
+/// The household Calendar module.
 #[derive(Debug, Default)]
 pub struct Calendar(std::sync::OnceLock<ModuleCtx>);
 
@@ -24,6 +25,7 @@ impl Module for Calendar {
             .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
+        c.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
         c.add(stube_web_embed::bundle!("web/dist"));
         c.add(
             stube_sdk::surface::ClientSurface::new()

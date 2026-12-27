@@ -5342,6 +5342,7 @@ name = "stube-contacts"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "http",
  "quick-xml 0.43.0",
  "serde",
