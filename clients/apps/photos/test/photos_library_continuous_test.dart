@@ -194,6 +194,10 @@ void main() {
     expect(rig.plan, {
       'assets': [rig._id('2026-07', 0), rig._id('2026-06', 2)],
     });
+    expect(
+      picker.file!.uri.pathSegments.last,
+      matches(RegExp(r'^Photos \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$')),
+    );
     expect(picker.file!.existsSync(), isFalse);
     expect(find.textContaining('ZIP saved'), findsNothing);
     await tester.tap(find.text('Done'));

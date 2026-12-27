@@ -27,3 +27,8 @@
 
 - [x] 6.1 After group 5, use the native Mac save panel for albums and selections. Prove with mac_save_cancel_and_revocation and mac_save_complete_only and mac_save_unsafe_destination. Run verify and CI.
 - [x] 6.2 Ship the destination entitlement check with the panel. Prove with test_native_signed_hub_only covering missing and false user-selected file access in signed metadata.
+
+## 7. Name each export
+
+- [x] 7.1 Name each ZIP after the album or "Photos" with the local date and time, on iPhone, iPad and Mac. Prove with `an_album_export_is_named_after_the_album_and_the_local_time`, `a_title_can_never_choose_a_folder_or_break_a_file_system`, `a_long_title_is_cut_between_characters`, `album_zip_saved_then_cleaned` and `selection_zip_only_chosen_items`.
+

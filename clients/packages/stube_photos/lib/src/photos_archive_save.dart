@@ -8,6 +8,7 @@ import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
+import 'archive_name.dart';
 
 /// A panel that checks the active export again before publishing the file.
 abstract interface class PhotosArchivePanel implements SaveDialog {
@@ -113,7 +114,11 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
               onPlan: progress,
             );
       if (stream == null) return 'Nothing to save in this album.';
-      final file = File('${scratch.path}/Photos.zip');
+      final name = archiveFileName(
+        widget.assets == null ? widget.title : null,
+        DateTime.now(),
+      );
+      final file = File('${scratch.path}/$name');
       final sink = file.openWrite();
       try {
         await sink.addStream(stream);
@@ -133,7 +138,7 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
         throw const FormatException('Incomplete ZIP');
       }
       if (!_active) return 'Save cancelled';
-      setState(() => _progress = 'Choose where to save Photos.zip.');
+      setState(() => _progress = 'Choose where to save $name.');
       final saved = dialog is PhotosArchivePanel
           ? await dialog.save(sourcePath: file.path, isCurrent: () => _active)
           : await dialog.save(sourcePath: file.path);
@@ -183,7 +188,7 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
                 child: Text(
                   _result ??
                       _progress ??
-                      'Save $subject as Photos.zip. Originals may include location data. The ZIP includes a note if any items are skipped.',
+                      'Save $subject as a ZIP. Originals may include location data. The ZIP includes a note if any items are skipped.',
                 ),
               ),
               Wrap(

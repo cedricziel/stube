@@ -11,7 +11,7 @@ struct PhotosExportTest {
     defer { try? manager.removeItem(at: root) }
     try manager.createDirectory(at: output, withIntermediateDirectories: false)
     defer { try? manager.removeItem(at: output) }
-    let source = root.appendingPathComponent("Photos.zip")
+    let source = root.appendingPathComponent("Trip 2026-12-27 15.12.40.zip")
     let target = output.appendingPathComponent("Trip.zip")
     let bytes = Data([80, 75, 5, 6] + Array(repeating: UInt8(0), count: 18))
     try bytes.write(to: source)
