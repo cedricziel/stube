@@ -3095,8 +3095,9 @@ void main() {
     for (var i = 1; i <= 2; i++) {
       await pasteLink(tester, albumLink());
       expect(inAlbum, findsOneWidget);
-      // The page reads the album for itself and for who sees it.
-      expect(server.count('/api/photos/v1/albums/$albumUuid'), 2 * i);
+      // The page reads the album for itself, for who sees it and for the time
+      // to mark it seen with.
+      expect(server.count('/api/photos/v1/albums/$albumUuid'), 3 * i);
       await tester.tap(inAlbum);
       await idle(tester);
       expect(inAlbum, findsNothing);

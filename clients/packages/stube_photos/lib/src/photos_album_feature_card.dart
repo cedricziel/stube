@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_new_mark.dart';
 import 'photos_people_initials.dart';
 
 /// One album large across the grid: its cover edge to edge, with who it is
@@ -15,6 +16,7 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
     required this.count,
     required this.onOpen,
     this.people = const [],
+    this.newMark,
     this.cover,
     this.focusNode,
     super.key,
@@ -31,6 +33,9 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
 
   /// How much it holds, in words.
   final String count;
+
+  /// What is new in it, in words.
+  final String? newMark;
 
   /// The names of those people, shown as round initials.
   final List<String> people;
@@ -130,6 +135,8 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
                                       theme.textTheme.bodySmall,
                                     ),
                                     words(title, theme.textTheme.headlineSmall),
+                                    if (newMark case final mark?)
+                                      PhotosNewMark(mark),
                                     words(count, theme.textTheme.bodySmall),
                                   ],
                                 ),

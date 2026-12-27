@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_album_cover.dart';
+import 'photos_new_mark.dart';
 
 /// One album of a grid: its cover as a large square, the title and one line of details below.
 ///
@@ -12,6 +13,7 @@ class PhotosAlbumCard extends StatelessWidget {
     required this.title,
     required this.onOpen,
     this.details = '',
+    this.newMark,
     this.cover,
     this.focusNode,
     super.key,
@@ -22,6 +24,9 @@ class PhotosAlbumCard extends StatelessWidget {
 
   /// How many items it holds, who shared it and what it is about.
   final String details;
+
+  /// What is new in it, in words.
+  final String? newMark;
 
   /// The cover picture, or null for the icon.
   final ImageProvider? cover;
@@ -55,6 +60,11 @@ class PhotosAlbumCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleSmall,
               ),
+              if (newMark case final mark?)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: PhotosNewMark(mark),
+                ),
               if (details.isNotEmpty)
                 Text(
                   details,
