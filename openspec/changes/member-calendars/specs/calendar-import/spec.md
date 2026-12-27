@@ -1,0 +1,83 @@
+# Spec Delta
+
+## Purpose
+
+A person can bring a complete calendar into Stube, knows what was left out and why,
+and can take everything out again.
+
+## ADDED Requirements
+
+### Requirement: Preview an import
+
+`POST /api/calendar/v1/calendars/{id}/import` with `dry_run` and
+`calendar_import_events` with `dry_run` SHALL report, without storing anything, how
+many events of an `.ics` file are new, already there or different, and which parts are
+left out, each with its line, title and reason.
+
+#### Scenario: Complete export
+
+- **WHEN** a member previews a file with 5,000 events, 12 tasks, one unreadable event and three events that are already in the calendar
+- **THEN** the report counts 5,000 readable events of which three are already there, and lists the 12 tasks and the unreadable event with reasons
+- **AND** nothing is stored and no part of the file stays on the server
+
+#### Scenario: Private events into the shared calendar
+
+- **WHEN** the target is the shared calendar and the file has events marked private or confidential
+- **THEN** the report lists them as left out, and they are imported only when the person includes them
+
+#### Scenario: Foreign calendar
+
+- **WHEN** a member previews into another member's private calendar
+- **THEN** the answer is 404 `urn:stube:problem:not-found` before the file is read
+
+#### Scenario: Not a calendar, or too large
+
+- **WHEN** the file is not iCalendar, or is above 32 MiB or 50,000 components
+- **THEN** the answer is 400 `urn:stube:problem:validation` or 413 `urn:stube:problem:payload-too-large`
+
+### Requirement: Import all or nothing
+
+An import SHALL store every event of the report in one step, with all its properties,
+changed days and time zones, or nothing. Events already in the calendar SHALL stay as
+they are unless the person chooses to replace them.
+
+#### Scenario: Import again
+
+- **WHEN** the same file is imported twice, also when its events have no UID
+- **THEN** the second import adds nothing and reports every event as already there
+
+#### Scenario: Connection lost
+
+- **WHEN** the connection drops and the request is repeated with the same `Idempotency-Key`
+- **THEN** the report of the first import is returned and each event exists once
+
+#### Scenario: Calendar would be too full
+
+- **WHEN** the import would take the calendar above 20,000 events
+- **THEN** the answer is 507 `urn:stube:problem:insufficient-storage` and nothing is stored
+
+#### Scenario: Through an assistant
+
+- **WHEN** an assistant imports a file of at most 1 MiB with the caller's approval
+- **THEN** the result is the same as over REST, and a larger file answers 413 and names the web
+
+### Requirement: Take a calendar out
+
+`GET /api/calendar/v1/calendars/{id}/export` SHALL return one `.ics` file with every
+event of a calendar that the caller can read. An account export SHALL contain the
+caller's private events as they are stored.
+
+#### Scenario: Out and in again
+
+- **WHEN** a member saves the file on web or in Hub and imports it into an empty calendar
+- **THEN** every event has the same content lines as before, and an independent program reads the same days
+
+#### Scenario: Two zones with one name
+
+- **WHEN** two events define the same non-standard zone name differently
+- **THEN** both keep their correct times in the file
+
+#### Scenario: Someone else's calendar
+
+- **WHEN** a household owner asks for a member's private calendar, or a caller lacks `calendar:read`
+- **THEN** the answer is 404 `urn:stube:problem:not-found` or 403 `urn:stube:problem:forbidden`
