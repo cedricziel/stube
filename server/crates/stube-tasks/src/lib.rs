@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod api;
 pub mod chores;
+mod corrections;
 mod lists;
 pub mod shopping;
 

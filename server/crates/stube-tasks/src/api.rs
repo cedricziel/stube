@@ -25,14 +25,14 @@ const CHECK: &str = "/shopping/{id}/checked";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Check {
+pub(super) struct Check {
     checked: bool,
     revision: i64,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Assignment {
+pub(super) struct Assignment {
     #[serde(default, deserialize_with = "present_id")]
     list_id: Option<Uuid>,
     title: String,
@@ -42,32 +42,63 @@ struct Assignment {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Completion {
+pub(super) struct Completion {
     due_on: String,
     take_over: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CreateList {
+pub(super) struct CreateList {
     name: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RenameList {
+pub(super) struct RenameList {
     name: String,
     revision: i64,
 }
-
-enum Write {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RenameItem {
+    label: String,
+    revision: i64,
+}
+pub(super) enum Write {
     Create(CreateList),
     Rename(Uuid, RenameList),
     Complete(Uuid, Completion),
     Assign(Assignment),
     Add(Add),
     Check(Uuid, Check),
+    RenameItem(Uuid, RenameItem),
+}
+
+fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
+    serde_json::from_value(args).map_err(|e| invalid(&e))
 }
 
 impl Write {
+    fn from_tool(action: &str, mut args: Value) -> Result<Self, Problem> {
+        match action {
+            "create_list" => return parse(args).map(Self::Create),
+            "add_chore" => return parse(args).map(Self::Assign),
+            "add_item" => return parse(args).map(Self::Add),
+            _ => {}
+        }
+        let id = args
+            .as_object_mut()
+            .and_then(|obj| obj.remove("id"))
+            .and_then(|v| serde_json::from_value(v).ok())
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        Ok(match action {
+            "rename_list" => Self::Rename(id, parse(args)?),
+            "complete_chore" => Self::Complete(id, parse(args)?),
+            "set_checked" => Self::Check(id, parse(args)?),
+            "rename_item" => Self::RenameItem(id, parse(args)?),
+            _ => return Err(Problem::core(CoreProblem::NotFound)),
+        })
+    }
+
     async fn apply(
         self,
         ctx: &ModuleCtx,
@@ -106,6 +137,7 @@ impl Write {
             }
             Self::Add(input) => shop.add_to(&input.label, input.list_id).await?,
             Self::Check(id, input) => shop.set_checked(id, input.checked, input.revision).await?,
+            Self::RenameItem(id, input) => shop.rename(id, &input.label, input.revision).await?,
         };
         Ok((json!(result), shop.into_transaction()))
     }
@@ -115,7 +147,7 @@ const PATH: &str = "/shopping";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Add {
+pub(super) struct Add {
     #[serde(default, deserialize_with = "present_id")]
     list_id: Option<Uuid>,
     label: String,
@@ -125,7 +157,7 @@ fn present_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Uuid>
     Uuid::deserialize(input).map(Some)
 }
 
-fn invalid(error: &impl ToString) -> Problem {
+pub(super) fn invalid(error: &impl ToString) -> Problem {
     Problem::validation([FieldError::new("", error.to_string())])
 }
 
@@ -161,7 +193,7 @@ async fn check(
     write(ctx, p, completion, saved, Write::Check(id, input)).await
 }
 
-async fn write(
+pub(super) async fn write(
     ctx: ModuleCtx,
     p: HouseholdPrincipal,
     completion: Option<Extension<IdempotencyCompletion>>,
@@ -183,7 +215,9 @@ async fn write(
     }
     let status = match input {
         Write::Create(_) | Write::Add(_) | Write::Assign(_) => StatusCode::CREATED,
-        Write::Rename(..) | Write::Check(..) | Write::Complete(..) => StatusCode::OK,
+        Write::Rename(..) | Write::Check(..) | Write::Complete(..) | Write::RenameItem(..) => {
+            StatusCode::OK
+        }
     };
     let (item, mut tx) = input.apply(&ctx, shop).await?;
     if let Some(Extension(ticket)) = completion {
@@ -221,28 +255,8 @@ pub(super) async fn call(
             Ok(json!(chores::selected(ctx, p, &page).await?))
         }
         "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
-        | "complete_chore" => {
-            let input = if action == "create_list" {
-                Write::Create(serde_json::from_value(args).map_err(|e| invalid(&e))?)
-            } else if action == "add_chore" {
-                Write::Assign(serde_json::from_value(args).map_err(|e| invalid(&e))?)
-            } else if action == "add_item" {
-                Write::Add(serde_json::from_value(args).map_err(|e| invalid(&e))?)
-            } else {
-                let mut args = args;
-                let id = args
-                    .as_object_mut()
-                    .and_then(|obj| obj.remove("id"))
-                    .and_then(|v| serde_json::from_value(v).ok())
-                    .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-                if action == "rename_list" {
-                    Write::Rename(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
-                } else if action == "complete_chore" {
-                    Write::Complete(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
-                } else {
-                    Write::Check(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
-                }
-            };
+        | "complete_chore" | "rename_item" => {
+            let input = Write::from_tool(action, args)?;
             let shop = Shopping::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
                 shop.into_transaction().commit().await?;
@@ -259,13 +273,17 @@ pub(super) async fn call(
     }
 }
 
-fn operation(value: Value) -> Result<Operation, ModuleError> {
+pub(super) fn operation(value: Value) -> Result<Operation, ModuleError> {
     serde_json::from_value(value).map_err(|e| ModuleError(e.to_string()))
 }
 
+pub(super) fn item_schema() -> Value {
+    json!({"type":"object","required":["id","label","checked","revision"],"properties":{
+        "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"}}})
+}
+
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
-    let item = json!({"type":"object","required":["id","label","checked","revision"],"properties":{
-        "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"}}});
+    let item = item_schema();
     let input = json!({"type":"object","additionalProperties":false,"required":["label"],"properties":{"label":{"type":"string"},"list_id":{"type":"string","format":"uuid"}}});
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let mut query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"}}});
@@ -276,6 +294,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         json!({"$ref":"#/components/schemas/ShoppingItem"});
     checked_routes(out, &item)?;
     chore_routes(out, &query)?;
+    crate::corrections::contribute(out)?;
     let components: Components = serde_json::from_value(json!({"schemas":{
         "ShoppingItem":item,"ShoppingPage":list_schema,"AddShoppingItem":input
     }}))

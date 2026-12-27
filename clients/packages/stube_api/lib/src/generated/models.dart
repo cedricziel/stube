@@ -4075,6 +4075,20 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+class RenameShoppingItem {
+  const RenameShoppingItem({required this.label, required this.revision});
+
+  factory RenameShoppingItem.fromJson(Map<String, dynamic> json) =>
+      RenameShoppingItem(
+        label: json['label'] as String,
+        revision: json['revision'] as int,
+      );
+
+  final String label;
+  final int revision;
+  Map<String, dynamic> toJson() => {'label': label, 'revision': revision};
+}
+
 class RenameTaskList {
   const RenameTaskList({required this.name, required this.revision});
 
