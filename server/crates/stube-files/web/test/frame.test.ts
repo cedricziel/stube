@@ -120,16 +120,27 @@ describe("The Files frame", () => {
     const { el, ui } = await open(390);
     const sorting = () => menuItems(el, "More").filter((label) => label.startsWith("Sort by"));
     const pressed = () => said(ui.getByRole("button", { name: /^Sort by /, pressed: true }));
-    expect(sorting()).toEqual(["Sort by name ascending", "Sort by date modified", "Sort by size"]);
+    expect(sorting()).toEqual(["Sort by name (A to Z)", "Sort by date modified", "Sort by size"]);
 
     fireEvent.click(ui.getByRole("menuitem", { name: /^Sort by size/, hidden: true }));
     await waitFor(() => {
-      expect(sorting()).toContain("Sort by size ascending");
+      expect(sorting()).toContain("Sort by size (smallest first)");
     });
     expect(pressed()).toBe("Size");
     fireEvent.click(ui.getByRole("menuitem", { name: /^Sort by size/, hidden: true }));
     await waitFor(() => {
-      expect(sorting()).toContain("Sort by size descending");
+      expect(sorting()).toContain("Sort by size (largest first)");
+    });
+    // Words in the name, not a key hint: a screen reader and a touch screen get them too.
+    expect(el.querySelector('[role=menu][aria-label="More"] [aria-keyshortcuts*="first"]')).toBeNull();
+
+    fireEvent.click(ui.getByRole("menuitem", { name: /^Sort by date modified/, hidden: true }));
+    await waitFor(() => {
+      expect(sorting()).toContain("Sort by date modified (oldest first)");
+    });
+    fireEvent.click(ui.getByRole("menuitem", { name: /^Sort by date modified/, hidden: true }));
+    await waitFor(() => {
+      expect(sorting()).toContain("Sort by date modified (newest first)");
     });
   });
 
