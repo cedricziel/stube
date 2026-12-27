@@ -189,6 +189,29 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
+    /// Lists one file or folder's direct grants for an approved agent.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::list`], or forbidden outside the Files grant.
+    pub async fn file_shares(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        object: &str,
+        cursor: Option<String>,
+    ) -> Result<crate::shares::SharesPage, Problem> {
+        let query = crate::shares::ShareQuery {
+            object: Some(object.to_owned()),
+            page: PageRequest {
+                cursor,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        crate::shares::list(ctx, self.get()?, principal, &query).await
+    }
+
     /// Lists only links the caller created, through the same service as REST.
     ///
     /// # Errors
