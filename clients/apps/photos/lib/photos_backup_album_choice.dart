@@ -76,12 +76,16 @@ class PhotosBackupAlbumChoice extends StatefulWidget {
     this.sharedPicked = const {},
     this.onSharedChanged,
     this.switches = false,
+    this.folders = false,
     this.title = 'What to back up',
     super.key,
   });
 
   /// Whether each album has a switch, where a change applies at once, rather than a tick.
   final bool switches;
+
+  /// Whether the albums are called folders, as an Android phone does.
+  final bool folders;
 
   /// The heading over the two choices.
   final String title;
@@ -123,6 +127,8 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     super.initState();
     _read();
   }
+
+  String get _word => widget.folders ? 'folders' : 'albums';
 
   void _read() {
     _list = Future.sync(widget.albums.list)..ignore();
@@ -172,7 +178,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
                 key: const ValueKey('photos-backup-albums-selected'),
                 value: true,
                 enabled: changed != null,
-                title: const Text('Selected albums'),
+                title: Text('Selected $_word'),
               ),
             ],
           ),
@@ -216,7 +222,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     final sharedDone = sharedRead.connectionState == ConnectionState.done;
     if (picked != null && !(ownDone && sharedDone)) {
       return inset(
-        Semantics(liveRegion: true, child: const Text('Reading your albums…')),
+        Semantics(liveRegion: true, child: Text('Reading your $_word…')),
       );
     }
 
@@ -227,7 +233,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       if (albums == null) {
         notes.add(
           again(
-            'Your albums could not be listed.',
+            'Your $_word could not be listed.',
             'photos-backup-albums-again',
           ),
         );
@@ -316,8 +322,8 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
         children: <Widget>[
           if (picked != null && notes.isEmpty)
             inset(
-              const StubeMessageBlock.info(
-                message: 'There are no albums with photos on this phone.',
+              StubeMessageBlock.info(
+                message: 'There are no $_word with photos on this phone.',
               ),
             ),
           ...notes,
@@ -410,7 +416,10 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       title: Text(album.name.isEmpty ? 'Other' : album.name),
       subtitle: Text(
         [
-          album.count == 1 ? '1 item' : '${album.count} items',
+          album.count == 1
+              ? '1 item'
+              : '${MaterialLocalizations.of(context).formatDecimal(album.count)} '
+                    'items',
           if (shared &&
               picked.contains(album.id) &&
               (_unread[album.id] ?? 0) > 0)

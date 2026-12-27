@@ -252,6 +252,13 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       await show(tester);
       expect(find.text('Albums on this iPhone'), findsOneWidget);
+      expect(find.text('Selected albums'), findsOneWidget);
+      await tester.tap(find.text('Camera'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('until you switch on another album,'),
+        findsOneWidget,
+      );
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -259,12 +266,12 @@ void main() {
       stored = const PhotosBackupChoices();
       await show(tester);
 
-      await tester.tap(find.text('Selected albums'));
+      await tester.tap(find.text('Selected folders'));
       await tester.pumpAndSettle();
       expect(saved, isEmpty, reason: 'nothing picked yet');
       expect(
         find.text(
-          'Pick at least one album. Until then, backup stays as it was.',
+          'Switch on at least one folder. Until then, backup stays as it was.',
         ),
         findsOneWidget,
       );
@@ -272,7 +279,7 @@ void main() {
       await tester.tap(find.text('Camera'));
       await tester.pumpAndSettle();
       expect(saved.single.albums, {'camera'});
-      expect(find.textContaining('Pick at least one'), findsNothing);
+      expect(find.textContaining('Switch on at least one'), findsNothing);
 
       await tester.tap(find.text('All photos'));
       await tester.pumpAndSettle();
@@ -287,7 +294,39 @@ void main() {
 
       expect(saved, isEmpty);
       expect(toggle(tester, 'Camera').value, isFalse);
-      expect(find.textContaining('backup stays as it was'), findsOneWidget);
+      // What still goes up is said, not only that nothing was changed.
+      expect(
+        find.text(
+          'Backup still uses “Camera” until you switch on another folder, or '
+          'turn backup off in Backup settings.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('what_cannot_be_named_is_the_last_selection', (tester) async {
+      stored = const PhotosBackupChoices(albums: {'gone'});
+      await show(tester);
+
+      await tester.tap(find.byType(SwitchListTile).last);
+      await tester.pumpAndSettle();
+
+      expect(saved, isEmpty);
+      expect(
+        find.textContaining('Backup still uses your last selection until'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an_item_count_is_written_as_the_locale_writes_numbers', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        albums: const [LibraryAlbum(id: 'camera', name: 'Camera', count: 1240)],
+      );
+
+      expect(find.text('1,240 items'), findsOneWidget);
     });
 
     testWidgets('a_shared_album_is_saved_beside_all_photos', (tester) async {

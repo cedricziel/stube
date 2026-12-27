@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'backup/library_source.dart' show LibraryAlbum;
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_network_choice.dart';
@@ -40,6 +41,13 @@ class PhotosBackupRules extends StatefulWidget {
 
 class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   PhotosBackupChoices? _choices;
+
+  // What is on disk, which stays in force while nothing is switched on.
+  PhotosBackupChoices? _saved;
+
+  // The one album backup still takes, once nothing is switched on; null when it cannot be
+  // named.
+  Future<String?>? _kept;
   var _unreadable = false;
   var _saving = false;
   String? _said;
@@ -67,7 +75,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
     }
     if (!mounted) return;
     setState(() {
-      _choices = read;
+      _choices = _saved = read;
       _unreadable = read == null;
       _askShared();
     });
@@ -113,7 +121,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
     }
     if (!mounted) return;
     setState(() {
-      _choices = now;
+      _choices = _saved = now;
       _unreadable = now == null;
       _saving = false;
       _failed = failed;
@@ -136,7 +144,10 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
     setState(() {
       _said = null;
       _failed = false;
-      if (_noAlbum(next)) _choices = next;
+      if (_noAlbum(next)) {
+        _choices = next;
+        _kept = _onlySaved()..ignore();
+      }
     });
     if (_noAlbum(next)) return;
     setState(() => _saving = true);
@@ -150,6 +161,48 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
         sharedAlbums: next.sharedAlbums,
       ),
       (n) => widget.settings.saveAlbums(n.albums, n.sharedAlbums),
+    );
+  }
+
+  /// The name of the one album that is saved as backed up.
+  Future<String?> _onlySaved() async {
+    final saved = _saved!;
+    final ids = {...?saved.albums, ...saved.sharedAlbums};
+    if (ids.length != 1) return null;
+    final albums = widget.settings.albums;
+    final all = [...await albums.list(), ...?await _listed(albums.shared)];
+    for (final album in all) {
+      if (album.id == ids.single && album.name.isNotEmpty) return album.name;
+    }
+    return null;
+  }
+
+  static Future<List<LibraryAlbum>?> _listed(
+    Future<List<LibraryAlbum>?> Function()? list,
+  ) async => list == null ? null : await list();
+
+  // Nothing is switched on: says what backup takes until something is.
+  Widget _nothingOn(bool folders) {
+    final one = folders ? 'folder' : 'album';
+    // All photos is what is saved: it stays, and there is nothing to name.
+    if (_saved?.albums == null) {
+      return StubeMessageBlock.info(
+        message:
+            'Switch on at least one $one. Until then, backup stays as it was.',
+      );
+    }
+    return FutureBuilder<String?>(
+      future: _kept,
+      builder: (context, kept) {
+        final what = kept.data == null
+            ? 'your last selection'
+            : '“${kept.data}”';
+        return StubeMessageBlock.info(
+          message:
+              'Backup still uses $what until you switch on another $one, or '
+              'turn backup off in Backup settings.',
+        );
+      },
     );
   }
 
@@ -198,6 +251,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final choices = _choices;
+    final folders = defaultTargetPlatform != TargetPlatform.iOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -256,9 +310,8 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
           ),
           PhotosBackupAlbumChoice(
             albums: widget.settings.albums,
-            title: defaultTargetPlatform == TargetPlatform.iOS
-                ? 'Albums on this iPhone'
-                : 'Folders on this phone',
+            title: folders ? 'Folders on this phone' : 'Albums on this iPhone',
+            folders: folders,
             switches: true,
             picked: choices.albums,
             onChanged: _saving
@@ -271,12 +324,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
                 : (shared) =>
                       unawaited(_pick(choices.copyWith(sharedAlbums: shared))),
           ),
-          if (_noAlbum(choices))
-            const StubeMessageBlock.info(
-              message:
-                  'Pick at least one album. Until then, backup stays as it '
-                  'was.',
-            ),
+          if (_noAlbum(choices)) _nothingOn(folders),
           if (choices.phoneAlbumsOn)
             if (_shared case final shared?) SharedPhoneAlbumsNotice(shared),
           Semantics(

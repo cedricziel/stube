@@ -349,9 +349,9 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
 
-      await untilShown(tester, find.text('Selected albums'), 'the folders');
-      await tester.ensureVisible(find.text('Selected albums'));
-      await tester.tap(find.text('Selected albums'));
+      await untilShown(tester, find.text('Selected folders'), 'the folders');
+      await tester.ensureVisible(find.text('Selected folders'));
+      await tester.tap(find.text('Selected folders'));
       await untilShown(tester, find.text('camera'), 'the albums');
       await tester.ensureVisible(find.text('camera'));
       await tester.pumpAndSettle();

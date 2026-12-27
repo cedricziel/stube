@@ -303,7 +303,8 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **WHEN** a set-up backup that is on is shown
 - **THEN** below "When to back up" are "All photos" and "Selected albums" under "Folders on this phone", on an iPhone "Albums on this iPhone", each album with its item count and a switch
 - **AND** a switched album is saved at once
-- **AND** with "Selected albums" and nothing switched on, the screen asks for at least one and backup stays as it was
+- **AND** Android says "folders" where an iPhone says "albums", and each item count is written as the phone's locale writes numbers
+- **AND** with "Selected folders" (on an iPhone "Selected albums") and nothing switched on, backup stays as it was: after all photos the screen says so; after picked ones it says "Backup still uses" the one album or "your last selection" until another is switched on, or backup is turned off
 
 #### Scenario: Asked before a shared album is filled
 
