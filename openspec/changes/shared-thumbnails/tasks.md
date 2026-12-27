@@ -29,7 +29,7 @@ Requires: shared-thumbnails group 2
 Requires: shared-thumbnails group 2
 
 - [x] 4.1 The route with its documented parity exemption; prove with `a_viewer_gets_the_preview`, `without_view_the_preview_is_not_found`, `an_ended_share_ends_the_preview_even_with_an_etag`, `a_link_visitor_queues_nothing` and `a_video_has_no_preview`.
-- [ ] 4.2 Regenerate the OpenAPI document and the Dart client; prove with `make api-check`.
+- [x] 4.2 Regenerate the OpenAPI document and the Dart client; prove with `make api-check`.
 
 ## 5. Files web (scope `files`)
 
