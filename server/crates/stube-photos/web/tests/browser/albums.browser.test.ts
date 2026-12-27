@@ -142,9 +142,9 @@ describe("Albums at desktop width", () => {
       expect(document.activeElement?.textContent.trim()).toBe(label);
     }
     await userEvent.tab();
-    expect(document.activeElement?.textContent.trim()).toBe("New album");
-    await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("Review suggestion");
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("My albums");
     await userEvent.tab();
@@ -284,7 +284,7 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 2");
     });
 
-    for (let stop = 0; stop < 7; stop += 1) await userEvent.tab();
+    for (let stop = 0; stop < 8; stop += 1) await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => {

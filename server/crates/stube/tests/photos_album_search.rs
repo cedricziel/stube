@@ -31,14 +31,30 @@ async fn fixture() -> Fixture {
     ];
     env.extend(photos_tools::startup_env());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    Fixture::with_modules_and_env(
+    let f = Fixture::with_modules_and_env(
         vec![
             Box::new(stube_files::Files::default()),
             Box::new(stube_photos::Photos::default()),
         ],
         &env,
     )
+    .await;
+    stop_polling_versions(&f).await;
+    f
+}
+
+/// Turns the `core.search-versions` schedule off, so only the polls a test enqueues run. A
+/// scheduled one that falls between creating albums and [`forget_the_albums`] starts a run
+/// of its own, which the test then counts.
+async fn stop_polling_versions(f: &Fixture) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.job_schedules SET enabled = false WHERE kind = 'core.search-versions'",
+    )
+    .execute(tx.conn())
     .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 fn token(f: &Fixture, account: AccountId) -> String {
