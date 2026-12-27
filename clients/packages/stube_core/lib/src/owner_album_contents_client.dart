@@ -482,6 +482,34 @@ class OwnerAlbumContentsClient {
     );
   }
 
+  /// Reads the current account's suggestion without requesting any originals.
+  Future<({String album, DateTime expiresAt})> albumSuggestion() async {
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final suggestion = await api.getAlbumSuggestion();
+    _checkCurrent();
+    final id = _localId(suggestion.album, 'album');
+    if (suggestion.album != 'stube:photos:album:$id') {
+      throw StateError('Expected a global Photos album ID');
+    }
+    return (album: suggestion.album, expiresAt: suggestion.expiresAt);
+  }
+
+  /// Opens a destination by ID. The list reloads its count on return.
+  Future<PhotosAlbumSummary> albumForOpening(String id) async {
+    final detail = await album(id);
+    return PhotosAlbumSummary(
+      id: detail.id,
+      title: detail.title,
+      description: detail.description,
+      role: detail.role,
+      count: 0,
+      shared: detail.role != 'owner',
+      updatedAt: detail.updatedAt,
+      owner: detail.owner,
+    );
+  }
+
   /// Reads one album the account owns or that is shared with it.
   Future<PhotosAlbum> album(String albumId) async {
     final id = _localId(albumId, 'album');

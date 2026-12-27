@@ -352,11 +352,15 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         identical(_route, route) &&
         route.isActive;
     route = MaterialPageRoute<void>(
-      builder: (_) => _AlbumsRoute(
+      builder: (context) => _AlbumsRoute(
         child: OwnerAlbumsSection(
           copies: _albumCopies,
           fillsPage: true,
           openAlbumId: albumId,
+          reviewSuggestions: switch (Theme.of(context).platform) {
+            TargetPlatform.iOS || TargetPlatform.macOS => true,
+            _ => false,
+          },
           session: session,
           httpClient: _module.httpClient,
           isSessionActive: active,
