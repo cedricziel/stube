@@ -6014,6 +6014,7 @@
     },
     "/api/files/v1/folders/{id}/sync-pairings": {
       "get": {
+        "description": "Lists the caller's own Mac pairings for a Home folder. Silence does not prove that a Mac is disconnected.",
         "operationId": "listSyncPairings",
         "parameters": [
           {
@@ -6036,6 +6037,16 @@
               }
             },
             "description": "Last reported Mac pairing information"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The folder or pairing ID is malformed"
           },
           "401": {
             "content": {
@@ -6092,6 +6103,7 @@
     },
     "/api/files/v1/folders/{id}/sync-pairings/{pairing}": {
       "get": {
+        "description": "Returns one pairing whatever its state. Only the state `reported` permits a transfer; any other or unknown state, and any error, must block it.",
         "operationId": "getSyncPairing",
         "parameters": [
           {
@@ -6123,6 +6135,16 @@
               }
             },
             "description": "Last reported Mac pairing information"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The folder or pairing ID is malformed"
           },
           "401": {
             "content": {

@@ -246,7 +246,7 @@ async fn one(
 }
 
 pub(crate) fn read_routes() -> [RouteSpec; 2] {
-    let operation = |name, schema| {
+    let operation = |name, schema, description| {
         let mut ok = ApiResponse::new("Last reported Mac pairing information");
         ok.content.insert(
             "application/json".into(),
@@ -255,7 +255,12 @@ pub(crate) fn read_routes() -> [RouteSpec; 2] {
         OperationBuilder::new()
             .operation_id(Some(name))
             .tag("files")
+            .description(Some(description))
             .response("200", ok)
+            .response(
+                "400",
+                crate::scan::problem_response("The folder or pairing ID is malformed"),
+            )
             .response(
                 "404",
                 crate::scan::problem_response("Home folder or pairing unavailable"),
@@ -274,7 +279,13 @@ pub(crate) fn read_routes() -> [RouteSpec; 2] {
             Method::GET,
             LIST,
             get(list),
-            operation("listSyncPairings", "SyncPairings").build(),
+            operation(
+                "listSyncPairings",
+                "SyncPairings",
+                "Lists the caller's own Mac pairings for a Home folder. Silence does not prove \
+                 that a Mac is disconnected.",
+            )
+            .build(),
         )
         .with_components(components),
         RouteSpec::new(
@@ -282,9 +293,14 @@ pub(crate) fn read_routes() -> [RouteSpec; 2] {
             Method::GET,
             ONE,
             get(one),
-            operation("getSyncPairing", "SyncPairing")
-                .parameter(pairing_parameter())
-                .build(),
+            operation(
+                "getSyncPairing",
+                "SyncPairing",
+                "Returns one pairing whatever its state. Only the state `reported` permits a \
+                 transfer; any other or unknown state, and any error, must block it.",
+            )
+            .parameter(pairing_parameter())
+            .build(),
         ),
     ]
 }

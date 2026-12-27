@@ -168,7 +168,9 @@ original label and any stop. A 204 acknowledges receipt and grants no transfer.
 
 GET `/folders/{id}/sync-pairings` returns the owner’s `items` for a live managed
 Home folder. GET `/{pairing}` under it returns one row and also checks live edit
-permission. Keep both reads `no-store`. Use local UUIDs for REST and global Files
+permission. A stopped pairing is still a 200: a client may transfer only while
+`state` is `reported`, and must block on any other or unknown value and on any
+error. Keep both reads `no-store`. Use local UUIDs for REST and global Files
 IDs for `files_sync_pairings` (`id` and optional `pairing`). The tool always
 returns `items` with global pairing IDs. A missing target is a 404. Treat
 `received_at` as contact time and mark contacts stale at two minutes.
