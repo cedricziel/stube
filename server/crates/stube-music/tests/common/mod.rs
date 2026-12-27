@@ -19,7 +19,7 @@ use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
 use stube_gateway::SealedCursors;
 use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectRef, TupleKey, TupleWrite};
-use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
+use stube_sdk::blobs::ByteRange;
 use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::{EventError, EventId, Events, NewEvent};
@@ -313,13 +313,9 @@ impl ContentSource for Source {
                 }
             };
             let size = bytes.len() as u64;
-            let selected = range.resolve(size).ok_or_else(|| {
-                Problem::standard(
-                    RANGE_NOT_SATISFIABLE,
-                    http::StatusCode::RANGE_NOT_SATISFIABLE,
-                    "Range",
-                )
-            })?;
+            let selected = range
+                .resolve(size)
+                .ok_or_else(|| Problem::from(stube_sdk::BlobError::RangeNotSatisfiable { size }))?;
             let body = Bytes::from(bytes).slice(
                 usize::try_from(selected.start).unwrap()..usize::try_from(selected.end).unwrap(),
             );

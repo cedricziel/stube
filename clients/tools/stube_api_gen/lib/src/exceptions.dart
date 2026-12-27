@@ -61,6 +61,9 @@ const Map<String, GeneratorException> generatorExceptions = {
   'headFile': GeneratorException({
     GeneratorGap.unemittedMethod,
   }, 'HEAD is not emitted; clients read the same validators through GET.'),
+  'headTrackStream': GeneratorException({
+    GeneratorGap.unemittedMethod,
+  }, 'HEAD is not emitted; clients read the same validators through GET.'),
   'headBlob': GeneratorException({
     GeneratorGap.unemittedMethod,
   }, 'HEAD is not emitted; clients read the same validators through GET.'),

@@ -40,6 +40,8 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Web UI on the desktop         | `WebBundle`, from `stube_web_embed::bundle!("web/dist")`                       | client-architecture          |
    | Server work shown in shell    | `BackgroundActivityProvider` (at most one per module)                          | shell-background-activity    |
 
+To serve another module's bytes (audio, video), see Music’s `src/stream.rs`: check your own object's `view`, read through `ctx.content()` with the caller's scope on every request, and send the same `nosniff`, sandbox CSP, `same-origin` resource policy and `private, no-cache` headers as Files.
+
 For read-only list and detail tools, see Music’s `src/mcp.rs` and `stube/tests/music_parity.rs`. Keep the module context on the started instance, begin with the tool call’s scope and use the same transaction-level reads as REST. Treat tag text as user-controlled. Compare both clients before and after the source file’s viewer grant is removed.
 
 A route that accepts a secret in its body (a link password, a pairing code) sets `RouteMeta::counted_per_address()` (module contract 1.11), so that a caller cannot leave the per-address limit by attaching a valid token.
