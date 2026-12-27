@@ -1261,6 +1261,22 @@ void main() {
     expect(leftHub, 1, reason: 'with no earlier folder Back leaves Hub');
   });
 
+  testWidgets('files_offers_back_in_the_bar_while_there_is_an_earlier_view', (
+    tester,
+  ) async {
+    await open(tester);
+    await mountFiles(tester);
+    expect(find.byTooltip('Back'), findsNothing);
+
+    post('navigate', {'path': '/file/notes', 'replace': false}, id: 3);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+
+    expect(page().scripts.last, contains('"path":"/"'));
+    expect(find.byTooltip('Back'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
 
   void openObject(HostController from, Object? id, {int callId = 30}) =>

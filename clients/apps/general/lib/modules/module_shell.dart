@@ -1578,6 +1578,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           // A hosted module's webview stays mounted while another destination is open.
           // Constant, so the pages keep one place in the tree while one is built or dropped.
           keepAlive: hosted(module) || native(module),
+          // iOS and macOS have no system Back, so a file opened in Files needs one here.
+          onBack: _backInside(module.id),
           page: native(module)
               ? covered || !visited(module)
                     ? const SizedBox.shrink()
@@ -1629,16 +1631,22 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
   }
 
+  VoidCallback? _backInside(String id) {
+    final mount = _mounts[id];
+    if (mount == null || !mount.canGoBack) return null;
+    return () => unawaited(mount.goBack());
+  }
+
   /// Keep Settings mounted until sign-out or a household change finishes.
   Widget _coverDuringAccountChange(Widget page) {
     final target = _switching;
     final covered = _signingOut || target != null;
-    final mount = _mounts[_open];
+    final back = _backInside(_open);
     return PopScope(
       // Back inside hosted Files goes to the previous folder before it leaves Hub (task 25.6).
-      canPop: !(mount?.canGoBack ?? false),
+      canPop: back == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(mount?.goBack());
+        if (!didPop) back?.call();
       },
       child: _coverStack(page, target, covered),
     );

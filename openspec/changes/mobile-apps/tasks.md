@@ -341,6 +341,7 @@ A signed-in General session exists only after group 40; before it the app has no
 - [x] 25.17 Copy a ready-to-use iPhone shortcut link from Modules. Tests: `copy_shortcut_retries_and_round_trips`, `shortcut_requires_an_eligible_tab`.
 - [x] 25.18 Copy an app shortcut link for Android and keep the normal review step. Tests: `android_shortcut_round_trips_into_review`, `desktop_keeps_the_web_address_only`.
 - [x] 25.19 Submit a module filter to return to a single matching Hub tab. Tests: `submit_module_filter_returns_to_files`, `stale_module_filter_cannot_reopen_files`
+- [x] 25.20 Back in Hub's top bar while hosted Files has an earlier view, for platforms without a system Back. Tests: `files_offers_back_in_the_bar_while_there_is_an_earlier_view`, `scaffold_offers_back_only_for_the_destination_that_has_one`.
 
 ## 26. General app: links and share intents (scope `ui`)
 

@@ -327,6 +327,46 @@ void main() {
     expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
   });
 
+  testWidgets('scaffold_offers_back_only_for_the_destination_that_has_one', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var back = 0;
+    var current = 0;
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) => StubeScaffold(
+            current: current,
+            onSelected: (index) => setState(() => current = index),
+            destinations: <StubeDestination>[
+              StubeDestination(
+                label: 'Files',
+                icon: 'grid',
+                page: const Text('A file'),
+                onBack: () => back++,
+              ),
+              const StubeDestination(
+                label: 'Settings',
+                icon: 'settings',
+                page: Text('Rows'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byTooltip('Back'));
+    expect(back, 1);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Back'), findsNothing);
+  });
+
   testWidgets('scaffold_shows_the_destination_title_beside_the_rail', (
     tester,
   ) async {

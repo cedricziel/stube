@@ -54,6 +54,8 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
+After you open a folder or a file, the back arrow at the top of Hub returns to the previous view.
+
 To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
 
 To save a managed folder, open it with no file selected and choose **Details → Download ZIP**. Your browser saves it and shows the progress in its downloads; if the folder cannot be downloaded, Files says why. Pick a private destination outside any synced folders. Extract the ZIP and open the files with your usual apps. See [Take directions offline](offline-directions.md) for a practice run. A ZIP saves a copy without the desktop export’s automatic checksum comparison.
