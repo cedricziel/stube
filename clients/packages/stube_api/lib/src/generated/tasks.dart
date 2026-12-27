@@ -51,7 +51,7 @@ class TasksApi {
     required int revision,
   }) => _client.delete<TaskDeletion>(
     '/api/tasks/v1/chores/${id}',
-    query: {'revision': revision?.toString()},
+    query: {'revision': revision.toString()},
     decode: (json) => TaskDeletion.fromJson(json as Map<String, dynamic>),
   );
 
@@ -61,7 +61,7 @@ class TasksApi {
     required int revision,
   }) => _client.delete<TaskDeletion>(
     '/api/tasks/v1/shopping/${id}',
-    query: {'revision': revision?.toString()},
+    query: {'revision': revision.toString()},
     decode: (json) => TaskDeletion.fromJson(json as Map<String, dynamic>),
   );
 

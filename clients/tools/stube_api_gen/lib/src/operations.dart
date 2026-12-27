@@ -549,7 +549,9 @@ String? _query(_Operation operation) {
   if (query.isEmpty) return null;
   final entries = [
     for (final parameter in query)
-      "'${parameter.name}': ${parameter.dartName}?.toString()",
+      "'${parameter.name}': ${parameter.dartName}"
+          "${parameter.required && !parameter.type.endsWith('?') ? '' : '?'}"
+          '.toString()',
   ];
   return '{${entries.join(', ')}}';
 }
