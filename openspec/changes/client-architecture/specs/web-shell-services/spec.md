@@ -8,7 +8,7 @@ Shell services shared by every app on the web desktop: global search in the laun
 
 ### Requirement: The launcher searches across modules
 
-When the launcher query has at least two characters, the shell SHALL query the core search API for up to eight results, render them from their object summaries with snippets as plain text, and open the chosen result at its deep link.
+When the launcher query has at least two characters, the shell SHALL query the core search API for eight results and four matching albums, render them from their object summaries with snippets as plain text, and open the chosen result at its deep link. While the search has further results, the launcher SHALL offer to show more, following the search cursor. Each request for more SHALL read from the first result again, so that every row shown has passed the current access check.
 
 #### Scenario: Find a file and open it
 
@@ -19,6 +19,13 @@ When the launcher query has at least two characters, the shell SHALL query the c
 
 - **WHEN** Bob types a word that matches only Alice's private file
 - **THEN** the launcher shows no result for it, exactly as `GET /api/v1/search` returns none for Bob
+
+#### Scenario: See more results
+
+- **WHEN** a member chooses More results by keyboard or touch
+- **THEN** more results appear in search order, and the launcher says when there are none left
+- **AND** a result whose share was revoked since it was shown is gone
+- **AND** a failed request keeps the rows and offers a retry, and one finishing after the words changed is dropped
 
 #### Scenario: Reopen after losing access
 

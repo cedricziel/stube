@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ProblemError } from "@stube/sdk";
   import { ICON_NAMES } from "@stube/tokens/icons";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import type { Shell } from "../context/shell.ts";
   import { expectOk } from "../context/http.ts";
@@ -27,6 +27,9 @@
   } = $props();
 
   const ALBUM = "photos/album";
+  /** Results and albums asked for at first, and how many "More results" adds to each. */
+  const FIRST = { results: 8, albums: 4 };
+  const STEP = 20;
   /** Stands before a path\'s last folder, its spaces included. */
   const MARK = " › ";
   const id = $props.id();
@@ -38,6 +41,13 @@
   let albums = $state<Hit[]>([]);
   let pending = $state(false);
   let failure = $state("");
+  /** How much of the results is shown, and whether the search has any beyond that. */
+  let wanted = $state.raw(FIRST);
+  let hasMore = $state(false);
+  let more = $state<"idle" | "loading" | "failed">("idle");
+  let ended = $state(false);
+  /** Aborted when the words change or the launcher closes. */
+  let run = new AbortController();
   /** The app whose results are shown, or everything. */
   let only = $state("all");
   const appOf = (hit: Hit) => hit.type.split("/")[0] ?? hit.type;
@@ -53,13 +63,13 @@
     })),
   );
 
-  /** A row of the list: an app to open, a hit, or an app's own full list of results. */
+  /** A row of the list: an app, a hit, an app's full list of results, or the next results. */
   interface Option {
     key: string;
     group: string;
     /** The module the group belongs to, for its tile. */
     app?: string;
-    item: LauncherApp | Hit | { showAll: LauncherApp };
+    item: LauncherApp | Hit | { showAll: LauncherApp } | { more: true };
   }
   const matches = $derived(filterApps(apps, query));
   const options = $derived.by((): Option[] => {
@@ -95,6 +105,9 @@
             ]
           : rows;
       }),
+      ...(hasMore
+        ? [{ key: "more", group: "", item: { more: true } as const }]
+        : []),
     ];
   });
   const optionId = (index: number) => `${id}-option-${String(index)}`;
@@ -121,34 +134,61 @@
     };
   };
 
+  /** The first `want` hits, following the search's cursor past its largest page. */
   async function hits(
     params: Record<string, string>,
+    want: number,
     signal: AbortSignal,
-  ): Promise<Hit[]> {
-    const query = new URLSearchParams(params);
-    const response = await shell.api.fetch(
-      `/api/v1/search?${query.toString()}`,
-      { signal },
-    );
-    await expectOk(response, "Search");
-    return ((await response.json()) as { items: Hit[] }).items;
+  ): Promise<{ items: Hit[]; more: boolean }> {
+    const items: Hit[] = [];
+    let cursor: string | null = null;
+    do {
+      const query = new URLSearchParams({
+        ...params,
+        limit: String(Math.min(want - items.length, 100)),
+        ...(cursor !== null && { cursor }),
+      });
+      const response = await shell.api.fetch(
+        `/api/v1/search?${query.toString()}`,
+        { signal },
+      );
+      await expectOk(response, "Search");
+      const page = (await response.json()) as {
+        items: Hit[];
+        next_cursor?: string | null;
+      };
+      items.push(...page.items);
+      cursor = page.items.length ? (page.next_cursor ?? null) : null;
+    } while (cursor !== null && items.length < want);
+    return { items, more: cursor !== null };
+  }
+
+  /**
+   * Asks from the first hit each time, so that every row shown has just passed the search's
+   * access check and one withdrawn since the last answer is gone.
+   */
+  async function ask(text: string, want: typeof FIRST, signal: AbortSignal) {
+    const [found, named] = await Promise.all([
+      hits({ query: text }, want.results, signal),
+      // The group is an addition: without it the other results still show.
+      hits({ query: text, type: ALBUM }, want.albums, signal).catch(
+        (error: unknown) => {
+          // Albums already shown must not stay unchecked.
+          if (signal.aborted || albums.length) throw error;
+          return { items: [], more: false };
+        },
+      ),
+    ]);
+    signal.throwIfAborted();
+    albums = named.items.filter((hit) => hit.type === ALBUM);
+    results = found.items.filter((hit) => hit.type !== ALBUM);
+    hasMore = found.more || named.more;
+    wanted = want;
   }
 
   async function search(text: string, signal: AbortSignal): Promise<void> {
     try {
-      const [found, named] = await Promise.all([
-        hits({ query: text, limit: "8" }, signal),
-        // The group is an addition: without it the other results still show.
-        hits({ query: text, type: ALBUM, limit: "4" }, signal).catch(
-          (error: unknown) => {
-            if (signal.aborted) throw error;
-            return [];
-          },
-        ),
-      ]);
-      if (signal.aborted) return;
-      albums = named.filter((hit) => hit.type === ALBUM);
-      results = found.filter((hit) => hit.type !== ALBUM);
+      await ask(text, FIRST, signal);
     } catch (error) {
       if (!signal.aborted)
         failure =
@@ -160,12 +200,50 @@
     }
   }
 
+  async function loadMore(): Promise<void> {
+    if (more === "loading") return;
+    const { signal } = run;
+    more = "loading";
+    const before = options.map((option) => option.key);
+    try {
+      await ask(
+        query.trim(),
+        { results: wanted.results + STEP, albums: wanted.albums + STEP },
+        signal,
+      );
+    } catch {
+      if (!signal.aborted) more = "failed";
+      return;
+    }
+    // The highlight stays on its row; from "More results" it goes to the first new one.
+    const key = before[active];
+    if (only !== "all" && !answered.includes(only)) only = "all";
+    const next = options.findIndex((option) =>
+      key === "more" ? !before.includes(option.key) : option.key === key,
+    );
+    active =
+      next < 0 ? Math.max(0, Math.min(active, options.length - 1)) : next;
+    more = "idle";
+    ended = !hasMore;
+    await tick();
+    reveal();
+  }
+
+  function reveal(): void {
+    document
+      .getElementById(optionId(active))
+      ?.scrollIntoView({ block: "nearest" });
+  }
+
   $effect(() => {
     const text = query.trim();
     results = [];
     albums = [];
     only = "all";
     failure = "";
+    hasMore = false;
+    more = "idle";
+    ended = false;
     // What was asked about the last words is dropped; answers are kept while open.
     untrack(() => {
       details.cancel();
@@ -173,23 +251,29 @@
     });
     const shouldSearch = open && Array.from(text).length >= 2;
     pending = shouldSearch;
-    if (!shouldSearch) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void search(text, controller.signal);
-    }, 200);
+    run = controller;
+    const timer = shouldSearch
+      ? setTimeout(() => {
+          void search(text, controller.signal);
+        }, 200)
+      : undefined;
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
   });
 
-  let chosen: Option["item"] | null = null;
+  let chosen: Exclude<Option["item"], { more: true }> | null = null;
   /** The words as they were when a full list was asked for; closing clears the field. */
   let chosenQuery = "";
 
   function choose(option: Option | undefined): void {
     if (!option) return;
+    if ("more" in option.item) {
+      void loadMore();
+      return;
+    }
     chosen = option.item;
     chosenQuery = query.trim();
     open = false;
@@ -202,9 +286,7 @@
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (count)
         active = (active + (event.key === "ArrowDown" ? 1 : count - 1)) % count;
-      document
-        .getElementById(optionId(active))
-        ?.scrollIntoView({ block: "nearest" });
+      reveal();
     } else if (event.key === "Enter") {
       choose(selected);
     } else if (event.key === "Escape") {
@@ -300,7 +382,7 @@
   >
     {#each options as option, i (option.key)}
       {@const item = option.item}
-      {#if option.group !== options[i - 1]?.group}
+      {#if option.group && option.group !== options[i - 1]?.group}
         <li role="presentation" class="section">
           {#if option.app}
             <AppTile
@@ -325,7 +407,13 @@
         }}
         {@attach "deep_link" in item ? inView(item) : undefined}
       >
-        {#if "showAll" in item}
+        {#if "more" in item}
+          <span class="all">
+            {more === "failed"
+              ? "Try loading more results again"
+              : "More results"}
+          </span>
+        {:else if "showAll" in item}
           <span class="all">Show all in {item.showAll.name}</span>
         {:else if "deep_link" in item}
           {@const detail = detailOf(item)}
@@ -383,10 +471,16 @@
   <div role="status">
     {#if pending}
       <Spinner size="sm" label="Searching" />
+    {:else if more === "loading"}
+      <p class="empty">Loading more results…</p>
+    {:else if more === "failed"}
+      <p class="empty">More results couldn't be loaded.</p>
     {:else if failure}
       <p class="empty">{failure}</p>
     {:else if !options.length}
       <p class="empty">No apps or results match “{query.trim()}”.</p>
+    {:else if ended}
+      <p class="empty">All results shown.</p>
     {/if}
   </div>
   {#if !fullscreen}
