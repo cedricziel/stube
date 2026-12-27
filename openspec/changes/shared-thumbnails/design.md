@@ -15,9 +15,9 @@ The service emits and consumes no events.
 The `thumbnails` capability has two calls, both plain records, so it maps to a WIT interface as `request` and `offer` functions.
 
 - `request(owner, hash, media type)` answers `ready` with the preview, `pending`, or `unavailable`. `owner` is an object of the calling module that references `hash`; anything else is `not found`, as with `Blobs::read`. The module checks the caller's `view` on the object first.
-- `offer(file, source proof, preview receipt)` records a preview the module already made for one file of another module. The proof is the module's content grant for exactly that file. An offer reaches only that file and never replaces a preview that exists. The exact proof type is fixed when the service is built, and this section is amended then.
+- `offer(grant, preview bytes)` records a preview the module already made for one file of another module. The grant is what the host hands out with a content read: it names the household, the reading module, the file and the content, and only the host can make one. An offer reaches only that file, never replaces a preview that exists, and never fails the job that makes it.
 
-Additive: module contract 1.20.
+Additive: module contract 1.20 (`request`) and 1.21 (`offer`).
 
 ## D3. Made only when looked at
 
@@ -31,10 +31,10 @@ The web client keeps at most 12 pictures waiting for an answer, top of the view 
 
 ## D4. Failure, limits and a full disk
 
-There are two kinds of failure, both stored as `failed` with the `recipe`: the decoder version, the preview recipe and the pixel limit.
+There are two kinds of failure, both stored as `failed` with the `recipe`: the preview recipe, the pixel limit and the scratch quota.
 
-- **The picture.** The decoder ran to its own end and rejected the input, or the picture is over the pixel limit. It is remembered until a request arrives with a different recipe.
-- **The server.** A timeout, a memory limit, a killed sandbox or launcher, or an I/O error, which a busy or small server causes too. The job tries three times, then `retry_at` is set 24 hours ahead. A request after that tries again. A failure that cannot be told apart counts as this kind.
+- **Over a limit.** The picture is over the pixel limit, its size cannot be read, or it does not fit the scratch quota. It is remembered until the recipe changes; rows with an outdated recipe are removed at startup.
+- **The server.** A timeout, a memory limit, a killed sandbox or launcher, or an I/O error, which a busy or small server causes too. The job tries three times, then `retry_at` is set 24 hours ahead. A request after that tries again. A failure that cannot be told apart counts as this kind, which includes a broken file: the sandbox does not say why the decoder failed.
 
 A `ready` row whose blob cannot be read is removed and made again.
 
