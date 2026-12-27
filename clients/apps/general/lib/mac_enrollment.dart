@@ -198,7 +198,7 @@ final class MacEnrollment {
     try {
       await send(value.acknowledgementKey!);
     } on StubeProblem catch (problem) {
-      if (_refused(problem)) _save(reload(saved), renew: true);
+      _renewAfter(problem, saved);
       rethrow;
     }
     _file(reload(saved).binding['name']!).deleteSync();
@@ -269,17 +269,25 @@ final class MacEnrollment {
     try {
       await send(request);
     } on StubeProblem catch (problem) {
-      if (_refused(problem)) _save(reload(saved), renew: true);
+      _renewAfter(problem, saved);
       rethrow;
     }
     _save(reload(saved), registered: true);
   }
 
   // The server replays a definitive refusal under the same key for a day, even
-  // after access returns. It changed nothing, so a new request is safe. A lost
-  // reply, a server error or a request still running keeps the key.
-  static bool _refused(StubeProblem problem) =>
-      problem.status >= 400 && problem.status < 500 && problem.status != 409;
+  // after access returns. Repeating either request leaves the same state, so a
+  // new key is safe even if an earlier attempt arrived. A lost reply, a server
+  // error or a request still running keeps the key.
+  void _renewAfter(StubeProblem problem, MacPairing saved) {
+    if (problem.status < 400 || problem.status >= 500) return;
+    if (problem.status == 409) return;
+    try {
+      _save(reload(saved), renew: true);
+    } on FileSystemException {
+      // The old key stays valid. A full disk must not hide the refusal.
+    }
+  }
 
   /// [renew] replaces the key of the one request that is due.
   void _save(
