@@ -224,6 +224,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     if (!visible) return;
     _summary = null;
     _binding = null;
+    _status = null;
     _choice = null;
     _choices = [];
     _stopping = false;

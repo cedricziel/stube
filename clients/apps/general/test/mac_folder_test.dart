@@ -49,7 +49,7 @@ void main() {
   late int contactStatus;
   // Null for a server without pairing support.
   List<Map<String, Object>>? listed;
-  late bool failMark, failStop, loseContact;
+  late bool failMark, failStop, loseContact, refuseReport;
   Completer<void>? report, mark, listing;
   late int reads;
   late List<String> contactKeys;
@@ -80,7 +80,7 @@ void main() {
     pairing = null;
     onDownload = null;
     holdPairing = null;
-    failMark = failStop = loseContact = false;
+    failMark = failStop = loseContact = refuseReport = false;
     report = mark = listing = null;
     contactStatus = 204;
     listed = null;
@@ -242,6 +242,7 @@ void main() {
       }
       if (request.method == 'POST') {
         await report?.future;
+        if (refuseReport) return http.Response('{}', 403);
         reports.add((jsonDecode(request.body) as Map)['state'] as String);
         return http.Response('', 204);
       }
@@ -755,6 +756,18 @@ void main() {
       expect(find.textContaining('Stopped.'), findsOneWidget);
     });
   }
+
+  testWidgets('refused_report_never_denies_a_finished_update', (t) async {
+    await create(t);
+    await control(t);
+    remote = 'Plane';
+    writes = 1;
+    refuseReport = true;
+    await check(t);
+    expect(local, 'Plane');
+    expect(find.textContaining('did not confirm this Mac'), findsOneWidget);
+    expect(find.textContaining('nothing was synced'), findsNothing);
+  });
 
   testWidgets('remote_stop_without_report_says_so', (t) async {
     await create(t);

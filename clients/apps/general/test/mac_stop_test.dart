@@ -585,6 +585,19 @@ void main() {
     },
   );
 
+  test('a stop needs the exact folder and pairing of its record', () async {
+    await enroll();
+    for (final (key, value) in [
+      ('identity', '1:9'),
+      ('folder', '$folder-other'),
+      ('pairing', '019b0000-0000-7000-8000-000000abc123'),
+    ]) {
+      expect(stops().begin({...native!, key: value}), isNull);
+      expect(enrollment().stopping().pending, isEmpty, reason: key);
+    }
+    expect(stops().begin(native!), isNotNull);
+  });
+
   test('acknowledgement needs a finished, registered disconnect', () async {
     await enroll();
     final stopping = stops().begin(native!)!;
