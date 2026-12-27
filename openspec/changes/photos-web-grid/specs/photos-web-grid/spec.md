@@ -78,6 +78,20 @@ On a phone the month strip SHALL take less of the width than a touch target, and
 - **WHEN** the timeline is shown at 390 px
 - **THEN** the strip is at most 32 px wide and the slider covers no item
 
+### Requirement: The placeholder stays in its tile
+
+A tile's blurred placeholder SHALL show while its thumbnail loads and SHALL NOT draw outside the tile's picture.
+
+#### Scenario: Loading photos
+
+- **WHEN** a tile with a placeholder has not drawn its thumbnail yet
+- **THEN** the placeholder fills the picture and the gap beside it is the surface colour
+
+#### Scenario: A thumbnail with holes
+
+- **WHEN** a half-transparent thumbnail has loaded
+- **THEN** its blurred placeholder no longer shows through it
+
 ### Requirement: One bar while selecting
 
 While a selection is being made in the timeline, one selection bar SHALL take the toolbar's place without moving the grid: a control to leave, the count, the actions on the selection and the month's selection. It SHALL keep one line, with what does not fit in "More". On a wide window the month jump SHALL stay. Escape and the leave control SHALL end the selection and give focus to Select.
