@@ -404,6 +404,8 @@ Creating, changing or deleting a share, creating or revoking a link, and creatin
 
 The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shares` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
 
+For Files account grants, `core_share` is create-only. It SHALL return 409 `urn:stube:problem:conflict` if POST would replace or reuse an existing grant, including one with an expiry.
+
 #### Scenario: Same shares on both paths
 
 - **WHEN** account X lists shares of folder F over REST and with `core_list_shares`

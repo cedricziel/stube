@@ -232,6 +232,21 @@ impl ApiHandle {
         crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
     }
 
+    /// Creates a new Files account grant after confirmation.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::create`], or conflict for an existing grant.
+    pub async fn share(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &crate::shares::ShareRequest,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<crate::shares::ShareItem, Problem> {
+        crate::shares::create_grant(ctx, self.get()?, principal, request, Some(replay)).await
+    }
+
     /// Removes the exact direct grant confirmed by the agent's user.
     ///
     /// # Errors

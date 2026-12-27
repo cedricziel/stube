@@ -309,7 +309,9 @@ pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
     } else if role == Some(Role::Guest)
         || matches!(
             tool.action.as_str(),
-            crate::core_tools::REVOKE_SHARE_LINK | crate::core_tools::UNSHARE
+            crate::core_tools::REVOKE_SHARE_LINK
+                | crate::core_tools::SHARE
+                | crate::core_tools::UNSHARE
         )
     {
         "It needs an app that can ask.".to_owned()
@@ -717,9 +719,20 @@ impl Confirm {
     /// The question for `request`, with the names that `principal` may see and its app may
     /// read. An object without one, also when the lookup fails, shows as its ID.
     async fn message(&self, request: Request<'_>, principal: &Principal) -> String {
-        if request.name == crate::core_tools::UNSHARE_NAME {
+        if matches!(
+            request.name,
+            crate::core_tools::SHARE_NAME | crate::core_tools::UNSHARE_NAME
+        ) {
             // Only schema-validated IDs and the role enum, never a user-authored title.
             let field = |key: &str| request.args[key].as_str().unwrap_or_default();
+            if request.name == crate::core_tools::SHARE_NAME {
+                return format!(
+                    "Give {} {} access to {} without an expiry?",
+                    field("subject"),
+                    field("role"),
+                    field("object")
+                );
+            }
             return format!(
                 "Remove the direct {} grant {} for {} on {}? Other grants may still give access.",
                 field("role"),

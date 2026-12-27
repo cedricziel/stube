@@ -550,7 +550,7 @@ pub(crate) async fn revoke_with_replay(
             .require()?;
     }
     if replay.is_some() {
-        require_revoke_grant(
+        require_share_write(
             tx.conn(),
             household,
             principal,
@@ -609,7 +609,7 @@ pub(crate) async fn revoke_with_replay(
 // The core tool also needs write access to the target module.
 // Hold the current approval through commit, even on a retry
 // with a still-valid token issued before the person narrowed their grant.
-pub(crate) async fn require_revoke_grant(
+pub(crate) async fn require_share_write(
     conn: &mut sqlx::PgConnection,
     household: HouseholdId,
     principal: &Principal,
