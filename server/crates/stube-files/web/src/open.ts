@@ -39,10 +39,12 @@ const IMAGES = [
   "image/avif",
 ];
 
+/** Shown as their source text: the viewer never renders Markdown or the HTML inside it. */
+const TEXTS = ["text/plain", "text/markdown", "text/x-markdown"];
+
 /**
- * How the viewer shows `mime` in place, or null to offer a download only. The list matches the
- * types the server serves inline (files design D7); anything else, SVG and HTML included, is
- * never rendered.
+ * How the viewer shows `mime` in place, or null to offer a download only. Images, media and PDF
+ * match the types the server serves inline (files design D7); SVG and HTML are never rendered.
  */
 export function previewOf(type: string | null): Preview | null {
   if (type === null) return null;
@@ -51,6 +53,6 @@ export function previewOf(type: string | null): Preview | null {
   if (mime.startsWith("audio/")) return "audio";
   if (mime.startsWith("video/")) return "video";
   if (mime === "application/pdf") return "pdf";
-  if (mime === "text/plain") return "text";
+  if (TEXTS.includes(mime)) return "text";
   return null;
 }

@@ -310,4 +310,41 @@ describe("Open with", () => {
       expect(ctx.calls.window).toContainEqual(["setTitle", "notes.txt"]);
     });
   });
+
+  const SHARED = node(fileId(46), "route.md", { media_type: "text/markdown" });
+
+  it("markdown_shows_as_inert_text", async () => {
+    const source = [
+      "# Bridge",
+      '<img src=x onerror="window.pwned=1">',
+      "<script>window.pwned=1</script>",
+      "[map](javascript:window.pwned=1)",
+    ].join("\n");
+    const { el } = open(`/file/${SHARED.id}`, {
+      [nodePath(SHARED.id)]: SHARED,
+      [content(SHARED.id)]: () =>
+        new Response(source, {
+          headers: { "content-type": "text/markdown" },
+        }),
+    });
+
+    const text = await found<HTMLElement>(el, "pre");
+
+    expect(text.textContent).toBe(source);
+    expect(text.children).toHaveLength(0);
+    expect(el.querySelector("img, script, a, h1, iframe")).toBeNull();
+    expect(Reflect.get(window, "pwned")).toBeUndefined();
+  });
+
+  it("large_markdown_offers_download_only", async () => {
+    const large = { ...SHARED, size: 1024 * 1024 + 1 };
+    const { el, ctx } = open(`/file/${large.id}`, {
+      [nodePath(large.id)]: large,
+    });
+
+    await found<HTMLButtonElement>(el, "button.download");
+
+    expect(el.querySelector("pre")).toBeNull();
+    expect(ctx.calls.api).not.toContain(content(large.id));
+  });
 });
