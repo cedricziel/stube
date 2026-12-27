@@ -175,6 +175,7 @@ final class ForegroundBackup {
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.chunkReserveBytes = 0,
     this.nativeUploads,
+    this.handOver = true,
     this.clock,
     this.sleep,
     this.makeDirectory = _createRecursively,
@@ -273,6 +274,10 @@ final class ForegroundBackup {
   /// line with the person's policy ([NativeReconcile]), and a run the person started stops the
   /// system's task of an item before it sends the item itself ([QuiescedResumableUploader]).
   final NativeUploads? nativeUploads;
+
+  /// Whether a scheduled run hands its chunks to [nativeUploads]. A run in the open app sends
+  /// them itself, so that what it sends is added to Files before it ends.
+  final bool handOver;
 
   /// A clock for the run, for tests.
   final DateTime Function()? clock;
@@ -385,7 +390,7 @@ final class ForegroundBackup {
         return const RunNotStarted();
       }
     }
-    if (native != null && origin == RunOrigin.scheduled) {
+    if (native != null && handOver && origin == RunOrigin.scheduled) {
       final now = await conditions();
       requireActive();
       chunkBytes = nativeChunkBytesFor(now);

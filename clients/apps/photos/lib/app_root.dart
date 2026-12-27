@@ -1351,8 +1351,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Unless the phone holds the run (Android), going to the background ends it, and nothing
-    // resumes it by itself when the app comes back (the person presses "Back up now").
+    // Unless the phone holds the run (Android), going to the background ends it. Coming back
+    // does not resume it: the person presses "Back up now", or automatic backup is on.
     if (state == AppLifecycleState.paused && !(_backup?.keptAlive ?? false)) {
       _backup?.stop();
     }
@@ -1372,6 +1372,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _reevaluateShareImport(poll: true);
       _publishShareSnapshot();
       _lookAgainAtOwedImport();
+      if (_page case _SignedIn(:final session)) _backUpOnOpen(session);
       unawaited(_foregroundReturn());
     }
   }
@@ -1598,6 +1599,32 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _scheduledFor = null;
       unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
     }
+  }
+
+  // The account whose opening was already backed up for.
+  AccountSession? _openedFor;
+
+  /// Opening backs up once the first screen is drawn; a return to the front does at once.
+  void _backUpAfterFirstFrame(_Page page) {
+    if (page is! _SignedIn || identical(_openedFor, page.session)) return;
+    final session = _openedFor = page.session;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _backUpOnOpen(session));
+  }
+
+  /// On an iPhone the system decides when an automatic backup runs, so opening the app makes the
+  /// same run ([PhotosBackup.backUpOnOpen]). An Android phone runs it when a photo is added.
+  void _backUpOnOpen(AccountSession session) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    final directories = _services?.directories;
+    if (!mounted || directories == null || !_isActiveSession(session)) return;
+    // The system also starts the app out of sight; nobody opened it then.
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null &&
+        state != AppLifecycleState.resumed &&
+        state != AppLifecycleState.inactive) {
+      return;
+    }
+    unawaited(_backupFor(session, directories).backUpOnOpen());
   }
 
   NativeUploads? get _uploads =>
@@ -4257,6 +4284,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _closeBackupRouteIfSessionEnded();
     _retireBackupIfStale();
     _keepSchedule(page);
+    _backUpAfterFirstFrame(page);
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(

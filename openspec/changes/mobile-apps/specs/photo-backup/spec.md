@@ -261,6 +261,40 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **WHEN** an original is only in iCloud and the policy is Wi-Fi only while the phone is on cellular
 - **THEN** the app does not download it from iCloud and the item waits with "Waiting for Wi-Fi"
 
+### Requirement: Opening the app backs up on an iPhone
+
+With automatic backup on, the app on an iPhone SHALL start the run an automatic backup makes when it is opened and when it returns to the front, under the same switch, consent, network, charging and battery rules. It SHALL start it after the first frame, only for a signed-in account whose backup is set up, and SHALL NOT ask the person for anything to do so. The open app SHALL send this run's uploads itself; leaving the app SHALL end it, and the system's background runs take up the rest.
+
+#### Scenario: Opening with automatic backup on
+
+- **WHEN** the person opens Photos, or returns to it, with automatic backup on and new photos on the phone
+- **THEN** the new photos are sent and added to Files without a press
+
+#### Scenario: Automatic backup that is off stays off
+
+- **WHEN** the person opens Photos with automatic backup off, or with no backup set up
+- **THEN** no run starts and nothing is asked of the phone or the server
+
+#### Scenario: A rule holds the run
+
+- **WHEN** the person opens Photos while a backup rule holds automatic runs, such as Wi-Fi only on cellular or battery saver
+- **THEN** nothing is sent, opening does not override the rule, and Backup says why it waits
+
+#### Scenario: Not too often, and never beside another run
+
+- **WHEN** Photos returns to the front less than a minute after such a run started, or while any backup run goes
+- **THEN** no further run starts
+
+#### Scenario: "Back up now" goes first
+
+- **WHEN** the person presses "Back up now" while the run that opening started goes
+- **THEN** that run ends and the person's run starts
+
+#### Scenario: The run ends with what allowed it
+
+- **WHEN** the person leaves Photos, signs out, changes a backup setting or turns automatic backup off while the run goes
+- **THEN** the run ends and sends nothing more under what no longer holds
+
 ### Requirement: Progress and errors are visible
 
 The Photos app SHALL show the backup state (up to date, backing up with item and byte progress, waiting with the reason, paused with the reason, or failed items), the time of the last completed run, the number of items waiting, and a list of failed items with their problem titles and a "Retry failed" action. When backup has been paused for `auth`, `access`, quota or a deleted folder for 24 hours, the app SHALL post one local notification.

@@ -236,6 +236,7 @@ final class BackupRunStart {
     this.openLedger = openExistingBackupLedger,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.nativeUploads,
+    this.handOver = true,
     this.clock,
     this.sleep,
     this.temporaryToken,
@@ -284,6 +285,9 @@ final class BackupRunStart {
   /// The system's background uploads (iPhone), or null where there are none; see
   /// [ForegroundBackup.nativeUploads].
   final NativeUploads? nativeUploads;
+
+  /// See [ForegroundBackup.handOver].
+  final bool handOver;
 
   /// A clock for the run, for tests.
   final DateTime Function()? clock;
@@ -479,6 +483,7 @@ final class BackupRunStart {
             uploadClient: uploadClient,
             stagingSpace: stagingSpace,
             nativeUploads: nativeUploads,
+            handOver: handOver,
             clock: clock,
             sleep: sleep,
             continuing: continuing

@@ -99,6 +99,11 @@ base class _SpyBackup extends PhotosBackup {
     super.stop();
   }
 
+  var opens = 0;
+
+  @override
+  Future<void> backUpOnOpen() async => opens++;
+
   /// A close that waits for this, when set.
   Completer<void>? closeGate;
 
@@ -925,6 +930,39 @@ void main() {
         );
       },
     );
+
+    testWidgets('opening and returning to the app back up on an iPhone', (
+      tester,
+    ) async {
+      await arrange(tester);
+      // An iPhone, whose Runner keeps the app's folders out of iCloud.
+      (ExclusionRunner()..install()).answer = true;
+      await start(tester, silentNetwork(), backupBuilder: build);
+      await tester.pump();
+      expect(made.single.opens, 1);
+
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+
+      expect(made.single.opens, 2);
+    });
+
+    testWidgets('opening the app starts nothing on Android', (tester) async {
+      await arrange(tester);
+      await start(tester, silentNetwork(), backupBuilder: build);
+      await tester.pump();
+
+      expect(made.where((backup) => backup.opens > 0), isEmpty);
+    });
 
     testWidgets('closing the app ends the backup', (tester) async {
       await arrange(tester);

@@ -437,6 +437,9 @@ final class BackupWorld {
   /// Whether the phone charges.
   bool charging = false;
 
+  /// Whether the phone saves its battery.
+  bool batterySaver = false;
+
   /// The system's schedule, as calls on its channel.
   final scheduled = <MethodCall>[];
 
@@ -486,6 +489,7 @@ final class BackupWorld {
         conditions: () async => DeviceConditions(
           network: NetworkState(link: link),
           charging: charging,
+          batterySaver: batterySaver,
         ),
         stagingSpace: space,
         keeper: keeper,
