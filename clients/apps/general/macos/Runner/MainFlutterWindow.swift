@@ -153,6 +153,13 @@ private enum OfflineCopy {
     }
     guard saved?["identity"] == identity else { throw Failure.unavailable }
     switch call.method {
+    case "markControlled":
+      guard let saved, let expected = args["identity"] as? String,
+        let pairing = args["pairing"] as? String
+      else { throw Failure.unavailable }
+      let marked = try OfflineEnrollment.mark(saved, expected: expected, pairing: pairing)
+      defaults.set(marked, forKey: key)
+      return marked
     case "verify": return nil
     case "open":
       NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(name)])

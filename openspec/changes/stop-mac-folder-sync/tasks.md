@@ -20,7 +20,7 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 4. Bind enrollment to the original Mac folder
 
-- [ ] 4.1 Fail `binding_code_survives_restart`, `corrupt_enrollment_blocks_fallback` and `stop_before_register_both_orders`. Persist opt-in and recovery identity across uncertain registration and offline detach. Keep enrollment disabled.
+- [x] 4.1 Fail `binding_code_survives_restart`, `corrupt_enrollment_blocks_fallback` and `stop_before_register_both_orders`. Persist opt-in and recovery identity across uncertain registration and offline detach. Keep enrollment disabled.
 
 ## 5. Preserve Mac work through interruption
 
