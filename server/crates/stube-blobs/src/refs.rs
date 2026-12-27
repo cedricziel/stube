@@ -128,7 +128,7 @@ pub(crate) async fn reference_from_scoped(
     attach(blobs, tx, hash, owner, None, hint, unreferenced).await
 }
 
-/// Keeps what `source` holds on the household's account (see [`stube_sdk::Blobs::keep`]).
+/// Keeps what `source` holds at the actor's cost (see [`stube_sdk::Blobs::keep`]).
 pub(crate) async fn keep(
     blobs: &ModuleBlobs,
     tx: &mut HouseholdTx,
@@ -151,7 +151,8 @@ pub(crate) async fn keep(
         return Err(BlobError::NotFound);
     }
     let unreferenced = unreferenced.ok_or(BlobError::NotFound)?;
-    attach(blobs, tx, hash, owner, None, None, unreferenced).await?;
+    let payer = p.account_id();
+    write_ref(blobs, tx, hash, owner, payer, false, None, unreferenced).await?;
     Ok(crate::store::BlobStore::metadata_in(tx, hash).await?.0)
 }
 
@@ -229,13 +230,29 @@ async fn lock_blob(tx: &mut HouseholdTx, hash: &BlobHash) -> Result<Option<bool>
     .map_err(backend)
 }
 
-/// Writes the reference, and the charge when an account pays for it.
+/// [`write_ref`] for the usual reference, which its account also holds.
 async fn attach(
     blobs: &ModuleBlobs,
     tx: &mut HouseholdTx,
     hash: &BlobHash,
     owner: &GlobalId,
     account: Option<AccountId>,
+    hint: Option<&str>,
+    unreferenced: bool,
+) -> Result<(), BlobError> {
+    write_ref(blobs, tx, hash, owner, account, true, hint, unreferenced).await
+}
+
+/// Writes the reference, and the charge when an account pays for it. Without
+/// `holds`, paying gives the account no claim on the bytes.
+#[expect(clippy::too_many_arguments, reason = "the columns of one row")]
+async fn write_ref(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    hash: &BlobHash,
+    owner: &GlobalId,
+    account: Option<AccountId>,
+    holds: bool,
     hint: Option<&str>,
     unreferenced: bool,
 ) -> Result<(), BlobError> {
@@ -248,8 +265,9 @@ async fn attach(
     // (the transaction's start): a module purge releases the references up to its cutoff.
     let inserted: bool = sqlx::query_scalar(
         "INSERT INTO core.blob_refs \
-         (household_id, hash, owner_module, owner_type, owner_id, account_id, hint, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp()) \
+         (household_id, hash, owner_module, owner_type, owner_id, account_id, hint, holds, \
+          updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp()) \
          ON CONFLICT (household_id, hash, owner_module, owner_type, owner_id) \
          DO UPDATE SET hint = excluded.hint, updated_at = clock_timestamp() \
          RETURNING xmax = 0",
@@ -261,6 +279,7 @@ async fn attach(
     .bind(owner.uuid())
     .bind(account.map(|a| a.uuid()))
     .bind(hint.map(clean_hint))
+    .bind(holds)
     .fetch_one(&mut *savepoint)
     .await
     .map_err(backend)?;

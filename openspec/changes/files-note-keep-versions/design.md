@@ -43,14 +43,28 @@ current text.
 
 ## Who pays
 
-A Home version is charged to the Home owner, as today. A shared version belongs
-to the household: `Blobs::keep` attaches a reference with no account, so nobody's
-personal quota grows from another person's edit and no member can claim the
-bytes again after losing access. The household quota already counts the blob.
+A version is charged to the account whose write displaced it, in a Home and in a
+shared folder alike, so each person is limited by their own storage and one
+editor cannot fill another's. A save the writer cannot afford, with the text it
+displaces, is refused. Paying gives no claim: the reference is marked as not
+held (`core.blob_refs.holds`), so it never lets the payer upload-by-hash or read
+the bytes. The household quota already counts the blob once.
+
+When the payer leaves the household the charge stays on their account, which no
+longer limits anybody; the household quota still applies. A writer without an
+account charges only the household.
 
 `keep(tx, principal, hash, source, owner)` requires the principal to view
 `source`, `source` to hold `hash`, and both objects to belong to the calling
 module. The default implementation refuses.
+
+It is in the core for the cross-cutting concern of retained history: quota and
+claims are the blob store's to decide, and no module can charge an account
+without granting it a claim through the existing operations. Files is the first
+user.
+
+The core migration `0002_payer_only_refs` adds the column. To roll back, restore
+the backup taken before the upgrade and run the previous binary.
 
 ## Restore
 

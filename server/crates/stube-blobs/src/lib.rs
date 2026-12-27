@@ -43,11 +43,18 @@ pub const BLOB_CORRUPTED: &str = "dev.stube.core.blob.corrupted";
 pub const UPLOAD_COMPLETED: &str = "dev.stube.core.upload.completed";
 
 /// The migrations of `core/blobs`, applied after `core/db`.
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "blobs",
-    sql: include_str!("../migrations/0001_blobs.sql"),
-}];
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "blobs",
+        sql: include_str!("../migrations/0001_blobs.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "payer_only_refs",
+        sql: include_str!("../migrations/0002_payer_only_refs.sql"),
+    },
+];
 
 /// The blob tables' migrations, tracked as `core/blobs` in schema `core`.
 #[must_use]

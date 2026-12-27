@@ -1159,7 +1159,7 @@ async fn retention_charges_only_the_authorized_owner() {
 }
 
 #[tokio::test]
-async fn keep_charges_the_household_and_grants_no_claim() {
+async fn keep_charges_the_actor_and_grants_no_claim() {
     let fx = Fixture::new().await;
     let (creator, editor) = (fx.member(), fx.member());
     let hash = fx.upload(&creator, b"budget").await;
@@ -1185,12 +1185,46 @@ async fn keep_charges_the_household_and_grants_no_claim() {
         .unwrap();
     tx.commit().await.unwrap();
 
+    assert_eq!(fx.used(&editor).await, 6);
+    let held = |p: &Principal| {
+        let (scope, account) = (TxScope::from_principal(p).unwrap(), p.account_id().unwrap());
+        let store = fx.store.clone();
+        async move { store.check(&scope, account, &[hash]).await.unwrap() }
+    };
+    assert_eq!(held(&editor).await, Vec::new(), "paying is not holding");
+
+    assert_eq!(fx.release(&target, None).await, 1);
     assert_eq!(fx.used(&editor).await, 0);
-    let account = editor.account_id().unwrap();
-    let held = fx
-        .store
-        .check(&TxScope::from_principal(&editor).unwrap(), account, &[hash])
+    assert_eq!(held(&editor).await, Vec::new());
+}
+
+#[tokio::test]
+async fn keep_past_the_actors_quota_fails_and_changes_nothing() {
+    let fx = Fixture::new().await;
+    let (creator, editor) = (fx.member(), fx.member());
+    let hash = fx.upload(&creator, b"budget").await;
+    let (source, target) = (file(), file());
+    fx.reference(&creator, &hash, &source, Grant::Claim)
         .await
         .unwrap();
-    assert_eq!(held, Vec::new());
+    fx.views.grant(&source);
+    fx.exec(
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         SELECT household_id, $1, 5, $1 FROM core.blobs",
+        editor.account_id().unwrap().uuid(),
+    )
+    .await;
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    assert!(matches!(
+        fx.blobs("files")
+            .keep(&mut tx, &editor, &hash, &source, &target)
+            .await,
+        Err(BlobError::InsufficientStorage {
+            scope: stube_sdk::QuotaScope::Account
+        })
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(fx.used(&editor).await, 0);
+    assert_eq!(fx.refs().await.len(), 1);
 }

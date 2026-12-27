@@ -153,8 +153,8 @@ pub(crate) async fn retain(
     Ok(())
 }
 
-/// Adds the displaced save to a note's versions. One displaced from a Home is
-/// private to its owner and charged to them; any other belongs to the household.
+/// Adds the displaced save to a note's versions, at the cost of whoever
+/// displaces it. One displaced from a Home is private to its owner.
 async fn append(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -165,20 +165,9 @@ async fn append(
 ) -> Result<(), Problem> {
     let version = Uuid::now_v7();
     let blobs = ctx.blobs().map_err(|error| Problem::internal(&error))?;
-    let meta = match home {
-        Some(account) if member(ctx, tx, account).await? => {
-            let account =
-                AccountId::from_uuid(account).map_err(|error| Problem::internal(&error))?;
-            blobs
-                .retain(tx, principal, hash, file, &object(version)?, account)
-                .await?
-        }
-        _ => {
-            blobs
-                .keep(tx, principal, hash, file, &object(version)?)
-                .await?
-        }
-    };
+    let meta = blobs
+        .keep(tx, principal, hash, file, &object(version)?)
+        .await?;
     let media_type = kept_media_type(tx, file.uuid(), meta.media_type.as_deref()).await?;
     sqlx::query(
         "INSERT INTO m_files.note_versions

@@ -257,7 +257,7 @@ impl BlobStore {
 
         let referenced: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT DISTINCT hash FROM core.blob_refs \
-             WHERE household_id = $1 AND account_id = $2 AND hash = ANY($3)",
+             WHERE household_id = $1 AND account_id = $2 AND hash = ANY($3) AND holds",
         )
         .bind(household)
         .bind(account_id)

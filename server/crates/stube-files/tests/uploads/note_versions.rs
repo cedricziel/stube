@@ -44,6 +44,17 @@ impl World {
             .to_vec()
     }
 
+    /// Ends the upload claims, as their expiry does, so usage is what is kept.
+    async fn lapse_claims(&self) {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        sqlx::query("UPDATE core.blob_claims SET expires_at = now() - interval '1 hour'")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        self.storage.expire_claims().await;
+    }
+
     async fn dav_put(&self, path: &str, bytes: &[u8]) {
         let (status, _, _) = send(
             self.app(&self.alice),
@@ -114,7 +125,7 @@ async fn every_note_save_is_kept() {
 }
 
 #[tokio::test]
-async fn a_shared_note_version_is_the_households() {
+async fn a_note_version_is_charged_to_whoever_displaced_it() {
     let world = World::shared().await;
     let id = create_file(&world, "Shared.MARKDOWN", b"by alice").await;
     world.editor(id).await;
@@ -124,19 +135,51 @@ async fn a_shared_note_version_is_the_households() {
     );
     assert_eq!(world.versions(id).await, [world.hash(b"by alice").await]);
     let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
-    let row: (Option<Uuid>, Option<Uuid>, i64) = sqlx::query_as(
-        "SELECT v.owner_account, v.saved_by, v.size FROM m_files.note_versions v
-         JOIN core.blob_refs r ON r.owner_id = v.id
-         WHERE v.file_id = $1 AND r.account_id IS NULL",
+    let row: (Option<Uuid>, Option<Uuid>, i64, Uuid, bool) = sqlx::query_as(
+        "SELECT v.owner_account, v.saved_by, v.size, r.account_id, r.holds
+         FROM m_files.note_versions v JOIN core.blob_refs r ON r.owner_id = v.id
+         WHERE v.file_id = $1",
     )
     .bind(id)
     .fetch_one(tx.conn())
     .await
     .unwrap();
+    let account = |p: &Principal| p.account_id().unwrap().uuid();
     assert_eq!(
         row,
-        (None, Some(world.alice.account_id().unwrap().uuid()), 8)
+        (
+            None,
+            Some(account(&world.alice)),
+            8,
+            account(&world.bob),
+            false
+        )
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_editor_fills_only_their_own_storage() {
+    for mut world in [World::home().await, World::shared().await] {
+        let id = create_file(&world, "plan.md", b"a").await;
+        world.editor(id).await;
+        world.storage = Storage::with_account_quota(world.db.db(), 1000);
+        for save in 0..10u8 {
+            world.lapse_claims().await;
+            let status = world.overwrite(&world.bob, id, &[save; 90]).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        // Bob pays for every save he displaced, so his own limit stops him.
+        world.lapse_claims().await;
+        let more = world
+            .storage
+            .try_upload(&world.bob, &[b'b'; 100], None)
+            .await;
+        assert!(more.is_err(), "{more:?}");
+        assert_eq!(
+            world.overwrite(&world.alice, id, &[b'z'; 90]).await,
+            StatusCode::OK
+        );
+    }
 }
 
 #[tokio::test]
@@ -198,18 +241,20 @@ async fn note_versions_survive_moves_and_go_with_the_file() {
     assert_eq!(world.refs(h).await.len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_full_quota_refuses_the_note_save() {
     let mut world = World::home().await;
-    world.storage = Storage::with_account_quota(world.db.db(), 7);
+    world.storage = Storage::with_account_quota(world.db.db(), 8);
     let id = create_file(&world, "plan.md", b"budget").await;
     world.editor(id).await;
-    assert_eq!(world.overwrite(&world.bob, id, b"BB").await, StatusCode::OK);
-    // The owner holds a six-byte version; keeping BB too would pass seven bytes.
+    // Three bytes of his own and the six he would displace pass eight.
     assert_eq!(
-        world.overwrite(&world.bob, id, b"C").await,
+        world.overwrite(&world.bob, id, b"BBB").await,
         StatusCode::INSUFFICIENT_STORAGE
     );
+    assert_eq!(stored_version_and_refs(&world, id).await, (1, 1));
+    world.lapse_claims().await;
+    assert_eq!(world.overwrite(&world.bob, id, b"BB").await, StatusCode::OK);
     assert_eq!(world.versions(id).await.len(), 1);
     assert_eq!(stored_version_and_refs(&world, id).await, (2, 1));
 }

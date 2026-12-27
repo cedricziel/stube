@@ -1,8 +1,8 @@
 # Tasks
 
-## 1. Keep a blob on the household's account
+## 1. Keep a displaced blob
 
-- [x] 1.1 Start with `keep_charges_the_household_and_grants_no_claim`. Add `Blobs::keep` with a denying default and its WIT mapping.
+- [x] 1.1 Start with a `keep` test in `stube-blobs`. Add `Blobs::keep` with a denying default and its WIT mapping.
 
 ## 2. Keep every save of a note
 
@@ -21,3 +21,7 @@
 ## 5. Details
 
 - [x] 5.1 Start with the web tests `lists every version of a note` and `restores a chosen version`. Extend the history section, load it lazily, measure the bundle, update the guides.
+
+## 6. Review findings: who pays
+
+- [x] 6.1 Start with `keep_charges_the_actor_and_grants_no_claim` and `an_editor_fills_only_their_own_storage`. Charge the writer for what they displace, without a claim.

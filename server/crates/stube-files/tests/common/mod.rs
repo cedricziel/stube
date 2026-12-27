@@ -991,8 +991,27 @@ impl Storage {
         self.store.collect_garbage(&|| false).await.unwrap().removed
     }
 
+    /// Releases what lapsed claims still charge, as the expiry job does.
+    pub async fn expire_claims(&self) {
+        self.store.expire_claims().await.unwrap();
+    }
+
     /// Uploads `bytes` as `p`, leaving the claim the create route needs.
     pub async fn upload(&self, p: &Principal, bytes: &[u8], media_type: Option<&str>) -> BlobHash {
+        self.try_upload(p, bytes, media_type).await.unwrap()
+    }
+
+    /// [`Storage::upload`] for a test that expects the store to refuse.
+    ///
+    /// # Errors
+    ///
+    /// The store's refusal.
+    pub async fn try_upload(
+        &self,
+        p: &Principal,
+        bytes: &[u8],
+        media_type: Option<&str>,
+    ) -> Result<BlobHash, BlobError> {
         let scope = TxScope::from_principal(p).unwrap();
         let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(Bytes::copy_from_slice(
             bytes,
@@ -1000,9 +1019,7 @@ impl Storage {
         self.handle()
             .put(&scope, body, None, media_type)
             .await
-            .unwrap()
-            .0
-            .hash
+            .map(|(put, _)| put.hash)
     }
 }
 
