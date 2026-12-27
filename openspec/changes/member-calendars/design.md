@@ -49,10 +49,13 @@ member and a backfill, and answers no question that the collection does not.
 ### 2. Existing items are the shared collection
 
 `calendar_id IS NULL` means the household's shared calendar, as Tasks does for its
-original lists. No row is rewritten and no existing event changes its audience. The
-rows for the shared calendar and the caller's private calendar, with their tuples,
-are created when a member first opens Calendar on any surface. `ON CONFLICT DO
-NOTHING` on the unique keys makes two first requests safe.
+original lists. No row is rewritten and no existing event changes its audience.
+
+When someone joins, and when anyone opens Calendar while a calendar is missing, one
+transaction creates the shared calendar and a private one for **every** current member
+except guests, with their tuples. `ON CONFLICT DO NOTHING` on the unique keys makes
+two first requests safe. Creating only the caller's would tell owners and admins, who
+can read the authorization audit, when each person first used Calendar.
 
 Connected phones keep `/dav/calendar/household/` with the same names and ETags. The
 private calendar appears beside it as `/dav/calendar/private/` when the phone next
@@ -71,8 +74,11 @@ guide says so.
   document. A test asserts that a private write leaves none. A later search source
   must take its audience from the collection.
 - Logs carry IDs, sizes and counts, never titles, places, notes or file contents.
-- The audit log of the household shows that a private calendar was created for a
-  member. Every member gets one, so this says nothing about its use.
+- The authorization audit, which household owners and admins can read, shows that a
+  private calendar was created for a member. It is created for everyone at once or on
+  joining (decision 2), so neither the row nor its time says whether that person uses
+  Calendar. Opening Calendar, saving and reading add no row. Leaving and returning
+  add rows only at the moment the membership changes, which the household sees anyway.
 
 An app password, a session or an assistant with `calendar:read` acts for its account
 and so reads that account's private calendar, as `files:read` does for a Home
@@ -97,7 +103,10 @@ The caller needs `edit` on both. Moving to the shared calendar says "Everyone in
 your household except guests will see and can change this". Moving out says "The
 others will no longer see it. Copies on their phones go away at the next refresh."
 The MCP tool uses `always_confirm`, since an assistant must not publish a private
-event on a standing approval. A UID that the target already holds is a `409`.
+event on a standing approval. `calendar_import_events` uses it too, on every call: the
+host does not inspect arguments, and an import into the shared calendar can include
+events marked private. The prompt shows the target calendar and whether private
+events are included. A UID that the target already holds is a `409`.
 
 ### 5. Leaving, guests and deletion
 

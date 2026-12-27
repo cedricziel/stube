@@ -58,8 +58,14 @@ they are unless the person chooses to replace them.
 
 #### Scenario: Through an assistant
 
-- **WHEN** an assistant imports a file of at most 1 MiB with the caller's approval
+- **WHEN** an assistant imports a file of at most 1 MiB and the caller confirms this call
 - **THEN** the result is the same as over REST, and a larger file answers 413 and names the web
+
+#### Scenario: Standing approval of an assistant
+
+- **WHEN** an assistant that holds a standing approval for `calendar:write`, attended or not, imports a file with private events into the shared calendar
+- **THEN** the call waits for the person's confirmation, which names the target calendar and says whether private events are included
+- **AND** without that confirmation nothing is stored
 
 ### Requirement: Take a calendar out
 

@@ -78,7 +78,7 @@ About 420 lines. A person can correct any event on web and in Hub.
 About 500 lines. A member can keep an event that nobody else can find, over REST and MCP.
 
 - [ ] 10.1 Start with `owner_and_admin_find_no_private_event`, which tries every route, tool, CalDAV address, list, export and error text, and `shared_uid_is_free_in_a_private_calendar`. Add the private calendar, `calendar_id` on events and `collections.rs`, and take every query through it.
-- [ ] 10.2 Start with `existing_events_stay_shared_with_their_etags` and `two_first_requests_make_one_calendar`.
+- [ ] 10.2 Start with `existing_events_stay_shared_with_their_etags`, `two_first_requests_make_one_calendar`, `first_open_makes_calendars_for_every_member_at_once` and `audit_is_unchanged_when_a_member_starts_using_calendar`. Subscribe to `membership.created` for people who join later.
 - [ ] 10.3 Start with `private_write_leaves_no_event_activity_or_search_document`, `household_export_leaves_private_out_with_a_fixed_note` and `account_export_holds_only_my_private_events`.
 - [ ] 10.4 Start with `put_creates_only_in_a_named_calendar`. Require `calendar` when `PUT` and `calendar_put_event` create.
 - [ ] 10.5 Update the `stube-module` skill with the private and shared pattern.
@@ -109,7 +109,7 @@ About 490 lines. A person decides who sees an event, and can change their mind.
 About 490 lines. Unblocks the import screen; an assistant can already import small files.
 
 - [ ] 14.1 Start with `splits_an_export_into_events_with_their_zones`, `reports_what_is_left_out_and_why` and `event_without_uid_is_imported_once`.
-- [ ] 14.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_calendar_is_refused_before_reading` and `private_events_need_consent_in_shared`. Add the route and the tool.
+- [ ] 14.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_calendar_is_refused_before_reading`, `private_events_need_consent_in_shared` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
 
 ## 15. Import with a preview
 

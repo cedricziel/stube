@@ -51,6 +51,12 @@ text. This includes household owners and admins and instance admins.
 - **WHEN** A creates, changes and deletes a private event
 - **THEN** no CloudEvent, activity, notification or search document exists for it, and the server log has no title, place or note
 
+#### Scenario: The audit does not show who uses Calendar
+
+- **WHEN** B, a household owner, reads the authorization audit before and after A first opens Calendar, saves a private event and reads it
+- **THEN** the audit has no new entry
+- **AND** the private calendars of all members who were there when Calendar was first opened have the same creation time
+
 #### Scenario: Household export
 
 - **WHEN** the household owner exports the household
