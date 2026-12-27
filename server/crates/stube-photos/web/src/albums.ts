@@ -861,6 +861,9 @@ export interface AlbumTotals {
   readonly last_taken?: string;
 }
 
+/** Keeps a number with its word and the date range together: a line breaks after "·" or ",". */
+const NBSP = "\u00a0";
+
 /** "Jul 12 – 14, 2026 · 2 photos, 1 video"; nothing for an empty album or one not known. */
 export function totalsLine(totals: AlbumTotals | null, locale: string): string {
   if (!totals) return "";
@@ -871,14 +874,19 @@ export function totalsLine(totals: AlbumTotals | null, locale: string): string {
   const dates =
     first === undefined || last === undefined || !Number.isFinite(first) || !Number.isFinite(last)
       ? ""
-      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).formatRange(first, last);
+      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" })
+          .formatRange(first, last)
+          // The dash keeps its thin spaces, and a line may not break after it either.
+          .replace(/–/g, "–\u2060")
+          .replace(/\u2009/g, "\u202f")
+          .replace(/ /g, NBSP);
   const counted = (count: number, one: string): string =>
-    `${count.toLocaleString(locale)} ${one}${count === 1 ? "" : "s"}`;
+    `${count.toLocaleString(locale)}${NBSP}${one}${count === 1 ? "" : "s"}`;
   const counts = [
     ...(photos > 0 ? [counted(photos, "photo")] : []),
     ...(videos > 0 ? [counted(videos, "video")] : []),
   ].join(", ");
-  return dates && counts ? `${dates} · ${counts}` : counts;
+  return dates && counts ? `${dates}${NBSP}· ${counts}` : counts;
 }
 
 /** [`totalsLine`] of a whole album's items. */
