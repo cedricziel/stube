@@ -95,7 +95,7 @@ title, start and end, repeat, place and notes in the calendar that the request n
 
 #### Scenario: No calendar named
 
-- **WHEN** the request names no calendar
+- **WHEN** a request that creates an event, also through `PUT` or `calendar_put_event`, names no calendar
 - **THEN** the answer is 400 `urn:stube:problem:validation` and nothing is stored
 
 #### Scenario: Retried creation

@@ -80,7 +80,8 @@ About 500 lines. A member can keep an event that nobody else can find, over REST
 - [ ] 10.1 Start with `owner_and_admin_find_no_private_event`, which tries every route, tool, CalDAV address, list, export and error text, and `shared_uid_is_free_in_a_private_calendar`. Add the private calendar, `calendar_id` on events and `collections.rs`, and take every query through it.
 - [ ] 10.2 Start with `existing_events_stay_shared_with_their_etags` and `two_first_requests_make_one_calendar`.
 - [ ] 10.3 Start with `private_write_leaves_no_event_activity_or_search_document`, `household_export_leaves_private_out_with_a_fixed_note` and `account_export_holds_only_my_private_events`.
-- [ ] 10.4 Update the `stube-module` skill with the private and shared pattern.
+- [ ] 10.4 Start with `put_creates_only_in_a_named_calendar`. Require `calendar` when `PUT` and `calendar_put_event` create.
+- [ ] 10.5 Update the `stube-module` skill with the private and shared pattern.
 
 ## 11. Keep the private calendar safe when someone leaves
 

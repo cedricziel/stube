@@ -204,8 +204,10 @@ end (never, a date or a count). A rule that these fields cannot express is retur
 as `custom` and kept when other fields change.
 
 `POST` requires `calendar`. It has no default, so no client publishes an event by
-leaving a field out. The older `PUT /events/{id}` keeps creating in the shared
-calendar when no `calendar` is given, since that is what its callers expect.
+leaving a field out. From group 10 on, `PUT /events/{id}` and
+`calendar_put_event` need it too when they create. This breaks older callers with a
+400 on purpose: the alternative is that they publish. Replacing an event does not
+need it.
 
 `PATCH` and `DELETE` need `If-Match`. With `recurrence_id`, the value that
 `GET /occurrences` returned for that day, they act on one day: a change writes one
