@@ -255,6 +255,11 @@
     const current = activeBucket;
     const covered = current && coverage(selection, monthIdsOf(current));
     return [
+      ...(chosen && albumsAllowed
+        ? [{ id: "add", label: "Add to album", keep: true, disabled: bulkBusy, onselect: () => {
+            openAdd();
+          } }]
+        : []),
       ...(chosen
         ? [
             {
@@ -275,16 +280,10 @@
             },
           ]
         : []),
-      ...(chosen && albumsAllowed
-        ? [{ id: "add", label: "Add to album", keep: true, disabled: bulkBusy, onselect: () => {
-            openAdd();
-          } }]
-        : []),
       ...(current
         ? [
             {
               id: "month",
-              trailing: true,
               label: `Select ${monthLabel(current.key)}`,
               pressed:
                 covered === "all" ? ("true" as const) : covered === "some" ? ("mixed" as const) : ("false" as const),
@@ -1472,8 +1471,9 @@
 />
 
 <!-- The bar's month button already names the month. -->
-{#snippet barDownload()}
+{#snippet barDownload(compact: boolean)}
   <Download
+    {compact}
     api={ctx.api}
     signal={ctx.signal}
     target={{ assets: [...selection.ids], file: selection.ids.size === 1 ? chosen[0] : undefined }}

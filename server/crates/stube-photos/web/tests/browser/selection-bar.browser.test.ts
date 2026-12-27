@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { screen, waitFor } from "@testing-library/svelte";
+import { render, screen, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
+import BarHarness from "./BarHarness.svelte";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
@@ -55,9 +56,17 @@ const bar = () => screen.queryByRole("toolbar", { name: "Selection" });
 const select = () => screen.getByRole("button", { name: "Select" });
 const gridTop = () => document.querySelector('[role="listbox"]')?.getBoundingClientRect().top;
 const inBar = () =>
-  [...(bar()?.querySelectorAll<HTMLElement>(":scope > button, :scope > span") ?? [])].filter(
-    (each) => each.getBoundingClientRect().width > 0,
-  );
+  [...(bar()?.querySelectorAll<HTMLElement>(":scope > button, :scope > span") ?? [])]
+    // The More wrapper has no box of its own: its button stands for it.
+    .map((each) => (each.matches(".more") ? (each.querySelector("button") ?? each) : each))
+    .filter((each) => each.getBoundingClientRect().width > 0);
+
+const names = () =>
+  inBar().flatMap((each) => {
+    if (each.matches(".count")) return [(each.querySelector(".spoken") ?? each).textContent.trim()];
+    const control = each.matches("button") ? each : each.querySelector("button");
+    return control ? [control.getAttribute("aria-label") ?? control.textContent.trim()] : [];
+  });
 
 async function choose(count: number) {
   await userEvent.click(select());
@@ -111,20 +120,68 @@ describe("The selection bar", () => {
     expect(bar()).not.toBeNull();
   });
 
-  it("a_narrow_bar_keeps_add_to_album_and_moves_the_less_used_actions_first", async () => {
-    // Room for the two main actions, not for all.
-    await open(520);
+  it("a_phone_keeps_both_main_actions_in_a_compact_bar", async () => {
+    await open(390);
     await choose(2);
     await screen.findByRole("button", { name: "Download" });
 
-    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    await waitFor(() => {
+      expect(names()).toEqual(["Leave selection", "2 selected", "Add to album", "Download", "More"]);
+    });
+    // Only the number is drawn; the words are spoken.
+    expect(document.querySelector(".count [aria-hidden]")?.textContent).toBe("2");
+    const download = screen.getByRole("button", { name: "Download" });
+    expect(download.title).toBe("Download");
+    expect(download.textContent.trim()).toBe("");
+  });
 
-    const offered = [...document.querySelectorAll('[role="menu"]:popover-open [role="menuitem"]')];
-    const names = offered.map((each) => each.textContent.trim());
-    expect(names).toContain("Favourite");
-    expect(names).not.toContain("Add to album");
-    const main = inBar().map((each) => each.textContent.trim());
-    expect(main.indexOf("Download")).toBe(main.indexOf("Add to album") + 1);
+  it("the_actions_come_in_one_order", async () => {
+    await open(1280);
+    await choose(2);
+    await screen.findByRole("button", { name: "Download" });
+
+    await waitFor(() => {
+      expect(names().slice(2)).toEqual([
+        "Add to album",
+        "Download",
+        "Favourite",
+        "Archive",
+        "Select September 2026",
+      ]);
+    });
+  });
+
+  it("what_download_says_can_be_closed", async () => {
+    await open(390);
+    await choose(2);
+    const download = await screen.findByRole("button", { name: "Download" });
+    await userEvent.click(download);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Close message" }));
+
+    expect(document.querySelector("[data-download-note]:not(.empty)")).toBeNull();
+    expect(document.activeElement).toBe(download);
+  });
+
+  it("measures_again_for_a_button_that_arrives_while_it_is_measuring", async () => {
+    await page.viewport(800, 844);
+    const view = render(BarHarness);
+    const toolbar = await screen.findByRole("toolbar", { name: "Selection" });
+    let arrived = false;
+    const observer = new MutationObserver(() => {
+      if (arrived || toolbar.querySelectorAll(":scope > button").length === 4) return;
+      arrived = true;
+      void view.rerender({ late: true });
+    });
+    observer.observe(toolbar, { childList: true });
+    // Narrow enough that the bar has to take an action out, which is when the button arrives.
+    (view.container.firstElementChild as HTMLElement).style.inlineSize = "420px";
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Download these photos" })).not.toBeNull();
+      expect(toolbar.scrollWidth).toBeLessThanOrEqual(toolbar.clientWidth);
+    });
+    observer.disconnect();
   });
 
   it("what_download_says_hangs_below_the_bar_without_moving_the_grid", async () => {

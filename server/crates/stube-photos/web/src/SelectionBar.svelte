@@ -10,8 +10,6 @@
     readonly disabled?: boolean;
     /** A main action: it stays in the bar until all others are in "More". */
     readonly keep?: boolean;
-    /** Not about the chosen items, so it stands after Download. */
-    readonly trailing?: boolean;
     /** Set for an action that is a state, such as a month that is all chosen. */
     readonly pressed?: "true" | "mixed" | "false";
   }
@@ -31,7 +29,7 @@
     actions: readonly SelectionAction[];
     onleave: () => void;
     /** Download, a main action that draws itself and so never goes into "More". */
-    download?: Snippet | undefined;
+    download?: Snippet<[boolean]> | undefined;
     /** What keeps its own keys, so it stands beside the toolbar rather than in it. */
     extra?: Snippet | undefined;
   } = $props();
@@ -44,19 +42,27 @@
   /** The focus in the bar before its actions changed. */
   let held: Element | null = null;
 
+  const cameLate = (): boolean => arrived;
+
   async function fit(): Promise<void> {
     const mine = ++run;
     fitting = true;
+    arrived = false;
     over = 0;
     await tick();
     while (mine === run && over < actions.length && overflows()) {
       over += 1;
       await tick();
     }
-    if (mine === run) fitting = false;
+    if (mine !== run) return;
+    fitting = false;
+    // Something came while the last steps were measured: measure all of it again.
+    if (cameLate()) {
+      await fit();
+      return;
+    }
     // The action that had the focus is in "More" now: that is where it went.
-    if (mine === run && held && !held.isConnected)
-      row?.querySelector<HTMLElement>(".more button")?.focus();
+    if (held && !held.isConnected) row?.querySelector<HTMLElement>(".more button")?.focus();
   }
 
   /** The actions in the order they give up their place. */
@@ -66,11 +72,15 @@
   ]);
   const gone = $derived(new Set(leaving.slice(0, over).map((action) => action.id)));
   const shown = $derived(actions.filter((action) => !gone.has(action.id)));
-  /** Download stands before the trailing actions. A button must not change sides, or it loses focus. */
-  const before = $derived(shown.filter((action) => !action.trailing));
-  const after = $derived(shown.filter((action) => action.trailing));
+  /** Download stands after the main actions. A button must not change sides, or it loses focus. */
+  const main = $derived(shown.filter((action) => action.keep));
+  const rest = $derived(shown.filter((action) => !action.keep));
+
+  /** On a phone the count is a number, and Download and "More" are icons. */
+  const compact = $derived(width > 0 && width < 496);
 
   let fitting = false;
+  let arrived = false;
   const overflows = (): boolean => {
     const bar = row?.firstElementChild;
     return !!bar && bar.scrollWidth > bar.clientWidth;
@@ -91,14 +101,22 @@
     if (changed()) untrack(() => void fit());
   });
 
-  // Download is fetched when first shown, so it can arrive after the bar was measured.
+  // Download is fetched when first shown, so it can arrive during or after a measure.
   $effect(() => {
-    const node = row;
-    if (!node) return;
-    const observer = new MutationObserver(() => {
-      if (!fitting && over < actions.length && overflows()) void fit();
+    const bar = row?.firstElementChild;
+    if (!bar) return;
+    const observer = new MutationObserver((records) => {
+      // What measuring itself takes out and puts back says nothing new.
+      const news = records.some((record) =>
+        [...record.addedNodes].some(
+          (node) => node instanceof Element && !node.hasAttribute("data-bar-action"),
+        ),
+      );
+      if (!news) return;
+      if (fitting) arrived = true;
+      else void fit();
     });
-    observer.observe(node, { childList: true, subtree: true });
+    observer.observe(bar, { childList: true });
     return () => {
       observer.disconnect();
     };
@@ -119,6 +137,7 @@
 
 {#snippet button(action: SelectionAction)}
   <Button
+    data-bar-action
     loading={action.loading ?? false}
     disabled={action.disabled}
     aria-pressed={action.pressed}
@@ -129,20 +148,23 @@
 <div class="selection-bar" bind:this={row}>
   <Toolbar label="Selection">
     <IconButton label="Leave selection" icon="close" onclick={onleave} />
-    <span class="count">{count} selected</span>
-    {#each before as action (action.id)}
+    <span class="count"
+      >{#if compact}<span aria-hidden="true">{count}</span><span class="spoken"
+          >{count} selected</span
+        >{:else}{count} selected{/if}</span
+    >
+    {#each main as action (action.id)}
       {@render button(action)}
     {/each}
-    {@render download?.()}
-    {#each after as action (action.id)}
+    {@render download?.(compact)}
+    {#each rest as action (action.id)}
       {@render button(action)}
     {/each}
     <!-- Always here: a button that comes and goes would lose the focus a dialog gives back. -->
     <span class="more" hidden={over === 0}>
-      <!-- On the narrowest phones the word does not fit beside Download. -->
       <MenuButton
         label="More"
-        icon={width > 0 && width < 340 ? "menu" : undefined}
+        icon={compact ? "menu" : undefined}
         items={actions
           .filter((action) => gone.has(action.id))
           .map((action) => ({
@@ -184,6 +206,13 @@
     background: var(--surface);
     border-block-end: 1px solid var(--line);
     white-space: normal;
+  }
+  .spoken {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .more:not([hidden]) {
     display: contents;

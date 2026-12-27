@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
   import { untrack } from "svelte";
-  import { Button } from "@stube/ui";
+  import { Button, IconButton } from "@stube/ui";
   import { download, type Outcome, type Target } from "./download.ts";
   import { messages } from "./download-messages.ts";
 
@@ -15,11 +15,13 @@
     signal,
     target,
     locale,
+    compact = false,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
     target: Target;
     locale?: string | undefined;
+    compact?: boolean;
   } = $props();
 
   type Note = Outcome;
@@ -56,6 +58,13 @@
     }
   }
 
+  function close(event: MouseEvent): void {
+    const line = (event.currentTarget as Element).closest("[data-download-note]");
+    // The button that was pressed to get the message stands right before its line.
+    (line?.previousElementSibling as HTMLElement | null)?.focus();
+    note = undefined;
+  }
+
   const text = $derived.by((): string => {
     if (!note) return "";
     switch (note.kind) {
@@ -74,7 +83,17 @@
   const retry = $derived(note?.kind === "started" || note?.kind === "gone" || note?.kind === "failed");
 </script>
 
-<Button loading={busy} onclick={() => void start()}>{messages.label}</Button>
+{#if compact}
+  <IconButton
+    label={messages.label}
+    title={messages.label}
+    icon="download"
+    aria-busy={busy || undefined}
+    onclick={() => void start()}
+  />
+{:else}
+  <Button loading={busy} onclick={() => void start()}>{messages.label}</Button>
+{/if}
 <!-- The note takes a row of its own below the buttons, so that it moves none of them. It is always in
      the page, so that a screen reader which watches it sees the text arrive; it is not a `status`
      region, as the page keeps exactly one of those. -->
@@ -84,6 +103,9 @@
     <Button variant="quiet" onclick={() => void start()}>
       {note?.kind === "started" ? messages.notStarted : messages.tryAgain}
     </Button>
+  {/if}
+  {#if text || retry}
+    <IconButton label="Close message" icon="close" size="sm" onclick={close} />
   {/if}
 </span>
 

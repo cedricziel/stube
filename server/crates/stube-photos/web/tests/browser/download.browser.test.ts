@@ -194,12 +194,15 @@ async function noteMovesNothing(row: string): Promise<void> {
   const container = document.querySelector(row);
   if (!container) throw new Error(`no ${row}`);
   const buttons = () => [...container.querySelectorAll(":scope > button")];
+  // The button is fetched when first shown, and the row is fitted again once it is there.
+  await screen.findByRole("button", { name: "Download" });
+  await waitFor(() => {
+    fits();
+  });
   const before = buttons().map(place);
   expect(before.length).toBeGreaterThan(1);
 
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Download" }),
-  );
+  await userEvent.click(screen.getByRole("button", { name: "Download" }));
   const note = await screen.findByText(/Downloading 12 items/);
 
   expect(buttons().map(place)).toEqual(before);
@@ -242,7 +245,9 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
     await open("/", width);
     await selectMonth();
     const download = await screen.findByRole("button", { name: "Download" });
-    fits();
+    await waitFor(() => {
+      fits();
+    });
 
     await userEvent.click(download);
 

@@ -97,6 +97,12 @@ function start(items: Tile[], route = "/") {
 
 const options = () => document.querySelectorAll('[role="option"]');
 
+/** Along the toolbar, one arrow at a time, to the control with this name. */
+async function arrowTo(name: string): Promise<void> {
+  for (let step = 0; step < 8 && document.activeElement?.textContent.trim() !== name; step += 1)
+    await userEvent.keyboard("{ArrowRight}");
+}
+
 describe("Photos bulk state in a real browser", () => {
   it("bulk_favourite_by_keyboard", async () => {
     // Wide enough that the bar keeps Favourite out of "More".
@@ -116,7 +122,7 @@ describe("Photos bulk state in a real browser", () => {
     await userEvent.tab({ shift: true });
     // Past the month jump, which stands after the bar on a wide window.
     await userEvent.tab({ shift: true });
-    await userEvent.keyboard("{ArrowRight}");
+    await arrowTo("Favourite");
     const favourite = screen.getByRole("button", { name: "Favourite" });
     await waitFor(() => {
       expect(document.activeElement).toBe(favourite);
@@ -159,7 +165,7 @@ describe("Photos bulk state in a real browser", () => {
     await userEvent.tab({ shift: true });
     // Past the month jump, which stands after the bar on a wide window.
     await userEvent.tab({ shift: true });
-    await userEvent.keyboard("{ArrowRight}");
+    await arrowTo("Favourite");
     const favourite = screen.getByRole("button", { name: "Favourite" });
     await waitFor(() => {
       expect(document.activeElement).toBe(favourite);
@@ -202,17 +208,18 @@ describe("Photos bulk state in a real browser", () => {
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("3 selected");
     });
-    // Back to the toolbar, to its last control: on a phone Unfavourite is in "More".
+    // Back to the toolbar; on a narrow screen Unfavourite may be in "More".
     await userEvent.tab({ shift: true });
-    await userEvent.keyboard("{End}");
-    await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "More" }));
-    });
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() => {
-      expect(document.activeElement?.textContent.trim()).toBe("Unfavourite");
-    });
-    await userEvent.keyboard("{Enter}");
+    if (screen.queryByRole("button", { name: "Unfavourite" })) {
+      await arrowTo("Unfavourite");
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await userEvent.keyboard("{End}{Enter}");
+      await waitFor(() => {
+        expect(document.activeElement?.textContent.trim()).toBe("Unfavourite");
+      });
+      await userEvent.keyboard("{Enter}");
+    }
 
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("Unfavourited 3 photos");
