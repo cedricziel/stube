@@ -23,6 +23,9 @@ pub const SEARCH: &str = "search";
 /// Reads the caller's `ActivityStreams` household feed.
 pub const ACTIVITY: &str = "activity";
 
+/// Lists direct shares of one Files object.
+pub const LIST_SHARES: &str = "list_shares";
+
 /// Lists the caller's live links without bearer credentials.
 pub const LIST_MY_LINKS: &str = "list_my_links";
 
@@ -162,6 +165,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .build()?,
         members_tool(annotations)?,
         backup_tool(annotations)?,
+        shares_tool(annotations)?,
         links_tool(annotations)?,
         revoke_link_tool()?,
         search_tool(annotations)?,
@@ -291,6 +295,25 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/search")
     .build()
+}
+
+const FILES_OBJECT: &str = "^stube:files:(file|folder):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
+fn shares_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(LIST_SHARES, "List direct Files shares",
+        "List grants on one file or folder. Requires Files read and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.")
+        .input_schema(serde_json::json!({
+            "type":"object","properties":{"object":{"type":"string","pattern":FILES_OBJECT},"cursor":{"type":"string"}},
+            "required":["object"],"additionalProperties":false
+        }))
+        .output_schema(serde_json::json!({
+            "type":"object","properties":{"items":{"type":"array","items":{"type":"object"}},"next_cursor":{"type":["string","null"]}},
+            "required":["items","next_cursor"],"additionalProperties":false
+        }))
+        .annotations(annotations)
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("GET", "/shares")
+        .build()
 }
 
 fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {

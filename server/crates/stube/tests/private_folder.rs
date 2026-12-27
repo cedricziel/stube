@@ -410,3 +410,46 @@ async fn revoke_link_after_approval_narrows() {
     );
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_share_listing_parity() {
+    let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", "core:read files:read", "/mcp", f.home);
+    let (folder, _) = home_copy(&f, &owner);
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let subject = format!("stube:core:account:{}", member.uuid());
+    let share = create(
+        &f,
+        &owner,
+        SHARES,
+        json!({
+            "object":folder.to_string(),"subject":subject,"role":"viewer"
+        }),
+        "invite",
+    );
+    let path = format!("{SHARES}?object={folder}");
+    let args = json!({"object":folder.to_string()});
+    let tool = "core_list_shares";
+    let rest = f.rest(&owner, "GET", &path, None);
+    assert_eq!(rest.body["items"][0]["id"], share.to_string());
+    let page = f.mcp_call(&agent, tool, &args);
+    assert_eq!(page.structured(), &rest.body, "{}", page.text);
+    let viewer = f.token_for(member, "user", SCOPES, "/api");
+    let denied = f.rest(&viewer, "GET", &path, None);
+    assert_eq!(denied.status, 403);
+    for token in [
+        f.token_for(member, "agent", SCOPES, "/mcp"),
+        f.token("agent", "core:read", "/mcp", f.home),
+    ] {
+        let reply = f.mcp_call(&token, tool, &args);
+        assert_eq!(
+            reply.tool_problem()["type"],
+            denied.problem(),
+            "{}",
+            reply.text
+        );
+    }
+    f.stop().await;
+}

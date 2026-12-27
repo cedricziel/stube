@@ -29,6 +29,7 @@ const CASES: &[&str] = &[
     "core_resolve",
     "core_search",
     "core_activity",
+    "core_list_shares",
     "core_list_my_links",
     "core_revoke_share_link",
 ];

@@ -68,6 +68,23 @@ impl CoreTools {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
+    async fn file_shares(
+        &self,
+        principal: &stube_sdk::Principal,
+        args: &Value,
+    ) -> Result<Value, Problem> {
+        let page = self
+            .authz
+            .file_shares(
+                self.context()?,
+                principal,
+                args["object"].as_str().unwrap_or_default(),
+                args["cursor"].as_str().map(str::to_owned),
+            )
+            .await?;
+        serde_json::to_value(page).map_err(|error| Problem::internal(&error))
+    }
+
     async fn my_links(
         &self,
         principal: &stube_sdk::Principal,
@@ -184,6 +201,7 @@ impl CoreTools {
                     serde_json::to_value(crate::objects::ResolveResult { items, not_found })
                         .map_err(|error| Problem::internal(&error))
                 }
+                stube_mcp::core_tools::LIST_SHARES => self.file_shares(principal, &args).await,
                 stube_mcp::core_tools::LIST_MY_LINKS => self.my_links(principal, &args).await,
                 stube_mcp::core_tools::REVOKE_SHARE_LINK => self.revoke_link(ctx, &args).await,
                 stube_mcp::core_tools::SEARCH => {

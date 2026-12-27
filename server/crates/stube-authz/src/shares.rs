@@ -334,6 +334,9 @@ pub async fn list(
     let rows = match (&query.object, &query.objects, query.subject.as_deref()) {
         (Some(object), None, None) => {
             let object = parse_object(object)?;
+            if principal.kind() == PrincipalKind::Agent {
+                require_files_read(&mut tx, household, principal, &object).await?;
+            }
             if !module_enabled(ctx, household, &object).await? {
                 return Err(Problem::core(CoreProblem::NotFound));
             }
@@ -445,6 +448,31 @@ pub async fn revoke(
         events::publish(api.events(), &mut tx, events::SHARE_DELETED, tuple, &share).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+// The core tool snapshot alone cannot authorize reading Files with an old token.
+async fn require_files_read(
+    tx: &mut HouseholdTx,
+    household: HouseholdId,
+    principal: &Principal,
+    object: &ObjectRef,
+) -> Result<(), Problem> {
+    let forbidden = || Problem::core(CoreProblem::Forbidden);
+    let scopes = principal.scopes();
+    if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
+        || !(scopes.has("files:read") || scopes.has("files:write"))
+    {
+        return Err(forbidden());
+    }
+    sqlx::query("SELECT 1 FROM core.mcp_approvals
+        WHERE household_id = $1 AND account_id = $2 AND client_id = $3
+        AND revoked_at IS NULL AND 'core_list_shares' = ANY(tool_snapshot)
+        AND scopes && ARRAY['core:read','core:write'] AND scopes && ARRAY['files:read','files:write']")
+        .bind(household).bind(principal.account_id().ok_or_else(forbidden)?.uuid())
+        .bind(principal.client_id().ok_or_else(forbidden)?.as_str())
+        .fetch_optional(tx.conn()).await.map_err(|error| Problem::internal(&error))?
+        .ok_or_else(forbidden)?;
     Ok(())
 }
 
