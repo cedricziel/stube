@@ -9,11 +9,14 @@
   } from "@stube/sdk";
   import {
     Button,
+    IconButton,
     TextField,
     EmptyState,
     Spinner,
     ProblemView,
   } from "@stube/ui";
+  import Player from "./Player.svelte";
+  import type { PlayerHandle } from "./player.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   const views = ["Albums", "Artists", "Tracks"];
@@ -45,6 +48,21 @@
   let problem = $state<ProblemError>();
   let loading = $state(false);
   let generation = 0;
+  let player: PlayerHandle;
+  const albumTracks = $derived(
+    detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
+  );
+
+  function play(tracks: Entry[], start = 0) {
+    player.play(
+      tracks.map((track) => ({
+        id: track.id,
+        title: track.title ?? "",
+        artists: track.artists?.map((a) => a.name).join(", ") ?? "",
+      })),
+      start,
+    );
+  }
 
   async function load(more = false) {
     const current = ++generation;
@@ -183,93 +201,159 @@
   </Button>
 {/snippet}
 
-<section aria-label="Music library">
-  <nav aria-label="Library">
-    {#each views as view (view)}
-      <Button
-        variant={collection === view.toLowerCase() ? "primary" : "quiet"}
-        aria-current={collection === view.toLowerCase() ? "page" : undefined}
-        onclick={() => {
-          ctx.navigate("/" + view.toLowerCase());
+{#snippet playable(item: Entry, list: Entry[])}
+  <div class="track">
+    <IconButton
+      label={"Play " + (item.title ?? "track")}
+      icon="play"
+      size="lg"
+      onclick={() => {
+        play(list, list.indexOf(item));
+      }}
+    />
+    {@render entry(item)}
+  </div>
+{/snippet}
+
+<section class="music" aria-label="Music library">
+  <div class="view">
+    <nav aria-label="Library">
+      {#each views as view (view)}
+        <Button
+          variant={collection === view.toLowerCase() ? "primary" : "quiet"}
+          aria-current={collection === view.toLowerCase() ? "page" : undefined}
+          onclick={() => {
+            ctx.navigate("/" + view.toLowerCase());
+          }}
+        >
+          {view}
+        </Button>
+      {/each}
+    </nav>
+    {#if collection === "tracks" && !id && !file}
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          ctx.navigate(
+            "/tracks" +
+              (draft.trim()
+                ? "?" + new URLSearchParams({ q: draft.trim() }).toString()
+                : ""),
+          );
         }}
       >
-        {view}
-      </Button>
-    {/each}
-  </nav>
-  {#if collection === "tracks" && !id && !file}
-    <form
-      onsubmit={(e) => {
-        e.preventDefault();
-        ctx.navigate(
-          "/tracks" +
-            (draft.trim()
-              ? "?" + new URLSearchParams({ q: draft.trim() }).toString()
-              : ""),
-        );
-      }}
-    >
-      <TextField type="search" label="Track title" bind:value={draft} />
-      <Button type="submit">Find</Button>
-    </form>
-  {/if}
-  {#if problem}
-    <ProblemView {problem} onretry={() => void load()} />
-  {:else if !collection || (file && !loading)}
-    <EmptyState
-      icon="music"
-      title={file ? "Track unavailable" : "Page unavailable"}
-      description="Choose a library view to continue."
-    />
-  {:else if detail}
-    <h2>{detail.title ?? detail.name}</h2>
-    {#if detail.year}<p>{detail.year}</p>{/if}
-    {#each detail.artists ?? [] as artist, position (position)}{@render entry(
-        artist,
-      )}{/each}
-    {#if detail.album}{@render entry(detail.album)}{/if}
-    {#if detail.file_name}<p>{detail.file_name}</p>{/if}
-    {#each detail.albums ?? [] as album (album.id)}{@render entry(album)}{/each}
-    {#if detail.appears_on?.length}
-      <h3>Appears on</h3>
-      {#each detail.appears_on as album (album.id)}{@render entry(album)}{/each}
+        <TextField type="search" label="Track title" bind:value={draft} />
+        <Button type="submit">Find</Button>
+      </form>
     {/if}
-    {#each detail.discs ?? [] as disc (disc.number)}
-      <h3>Disc {disc.number}</h3>
-      {#each disc.tracks as track (track.id)}{@render entry(track)}{/each}
-    {/each}
-  {:else}
-    {#each rows as row (row.id)}{@render entry(row)}{/each}
-    {#if loading}<Spinner label="Loading music" />
-    {:else if cursor}<Button onclick={() => void load(true)}>Show more</Button>
-    {:else if !rows.length}
+    {#if problem}
+      <ProblemView {problem} onretry={() => void load()} />
+    {:else if !collection || (file && !loading)}
       <EmptyState
         icon="music"
-        title={query ? "No matching tracks" : "No " + collection + " yet"}
-        description={query
-          ? "Try another title."
-          : "Add audio files to Files to see them here."}
+        title={file ? "Track unavailable" : "Page unavailable"}
+        description="Choose a library view to continue."
       />
+    {:else if detail}
+      <h2>{detail.title ?? detail.name}</h2>
+      {#if detail.year}<p>{detail.year}</p>{/if}
+      <div>
+        {#if albumTracks.length}
+          <Button
+            variant="primary"
+            onclick={() => {
+              play(albumTracks);
+            }}
+          >
+            Play album
+          </Button>
+        {:else if detail.file_name}
+          <Button
+            variant="primary"
+            onclick={() => {
+              if (detail) play([detail]);
+            }}
+          >
+            Play
+          </Button>
+        {/if}
+      </div>
+      {#each detail.artists ?? [] as artist, position (position)}{@render entry(
+          artist,
+        )}{/each}
+      {#if detail.album}{@render entry(detail.album)}{/if}
+      {#if detail.file_name}<p>{detail.file_name}</p>{/if}
+      {#each detail.albums ?? [] as album (album.id)}{@render entry(
+          album,
+        )}{/each}
+      {#if detail.appears_on?.length}
+        <h3>Appears on</h3>
+        {#each detail.appears_on as album (album.id)}{@render entry(
+            album,
+          )}{/each}
+      {/if}
+      {#each detail.discs ?? [] as disc (disc.number)}
+        <h3>Disc {disc.number}</h3>
+        {#each disc.tracks as track (track.id)}
+          {@render playable(track, albumTracks)}
+        {/each}
+      {/each}
+    {:else}
+      {#each rows as row (row.id)}
+        {#if collection === "tracks"}{@render playable(row, rows)}
+        {:else}{@render entry(row)}{/if}
+      {/each}
+      {#if loading}<Spinner label="Loading music" />
+      {:else if cursor}<Button onclick={() => void load(true)}>
+          Show more
+        </Button>
+      {:else if !rows.length}
+        <EmptyState
+          icon="music"
+          title={query ? "No matching tracks" : "No " + collection + " yet"}
+          description={query
+            ? "Try another title."
+            : "Add audio files to Files to see them here."}
+        />
+      {/if}
     {/if}
-  {/if}
+  </div>
+  <Player bind:this={player} {ctx} />
 </section>
 
 <style>
-  section {
+  .music {
     box-sizing: border-box;
     height: 100%;
-    overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
     color: var(--ink);
     background: var(--surface);
     font: var(--type-body);
     overflow-wrap: anywhere;
   }
-  section > :global(button.music-item) {
+  .view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+  .view > :global(*) {
     flex: none;
+  }
+  .track {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .track > :global(button.music-item) {
+    flex: 1;
+    min-width: 0;
+  }
+  .view :global(button.music-item) {
     justify-content: space-between;
     min-height: var(--control-lg);
     height: auto;
