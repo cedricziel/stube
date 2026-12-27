@@ -78,7 +78,7 @@ Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"
 
 The part of client-architecture group 35 that slice 1 needs.
 
-- [ ] 32.1 A bell, shown only with `features.notifications`, with the unread count and a list that loads on desktop load, when opened and when the page becomes visible: title, subject name, actor, open (marks read), mark all, dismiss, and a switch per category; prove with failing tests `tray.test.ts::lists_and_counts_unread`, `opens_the_subject_and_marks_read`, `refetches_when_the_page_becomes_visible`, `hidden_without_the_feature`, `shows_99_plus_from_100`, `switches_a_category_off`, and an axe check
+- [x] 32.1 A bell, shown only with `features.notifications`, with the unread count and a list that loads on desktop load, when opened and when the page becomes visible: title, subject name, actor, open (marks read), mark all, dismiss, and a switch per category; prove with failing tests `tray.test.ts::lists_and_counts_unread`, `opens_the_subject_and_marks_read`, `refetches_when_the_page_becomes_visible`, `hidden_without_the_feature`, `shows_99_plus_from_100`, `switches_a_category_off`, and an axe check
 
 ## 33. Files: a folder was shared with you
 

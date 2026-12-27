@@ -15,6 +15,7 @@
   import BackupNotice from "./notice/BackupNotice.svelte";
   import Dock from "./dock/Dock.svelte";
   import Mark from "./apps/Mark.svelte";
+  import NotificationTray from "./dock/NotificationTray.svelte";
   import ProgressTray from "./dock/ProgressTray.svelte";
   import { compactQuery } from "./desktop/compact.ts";
   import { qualify } from "./context/windows.ts";
@@ -199,6 +200,11 @@
   </div>
   {#snippet end()}
     <ProgressTray progress={shell.progress} {moduleName} />
+    <NotificationTray
+      enabled={booted.manifest.features.notifications}
+      api={shell.api}
+      objects={shell.objects}
+    />
     <AccountMenu
       account={shell.account}
       name={booted.session.display_name}
