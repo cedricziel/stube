@@ -2,6 +2,7 @@
 //! so the state of a preview depends only on its file and on what people who can see that
 //! file did.
 
+mod accounts;
 mod decode;
 mod job;
 mod service;

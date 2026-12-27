@@ -1,7 +1,7 @@
 //! The render job, with a decoder that writes a fixed preview.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use stube_blobs::store::StoreSettings;
 use stube_blobs::{Backend, BlobsConfig};
@@ -12,9 +12,12 @@ use stube_sandbox::Failure;
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
+use stube_sdk::principal::Scopes;
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{HouseholdId, Thumbnail, Thumbnails};
+use stube_sdk::{AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, Thumbnails};
 use stube_testkit::fakes::TempScratch;
+
+use stube_sdk::BlobError;
 
 use super::*;
 use crate::ModuleThumbnails;
@@ -29,7 +32,7 @@ const PREVIEW: &[u8] = b"RIFF\x24\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x01\0\0\0\0\0\
 VP8 \x06\0\0\0small!";
 
 #[derive(Default)]
-struct Writes(AtomicUsize);
+struct Writes(AtomicUsize, AtomicBool);
 
 impl Decode for Writes {
     fn preview<'a>(
@@ -39,7 +42,11 @@ impl Decode for Writes {
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        let timed_out = self.1.load(Ordering::SeqCst);
         Box::pin(async move {
+            if timed_out {
+                return Err(Failure::Retry("decoder-timeout"));
+            }
             tokio::fs::write(output_dir.join(OUTPUT), WRITTEN)
                 .await
                 .map_err(|_| Failure::Retry("write"))
@@ -55,7 +62,7 @@ impl Authz for NoAuthz {
     fn check<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: &'a stube_sdk::Principal,
+        _: &'a Principal,
         _: &'a str,
         _: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<bool, AuthzError>> {
@@ -65,7 +72,7 @@ impl Authz for NoAuthz {
     fn check_batch_as<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: stube_sdk::AccountId,
+        _: AccountId,
         _: &'a str,
         _: &'a [ObjectRef],
     ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
@@ -75,7 +82,7 @@ impl Authz for NoAuthz {
     fn check_batch<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: &'a stube_sdk::Principal,
+        _: &'a Principal,
         _: &'a str,
         _: &'a [ObjectRef],
     ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
@@ -85,7 +92,7 @@ impl Authz for NoAuthz {
     fn access<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: &'a stube_sdk::Principal,
+        _: &'a Principal,
         _: &'a str,
         _: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<Access, AuthzError>> {
@@ -95,7 +102,7 @@ impl Authz for NoAuthz {
     fn list_objects<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: &'a stube_sdk::Principal,
+        _: &'a Principal,
         _: &'a str,
         _: &'a str,
         _: Option<&'a str>,
@@ -116,7 +123,7 @@ impl Authz for NoAuthz {
     fn write<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: &'a stube_sdk::Principal,
+        _: &'a Principal,
         _: &'a [TupleWrite],
         _: &'a [TupleKey],
     ) -> BoxFuture<'a, Result<(), AuthzError>> {
@@ -126,7 +133,7 @@ impl Authz for NoAuthz {
     fn remove_object<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: &'a stube_sdk::Principal,
+        _: &'a Principal,
         _: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<(), AuthzError>> {
         unreachable!()
@@ -142,6 +149,7 @@ struct Fixture {
     store: BlobStore,
     files: Arc<dyn Blobs>,
     home: HouseholdId,
+    free: Arc<AtomicU64>,
     decoder: Arc<Writes>,
     renderer: Renderer,
     _staging: tempfile::TempDir,
@@ -162,9 +170,10 @@ impl Fixture {
         .await
         .unwrap();
         let staging = tempfile::tempdir().unwrap();
+        let free = Arc::new(AtomicU64::new(1 << 40));
         let store = BlobStore::new(
             db.db().clone(),
-            Backend::in_memory(staging.path().to_owned()),
+            Backend::in_memory(staging.path().to_owned()).with_free_space(free.clone()),
             StoreSettings::from(&BlobsConfig::default()),
         );
         let home = Households::new(db.db().clone())
@@ -185,6 +194,7 @@ impl Fixture {
             _db: db,
             store,
             home,
+            free,
             decoder,
             renderer,
             _staging: staging,
@@ -220,6 +230,36 @@ impl Fixture {
             .unwrap()
     }
 
+    /// The answer to the member with `account`.
+    async fn ask_as(&self, account: AccountId, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
+        let member = Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+            .with_household_id(self.home)
+            .with_account_id(account);
+        let scope = TxScope::from_principal(&member).unwrap();
+        ModuleThumbnails::new(self.store.clone(), "files")
+            .request(&scope, file, hash, "image/gif")
+            .await
+            .unwrap()
+    }
+
+    /// `account` asks for `pictures` new pictures.
+    async fn scroll(&self, account: AccountId, pictures: usize) {
+        for picture in 0..pictures {
+            let file = self.file(&format!("{PICTURE} {account} {picture}")).await;
+            assert_eq!(self.ask_as(account, &file).await, Thumbnail::Pending);
+        }
+    }
+
+    async fn set(&self, statement: &'static str) {
+        let mut tx = self.store.begin(&self.scope()).await.unwrap();
+        sqlx::query(statement).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn count(&self, query: &'static str) -> i64 {
+        self.value(query).await
+    }
+
     async fn value<T>(&self, query: &'static str) -> T
     where
         T: Send + Unpin + sqlx::Type<sqlx::Postgres>,
@@ -239,7 +279,7 @@ impl Fixture {
     async fn render(&self) {
         let id = self.row().await;
         self.renderer
-            .render(&self.scope(), id, Box::pin(std::future::pending()))
+            .render(&self.scope(), id, Box::pin(std::future::pending()), false)
             .await
             .unwrap();
     }
@@ -337,11 +377,157 @@ async fn a_file_that_dropped_the_content_gets_no_preview() {
     tx.commit().await.unwrap();
 
     f.renderer
-        .render(&f.scope(), id, Box::pin(std::future::pending()))
+        .render(&f.scope(), id, Box::pin(std::future::pending()), false)
         .await
         .unwrap();
 
     let rows: i64 = f.value("SELECT count(*) FROM core.thumbnails").await;
     assert_eq!(rows, 0);
     assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+}
+
+const JOBS: &str = "SELECT count(*) FROM core.jobs WHERE queue = 'thumbnails'";
+const ROWS: &str = "SELECT count(*) FROM core.thumbnails";
+
+#[tokio::test]
+async fn a_job_nobody_waits_for_is_dropped() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    f.set("UPDATE core.thumbnails SET asked_at = now() - interval '16 seconds'")
+        .await;
+
+    f.render().await;
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn asking_for_10000_pictures_queues_at_most_200() {
+    let f = Fixture::new().await;
+    f.scroll(AccountId::new(), 205).await;
+
+    assert_eq!(f.count(JOBS).await, 200);
+    assert_eq!(f.count(ROWS).await, 200);
+}
+
+#[tokio::test]
+async fn one_accounts_pending_previews_do_not_cap_another() {
+    let f = Fixture::new().await;
+    f.scroll(AccountId::new(), 200).await;
+
+    f.scroll(AccountId::new(), 1).await;
+
+    assert_eq!(f.count(JOBS).await, 201);
+}
+
+#[tokio::test]
+async fn a_picture_over_the_limit_is_remembered_until_the_recipe_changes() {
+    let mut f = Fixture::new().await;
+    let file = f.file("GIF89a\x40\x01\x00\x01 too large").await;
+    f.ask(&file).await;
+    f.render().await;
+
+    f.renderer.forget_outdated().await.unwrap();
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+
+    f.renderer.max_pixels = 1_000_000;
+    f.renderer.forget_outdated().await.unwrap();
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+}
+
+#[tokio::test]
+async fn a_timeout_is_tried_again_after_a_day() {
+    let f = Fixture::new().await;
+    f.decoder.1.store(true, Ordering::SeqCst);
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    let id = f.row().await;
+    let scope = f.scope();
+    let attempt = |last| {
+        f.renderer
+            .render(&scope, id, Box::pin(std::future::pending()), last)
+    };
+
+    assert!(attempt(false).await.is_err());
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    assert!(attempt(true).await.is_err());
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    let hours: i64 = f
+        .value("SELECT round(extract(epoch FROM retry_at - now()) / 3600)::bigint FROM core.thumbnails")
+        .await;
+    assert_eq!(hours, 24);
+
+    f.set("UPDATE core.thumbnails SET retry_at = now()").await;
+    f.set("DELETE FROM core.jobs").await;
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    assert_eq!(f.count(JOBS).await, 1);
+}
+
+#[tokio::test]
+async fn a_ready_preview_that_is_gone_is_made_again() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    f.render().await;
+    // The row points at bytes nothing holds, as after losing the reference.
+    f.set("UPDATE core.thumbnails SET thumb_hash = source_hash")
+        .await;
+    f.set("DELETE FROM core.jobs").await;
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    f.render().await;
+
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+}
+
+#[tokio::test]
+async fn a_full_disk_starts_nothing() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.free.store(0, Ordering::SeqCst);
+
+    let refused = ModuleThumbnails::new(f.store.clone(), "files")
+        .request(&f.scope(), &file.0, &file.1, "image/gif")
+        .await;
+    assert!(matches!(
+        refused,
+        Err(BlobError::InsufficientStorage { .. })
+    ));
+    assert_eq!(f.count(ROWS).await, 0);
+
+    // Queued while there was room, run when there is none.
+    f.free.store(1 << 40, Ordering::SeqCst);
+    f.ask(&file).await;
+    f.free.store(0, Ordering::SeqCst);
+    f.render().await;
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_deleted_account_is_forgotten_by_its_pending_previews() {
+    let f = Fixture::new().await;
+    let account = AccountId::new();
+    f.scroll(account, 1).await;
+    assert_eq!(
+        f.count("SELECT count(requested_by) FROM core.thumbnails")
+            .await,
+        1
+    );
+
+    let mut tx = f.store.begin(&f.scope()).await.unwrap();
+    crate::accounts::forget(&mut tx, account.uuid())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        f.count("SELECT count(requested_by) FROM core.thumbnails")
+            .await,
+        0
+    );
 }

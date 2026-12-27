@@ -10,7 +10,7 @@ use stube_blobs::store::BlobStore;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
 use stube_sdk::scratch::Scratch;
 use stube_sdk::{
-    BlobHash, Blobs, BoxFuture, ByteRange, ByteStream, CORE_ID, Contributions, GlobalId,
+    BlobError, BlobHash, Blobs, BoxFuture, ByteRange, ByteStream, CORE_ID, Contributions, GlobalId,
     ModuleError, TxScope,
 };
 use tokio::io::AsyncWriteExt as _;
@@ -24,6 +24,13 @@ pub const RENDER_JOB: &str = "core.thumbnails.render";
 pub const QUEUE: &str = "thumbnails";
 /// How much of a picture is read to learn its size.
 const HEADER: usize = 4 << 20;
+/// How often a preview is tried before the failure is taken to be the server's.
+const ATTEMPTS: u32 = 3;
+/// The wait between tries, short enough for a screen that is still asking.
+const RETRY: Duration = Duration::from_secs(5);
+/// Raised when the size rules or the decoder's arguments change, so that pictures refused
+/// before are tried again.
+const PREVIEW_RECIPE: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Payload {
@@ -57,6 +64,19 @@ impl ThumbnailsHandle {
             decode: Arc::new(Vips(decoder)),
         });
     }
+
+    /// Forgets the pictures refused under an earlier recipe or pixel limit, so that the
+    /// next look tries them again.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    pub async fn forget_outdated(&self) -> Result<(), BlobError> {
+        match self.0.get() {
+            Some(renderer) => renderer.forget_outdated().await,
+            None => Ok(()),
+        }
+    }
 }
 
 /// Contributes the render job.
@@ -66,6 +86,7 @@ pub fn contribute(
     let handle = handle.clone();
     move |contributions| {
         contributions.add(kind(handle.clone()));
+        contributions.add(crate::accounts::subscriber());
         Ok(())
     }
 }
@@ -74,7 +95,7 @@ pub(crate) fn kind(handle: ThumbnailsHandle) -> JobKind {
     JobKind::new(RENDER_JOB, Arc::new(Render(handle)))
         .queue(QUEUE)
         .lease(Duration::from_secs(600))
-        .max_attempts(3)
+        .max_attempts(ATTEMPTS)
 }
 
 struct Render(ThumbnailsHandle);
@@ -92,7 +113,12 @@ impl JobHandler for Render {
                 return retry("not-ready");
             };
             match renderer
-                .render(&scope, payload.thumbnail, job.cancelled())
+                .render(
+                    &scope,
+                    payload.thumbnail,
+                    job.cancelled(),
+                    job.attempt() >= ATTEMPTS,
+                )
                 .await
             {
                 Ok(()) => JobOutcome::Done,
@@ -104,7 +130,7 @@ impl JobHandler for Render {
 
 fn retry(code: &'static str) -> JobOutcome {
     JobOutcome::Retry {
-        after: None,
+        after: Some(RETRY),
         code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
     }
 }
@@ -119,6 +145,7 @@ struct Source {
     owner_id: Uuid,
     #[sqlx(rename = "source_hash")]
     content: Vec<u8>,
+    unasked: bool,
 }
 
 pub(crate) struct Renderer {
@@ -130,13 +157,18 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
-    /// Makes the preview of row `id`, unless it is no longer wanted.
+    /// Makes the preview of row `id`, unless it is no longer wanted. A failure on the
+    /// `last` attempt is remembered for a day. Nothing is run or remembered on a full disk.
     pub(crate) async fn render(
         &self,
         scope: &TxScope,
         id: Uuid,
         cancelled: BoxFuture<'static, ()>,
+        last: bool,
     ) -> Step<()> {
+        if !self.has_room() {
+            return self.remove(scope, id).await;
+        }
         let Some((owner, hash)) = self.wanted(scope, id).await? else {
             return Ok(());
         };
@@ -145,18 +177,48 @@ impl Renderer {
         if let Err(error) = self.scratch.remove(&work).await {
             tracing::warn!(%error, "removing a preview's scratch files failed");
         }
-        match made? {
-            Some(preview) => self.keep(scope, id, &owner, &hash, preview).await,
-            None => self.refuse(scope, id, "too-large").await,
+        let kept = match made {
+            Ok(Some(preview)) => self.keep(scope, id, &owner, &hash, preview).await,
+            Ok(None) => self.fail(scope, id, "too-large", false).await,
+            Err(failed) => Err(failed),
+        };
+        match kept {
+            Err(_) if !self.has_room() => self.remove(scope, id).await,
+            Err(failed) if last => {
+                self.fail(scope, id, failed, true).await?;
+                Err(failed)
+            }
+            kept => kept,
         }
     }
 
-    /// The file and content of row `id`, when it still waits for a preview. A row whose
-    /// file dropped the content is removed.
+    fn has_room(&self) -> bool {
+        self.store.backend().staging_available() > 0
+    }
+
+    async fn remove(&self, scope: &TxScope, id: Uuid) -> Step<()> {
+        let mut tx = self.store.begin(scope).await.map_err(|_| "database")?;
+        sqlx::query(
+            "DELETE FROM core.thumbnails \
+             WHERE household_id = $1 AND id = $2 AND state = 'pending'",
+        )
+        .bind(tx.household())
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| "database")?;
+        tx.commit().await.map_err(|_| "database")
+    }
+
+    /// The file and content of row `id`, when it still waits for a preview. A row nobody
+    /// asked for lately, or whose file dropped the content, is removed.
     async fn wanted(&self, scope: &TxScope, id: Uuid) -> Step<Option<(GlobalId, BlobHash)>> {
         let mut tx = self.store.begin(scope).await.map_err(|_| "database")?;
+        // A screen that still shows the picture asks again every few seconds.
         let row: Option<Source> = sqlx::query_as(
-            "SELECT owner_module, owner_type, owner_id, source_hash FROM core.thumbnails \
+            "SELECT owner_module, owner_type, owner_id, source_hash, \
+                    asked_at < now() - interval '15 seconds' AS unasked \
+             FROM core.thumbnails \
              WHERE household_id = $1 AND id = $2 AND state = 'pending'",
         )
         .bind(tx.household())
@@ -170,22 +232,17 @@ impl Renderer {
         let owner = GlobalId::from_parts(&row.owner_module, &row.owner_type, row.owner_id)
             .map_err(|_| "database")?;
         let hash = BlobHash::from_bytes(row.content.try_into().map_err(|_| "database")?);
-        if !self
-            .store
-            .referenced(&mut tx, &hash, &owner)
-            .await
-            .map_err(|_| "database")?
-        {
-            sqlx::query("DELETE FROM core.thumbnails WHERE household_id = $1 AND id = $2")
-                .bind(tx.household())
-                .bind(id)
-                .execute(tx.conn())
+        let wanted = !row.unasked
+            && self
+                .store
+                .referenced(&mut tx, &hash, &owner)
                 .await
                 .map_err(|_| "database")?;
-            tx.commit().await.map_err(|_| "database")?;
+        tx.commit().await.map_err(|_| "database")?;
+        if !wanted {
+            self.remove(scope, id).await?;
             return Ok(None);
         }
-        tx.commit().await.map_err(|_| "database")?;
         Ok(Some((owner, hash)))
     }
 
@@ -315,20 +372,46 @@ impl Renderer {
         tx.commit().await.map_err(|_| "database")
     }
 
-    /// Remembers that the picture itself has no preview.
-    async fn refuse(&self, scope: &TxScope, id: Uuid, why: &str) -> Step<()> {
+    /// Remembers that there is no preview: for a day when the server failed, else until
+    /// the recipe changes.
+    async fn fail(&self, scope: &TxScope, id: Uuid, why: &str, for_a_day: bool) -> Step<()> {
         let mut tx = self.store.begin(scope).await.map_err(|_| "database")?;
         sqlx::query(
-            "UPDATE core.thumbnails SET state = 'failed', failure = $3, requested_by = NULL \
+            "UPDATE core.thumbnails SET state = 'failed', failure = $3, recipe = $4, \
+               retry_at = CASE WHEN $5 THEN now() + interval '24 hours' END, \
+               requested_by = NULL \
              WHERE household_id = $1 AND id = $2 AND state = 'pending'",
         )
         .bind(tx.household())
         .bind(id)
         .bind(why)
+        .bind(self.recipe())
+        .bind(for_a_day)
         .execute(tx.conn())
         .await
         .map_err(|_| "database")?;
         tx.commit().await.map_err(|_| "database")
+    }
+
+    fn recipe(&self) -> String {
+        format!("{PREVIEW_RECIPE}:{}", self.max_pixels)
+    }
+
+    /// Removes the pictures refused under another recipe, in every household.
+    pub(crate) async fn forget_outdated(&self) -> Result<(), BlobError> {
+        let backend = |error: String| BlobError::Backend(format!("thumbnails: {error}"));
+        let mut tx = self.store.instance_tx().await?;
+        sqlx::query(
+            "DELETE FROM core.thumbnails \
+             WHERE state = 'failed' AND retry_at IS NULL AND recipe IS DISTINCT FROM $1",
+        )
+        .bind(self.recipe())
+        .execute(tx.conn())
+        .await
+        .map_err(|error| backend(error.to_string()))?;
+        tx.commit()
+            .await
+            .map_err(|error| backend(error.to_string()))
     }
 }
 

@@ -30,7 +30,7 @@ pub enum Thumbnail {
         /// The image.
         data: Bytes,
     },
-    /// It is being made; ask again.
+    /// It is being made, or waits its turn; ask again.
     Pending,
     /// There is no preview of this content.
     Unavailable,
@@ -43,7 +43,9 @@ pub trait Thumbnails: Send + Sync {
     /// # Errors
     ///
     /// [`BlobError::ForeignOwner`] when `owner` belongs to another module;
-    /// [`BlobError::NotFound`] when `owner` does not reference `hash`.
+    /// [`BlobError::NotFound`] when `owner` does not reference `hash`;
+    /// [`BlobError::InsufficientStorage`] when a preview would have to be made and the
+    /// disk is full.
     fn request<'a>(
         &'a self,
         scope: &'a TxScope,
