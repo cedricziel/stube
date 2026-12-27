@@ -24,10 +24,15 @@ const theCover = (): Element => {
   if (!image) throw new Error("no cover");
   return image;
 };
-const show = (detail: Record<string, unknown>, items: unknown[], next: string | null = null) =>
+const show = (
+  detail: Record<string, unknown>,
+  items: unknown[],
+  next: string | null = null,
+  totals?: Record<string, unknown>,
+) =>
   open(albumPath(A), {
     detail: () => json(detailOf(1, detail)),
-    assets: () => json({ items, next_cursor: next }),
+    assets: () => json({ items, next_cursor: next, ...(totals ? { totals } : {}) }),
     other: (url) => (url.pathname.endsWith("/members") ? members() : undefined),
   });
 const items = [
@@ -47,11 +52,27 @@ describe("The album's header", () => {
     expect(header()?.querySelector("img")?.getAttribute("src")).toContain(`0001/thumbnail/preview`);
   });
 
-  it("says_no_total_while_more_of_the_album_is_still_to_come", async () => {
+  it("says_the_totals_of_the_whole_album_while_more_is_still_to_come", async () => {
+    show({}, items, "next", {
+      photos: 4200,
+      videos: 3,
+      first_taken: "2025-12-30 9:00:00.0",
+      last_taken: "2026-07-14 10:00:00.0",
+    });
+
+    await waitFor(() => {
+      expect(header()?.textContent).toMatch(
+        /Dec 30, 2025\s–\sJul 14, 2026 · 4,200 photos, 3 videos/,
+      );
+    });
+  });
+
+  it("says_no_count_where_the_server_gives_none_and_keeps_the_lines_place", async () => {
     show({}, items, "next");
 
     await screen.findByRole("button", { name: "Show more photos" });
     expect(header()?.textContent).not.toMatch(/\d+ (photo|video|item)/);
+    expect(header()?.querySelector("[data-album-contents]")).not.toBeNull();
   });
 
   it("is_a_plain_surface_without_a_cover_or_when_it_cannot_be_shown", async () => {

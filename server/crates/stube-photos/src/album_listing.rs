@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    FieldError, HouseholdTx, ModuleCtx, Page, PageRequest, Principal, Problem, query_fingerprint,
+    FieldError, HouseholdTx, ModuleCtx, PageRequest, Principal, Problem, query_fingerprint,
 };
 use time::PrimitiveDateTime;
 use uuid::Uuid;

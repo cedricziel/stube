@@ -65,7 +65,8 @@
   <div class="caption">
     <div class="words">
       <h1 tabindex="-1" data-album-heading bind:this={heading}>{title}</h1>
-      {#if contents}<p>{contents}</p>{/if}
+      <!-- Kept while unknown, so that nothing moves when it arrives. -->
+      <p data-album-contents>{contents}</p>
     </div>
     {#if !narrow}{@render audience()}{/if}
   </div>
@@ -152,6 +153,7 @@
     margin: 0;
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
+    min-height: 1lh;
   }
   .initials {
     display: flex;

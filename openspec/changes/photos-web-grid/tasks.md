@@ -37,6 +37,6 @@
 
 ## 7. The totals of an album (scope `photos`)
 
-- [ ] 7.1 Totals on the first page of the list and the tool; prove with `contents_say_what_the_whole_list_shows_each_person`.
-- [ ] 7.2 The header says them from the first page; prove with `tests/album-header.test.ts`.
+- [x] 7.1 Totals on the first page of the list and the tool; prove with `contents_say_what_the_whole_list_shows_each_person`.
+- [x] 7.2 The header says them from the first page; prove with `tests/album-header.test.ts`.
 - [ ] 7.3 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.

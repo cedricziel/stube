@@ -16,7 +16,17 @@
   import { callerId, memberNames } from "./members.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
-  import { contentsLine, getAlbum, markSeen, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import {
+    contentsLine,
+    getAlbum,
+    markSeen,
+    mayContribute,
+    offersAdding,
+    stamp,
+    totalsLine,
+    type AlbumDetail as AlbumDetailData,
+    type AlbumTotals,
+  } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -83,6 +93,8 @@
   let listed: readonly TimelineAsset[] = $state.raw([]);
   /** Whether that is all of the album, so that its dates and counts are known. */
   let whole = $state(false);
+  /** What the server says the whole album holds, for while not all of it is loaded. */
+  let totals: AlbumTotals | null = $state.raw(null);
   let editing = $state(false);
   let adding = $state(false);
   /** Files of the computer that wait in the Add photos dialog. */
@@ -177,6 +189,7 @@
     album = null;
     listed = [];
     whole = false;
+    totals = null;
     names = null;
     problem = null;
     if (wanted === null) {
@@ -376,7 +389,7 @@
       {api}
       title={album.title}
       cover={album.cover}
-      contents={whole ? contentsLine(listed, ctx.session.locale) : ""}
+      contents={whole ? contentsLine(listed, ctx.session.locale) : totalsLine(totals, ctx.session.locale)}
       {people}
       everyone={album.audience?.everyone === true}
       bind:heading
@@ -447,9 +460,10 @@
           heading?.focus();
         }}
         onshown={shown}
-        oncount={(items: readonly TimelineAsset[], all: boolean) => {
+        oncount={(items: readonly TimelineAsset[], all: boolean, said: AlbumTotals | null) => {
           listed = items;
           whole = all;
+          totals = said;
         }}
         onstale={stale}
         {onremovalstart}
