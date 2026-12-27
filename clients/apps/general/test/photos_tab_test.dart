@@ -562,6 +562,135 @@ void main() {
       expect(launched, isEmpty);
     });
 
+    Map<String, Object?> hit(String id, String type, String title) => {
+      'id': id,
+      'type': type,
+      'title': title,
+      'deep_link': '/$type/$id',
+      'score': 1.0,
+      'icon': 'file',
+      'snippet': '',
+      'updated_at': '2026-01-01T00:00:00Z',
+    };
+    String music(String kind) =>
+        'stube:music:$kind:0190aa00-0000-7000-8000-000000000009';
+    const unopenable = "Some results can't be opened in Hub.";
+
+    void enableMusic({bool authorized = true}) {
+      households.modules[homeId]!.add(
+        navModule('music', 'Music', icon: 'music'),
+      );
+      households.extraManifestModules.add({
+        'id': 'music',
+        'version': '0.1.0',
+        'authorized': authorized,
+        'surface': {
+          'nav': {'name': 'Music', 'icon': 'music'},
+          'routes': ['/music', '/music/album/{id}'],
+          'open_with': <Object>[],
+          'share_targets': <Object>[],
+        },
+        'bundle': {
+          'entry': '/ui/modules/music/index.js',
+          'css': <String>[],
+          'contract': '^1.3',
+          'runtime': 'shared',
+          'windows': {'multi': false},
+          'backgrounds': <Object>[],
+          'accepts': <String>[],
+        },
+        'content_reads': <String>[],
+      });
+    }
+
+    Future<void> findHits(WidgetTester tester, List<Object> hits) async {
+      server.tripHits = hits;
+      await open(tester);
+      await searchPage(tester);
+      await tester.enterText(find.byType(TextField), 'Marienplatz');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await idle(tester);
+    }
+
+    final albumHit = hit(
+      'stube:photos:album:$albumUuid',
+      'photos/album',
+      'Spring',
+    );
+
+    testWidgets('search_opens_a_photo_album', (tester) async {
+      await findHits(tester, [albumHit]);
+      expect(find.text('Photos · Album'), findsOneWidget);
+      expect(find.text(unopenable), findsNothing);
+      await tester.tap(find.text('Spring'));
+      await turnPage(tester);
+      expect(server.count('/api/photos/v1/albums/$albumUuid'), greaterThan(0));
+      expect(find.text('Hillside'), findsWidgets);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_album_denied_on_open', (tester) async {
+      await findHits(tester, [albumHit]);
+      server.albumReadStatus = 403;
+      await tester.tap(find.text('Spring'));
+      await turnPage(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(find.text('Hillside'), findsNothing);
+    });
+
+    for (final kind in ['track', 'album', 'artist']) {
+      testWidgets('search_opens_music_$kind', (tester) async {
+        enableMusic();
+        await findHits(tester, [hit(music(kind), 'music/$kind', 'Sunday')]);
+        expect(find.text(unopenable), findsNothing);
+        await tester.tap(find.text('Sunday'));
+        await turnPage(tester);
+        await readyFiles(tester);
+        expect(platform.page.scripts.join(), contains('/$kind/${music(kind)}'));
+        expect(launched, isEmpty);
+      });
+    }
+
+    testWidgets('search_music_denied_on_open', (tester) async {
+      enableMusic(authorized: false);
+      await findHits(tester, [hit(music('album'), 'music/album', 'Sunday')]);
+      await tester.tap(find.text('Sunday'));
+      await turnPage(tester);
+      expect(find.text('No access to Music'), findsOneWidget);
+    });
+
+    testWidgets('search_refresh_denied_drops_albums_and_music', (tester) async {
+      enableMusic();
+      await findHits(tester, [
+        albumHit,
+        hit(music('album'), 'music/album', 'Sunday'),
+      ]);
+      expect(find.text('Sunday'), findsOneWidget);
+      server.denySearch = true;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text('Spring'), findsNothing);
+      expect(find.text('Sunday'), findsNothing);
+      expect(find.text(unopenable), findsNothing);
+      expect(find.text('No matches'), findsNothing);
+    });
+
+    testWidgets('search_says_when_results_cannot_be_opened', (tester) async {
+      await findHits(tester, [
+        hit(music('playlist'), 'music/playlist', 'Road mix'),
+        hit(music('album'), 'music/album', 'Sunday'),
+      ]);
+      expect(find.text(unopenable), findsOneWidget);
+      expect(find.text('No matches'), findsNothing);
+      expect(find.text('Road mix'), findsNothing);
+      expect(find.text('Sunday'), findsNothing);
+      server.tripHits = [];
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text(unopenable), findsNothing);
+      expect(find.text('No matches'), findsOneWidget);
+    });
+
     testWidgets('trip_search_refreshes_when_uncovered', (tester) async {
       await findTrip(tester);
       final nav = Navigator.of(tester.element(find.byType(TextField)));

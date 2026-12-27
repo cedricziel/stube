@@ -28,7 +28,7 @@ On the sign-in screen, tap **Use a different address** and then **Saved servers*
 
 ## Find a trip in Files and Photos
 
-In Hub, go to **Settings → Search household**. Enter a trip name and tap the magnifying glass. Choose a file to read it in Files or a photo to see it in Photos. Return to **Settings → Search household** to check the same search again. Hub keeps the submitted words until you edit them, switch households or leave the session. Tap **Next results** for another page.
+In Hub, go to **Settings → Search household**. Enter a trip name and tap the magnifying glass. Choose a file to read it in Files, a photo or album to see it in Photos, or a track, album or artist to open it in Music. If some results can't be opened in Hub, such as playlists, Hub says so. Return to **Settings → Search household** to check the same search again. Hub keeps the submitted words until you edit them, switch households or leave the session. Tap **Next results** for another page.
 
 To check sharing on a phone, use a test account with access to a shared itinerary and photo that match the same word. Open both, then have the owner withdraw each share in turn. Search again after each change. Only the remaining shared item should appear, then neither. If the connection fails, use **Retry**.
 

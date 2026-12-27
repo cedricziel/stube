@@ -88,6 +88,7 @@ class NativeServer extends http.BaseClient {
   Completer<void>? holdRename;
   final patches = <({String? match, String? key, Object? body})>[];
   bool denyAlbums = false;
+  int? albumReadStatus;
   bool denyAlbumContents = false;
   Completer<void>? holdAlbums;
   String? albumFilter;
@@ -279,6 +280,9 @@ class NativeServer extends http.BaseClient {
           ],
         }, request);
       case '/api/photos/v1/albums/$albumUuid':
+        if (request.method == 'GET' && albumReadStatus != null) {
+          return _problem(albumReadStatus!, request);
+        }
         if (request.method == 'DELETE') {
           deletes++;
           await holdDelete?.future;
