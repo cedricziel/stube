@@ -233,6 +233,13 @@ void main() {
     expect(find.textContaining('can include location data'), findsOneWidget);
     await tap(tester, find.text('Remove metadata (JPEG only)'));
     expect(find.textContaining('JPEG photos only'), findsOneWidget);
+    expect(
+      find.text(
+        'Copies without location or camera data go to the app you choose.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('unchanged'), findsNothing);
 
     await tap(tester, find.text('Choose where to send'));
     await waitFor(tester, find.text('Share previews instead'));

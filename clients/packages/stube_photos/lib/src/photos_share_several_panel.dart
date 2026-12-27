@@ -235,6 +235,9 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
             message: _preview
                 ? 'Smaller copies of the photos go to the app you choose, '
                       'without location or camera data.'
+                : _removeMetadata
+                ? 'Copies without location or camera data go to the app you '
+                      'choose.'
                 : 'The original files go to the app you choose, unchanged. '
                       'They can include location data.',
           ),
