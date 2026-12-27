@@ -840,6 +840,129 @@ void main() {
       expect(find.text('1 left'), findsOneWidget);
     });
 
+    group('the check mark is only for everything', () {
+      final mark = find.byIcon(Icons.check_circle_outline);
+
+      Future<void> idle(
+        WidgetTester tester, {
+        int unread = 0,
+        int sent = 0,
+        int waiting = 0,
+        int? notRecorded = 0,
+        bool counting = false,
+        PhotosBackupRange? range = const PhotosBackupRange(),
+      }) async {
+        status.value = PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          unreadSharedCount: unread,
+          sentCount: sent,
+          waitingCount: waiting,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            home: PhotosBackupStatusScreen(
+              status: status,
+              onRetryFailed: () {},
+              notRecorded: notRecorded,
+              counting: counting,
+              range: range,
+              now: () => _now,
+            ),
+          ),
+        );
+      }
+
+      testWidgets('unread_items_are_the_exception_it_names', (tester) async {
+        await idle(tester, unread: 3, waiting: 3);
+
+        expect(find.text('Backed up, except 3 items'), findsOneWidget);
+        expect(find.text('All backed up'), findsNothing);
+        expect(mark, findsNothing);
+      });
+
+      testWidgets('unconfirmed_items_are_only_sent', (tester) async {
+        await idle(tester, sent: 2);
+
+        expect(find.text('Sent, waiting for confirmation'), findsOneWidget);
+        expect(find.text('All backed up'), findsNothing);
+        expect(mark, findsNothing);
+      });
+
+      testWidgets('nothing_is_claimed_while_new_photos_are_counted', (
+        tester,
+      ) async {
+        await idle(tester, counting: true);
+
+        expect(
+          find.text('Everything was backed up at the last backup'),
+          findsOneWidget,
+        );
+        expect(find.text('All backed up'), findsNothing);
+        expect(mark, findsNothing);
+      });
+
+      testWidgets('selected_albums_are_not_the_phone', (tester) async {
+        await idle(
+          tester,
+          range: const PhotosBackupRange(selectedAlbums: true),
+        );
+
+        expect(find.text('Your selected albums are backed up'), findsOneWidget);
+        expect(find.text('Other photos aren’t included.'), findsOneWidget);
+        expect(find.text('All backed up'), findsNothing);
+        expect(mark, findsNothing);
+      });
+
+      testWidgets('videos_left_out_are_said', (tester) async {
+        await idle(tester, range: const PhotosBackupRange(videosLeftOut: true));
+
+        expect(find.text('All photos backed up'), findsOneWidget);
+        expect(find.text('Videos are not backed up.'), findsOneWidget);
+        expect(mark, findsNothing);
+      });
+
+      testWidgets('an_unknown_range_claims_nothing', (tester) async {
+        await idle(tester, range: null);
+
+        expect(find.text('Nothing waiting to back up'), findsOneWidget);
+        expect(mark, findsNothing);
+      });
+
+      testWidgets('unread_and_unconfirmed_together', (tester) async {
+        await idle(
+          tester,
+          unread: 1,
+          sent: 2,
+          range: const PhotosBackupRange(selectedAlbums: true),
+        );
+
+        expect(find.text('3 items not backed up'), findsOneWidget);
+        expect(find.textContaining('are backed up'), findsNothing);
+        expect(mark, findsNothing);
+      });
+    });
+
+    testWidgets('a_run_whose_rest_failed_says_failed_not_zero_left', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(
+            doneItems: 33,
+            totalItems: 40,
+            endedItems: 7,
+            failedItems: 7,
+          ),
+        ),
+      );
+
+      expect(find.text('7 failed'), findsOneWidget);
+      expect(find.text('0 left'), findsNothing);
+    });
+
     testWidgets('success is one quiet line', (tester) async {
       await show(
         tester,

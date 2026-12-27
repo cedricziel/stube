@@ -1,4 +1,4 @@
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
@@ -38,8 +38,13 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.now = DateTime.now,
     this.restore,
     this.destination,
+    this.range = const PhotosBackupRange(),
     super.key,
   });
+
+  /// What the backup takes of the library; null when that cannot be told, which claims
+  /// nothing.
+  final PhotosBackupRange? range;
 
   /// The state to show; null while it is first read.
   final ValueListenable<PhotosBackupStatus?> status;
@@ -101,6 +106,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 counting: counting,
                 restore: restore,
                 destination: destination,
+                range: range,
                 // What only the person can end, the next automatic backup does not either.
                 automatic: automatic && (value.hold?.endsByItself ?? true),
               ),
@@ -122,10 +128,12 @@ class _Body extends StatelessWidget {
     required this.automatic,
     required this.restore,
     required this.destination,
+    required this.range,
   });
 
   final RestoreNotice? restore;
   final String? destination;
+  final PhotosBackupRange? range;
 
   final PhotosBackupStatus status;
   final VoidCallback onRetryFailed;
@@ -175,6 +183,7 @@ class _Body extends StatelessWidget {
                     child: _Headline(
                       status: status,
                       destination: destination,
+                      range: range,
                       now: now,
                       start: start,
                       selection: selection,
@@ -323,10 +332,12 @@ class _Headline extends StatelessWidget {
     required this.automatic,
     required this.unchecked,
     required this.destination,
+    required this.range,
   });
 
   final bool unchecked;
   final String? destination;
+  final PhotosBackupRange? range;
 
   final PhotosBackupStatus status;
   final DateTime Function() now;
@@ -345,6 +356,44 @@ class _Headline extends StatelessWidget {
   /// Whether the next automatic backup goes on without the person.
   final bool automatic;
 
+  /// The headline of a backup at rest that is not simply "All backed up".
+  String _idleWords() {
+    if (!status.isAllConfirmed) return _idleHeadline(status);
+    const nothing = 'Nothing waiting to back up';
+    if (selection != null && !selection!.known) return nothing;
+    final unrecorded = counting ? null : notRecorded;
+    if ((unrecorded ?? 0) > 0) {
+      return _notRecorded(unrecorded!, automatic: automatic);
+    }
+    final range = this.range;
+    if (range == null) return nothing;
+    final what = switch (range) {
+      PhotosBackupRange(selectedAlbums: true, videosLeftOut: true) =>
+        'Photos in your selected albums',
+      PhotosBackupRange(selectedAlbums: true) => 'Your selected albums',
+      PhotosBackupRange(videosLeftOut: true) => 'All photos',
+      _ => null,
+    };
+    if (unrecorded == null) {
+      if (start is BackupStartUnknown) return nothing;
+      return what == null
+          ? 'Everything was backed up at the last backup'
+          : '$what ${what == 'Your selected albums' ? 'were' : 'was'} backed up '
+                'at the last backup';
+    }
+    if (selection != null && start is! BackupStartUnknown) {
+      return _selectionHeadline(selection!, start);
+    }
+    return switch (start) {
+      BackupStartsAllTime() => switch (range) {
+        PhotosBackupRange(selectedAlbums: true) => '$what are backed up',
+        _ => '$what backed up',
+      },
+      BackupStartsOn(:final day) => 'Up to date from ${photosBackupDay(day)}',
+      BackupStartUnknown() => nothing,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -353,10 +402,21 @@ class _Headline extends StatelessWidget {
     final hold = status.hold;
     final lastRun = status.lastRun;
     final retryNotBefore = status.retryNotBefore;
+    // The check mark: everything on the phone, confirmed, and counted.
+    final allBackedUp =
+        status.phase == PhotosBackupPhase.idle &&
+        status.isAllConfirmed &&
+        !counting &&
+        notRecorded == 0 &&
+        selection == null &&
+        start is BackupStartsAllTime &&
+        range != null &&
+        !range!.selectedAlbums &&
+        !range!.videosLeftOut;
     final claimsNothing =
         unchecked &&
         status.phase == PhotosBackupPhase.idle &&
-        status.isClean &&
+        status.isAllConfirmed &&
         (notRecorded ?? 0) == 0;
     final Widget lead = switch (status.phase) {
       PhotosBackupPhase.unknown => Text(
@@ -367,22 +427,7 @@ class _Headline extends StatelessWidget {
         message: 'The backup state could not be read.',
       ),
       PhotosBackupPhase.idle => Text(
-        !status.isClean
-            ? _idleHeadline(status)
-            : selection != null && !selection!.known
-            ? 'Nothing waiting to back up'
-            : (notRecorded ?? 0) > 0
-            ? _notRecorded(notRecorded!, automatic: automatic)
-            : notRecorded == null && start is! BackupStartUnknown
-            ? 'Everything was backed up at the last backup'
-            : selection != null && start is! BackupStartUnknown
-            ? _selectionHeadline(selection!, start)
-            : switch (start) {
-                BackupStartsAllTime() => _idleHeadline(status),
-                BackupStartsOn(:final day) =>
-                  'Up to date from ${photosBackupDay(day)}',
-                BackupStartUnknown() => 'Nothing waiting to back up',
-              },
+        allBackedUp ? _allBackedUp : _idleWords(),
         style: style.titleMedium,
       ),
       PhotosBackupPhase.backingUp => Column(
@@ -428,10 +473,6 @@ class _Headline extends StatelessWidget {
                 style: style.titleMedium,
               ),
     };
-    final allBackedUp =
-        status.phase == PhotosBackupPhase.idle &&
-        lead is Text &&
-        lead.data == _allBackedUp;
     final failed = status.lastRunError;
     final held =
         status.phase == PhotosBackupPhase.waiting ||
@@ -505,6 +546,17 @@ class _Headline extends StatelessWidget {
                 'Your other photos are not backed up.',
                 style: style.bodyMedium,
               ),
+            ],
+            if (status.phase == PhotosBackupPhase.idle &&
+                status.isAllConfirmed) ...<Widget>[
+              if (range?.selectedAlbums ?? false) ...<Widget>[
+                SizedBox(height: tokens.space1),
+                Text('Other photos aren’t included.', style: style.bodyMedium),
+              ],
+              if (range?.videosLeftOut ?? false) ...<Widget>[
+                SizedBox(height: tokens.space1),
+                Text('Videos are not backed up.', style: style.bodyMedium),
+              ],
             ],
             if (start is BackupStartsOn &&
                 status.phase == PhotosBackupPhase.idle &&
@@ -717,6 +769,10 @@ class _Ring extends StatelessWidget {
     final style = Theme.of(context).textTheme;
     final total = progress.totalItems;
     final left = progress.leftItems;
+    // Nothing left and the ring short of full: say where the rest went.
+    final rest = left == 0 && progress.failedItems > 0
+        ? '${progress.failedItems} failed'
+        : '$left left';
     final done = total == null || total == 0
         ? null
         : progress.doneItems / total;
@@ -739,7 +795,7 @@ class _Ring extends StatelessWidget {
               // The value must read as a number; what is left goes with the name.
               semanticsLabel: left == null
                   ? 'Backup progress'
-                  : 'Backup progress, $left left',
+                  : 'Backup progress, $rest',
               semanticsValue: percent,
             ),
             if (percent != null)
@@ -751,7 +807,7 @@ class _Ring extends StatelessWidget {
                     child: Column(
                       children: <Widget>[
                         Text(percent, style: style.headlineSmall),
-                        Text('$left left', style: style.bodyMedium),
+                        Text(rest, style: style.bodyMedium),
                       ],
                     ),
                   ),
@@ -820,13 +876,20 @@ String _selectionHeadline(PhotosBackupSelection selection, BackupStart start) {
   };
 }
 
-/// The words for a run that is not going and not held. "Up to date" is only for a backup with
-/// nothing failed and nothing waiting; every other combination says what is left, so a failure
-/// is never reported as success.
+/// The words for a run that is not going and not held, and left something over. Every
+/// combination says what is left, so a failure is never reported as success.
 String _idleHeadline(PhotosBackupStatus status) {
-  if (status.isClean) return _allBackedUp;
   final failed = status.failedCount;
-  final waiting = status.waitingCount;
+  final sent = status.sentCount;
+  final unread = status.unreadSharedCount;
+  // Both are among the waiting ones, where those are counted.
+  final waiting = max(status.waitingCount, sent + unread);
+  if (failed == 0 && unread > 0 && sent == 0 && waiting <= unread) {
+    return 'Backed up, except ${_items(unread)}';
+  }
+  if (failed == 0 && sent > 0 && unread == 0 && waiting <= sent) {
+    return 'Sent, waiting for confirmation';
+  }
   if (failed > 0 && waiting > 0) {
     return '${_items(failed)} failed, ${_items(waiting)} not backed up';
   }

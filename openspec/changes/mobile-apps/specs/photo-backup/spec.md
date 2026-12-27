@@ -269,13 +269,20 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 
 - **WHEN** a run is uploading the 12th of 40 items
 - **THEN** a card at the top of the backup screen shows a ring with 30% and "28 left", "Backing up 40 items", where it sends ("to" the server's name) and over what (Wi-Fi or mobile data, and whether the phone charges), the bytes so far, and the last run's time
-- **AND** items that failed or that the server never takes are not counted as left, and the ring never shows 100% while items are left
+- **AND** items that failed or that the server never takes are not counted as left, the ring never shows 100% while items are left, and when none is left but some failed it says how many failed
 - **AND** while the total is not known the ring turns without figures
 
 #### Scenario: Everything is backed up
 
-- **WHEN** nothing waits, failed or could not be read, the app may read all photos, the backup covers all time and no check after a restore is open
+- **WHEN** nothing waits, failed, could not be read or is still to be confirmed, the count of new items is done and found none, the app may read all photos, the backup takes all albums and videos from all time, and no check after a restore is open
 - **THEN** the card says "All backed up" with a check mark and the last run's time
+
+#### Scenario: Less than everything is never "All backed up"
+
+- **WHEN** some items could not be read, or are sent and not confirmed
+- **THEN** the card says "Backed up, except" that many items, or "Sent, waiting for confirmation"
+- **AND** with only selected albums it says they are backed up and that other photos aren't included, and with videos left out it says that videos are not backed up
+- **AND** while new items are counted, or when what the backup takes cannot be read, it claims nothing about now
 
 #### Scenario: Failed items
 
