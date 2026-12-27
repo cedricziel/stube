@@ -220,7 +220,7 @@
         {/each}
       </ol>
     {:else}
-      <EmptyState icon="list" title="No shared events" />
+      <EmptyState icon="calendar" title="No shared events" />
     {/if}
   {/if}
 </section>
