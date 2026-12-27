@@ -282,7 +282,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **WHEN** some items could not be read, or are sent and not confirmed
 - **THEN** the card says "Backed up, except" that many items, or "Sent, waiting for confirmation"
 - **AND** with only selected albums it says they are backed up and that other photos aren't included, and with videos left out it says that videos are not backed up
-- **AND** while new items are counted, or when what the backup takes cannot be read, it claims nothing about now
+- **AND** while new items are counted it says it is checking, and when they cannot be counted or what the backup takes cannot be read, it claims nothing about now or about the last backup
 
 #### Scenario: Where and when, on the Backup screen
 
@@ -296,7 +296,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: A changed choice claims nothing until it is counted
 
 - **WHEN** what backup takes is changed
-- **THEN** until the new items are counted, the card says neither "All backed up" nor what the last backup took
+- **THEN** until the new items are counted, the card says it is checking for photos that are not backed up yet, never "All backed up" or what the last backup took
 
 #### Scenario: Folders on this phone
 

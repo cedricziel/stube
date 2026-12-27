@@ -543,20 +543,24 @@ void main() {
         ),
       );
 
-      expect(find.text('Checking for new photos…'), findsOneWidget);
+      expect(
+        find.text('Checking for photos that aren’t backed up yet…'),
+        findsOneWidget,
+      );
       await showClean(tester, null);
-      expect(find.text('Checking for new photos…'), findsNothing);
+      expect(
+        find.text('Checking for photos that aren’t backed up yet…'),
+        findsNothing,
+      );
     });
 
-    testWidgets('uncounted, only the last backup is vouched for', (
+    testWidgets('uncounted, nothing is said of the last backup', (
       tester,
     ) async {
       await showClean(tester, null);
 
-      expect(
-        find.text('Everything was backed up at the last backup'),
-        findsOneWidget,
-      );
+      expect(find.text('Nothing waiting to back up'), findsOneWidget);
+      expect(find.textContaining('at the last backup'), findsNothing);
       expect(find.textContaining('up to date'), findsNothing);
     });
   });
@@ -889,19 +893,6 @@ void main() {
         expect(mark, findsNothing);
       });
 
-      testWidgets('nothing_is_claimed_while_new_photos_are_counted', (
-        tester,
-      ) async {
-        await idle(tester, counting: true);
-
-        expect(
-          find.text('Everything was backed up at the last backup'),
-          findsOneWidget,
-        );
-        expect(find.text('All backed up'), findsNothing);
-        expect(mark, findsNothing);
-      });
-
       testWidgets('selected_albums_are_not_the_phone', (tester) async {
         await idle(
           tester,
@@ -922,24 +913,25 @@ void main() {
         expect(mark, findsNothing);
       });
 
-      for (final (range, words) in const [
+      for (final (name, range) in const [
+        ('everything', PhotosBackupRange()),
+        ('selected albums', PhotosBackupRange(selectedAlbums: true)),
+        ('videos left out', PhotosBackupRange(videosLeftOut: true)),
         (
-          PhotosBackupRange(selectedAlbums: true),
-          'Your selected albums were backed up at the last backup',
-        ),
-        (
-          PhotosBackupRange(videosLeftOut: true),
-          'All photos were backed up at the last backup',
-        ),
-        (
+          'selected albums without videos',
           PhotosBackupRange(selectedAlbums: true, videosLeftOut: true),
-          'Photos in your selected albums were backed up at the last backup',
         ),
       ]) {
-        testWidgets('counting: $words', (tester) async {
+        testWidgets('nothing_is_claimed_while_counting: $name', (tester) async {
           await idle(tester, counting: true, range: range);
 
-          expect(find.text(words), findsOneWidget);
+          expect(
+            find.text('Checking for photos that aren’t backed up yet…'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('at the last backup'), findsNothing);
+          // Said once, not a second time below.
+          expect(find.textContaining('Checking for'), findsOneWidget);
           expect(mark, findsNothing);
         });
       }

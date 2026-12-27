@@ -369,10 +369,14 @@ class _Headline extends StatelessWidget {
   String _idleWords() {
     if (!status.isAllConfirmed) return _idleHeadline(status);
     const nothing = 'Nothing waiting to back up';
+    // What the last backup took is not known to be what is chosen now, so nothing is said of
+    // it until the count is in.
+    if (counting) return _checking;
     if (selection != null && !selection!.known) return nothing;
-    final unrecorded = counting ? null : notRecorded;
-    if ((unrecorded ?? 0) > 0) {
-      return _notRecorded(unrecorded!, automatic: automatic);
+    final unrecorded = notRecorded;
+    if (unrecorded == null) return nothing;
+    if (unrecorded > 0) {
+      return _notRecorded(unrecorded, automatic: automatic);
     }
     final range = this.range;
     if (range == null) return nothing;
@@ -383,12 +387,6 @@ class _Headline extends StatelessWidget {
       PhotosBackupRange(videosLeftOut: true) => 'All photos',
       _ => null,
     };
-    if (unrecorded == null) {
-      if (start is BackupStartUnknown) return nothing;
-      return what == null
-          ? 'Everything was backed up at the last backup'
-          : '$what were backed up at the last backup';
-    }
     if (selection != null && start is! BackupStartUnknown) {
       return _selectionHeadline(selection!, start);
     }
@@ -544,9 +542,12 @@ class _Headline extends StatelessWidget {
                 style: style.bodyMedium,
               ),
             ],
-            if (counting && status.phase == PhotosBackupPhase.idle) ...<Widget>[
+            // Below a headline about something else, else it is the headline above.
+            if (counting &&
+                status.phase == PhotosBackupPhase.idle &&
+                !status.isAllConfirmed) ...<Widget>[
               SizedBox(height: tokens.space1),
-              Text('Checking for new photos…', style: style.bodyMedium),
+              Text(_checking, style: style.bodyMedium),
             ],
             if (selection?.known ?? false) ...<Widget>[
               SizedBox(height: tokens.space1),
@@ -915,6 +916,7 @@ String _backingUp(PhotosBackupProgress progress) {
       : 'Backing up, ${progress.doneItems} done so far';
 }
 
+const _checking = 'Checking for photos that aren’t backed up yet…';
 const _allBackedUp = 'All backed up';
 
 const _carriesOn = 'The next automatic backup carries on.';

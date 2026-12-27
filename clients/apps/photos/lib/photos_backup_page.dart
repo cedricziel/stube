@@ -85,10 +85,6 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   BackupStart _start = const BackupStartUnknown();
   PhotosBackupSelection? _selection;
   int? _notRecorded;
-
-  // The choice was changed and nothing is counted under it yet: what the card would say of the
-  // last backup was true of the old one.
-  var _ruleChanged = false;
   var _counting = false;
   var _countRead = 0;
   String? _deviceId;
@@ -366,7 +362,6 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     await _readRestore();
   }
 
-  /// Counts what no run has looked at. Nothing is claimed while it does.
   bool get _canCount =>
       _ledger != null && _deviceId != null && widget.backup != null;
 
@@ -377,12 +372,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _counting = _canCount;
   }
 
-  /// The choice is being changed, or was.
-  void _choiceChanged() => setState(() {
-    _forgetCount();
-    _ruleChanged = true;
-  });
-
+  /// Counts what no run has looked at. Nothing is claimed while it does.
   Future<void> _count() async {
     setState(_forgetCount);
     final read = _countRead;
@@ -400,7 +390,6 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     setState(() {
       _notRecorded = count;
       _counting = false;
-      if (count != null) _ruleChanged = false;
     });
     await _noteResentDone();
   }
@@ -724,18 +713,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 key: ValueKey((_settings, _settingsVisits)),
                 settings: _settings!,
                 folder: _folder,
-                onChanging: _choiceChanged,
+                onChanging: () => setState(_forgetCount),
                 onChanged: () {
-                  _choiceChanged();
+                  setState(_forgetCount);
                   unawaited(_readSetup());
                 },
               ),
         // Without a backup to ask, the screen only shows what the record holds.
-        range: backup == null
-            ? const PhotosBackupRange()
-            : _ruleChanged
-            ? null
-            : _range,
+        range: backup == null ? const PhotosBackupRange() : _range,
         start: _start,
         selection: _selection,
         notRecorded: _notRecorded,
