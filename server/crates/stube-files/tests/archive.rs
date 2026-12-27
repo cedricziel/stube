@@ -133,7 +133,7 @@ async fn archive_omits_invisible_subfolder() {
 }
 
 #[tokio::test]
-async fn archive_uses_zip64_for_large_entries() {
+async fn archive_sizes_follow_the_blob_not_the_catalogue() {
     let (db, alice, _, mut tx, space_id, root) = base().await;
     let blobs = Arc::new(FakeBlobs::default());
     let hash = blobs.store([3; 32], b"small fixture", Some("application/octet-stream"));
@@ -170,7 +170,9 @@ async fn archive_uses_zip64_for_large_entries() {
     let (status, _, body) = request(app, Method::GET, &archive_path(root), TOKEN, &[]).await;
 
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    assert!(body.windows(4).any(|window| window == b"PK\x06\x06"));
+    // The catalogue says 4 GiB, the blob is 13 bytes, and the archive is written from the blob:
+    // nothing in it needs ZIP64, which is what keeps it readable by `ditto` on a Mac.
+    assert!(!body.windows(4).any(|window| window == b"PK\x06\x06"));
     assert!(
         zip_entries(body.to_vec())
             .await

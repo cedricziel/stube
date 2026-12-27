@@ -31,12 +31,20 @@ void main() {
     bool knowsEmpty = true,
     List<LibraryAlbum>? shared,
     Future<List<SharedPhoneAlbum>> Function()? sharedWith,
+    Future<List<SharedPhoneAlbum>> Function(Set<String>?, Set<String>)?
+    newlyShared,
     Future<PhotosBackupChoices> Function()? read,
     Future<bool> Function(PhotosBackupChoices)? save,
   }) async {
     tester.view.physicalSize = const Size(400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    Future<bool> keep(PhotosBackupChoices choices) async {
+      saved.add(choices);
+      stored = choices;
+      return true;
+    }
+
     final settings = PhotosBackupSettings(
       albums: BackupSetupAlbums(
         knowsEmpty: knowsEmpty,
@@ -45,14 +53,25 @@ void main() {
         shared: shared == null ? null : () async => shared,
       ),
       sharedWith: sharedWith,
+      newlyShared: newlyShared,
+      saveAlbums: (albums, sharedAlbums) => (save ?? keep)(
+        stored.copyWith(albums: () => albums, sharedAlbums: sharedAlbums),
+      ),
       read: read ?? () async => stored,
-      save:
-          save ??
-          (choices) async {
-            saved.add(choices);
-            stored = choices;
-            return true;
-          },
+      // The whole choice is not for this screen to write.
+      save: (_) async => throw StateError('the albums would be written'),
+      saveRules:
+          ({
+            required cellular,
+            required onlyWhileCharging,
+            required includeVideos,
+          }) => (save ?? keep)(
+            stored.copyWith(
+              cellular: cellular,
+              onlyWhileCharging: onlyWhileCharging,
+              includeVideos: includeVideos,
+            ),
+          ),
       turnOff: () async => true,
       turnOn: () async {},
     );
@@ -143,6 +162,47 @@ void main() {
 
     expect(toggle(tester, 'Only while charging').value, isFalse);
     expect(find.text('That could not be saved. Try again.'), findsOneWidget);
+  });
+
+  testWidgets('a_failed_change_shows_what_is_really_saved', (tester) async {
+    // Saved, and then something after it failed.
+    await show(
+      tester,
+      save: (choices) async {
+        stored = choices;
+        throw StateError('no');
+      },
+    );
+
+    await tester.tap(find.text('Only while charging'));
+    await tester.pumpAndSettle();
+
+    expect(toggle(tester, 'Only while charging').value, isTrue);
+    expect(find.text('That could not be saved. Try again.'), findsOneWidget);
+    expect(changes, 1);
+  });
+
+  testWidgets('a_failed_change_that_cannot_be_read_back_offers_nothing', (
+    tester,
+  ) async {
+    var broken = false;
+    await show(
+      tester,
+      read: () async => broken ? throw StateError('no') : stored,
+      save: (_) async {
+        broken = true;
+        throw StateError('no');
+      },
+    );
+
+    await tester.tap(find.text('Only while charging'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SwitchListTile), findsNothing);
+    expect(
+      find.text('Your backup settings could not be read.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an_upload_under_way_is_said', (tester) async {
@@ -294,6 +354,98 @@ void main() {
         find.textContaining('“Camera” is shared with 2 people.'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('before a shared album is filled', () {
+    const holiday = (title: 'Holiday', people: 2, household: false);
+    const question = 'Photos in “Holiday” will be shared with 2 people.';
+
+    Future<List<SharedPhoneAlbum>> fillsHoliday(
+      Set<String>? albums,
+      Set<String> _,
+    ) async => albums == null || albums.contains('trips') ? [holiday] : [];
+
+    const own = [
+      LibraryAlbum(id: 'camera', name: 'Camera', count: 12),
+      LibraryAlbum(id: 'trips', name: 'Trips', count: 3),
+    ];
+
+    testWidgets('a_folder_that_fills_one_asks_before_anything_is_saved', (
+      tester,
+    ) async {
+      await show(tester, albums: own, newlyShared: fillsHoliday);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(question), findsOneWidget);
+      expect(saved, isEmpty);
+
+      await tester.tap(find.text('Turn on'));
+      await tester.pumpAndSettle();
+
+      expect(saved.single.albums, {'camera', 'trips'});
+      expect(toggle(tester, 'Trips').value, isTrue);
+    });
+
+    testWidgets('cancel_saves_nothing', (tester) async {
+      await show(tester, albums: own, newlyShared: fillsHoliday);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(saved, isEmpty);
+      expect(changes, 0);
+      expect(toggle(tester, 'Trips').value, isFalse);
+      expect(toggle(tester, 'Trips').onChanged, isNotNull);
+    });
+
+    testWidgets('all_photos_asks_too', (tester) async {
+      await show(tester, albums: own, newlyShared: fillsHoliday);
+
+      await tester.tap(find.text('All photos'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(question), findsOneWidget);
+      expect(saved, isEmpty);
+    });
+
+    testWidgets('a_folder_that_fills_none_is_switched_on_without_a_question', (
+      tester,
+    ) async {
+      await show(tester, albums: own, newlyShared: (_, _) async => []);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(saved.single.albums, {'camera', 'trips'});
+    });
+
+    testWidgets('what_cannot_be_found_out_is_said_and_asked', (tester) async {
+      await show(
+        tester,
+        albums: own,
+        newlyShared: (_, _) async => throw StateError('offline'),
+      );
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Stube couldn’t check whether this fills a shared album. Photos '
+          'may be shared with others.',
+        ),
+        findsOneWidget,
+      );
+      expect(saved, isEmpty);
+      await tester.tap(find.text('Turn on'));
+      await tester.pumpAndSettle();
+      expect(saved.single.albums, {'camera', 'trips'});
     });
   });
 }

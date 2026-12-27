@@ -124,7 +124,7 @@ const navButton = (label: string) =>
 
 /** Tabs on through the album tiles (each is a button now) to "Show more albums". */
 async function tabToShowMore(): Promise<void> {
-  for (let stop = 0; stop < 12; stop += 1) {
+  for (let stop = 0; stop < 13; stop += 1) {
     if (document.activeElement?.textContent.trim() === "Show more albums") return;
     await userEvent.tab();
   }
@@ -143,6 +143,8 @@ describe("Albums at desktop width", () => {
     }
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Review suggestion");
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("My albums");
     await userEvent.tab();

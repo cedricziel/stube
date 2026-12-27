@@ -22,6 +22,7 @@ bytes = "1.12.2"
 caseless = "0.2.2"
 chacha20poly1305 = "0.11.0"
 chrono = "0.4.45"
+crc32fast = "1.5.6"
 croner = "5.0.1"
 ed25519-dalek = "3.0.0"
 exif = { package = "kamadak-exif", version = "0.6.1" }
@@ -169,6 +170,10 @@ debug = false
 # Argon2id at the production cost is unusably slow unoptimized; tests and
 # debug builds hash with optimized code.
 [profile.dev.package.argon2]
+opt-level = 3
+
+# The archive writer checksums every byte it streams; the tests stream gigabytes.
+[profile.dev.package.crc32fast]
 opt-level = 3
 
 [profile.dev.package.blake2]

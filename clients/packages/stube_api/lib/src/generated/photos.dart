@@ -58,6 +58,14 @@ class PhotosApi {
         decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getAlbumSuggestion
+  Future<PhotosAlbumSuggestion> getAlbumSuggestion() =>
+      _client.get<PhotosAlbumSuggestion>(
+        '/api/photos/v1/album-handoff',
+        decode: (json) =>
+            PhotosAlbumSuggestion.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getAsset
   Future<PhotosAsset> getAsset({required String id, bool? includeHidden}) =>
       _client.get<PhotosAsset>(
@@ -248,6 +256,15 @@ class PhotosApi {
     decode: (json) =>
         PhotosSetStateResult.fromJson(json as Map<String, dynamic>),
   );
+
+  /// suggestAlbum
+  Future<PhotosAlbumPending> suggestAlbum({required PhotosSuggestAlbum body}) =>
+      _client.put<PhotosAlbumPending>(
+        '/api/photos/v1/album-handoff',
+        body: body.toJson(),
+        decode: (json) =>
+            PhotosAlbumPending.fromJson(json as Map<String, dynamic>),
+      );
 
   /// updateAlbum
   Future<PhotosAlbum> updateAlbum({

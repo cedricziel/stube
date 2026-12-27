@@ -318,7 +318,8 @@ async fn write_file(
         .read(scope, &owner, &hash, ByteRange::Full)
         .await
         .map_err(Problem::from)?;
-    stube_zip_stream::write_body(zip, path, node.modified_at, read.body)
+    let length = read.range.end - read.range.start;
+    stube_zip_stream::write_body(zip, path, node.modified_at, length, read.body)
         .await
         .map_err(|error| Problem::internal(&error))
 }

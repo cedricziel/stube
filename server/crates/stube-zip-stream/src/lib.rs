@@ -1,4 +1,8 @@
-//! A ZIP64 archive of stored entries, streamed to a client as it is written.
+//! A ZIP archive of stored entries, streamed to a client as it is written.
+//!
+//! The archive is the plain kind unless it has to be ZIP64: only a size, an offset or a count that
+//! does not fit 32 (or 16) bits gets a ZIP64 field, so macOS's own unpacker and `unzip` read the
+//! archives of small files, and entries carry Unix modes (files 0644, folders 0755).
 //!
 //! A producer writes entries into a small pipe; the reader side is a byte stream for an HTTP
 //! body. Nothing is kept on disk, memory is one buffer, and the producer stops when the client
@@ -6,24 +10,23 @@
 //! looks complete. The helper knows nothing about who may read what: callers check that before
 //! each entry.
 
+mod archive;
 mod numbering;
 
 use std::io;
 
-use async_zip::base::write::ZipFileWriter as BaseZipFileWriter;
-use async_zip::{Compression, ZipDateTimeBuilder, ZipEntryBuilder};
 use bytes::Bytes;
-use futures_lite::io::AsyncWriteExt;
-use futures_util::{Stream, StreamExt};
-use time::{OffsetDateTime, UtcOffset};
-use tokio::io::{AsyncReadExt, DuplexStream};
+use futures_util::Stream;
+use time::OffsetDateTime;
+use tokio::io::{AsyncReadExt, AsyncWrite, DuplexStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+pub use archive::Archive;
 pub use numbering::{Names, safe_component, skipped_report_path};
 
 /// The writer a producer gets.
-pub type Writer = async_zip::tokio::write::ZipFileWriter<DuplexStream>;
+pub type Writer = Archive<DuplexStream>;
 
 const PIPE: usize = 64 * 1024;
 
@@ -46,7 +49,7 @@ where
     let (writer, reader) = tokio::io::duplex(PIPE);
     let (done_tx, done_rx) = oneshot::channel();
     let task = tokio::spawn(async move {
-        let result = produce(BaseZipFileWriter::with_tokio(writer)).await;
+        let result = produce(Archive::new(writer)).await;
         let _ = done_tx.send(result);
     });
     futures_util::stream::try_unfold(
@@ -71,101 +74,69 @@ where
     )
 }
 
-/// An entry with the stored method and `modified_at` (UTC, clamped to what ZIP can hold).
-#[must_use]
-pub fn entry(path: &str, modified_at: OffsetDateTime) -> ZipEntryBuilder {
-    let at = modified_at.to_offset(UtcOffset::UTC);
-    let date = ZipDateTimeBuilder::new()
-        .year(at.year().clamp(1980, 2107))
-        .month(at.month() as u32)
-        .day(u32::from(at.day()))
-        .hour(u32::from(at.hour()))
-        .minute(u32::from(at.minute()))
-        .second(u32::from(at.second()))
-        .build();
-    ZipEntryBuilder::new(path.to_owned().into(), Compression::Stored).last_modification_date(date)
-}
-
-fn other(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
-    io::Error::other(error)
-}
-
-/// Writes an entry of no content, such as a folder (`path` ends in `/`).
+/// Writes an entry of no content: a folder when `path` ends in `/`, otherwise an empty file.
 ///
 /// # Errors
 ///
-/// The pipe or the archive writer failed.
-pub async fn write_empty(
-    zip: &mut Writer,
+/// The pipe failed, or the name is empty or longer than 65535 bytes.
+pub async fn write_empty<W: AsyncWrite + Unpin>(
+    zip: &mut Archive<W>,
     path: &str,
     modified_at: OffsetDateTime,
 ) -> io::Result<()> {
-    let entry = zip
-        .write_entry_stream(entry(path, modified_at))
-        .await
-        .map_err(other)?;
-    entry.close().await.map_err(other)
+    zip.add_known(path, modified_at, b"").await
 }
 
 /// Writes an entry of `content`.
 ///
 /// # Errors
 ///
-/// The pipe or the archive writer failed.
-pub async fn write_text(
-    zip: &mut Writer,
+/// The pipe failed, or the name is empty or longer than 65535 bytes.
+pub async fn write_text<W: AsyncWrite + Unpin>(
+    zip: &mut Archive<W>,
     path: &str,
     modified_at: OffsetDateTime,
     content: &str,
 ) -> io::Result<()> {
-    let mut entry = zip
-        .write_entry_stream(entry(path, modified_at))
-        .await
-        .map_err(other)?;
-    entry.write_all(content.as_bytes()).await.map_err(other)?;
-    entry.close().await.map_err(other)
+    zip.add_known(path, modified_at, content.as_bytes()).await
 }
 
-/// Writes an entry from `body`, chunk by chunk. A chunk that fails ends the entry with that
-/// error and leaves the archive unfinished.
+/// Writes an entry from `body`, chunk by chunk, whose length the caller knows to be `size`. The
+/// sizes in the entry's headers are 64-bit only when `size` is 4 GiB or more, so a body that turns
+/// out longer than 4 GiB - 1 when `size` said less ends the entry with an error and leaves the
+/// archive unfinished, as does a chunk that fails.
 ///
 /// # Errors
 ///
-/// The body, the pipe or the archive writer failed.
-pub async fn write_body<S, E>(
-    zip: &mut Writer,
+/// The body, the pipe or the length failed.
+pub async fn write_body<W, S, E>(
+    zip: &mut Archive<W>,
     path: &str,
     modified_at: OffsetDateTime,
-    mut body: S,
+    size: u64,
+    body: S,
 ) -> io::Result<()>
 where
+    W: AsyncWrite + Unpin,
     S: Stream<Item = Result<Bytes, E>> + Unpin,
     E: std::error::Error + Send + Sync + 'static,
 {
-    let mut entry = zip
-        .write_entry_stream(entry(path, modified_at))
-        .await
-        .map_err(other)?;
-    while let Some(chunk) = body.next().await {
-        entry
-            .write_all(&chunk.map_err(other)?)
-            .await
-            .map_err(other)?;
-    }
-    entry.close().await.map_err(other)
+    zip.add_streamed(path, modified_at, size, body).await
 }
 
 /// Finishes the archive.
 ///
 /// # Errors
 ///
-/// The pipe or the archive writer failed.
-pub async fn finish(zip: Writer) -> io::Result<()> {
-    zip.close().await.map_err(other).map(|_| ())
+/// The pipe failed.
+pub async fn finish<W: AsyncWrite + Unpin>(zip: Archive<W>) -> io::Result<()> {
+    zip.close().await
 }
 
 #[cfg(test)]
 mod tests {
+    use futures_util::StreamExt as _;
+
     use super::*;
 
     async fn collect(
@@ -177,36 +148,6 @@ mod tests {
             bytes.extend_from_slice(&chunk?);
         }
         Ok(bytes)
-    }
-
-    #[tokio::test]
-    async fn streamed_zip64_descriptor_contains_actual_eight_byte_sizes() {
-        let bytes = collect(stream(|mut zip| async move {
-            write_text(
-                &mut zip,
-                "note.txt",
-                OffsetDateTime::now_utc(),
-                "archive bytes",
-            )
-            .await?;
-            finish(zip).await
-        }))
-        .await
-        .unwrap();
-
-        let name_length = usize::from(u16::from_le_bytes(bytes[26..28].try_into().unwrap()));
-        let extra_length = usize::from(u16::from_le_bytes(bytes[28..30].try_into().unwrap()));
-        let data_start = 30 + name_length + extra_length;
-        let data_end = data_start + b"archive bytes".len();
-        assert_eq!(&bytes[data_end..data_end + 4], b"PK\x07\x08");
-        assert_eq!(
-            u64::from_le_bytes(bytes[data_end + 8..data_end + 16].try_into().unwrap()),
-            13
-        );
-        assert_eq!(
-            u64::from_le_bytes(bytes[data_end + 16..data_end + 24].try_into().unwrap()),
-            13
-        );
     }
 
     #[tokio::test]
@@ -229,7 +170,7 @@ mod tests {
             Err(io::Error::other("read failed")),
         ]);
         let result = collect(stream(|mut zip| async move {
-            write_body(&mut zip, "b.bin", OffsetDateTime::now_utc(), body).await?;
+            write_body(&mut zip, "b.bin", OffsetDateTime::now_utc(), 6, body).await?;
             finish(zip).await
         }))
         .await;

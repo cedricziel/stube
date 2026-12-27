@@ -78,6 +78,20 @@ On a phone the month strip SHALL take less of the width than a touch target, and
 - **WHEN** the timeline is shown at 390 px
 - **THEN** the strip is at most 32 px wide and the slider covers no item
 
+### Requirement: The placeholder stays in its tile
+
+A tile's blurred placeholder SHALL show while its thumbnail loads and SHALL NOT draw outside the tile's picture.
+
+#### Scenario: Loading photos
+
+- **WHEN** a tile with a placeholder has not drawn its thumbnail yet
+- **THEN** the placeholder fills the picture and the gap beside it is the surface colour
+
+#### Scenario: A thumbnail with holes
+
+- **WHEN** a half-transparent thumbnail has loaded
+- **THEN** its blurred placeholder no longer shows through it
+
 ### Requirement: One bar while selecting
 
 While a selection is being made in the timeline, one selection bar SHALL take the toolbar's place without moving the grid: a control to leave, the count, the actions on the selection and the month's selection. It SHALL keep one line, with what does not fit in "More". On a wide window the month jump SHALL stay. Escape and the leave control SHALL end the selection and give focus to Select.
@@ -104,3 +118,50 @@ Where Download is offered, it SHALL stay in the selection bar rather than move t
 
 - **WHEN** Download is chosen for selected photos on a phone
 - **THEN** its message appears below the bar and the grid has not moved
+
+### Requirement: A preview that is still being made
+
+A tile whose thumbnail is still being made SHALL show a calm placeholder instead of "Preview unavailable", and SHALL ask again after growing waits, a bounded number of times, while it is on screen. "Preview unavailable" SHALL stay for an item that has no thumbnail to be had.
+
+#### Scenario: A fresh upload
+
+- **WHEN** an uploaded video's thumbnail answers 404 with `state` `pending`
+- **THEN** its tile waits without an error and shows the picture once it is made
+
+#### Scenario: The answer is not kept, and tells only those who may see the item
+
+- **WHEN** a thumbnail is asked for while the item is pending
+- **THEN** the 404 carries `state` `pending` and `Cache-Control: no-store`
+- **AND** a person who may not see the item gets the plain not-found problem, without `state`
+
+### Requirement: The top of an album
+
+The web album page SHALL open with a wide cover carrying the album's title, and one line with the date range and the number of photos and videos once all of the album is loaded. The cover is about 256 px high; at 480 px and below it is 200 px high and the people stand under it. Text on the cover SHALL keep a contrast of at least 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
+
+#### Scenario: A shared album
+
+- **WHEN** its owner opens an album of 2 photos and 1 video, all loaded, that other people can view
+- **THEN** the cover shows the title, the dates, "2 photos, 1 video" and their initials
+
+#### Scenario: More to come
+
+- **WHEN** the album has further pages that are not loaded
+- **THEN** no count and no date range is said
+
+### Requirement: Who an album is shared with
+
+The cover SHALL name the other people who can view the album, with up to four initials and a count of the rest, only to a person the server tells who they are.
+
+#### Scenario: A person who is not told the audience
+
+- **WHEN** someone who may only view the album opens it
+- **THEN** no one else is named on the cover
+
+### Requirement: The grid of an album
+
+The photos of a web album page SHALL be laid out and marked as the timeline's are: rows with a 2 px gap, each photo in its own proportions where the grid is wide and squares where it is narrow, without day headings. The arrow keys SHALL follow the rows.
+
+#### Scenario: Two days in one row
+
+- **WHEN** a wide album holds a landscape and a portrait photo of different days
+- **THEN** they share a row, the landscape one wider

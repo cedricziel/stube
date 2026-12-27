@@ -7,6 +7,7 @@
   import Download from "./Download.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
+  import AlbumCover from "./AlbumCover.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
@@ -15,7 +16,7 @@
   import { callerId, memberNames } from "./members.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
-  import { getAlbum, markSeen, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import { contentsLine, getAlbum, markSeen, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -78,8 +79,10 @@
   let heading: HTMLElement | undefined = $state();
   let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
   let album: AlbumDetailData | null = $state(null);
-  /** How many photos the album shows, as its list has loaded them; Download waits for one. */
-  let photos = $state(0);
+  /** The photos the album shows, as its list has loaded them; Download waits for one. */
+  let listed: readonly TimelineAsset[] = $state.raw([]);
+  /** Whether that is all of the album, so that its dates and counts are known. */
+  let whole = $state(false);
   let editing = $state(false);
   let adding = $state(false);
   /** Files of the computer that wait in the Add photos dialog. */
@@ -94,6 +97,13 @@
     album && album.role !== "owner" && album.owner ? (names?.get(album.owner) ?? null) : null,
   );
   const me = callerId();
+  /** Who else can see the album, by name; told only to whom the server tells it. */
+  const people = $derived.by(() => {
+    if (!album?.audience || album.audience.everyone) return [];
+    const others = new SvelteSet([...(album.owner ? [album.owner] : []), ...album.audience.accounts]);
+    if (me !== null) others.delete(me);
+    return [...others].flatMap((other) => names?.get(other) ?? []);
+  });
 
   /** A drop only stages: the dialog says who will see the photos before anything is sent. */
   function drop(event: DragEvent): void {
@@ -165,6 +175,8 @@
     editing = false;
     adding = false;
     album = null;
+    listed = [];
+    whole = false;
     names = null;
     problem = null;
     if (wanted === null) {
@@ -353,14 +365,22 @@
       />
     {/if}
     <!-- Last, so that it moves none of the buttons when the photos arrive. -->
-    {#if status === "ready" && album && photos > 0 && offersDownload(ctx)}
+    {#if status === "ready" && album && listed.length > 0 && offersDownload(ctx)}
       <Download {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
     {/if}
   </div>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading album" /></div>
   {:else if status === "ready" && album}
-    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
+    <AlbumCover
+      {api}
+      title={album.title}
+      cover={album.cover}
+      contents={whole ? contentsLine(listed, ctx.session.locale) : ""}
+      {people}
+      everyone={album.audience?.everyone === true}
+      bind:heading
+    />
     {#if album.role !== "owner" && ownerName}<p class="owner">Shared by {ownerName}</p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
     {@const opened = album}
@@ -427,8 +447,9 @@
           heading?.focus();
         }}
         onshown={shown}
-        oncount={(count: number) => {
-          photos = count;
+        oncount={(items: readonly TimelineAsset[], all: boolean) => {
+          listed = items;
+          whole = all;
         }}
         onstale={stale}
         {onremovalstart}

@@ -85,6 +85,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   BackupStart _start = const BackupStartUnknown();
   PhotosBackupSelection? _selection;
   int? _notRecorded;
+
+  // The choice was changed and nothing is counted under it yet: what the card would say of the
+  // last backup was true of the old one.
+  var _ruleChanged = false;
   var _counting = false;
   var _countRead = 0;
   String? _deviceId;
@@ -261,6 +265,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final range = await widget.backup?.range();
     if (!mounted || read != _setupRead || generation != _generation) return;
     setState(() {
+      // With the new choice on screen, the count taken under the old one is not.
+      _forgetCount();
       _range = range;
       _pending = pending;
       _start = start;
@@ -361,15 +367,28 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   }
 
   /// Counts what no run has looked at. Nothing is claimed while it does.
+  bool get _canCount =>
+      _ledger != null && _deviceId != null && widget.backup != null;
+
+  /// Drops the count, and any still being taken, to be taken again. Inside a `setState`.
+  void _forgetCount() {
+    _countRead++;
+    _notRecorded = null;
+    _counting = _canCount;
+  }
+
+  /// The choice is being changed, or was.
+  void _choiceChanged() => setState(() {
+    _forgetCount();
+    _ruleChanged = true;
+  });
+
   Future<void> _count() async {
-    final read = ++_countRead;
+    setState(_forgetCount);
+    final read = _countRead;
     final ledger = _ledger;
     final deviceId = _deviceId;
     final can = ledger != null && deviceId != null && widget.backup != null;
-    setState(() {
-      _notRecorded = null;
-      _counting = can;
-    });
     if (!can) return;
     bool over() => !mounted || read != _countRead;
     final count = await widget.backup?.notRecorded(
@@ -381,6 +400,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     setState(() {
       _notRecorded = count;
       _counting = false;
+      if (count != null) _ruleChanged = false;
     });
     await _noteResentDone();
   }
@@ -704,10 +724,18 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 key: ValueKey((_settings, _settingsVisits)),
                 settings: _settings!,
                 folder: _folder,
-                onChanged: () => unawaited(_readSetup()),
+                onChanging: _choiceChanged,
+                onChanged: () {
+                  _choiceChanged();
+                  unawaited(_readSetup());
+                },
               ),
         // Without a backup to ask, the screen only shows what the record holds.
-        range: backup == null ? const PhotosBackupRange() : _range,
+        range: backup == null
+            ? const PhotosBackupRange()
+            : _ruleChanged
+            ? null
+            : _range,
         start: _start,
         selection: _selection,
         notRecorded: _notRecorded,

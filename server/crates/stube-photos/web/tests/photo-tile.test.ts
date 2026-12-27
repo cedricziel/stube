@@ -1,5 +1,5 @@
 import { SvelteSet } from "svelte/reactivity";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import type { ApiAccess } from "@stube/sdk";
 import PhotoTile from "../src/PhotoTile.svelte";
@@ -60,8 +60,10 @@ describe("PhotoTile", () => {
 
     await fireEvent.error(screen.getByRole("img"));
 
+    await waitFor(() => {
+      expect(tile().textContent).toContain("Preview unavailable");
+    });
     expect(screen.queryByRole("img")).toBeNull();
-    expect(tile().textContent).toContain("Preview unavailable");
     expect(tile().getAttribute("aria-label")).toBe(`${assetLabel(asset)}, preview unavailable`);
     first.unmount();
 

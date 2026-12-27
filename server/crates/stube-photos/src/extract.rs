@@ -1116,7 +1116,10 @@ pub(crate) mod tests {
             registry.provide(*capability);
         }
         registry
-            .register(Box::new(crate::Photos(module_context)))
+            .register(Box::new(crate::Photos(
+                module_context,
+                crate::handoff::Store::default(),
+            )))
             .unwrap();
         let order = registry
             .resolve(&stube_sdk::ModulesConfig::default())

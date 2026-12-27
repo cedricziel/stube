@@ -290,6 +290,13 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **THEN** below the lists the screen says "Set up to save to Photos/" and the folder's name, and offers the mobile data choice, "Only while charging" and "Include videos", each saved as it is changed
 - **AND** "Include videos" says that videos already backed up stay on the server; turning it on again sends the older videos too
 - **AND** while the setup is unfinished or backup is off none of this is offered
+- **AND** changing one of these writes nothing else; in particular an unreadable choice about phone albums stays as it is
+- **AND** when a change cannot be saved, what is saved is read again and shown, or nothing is offered if it cannot be read
+
+#### Scenario: A changed choice claims nothing until it is counted
+
+- **WHEN** what backup takes is changed
+- **THEN** until the new items are counted, the card says neither "All backed up" nor what the last backup took
 
 #### Scenario: Folders on this phone
 
@@ -297,6 +304,13 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **THEN** below "When to back up" are "All photos" and "Selected albums" under "Folders on this phone", on an iPhone "Albums on this iPhone", each album with its item count and a switch
 - **AND** a switched album is saved at once
 - **AND** with "Selected albums" and nothing switched on, the screen asks for at least one and backup stays as it was
+
+#### Scenario: Asked before a shared album is filled
+
+- **WHEN** switching on a folder, or choosing "All photos", would start to fill an album in Stube that is already shared
+- **THEN** before anything is saved the app says "Photos in “<album>” will be shared with" and who, with "Cancel" and "Turn on"
+- **AND** when it cannot be found out whether such an album is shared, the app says so and asks the same way
+- **AND** a change that fills no shared album is saved without a question
 
 #### Scenario: Failed items
 

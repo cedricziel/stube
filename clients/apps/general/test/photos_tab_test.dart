@@ -1133,29 +1133,185 @@ void main() {
     expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
   }
 
+  const handoff = '/api/photos/v1/album-handoff';
+  const suggested = 'stube:photos:album:$albumUuid';
+
+  Future<void> review(WidgetTester tester, {PlatformSaveDialog? picker}) async {
+    server.secondAlbum = true;
+    server.albumTitle = server.secondAlbumTitle = 'Holiday';
+    await openAlbums(tester, picker: picker);
+    expect(server.count(handoff), 0);
+    final action = find.text('Review from assistant');
+    expect(action, findsOneWidget);
+    await tester.tap(action);
+    await idle(tester);
+    expect(server.count(handoff), 1);
+    expect(server.downloadRequest, isNull);
+    expect(launched, isEmpty);
+    expect(signInAgain, 0);
+  }
+
+  Future<void> confirmReview(WidgetTester tester) async {
+    await tester.tap(find.text('Open album'));
+    await idle(tester);
+    expect(server.count(handoff), 2);
+    expect(server.downloadRequest, isNull);
+    expect(launched, isEmpty);
+    expect(signInAgain, 0);
+  }
+
+  testWidgets('hub_review_binds_account_household_and_album', (tester) async {
+    await review(tester);
+    for (final value in [
+      session.server.origin.origin,
+      subject,
+      homeId,
+      'Holiday',
+      suggested,
+    ]) {
+      expect(find.textContaining(value), findsOneWidget);
+    }
+    await confirmReview(tester);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
+    expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 1);
+    expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
+    expect(
+      server.requests
+          .where((r) => r.path == handoff)
+          .map((r) => (r.method, r.household)),
+      [('GET', homeId), ('GET', homeId)],
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  for (final change in [
+    'cancel',
+    'system-back',
+    'back-arrow',
+    'disabled',
+    'household',
+    'account',
+    'escape',
+    'resume',
+    'changed',
+    'renewed',
+    'expired',
+    'revoked',
+    'denied',
+  ]) {
+    testWidgets('hub_review_cancel_or_switch_discards_reply $change', (
+      tester,
+    ) async {
+      await review(tester);
+      switch (change) {
+        case 'cancel':
+        case 'system-back':
+        case 'back-arrow':
+        case 'disabled':
+        case 'household':
+        case 'account':
+        case 'escape':
+          server.holdSuggestion = Completer<void>();
+        case 'resume':
+          server.albumDeleted = true;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await idle(tester);
+          await tester.tap(find.text('Cancel'));
+        case 'changed':
+          server.suggestion = 'stube:photos:album:$winterAlbumUuid';
+        case 'renewed':
+          server.expiry = server.expiry.add(const Duration(seconds: 1));
+        case 'expired':
+          await tester.pump(const Duration(minutes: 3));
+        case 'revoked':
+          server.suggestion = null;
+        case 'denied':
+          server.albumStatus = 404;
+      }
+      if (change != 'expired' && change != 'resume') {
+        await confirmReview(tester);
+      }
+      if (change == 'cancel') await tester.tap(find.text('Cancel'));
+      if (change == 'system-back') await tester.binding.handlePopRoute();
+      if (change == 'back-arrow') {
+        await tester.tap(find.byTooltip('Back to Albums'));
+      }
+      if (change == 'disabled') await turnOffPhotos(tester);
+      if (change == 'escape') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      if (change == 'household') {
+        await real(tester, () => session.tokens.switchHousehold(cabinId));
+        expect(session.tokens.household, cabinId);
+      }
+      if (change == 'account') {
+        final previous = session;
+        await tester.pumpWidget(const SizedBox.shrink());
+        final next = await real(
+          tester,
+          () => signInTo(phone, server, account: 'stube:identity:account:pat'),
+        );
+        session = next.session;
+        sessions = next.sessions;
+        server.sessionAccount = session.record.accountId;
+        expect(session.server.origin, previous.server.origin);
+        expect(session.record.accountId, isNot(previous.record.accountId));
+        await open(tester);
+        await openPhotos(tester);
+      }
+      server.holdSuggestion?.complete();
+      await idle(tester);
+      if (change == 'resume') expect(server.count('/api/photos/v1/albums'), 2);
+      if (change == 'denied') {
+        expect(find.text('Suggestion unavailable'), findsOneWidget);
+      }
+      expect(find.textContaining(suggested), findsNothing);
+      expect(find.text('Open album'), findsNothing);
+      expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
+      expect(server.downloadRequest, isNull);
+      expect(launched, isEmpty);
+      expect(signInAgain, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
   for (final (name, result) in [
+    ('hub_review_then_save_requires_second_action', 'ZIP saved'),
+    ('hub_revoked_save_never_publishes', 'Could not save'),
+    ('hub_review_cancel_picker', 'Save cancelled'),
     ('hub_zip_no_browser', 'ZIP saved'),
     ('hub_zip_ipad', 'ZIP saved'),
     ('hub_zip_cancel', 'Save cancelled'),
     ('hub_zip_revoked', 'Could not save'),
   ]) {
     testWidgets(name, (tester) async {
-      server.revokeDownload = name == 'hub_zip_revoked';
+      server.revokeDownload = result == 'Could not save';
       final offered = <List<int>>[];
       final picker = PlatformSaveDialog(
         cacheDirectory: () async => phone.root,
         showDialog: (params) async {
           offered.add(File(params.sourceFilePath!).readAsBytesSync());
-          return name == 'hub_zip_cancel' ? null : 'saved';
+          return result == 'Save cancelled' ? null : 'saved';
         },
       );
-      await openAlbums(tester, picker: picker);
-      if (name == 'hub_zip_ipad') {
+      final fromAssistant = !name.startsWith('hub_zip_');
+      if (fromAssistant) {
+        server.albumRole = 'viewer';
+        await review(tester, picker: picker);
+        await confirmReview(tester);
+        expect(offered, isEmpty);
+      } else {
+        await openAlbums(tester, picker: picker);
+      }
+      if (name == 'hub_zip_ipad' || name == 'hub_review_cancel_picker') {
         tester.view.physicalSize = const Size(1024, 768);
         await idle(tester);
       }
       for (final action in [
-        find.text('Hillside'),
+        if (!fromAssistant) find.text('Hillside'),
         find.byTooltip('More actions'),
         find.text('Save ZIP to Files'),
       ]) {
@@ -1650,6 +1806,7 @@ void main() {
   }
 
   for (final (name, selection, result) in [
+    ('mac_review_then_save', false, 'ZIP saved'),
     ('mac_save_complete_only', false, 'ZIP saved'),
     ('mac_save_selection', true, 'ZIP saved'),
     ('mac_save_cancel_and_revocation', false, 'Save cancelled'),
@@ -1688,9 +1845,17 @@ void main() {
         server.downloadItems = 2;
         await selectPhotos(tester, picker: const PlatformSaveDialog());
       } else {
-        await openAlbums(tester);
-        await tester.tap(find.text('Hillside'));
-        await idle(tester);
+        if (name == 'mac_review_then_save') {
+          await review(tester);
+          tester.view.physicalSize = const Size(1280, 800);
+          await idle(tester);
+          await confirmReview(tester);
+          expect(staged, isNull);
+        } else {
+          await openAlbums(tester);
+          await tester.tap(find.text('Hillside'));
+          await idle(tester);
+        }
         await tester.tap(find.byTooltip('More actions'));
         await idle(tester);
       }

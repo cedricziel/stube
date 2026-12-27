@@ -498,7 +498,9 @@
         </p>
       {:else}
         {#if everyone && access.shares.length === 0}
-          <p class="note">Only you</p>
+          <p class="note">
+            {withLinks ? "Only you" : "Not shared with anyone at home"}
+          </p>
         {/if}
         {#if access.shares.length > 0}
           <ul bind:this={list}>

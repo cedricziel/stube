@@ -345,7 +345,7 @@ fn asked_assets(ids: &[String]) -> Result<Vec<Uuid>, Problem> {
 }
 
 /// The album a global id `stube:photos:album:<uuid>` names.
-fn asked_album(id: &str) -> Result<Uuid, Problem> {
+pub(crate) fn asked_album(id: &str) -> Result<Uuid, Problem> {
     id.parse::<stube_sdk::GlobalId>()
         .ok()
         .filter(|id| id.module() == "photos" && id.type_name() == "album")

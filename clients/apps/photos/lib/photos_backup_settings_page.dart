@@ -94,6 +94,13 @@ final class PhotosBackupChoices {
 /// An album backup fills that others see: with the household, or with [people] people.
 typedef SharedPhoneAlbum = ({String title, int people, bool household});
 
+/// Who sees [album], as words after "with".
+String sharedAlbumAudience(SharedPhoneAlbum album) => album.household
+    ? 'your household'
+    : album.people == 1
+    ? '1 person'
+    : '${album.people} people';
+
 /// What the settings of a set-up backup read and change.
 final class PhotosBackupSettings {
   /// Settings over the phone's [albums].
@@ -101,10 +108,13 @@ final class PhotosBackupSettings {
     required this.albums,
     required this.read,
     required this.save,
+    required this.saveRules,
+    required this.saveAlbums,
     required this.turnOff,
     required this.turnOn,
     this.scheduleFailure,
     this.sharedWith,
+    this.newlyShared,
   });
 
   /// The phone's albums to pick from.
@@ -116,6 +126,27 @@ final class PhotosBackupSettings {
   /// Saves the albums and rules. False when they are saved but something already under way may
   /// still finish; a throw means they could not be saved.
   final Future<bool> Function(PhotosBackupChoices choices) save;
+
+  /// Saves when backup runs and whether it takes videos, and nothing else. False and a throw
+  /// as for [save].
+  final Future<bool> Function({
+    required CellularUse cellular,
+    required bool onlyWhileCharging,
+    required bool includeVideos,
+  })
+  saveRules;
+
+  /// Saves which albums are backed up, and nothing else. False and a throw as for [save].
+  final Future<bool> Function(Set<String>? albums, Set<String> sharedAlbums)
+  saveAlbums;
+
+  /// The shared albums backup would fill with this choice and does not fill now. It throws
+  /// when that cannot be found out. Null where there is no way to ask.
+  final Future<List<SharedPhoneAlbum>> Function(
+    Set<String>? albums,
+    Set<String> sharedAlbums,
+  )?
+  newlyShared;
 
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;
@@ -351,12 +382,6 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
   /// The albums that are shared.
   final Future<List<SharedPhoneAlbum>> shared;
 
-  static String _who(SharedPhoneAlbum album) => album.household
-      ? 'your household'
-      : album.people == 1
-      ? '1 person'
-      : '${album.people} people';
-
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -375,7 +400,8 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
               : StubeMessageBlock.info(
                   message: [
                     for (final album in albums)
-                      '“${album.title}” is shared with ${_who(album)}.',
+                      '“${album.title}” is shared with '
+                          '${sharedAlbumAudience(album)}.',
                     'New photos from these albums are shared automatically, '
                         'with the location they carry.',
                   ].join('\n'),

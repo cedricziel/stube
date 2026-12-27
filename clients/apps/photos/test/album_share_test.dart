@@ -242,7 +242,7 @@ void main() {
 
   testWidgets('a_member_gets_and_loses_access', (tester) async {
     await openSharing(tester);
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
     expect(find.text('Alex'), findsNothing);
     expect(find.textContaining('not shown to others'), findsNothing);
     expect(find.text('Gil'), findsNothing);
@@ -258,12 +258,12 @@ void main() {
       find.textContaining('1 photo is not shown to others'),
       findsOneWidget,
     );
-    expect(find.text('Only you'), findsNothing);
+    expect(find.text('Not shared with anyone at home'), findsNothing);
 
     await tap(tester, action('Remove', 'Bea'));
     await tap(tester, find.widgetWithText(FilledButton, 'Stop sharing'));
     expect(home.sent.last, '/api/v1/shares/stube:core:share:${_id(_bea)}');
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
     expect(action('Share', 'Bea'), findsOneWidget);
   });
 
@@ -292,7 +292,7 @@ void main() {
     await openSharing(tester);
     await tap(tester, action('Share', 'Bea'));
     expect(find.text('That did not work'), findsOneWidget);
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
     expect(action('Share', 'Bea'), findsOneWidget);
   });
 
@@ -302,15 +302,15 @@ void main() {
     home.readingFails = true;
     await openSharing(tester);
     expect(find.text('Not now'), findsOneWidget);
-    expect(find.text('Only you'), findsNothing);
+    expect(find.text('Not shared with anyone at home'), findsNothing);
 
     home.readingFails = false;
     await tap(tester, find.text('Retry'));
-    expect(find.text('Only you'), findsOneWidget);
+    expect(find.text('Not shared with anyone at home'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Back to album'));
     expect(find.byTooltip('Back to Albums'), findsOneWidget);
-    expect(find.text('Only you'), findsNothing);
+    expect(find.text('Not shared with anyone at home'), findsNothing);
   });
 }
 
