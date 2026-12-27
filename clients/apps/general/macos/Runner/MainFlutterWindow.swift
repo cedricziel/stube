@@ -14,6 +14,21 @@ class MainFlutterWindow: NSWindow {
     registerOffline(messenger: flutterViewController.engine.binaryMessenger)
     registerStorage(messenger: flutterViewController.engine.binaryMessenger)
 
+    let guest = FlutterMethodChannel(
+      name: "dev.stube.general/guest",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    guest.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "pick", let self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.beginSheetModal(for: self) { response in
+        result(response == .OK ? panel.url?.path : nil)
+      }
+    }
+
     super.awakeFromNib()
   }
 
