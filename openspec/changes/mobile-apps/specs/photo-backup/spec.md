@@ -309,7 +309,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: Asked before a shared album is filled
 
 - **WHEN** switching on a folder, or choosing "All photos", would start to fill an album in Stube that is already shared
-- **THEN** before anything is saved the app says "Photos in “<album>” will be shared with" and who, with "Cancel" and "Turn on"
+- **THEN** before anything is saved the app says "Photos in “<album>” will be shared with" and who, and that new photos are shared automatically, with the location they carry, with "Cancel" and "Turn on"
 - **AND** when it cannot be found out whether such an album is shared, the app says so and asks the same way
 - **AND** a change that fills no shared album is saved without a question
 

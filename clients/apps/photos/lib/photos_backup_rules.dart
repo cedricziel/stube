@@ -221,11 +221,14 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
     if (shared != null && shared.isEmpty) return true;
     final says = shared == null
         ? 'Stube couldn’t check whether this fills a shared album. Photos may '
-              'be shared with others.'
+              'be shared with others.\n'
+              'New photos in a shared album are shared automatically, with the '
+              'location they carry.'
         : [
             for (final album in shared)
               'Photos in “${album.title}” will be shared with '
                   '${sharedAlbumAudience(album)}.',
+            'New photos are shared automatically, with the location they carry.',
           ].join('\n');
     return await showDialog<bool>(
           context: context,

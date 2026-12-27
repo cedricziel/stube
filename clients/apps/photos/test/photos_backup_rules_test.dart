@@ -398,7 +398,9 @@ void main() {
 
   group('before a shared album is filled', () {
     const holiday = (title: 'Holiday', people: 2, household: false);
-    const question = 'Photos in “Holiday” will be shared with 2 people.';
+    const question =
+        'Photos in “Holiday” will be shared with 2 people.\n'
+        'New photos are shared automatically, with the location they carry.';
 
     Future<List<SharedPhoneAlbum>> fillsHoliday(
       Set<String>? albums,
@@ -477,7 +479,9 @@ void main() {
       expect(
         find.text(
           'Stube couldn’t check whether this fills a shared album. Photos '
-          'may be shared with others.',
+          'may be shared with others.\n'
+          'New photos in a shared album are shared automatically, with the '
+          'location they carry.',
         ),
         findsOneWidget,
       );
