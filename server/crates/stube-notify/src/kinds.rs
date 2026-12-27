@@ -25,15 +25,19 @@ impl Catalog {
         self.0.get(name)
     }
 
-    /// One kind of each category, which carries the category's title and default.
+    /// The categories of the modules `on` accepts, each with one of its kinds, which
+    /// carries the category's title and default.
     #[must_use]
-    pub fn categories(&self) -> Vec<&NotificationKind> {
-        let by_category: BTreeMap<&str, &NotificationKind> = self
-            .0
+    pub fn categories(&self, on: impl Fn(&str) -> bool) -> BTreeMap<&str, &NotificationKind> {
+        self.0
             .values()
+            .filter(|kind| {
+                kind.kind
+                    .split_once('.')
+                    .is_some_and(|(module, _)| on(module))
+            })
             .map(|kind| (kind.category.as_str(), kind))
-            .collect();
-        by_category.into_values().collect()
+            .collect()
     }
 }
 
@@ -87,11 +91,7 @@ mod tests {
 
         let catalog = Catalog::from_contributions(&collected.contributions);
 
-        let categories: Vec<&str> = catalog
-            .categories()
-            .iter()
-            .map(|kind| kind.category.as_str())
-            .collect();
+        let categories: Vec<&str> = catalog.categories(|_| true).into_keys().collect();
         assert_eq!(categories, ["albums"]);
     }
 }

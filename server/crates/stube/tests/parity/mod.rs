@@ -464,6 +464,21 @@ impl Fixture {
         (jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap(), sid)
     }
 
+    /// Makes the account an owner of its household.
+    pub async fn own_home(&self) {
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "UPDATE core.memberships SET role = 'owner' \
+             WHERE household_id = $1 AND account_id = $2",
+        )
+        .bind(self.home)
+        .bind(self.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Adds a member to the household. Approve it with [`Self::approve_account`] before
     /// it calls `/mcp`.
     pub async fn new_member(&self) -> AccountId {

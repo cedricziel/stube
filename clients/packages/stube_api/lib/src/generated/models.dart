@@ -1064,6 +1064,37 @@ class CalendarRevision {
   Map<String, dynamic> toJson() => {'etag': etag};
 }
 
+/// One category a person can switch.
+class CategoryPreference {
+  const CategoryPreference({
+    required this.channels,
+    required this.id,
+    required this.source,
+    required this.title,
+  });
+
+  factory CategoryPreference.fromJson(Map<String, dynamic> json) =>
+      CategoryPreference(
+        channels: PreferenceChannels.fromJson(
+          json['channels'] as Map<String, dynamic>,
+        ),
+        id: json['id'] as String,
+        source: json['source'] as String,
+        title: json['title'] as String,
+      );
+
+  final PreferenceChannels channels;
+  final String id;
+  final String source;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'channels': channels.toJson(),
+    'id': id,
+    'source': source,
+    'title': title,
+  };
+}
+
 /// The body of `POST /authz/check`.
 class CheckRequest {
   const CheckRequest({
@@ -4015,6 +4046,35 @@ class PhotosUpdateAlbum {
     if (description != null) 'description': description!,
     if (sort != null) 'sort': sort!,
     if (title != null) 'title': title!,
+  };
+}
+
+/// The channels this server delivers on.
+class PreferenceChannels {
+  const PreferenceChannels({required this.inApp});
+
+  factory PreferenceChannels.fromJson(Map<String, dynamic> json) =>
+      PreferenceChannels(inApp: json['in_app'] as bool);
+
+  final bool inApp;
+  Map<String, dynamic> toJson() => {'in_app': inApp};
+}
+
+/// The caller's preferences as they apply.
+class Preferences {
+  const Preferences({required this.categories});
+
+  factory Preferences.fromJson(Map<String, dynamic> json) => Preferences(
+    categories: (json['categories'] as List<dynamic>)
+        .map(
+          (item) => CategoryPreference.fromJson(item as Map<String, dynamic>),
+        )
+        .toList(),
+  );
+
+  final List<CategoryPreference> categories;
+  Map<String, dynamic> toJson() => {
+    'categories': categories.map((item) => item.toJson()).toList(),
   };
 }
 

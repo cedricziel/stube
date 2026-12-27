@@ -512,4 +512,291 @@ mod http {
             f.stop().await;
         }
     }
+
+    mod prefs {
+        mod tests {
+            use serde_json::{Value, json};
+
+            use super::super::super::parity::Fixture;
+            use super::super::super::senders::{PREFS, fixture, patch, read, token};
+
+            fn category(id: &str, title: &str, in_app: bool, source: &str) -> Value {
+                json!({"id": id, "title": title, "channels": {"in_app": in_app}, "source": source})
+            }
+
+            fn defaults() -> Value {
+                json!({"categories": [
+                    category("albums", "Albums", true, "default"),
+                    category("digests", "Digests", false, "default"),
+                ]})
+            }
+
+            fn patched(f: &Fixture, body: Value) -> Value {
+                let reply = patch(f, f.home, body);
+                assert_eq!(reply.status, 200, "{}", reply.text);
+                reply.body
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn defaults_for_a_new_member() {
+                let f = fixture().await;
+
+                assert_eq!(read(&f, f.home), defaults());
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn patch_turns_off_a_category() {
+                let f = fixture().await;
+                let expected = json!({"categories": [
+                    category("albums", "Albums", false, "user"),
+                    category("digests", "Digests", false, "default"),
+                ]});
+
+                let answer = patched(&f, json!({"categories": {"albums": {"in_app": false}}}));
+
+                assert_eq!(answer, expected);
+                assert_eq!(read(&f, f.home), expected);
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn a_channel_that_does_not_exist_is_a_validation_problem() {
+                let f = fixture().await;
+                for (body, pointer) in [
+                    (
+                        json!({"categories": {"albums": {"in_app": false, "email": true}}}),
+                        "/categories/albums/email",
+                    ),
+                    (
+                        json!({"categories": {"albums": {"in_app": false}, "nope": null}}),
+                        "/categories/nope",
+                    ),
+                    (json!({"push_preview": false}), "/push_preview"),
+                    (
+                        json!({"categories": {"albums": {"in_app": "no"}}}),
+                        "/categories/albums/in_app",
+                    ),
+                    (
+                        json!({"categories": {"albums": true}}),
+                        "/categories/albums",
+                    ),
+                    (json!({"categories": []}), "/categories"),
+                    (json!([]), ""),
+                ] {
+                    let reply = patch(&f, f.home, body);
+
+                    assert_eq!(reply.status, 400, "{}", reply.text);
+                    assert_eq!(reply.problem(), "urn:stube:problem:validation");
+                    assert_eq!(
+                        reply.body["errors"][0]["pointer"], pointer,
+                        "{}",
+                        reply.text
+                    );
+                }
+                assert_eq!(read(&f, f.home), defaults());
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn null_restores_the_default() {
+                let f = fixture().await;
+                for reset in [
+                    json!({"categories": {"albums": {"in_app": null}}}),
+                    json!({"categories": {"albums": null}}),
+                    json!({"categories": null}),
+                ] {
+                    patched(&f, json!({"categories": {"albums": {"in_app": false}}}));
+
+                    assert_eq!(patched(&f, reset), defaults());
+                }
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn preferences_are_per_household() {
+                let f = fixture().await;
+                f.join_other().await;
+                patched(&f, json!({"categories": {"albums": {"in_app": false}}}));
+
+                assert_eq!(read(&f, f.other), defaults());
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn patch_never_touches_another_accounts_row() {
+                let f = fixture().await;
+                let other = f.new_member().await;
+                let theirs = f.token_for(other, "user", "core:read core:write", "/api");
+                let off = json!({"categories": {"albums": {"in_app": false}}});
+                let reply = f.rest(&theirs, "PATCH", PREFS, Some(off));
+                assert_eq!(reply.status, 200, "{}", reply.text);
+
+                patched(&f, json!({"categories": {"albums": {"in_app": true}}}));
+
+                let unchanged = f.rest(&theirs, "GET", PREFS, None);
+                assert_eq!(unchanged.body["categories"][0]["channels"]["in_app"], false);
+                f.stop().await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn module_disabled_hides_its_categories() {
+                let f = fixture().await;
+                patched(&f, json!({"categories": {"albums": {"in_app": false}}}));
+                let switch = |enabled: bool| {
+                    let reply = f.rest(
+                        &token(&f, f.home, "core:read core:write core:admin"),
+                        "PUT",
+                        "/api/v1/household/modules/alpha",
+                        Some(json!({"enabled": enabled})),
+                    );
+                    assert_eq!(reply.status, 200, "{}", reply.text);
+                };
+                f.own_home().await;
+
+                switch(false);
+
+                assert_eq!(
+                    read(&f, f.home),
+                    json!({"categories": [category("digests", "Digests", false, "default")]})
+                );
+                let reply = patch(&f, f.home, json!({"categories": {"albums": null}}));
+                assert_eq!(reply.status, 400, "{}", reply.text);
+                switch(true);
+                assert_eq!(read(&f, f.home)["categories"][0]["source"], "user", "kept");
+                f.stop().await;
+            }
+        }
+    }
+}
+
+/// Two modules that send, and the preference requests.
+mod senders {
+    use serde_json::Value;
+    use stube_sdk::notify::{Channels, NotificationKind};
+    use stube_sdk::{Capability, Contributions, HouseholdId, Manifest, Module, ModuleError};
+
+    use super::parity::{Fixture, Reply};
+
+    pub(super) const PREFS: &str = "/api/v1/notifications/preferences";
+
+    struct Sends(&'static str, &'static str, &'static str, bool);
+
+    impl Module for Sends {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Notify])
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            let channels = if self.3 {
+                Channels::in_app()
+            } else {
+                Channels::none()
+            };
+            c.add(
+                NotificationKind::new(format!("{}.news", self.0), self.1, self.2)
+                    .default_channels(channels),
+            );
+            Ok(())
+        }
+    }
+
+    pub(super) async fn fixture() -> Fixture {
+        Fixture::with_modules(vec![
+            Box::new(Sends("alpha", "albums", "Albums", true)),
+            Box::new(Sends("beta", "digests", "Digests", false)),
+        ])
+        .await
+    }
+
+    pub(super) fn token(f: &Fixture, household: HouseholdId, scopes: &str) -> String {
+        f.token("user", scopes, "/api", household)
+    }
+
+    pub(super) fn read(f: &Fixture, household: HouseholdId) -> Value {
+        let reply = f.rest(&token(f, household, "core:read"), "GET", PREFS, None);
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        reply.body
+    }
+
+    pub(super) fn patch(f: &Fixture, household: HouseholdId, body: Value) -> Reply {
+        let writer = token(f, household, "core:read core:write");
+        f.rest(&writer, "PATCH", PREFS, Some(body))
+    }
+}
+
+mod export {
+    mod tests {
+        use std::io::Read as _;
+        use std::time::Duration;
+
+        use serde_json::{Value, json};
+
+        use super::super::senders::{fixture, patch, token};
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn export_lists_overrides_without_titles() {
+            let f = fixture().await;
+            f.own_home().await;
+            let other = f.new_member().await;
+            let theirs = f.token_for(other, "user", "core:read core:write", "/api");
+            let off = json!({"categories": {"albums": {"in_app": false}}});
+            assert_eq!(patch(&f, f.home, off).status, 200);
+            let on = json!({"categories": {"digests": {"in_app": true}}});
+            let reply = f.rest(
+                &theirs,
+                "PATCH",
+                "/api/v1/notifications/preferences",
+                Some(on),
+            );
+            assert_eq!(reply.status, 200, "{}", reply.text);
+            f.seed_notification(f.account, "alpha.news", None).await;
+            let owner = token(&f, f.home, "core:read core:write core:admin");
+
+            let files = |scope: &str| {
+                let started = f.rest(
+                    &owner,
+                    "POST",
+                    "/api/v1/exports",
+                    Some(json!({"scope": scope})),
+                );
+                assert_eq!(started.status, 202, "{}", started.text);
+                let path = format!("/api/v1/exports/{}", started.body["id"].as_str().unwrap());
+                for _ in 0..300 {
+                    let status = f.rest(&owner, "GET", &path, None);
+                    assert_ne!(status.body["status"], "failed", "{}", status.text);
+                    if let Some(download) = status.body["download"].as_str() {
+                        return f.rest(&owner, "GET", download, None).bytes;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                panic!("the export never completed");
+            };
+            let overrides = |bytes: Vec<u8>| -> Value {
+                let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+                let mut text = String::new();
+                zip.by_name("core/notification-preferences.json")
+                    .unwrap()
+                    .read_to_string(&mut text)
+                    .unwrap();
+                assert!(!text.contains("title"), "{text}");
+                serde_json::from_str(&text).unwrap()
+            };
+            let entry = |account: stube_sdk::AccountId, category: &str, in_app: bool| {
+                json!({
+                    "account": account.to_string(),
+                    "categories": {category: {"in_app": in_app}},
+                })
+            };
+
+            let mine = entry(f.account, "albums", false);
+            let mut both = [mine.clone(), entry(other, "digests", true)];
+            both.sort_by_key(|entry| entry["account"].as_str().map(str::to_owned));
+            assert_eq!(overrides(files("household")), json!(both));
+            assert_eq!(overrides(files("account")), json!([mine]));
+            f.stop().await;
+        }
+    }
 }

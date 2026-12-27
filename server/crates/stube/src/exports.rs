@@ -341,6 +341,11 @@ impl Api {
             let ctx = self.context(module.id)?;
             exporter.export(&ctx, &scope_tx, target, &mut sink).await?;
         }
+        // The core is no module of the list above, and keeps household data too.
+        if let Some(exporter) = self.exporter(stube_sdk::CORE_ID) {
+            let ctx = self.context(stube_sdk::CORE_ID)?;
+            exporter.export(&ctx, &scope_tx, target, &mut sink).await?;
+        }
         sink.finish()
     }
 
