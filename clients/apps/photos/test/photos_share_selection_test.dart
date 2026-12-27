@@ -13,6 +13,7 @@ import 'support/album_session.dart';
 import 'support/bundled_font.dart';
 import 'support/jpeg_fixtures.dart';
 import 'support/send_copy_fixture.dart';
+import 'support/server_preview.dart';
 
 const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c401';
 const _account = 'stube:identity:account:alex';
@@ -20,7 +21,6 @@ const _robin = 'stube:identity:account:robin';
 const _asset = 'stube:photos:asset:00000000-0000-7000-8000-00000000000';
 
 final _png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
-final _webp = base64Decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
 
 void main() {
   late Directory work;
@@ -69,7 +69,7 @@ void main() {
     final client = MockClient((request) async {
       final path = request.url.path;
       if (path.endsWith('/thumbnail/preview')) {
-        return http.Response.bytes(_webp, 200);
+        return http.Response.bytes(serverPreview(), 200);
       }
       if (path.contains('/thumbnail/')) {
         return http.Response.bytes(jpegBaseline420, 200);
@@ -249,8 +249,14 @@ void main() {
     );
     expect(sharer.sheets, isEmpty);
     await tap(tester, find.text('Share previews instead'));
+    for (var i = 0; i < 100 && sharer.sheets.isEmpty; i++) {
+      await settle(tester);
+    }
 
-    expect(sharer.sheets.single.map((f) => f.bytes), [_webp, _webp]);
+    expect(sharer.sheets.single.map((f) => f.bytes), [
+      serverPreview(),
+      serverPreview(),
+    ]);
   });
 
   testWidgets('another’s photo cannot be shared', (tester) async {
