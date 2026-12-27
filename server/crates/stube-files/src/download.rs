@@ -322,6 +322,20 @@ impl stube_sdk::ContentSource for FileContent {
     }
 }
 
+/// The live file `id`: its content and media type, or `None` when the core keeps no
+/// content of it, as for a mounted file. A folder is not a file, so it is not found.
+pub(crate) async fn live_file(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+) -> Result<Option<(BlobHash, String)>, Problem> {
+    let node = live_node(tx, id).await?;
+    if node.kind != Kind::File {
+        return Err(not_found());
+    }
+    let media_type = essence(node.media_type());
+    Ok(node.hash().map(|hash| (hash, media_type)))
+}
+
 async fn live_node(tx: &mut HouseholdTx, id: Uuid) -> Result<Node, Problem> {
     let node = node(tx, id).await?.ok_or_else(not_found)?;
     if Chain::load(tx, id)

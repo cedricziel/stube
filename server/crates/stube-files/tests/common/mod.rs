@@ -33,6 +33,7 @@ use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::search::{Search, SearchError, SearchPage, SearchQuery};
 use stube_sdk::settings::{EffectiveSettings, Settings};
+use stube_sdk::thumbnails::{Thumbnail, Thumbnails};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
     ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
@@ -247,6 +248,41 @@ pub fn context_with_services(
     settings: Arc<dyn Settings>,
     jobs: Arc<dyn Jobs>,
 ) -> ModuleCtx {
+    build_context(
+        db,
+        blobs,
+        section,
+        settings,
+        jobs,
+        Arc::new(FakeThumbnails::default()),
+    )
+}
+
+/// [`context_with`] whose previews `thumbnails` answers.
+#[must_use]
+pub fn context_with_thumbnails(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    thumbnails: Arc<dyn Thumbnails>,
+) -> ModuleCtx {
+    build_context(
+        db,
+        blobs,
+        serde_json::Value::Null,
+        Arc::new(FixedSettings::default()),
+        Arc::new(FakeJobs::default()),
+        thumbnails,
+    )
+}
+
+fn build_context(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    section: serde_json::Value,
+    settings: Arc<dyn Settings>,
+    jobs: Arc<dyn Jobs>,
+    thumbnails: Arc<dyn Thumbnails>,
+) -> ModuleCtx {
     let events = Arc::new(RecordedEvents::default());
     let manifest: Manifest = stube_files::Files::default().manifest();
     // The admin listing reports each mount path's presence as startup found it.
@@ -277,6 +313,7 @@ pub fn context_with_services(
         Arc::new(stube_testkit::fakes::TempScratch::new()),
     )
     .service::<dyn Jobs>(Capability::Jobs, jobs)
+    .service::<dyn Thumbnails>(Capability::Thumbnails, thumbnails)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
         sealer(),
@@ -331,6 +368,7 @@ pub fn context_with_recorders(
         Arc::new(stube_testkit::fakes::TempScratch::new()),
     )
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
+    .service::<dyn Thumbnails>(Capability::Thumbnails, Arc::new(FakeThumbnails::default()))
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
         sealer(),
@@ -1133,6 +1171,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Search);
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Scratch);
+    registry.provide(Capability::Thumbnails);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1234,6 +1273,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Search);
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Scratch);
+    registry.provide(Capability::Thumbnails);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1570,4 +1610,119 @@ pub async fn send_raw(
         headers,
         String::from_utf8_lossy(&bytes).into_owned(),
     )
+}
+
+/// A thumbnail service that answers what a test sets and records what it was asked.
+#[derive(Debug, Default)]
+pub struct FakeThumbnails {
+    answer: std::sync::Mutex<Option<Thumbnail>>,
+    full: std::sync::atomic::AtomicBool,
+    asked: std::sync::Mutex<Vec<(GlobalId, BlobHash, String)>>,
+}
+
+impl FakeThumbnails {
+    /// What every later request answers; nothing set answers `Unavailable`.
+    pub fn answer(&self, thumbnail: Thumbnail) {
+        *self.answer.lock().unwrap() = Some(thumbnail);
+    }
+
+    /// Makes every later request find the disk full.
+    pub fn fill_the_disk(&self) {
+        self.full.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The requests so far.
+    pub fn asked(&self) -> Vec<(GlobalId, BlobHash, String)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Thumbnails for FakeThumbnails {
+    fn request<'a>(
+        &'a self,
+        _scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        media_type: &'a str,
+    ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
+        Box::pin(async move {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((owner.clone(), *hash, media_type.to_owned()));
+            if self.full.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(BlobError::InsufficientStorage {
+                    scope: stube_sdk::QuotaScope::Instance,
+                });
+            }
+            Ok(self
+                .answer
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(Thumbnail::Unavailable))
+        })
+    }
+}
+
+/// A file `name` below `parent` that lives in a ready mounted folder.
+pub async fn external_file(tx: &mut HouseholdTx, space: Uuid, parent: Uuid, name: &str) -> Uuid {
+    let (id, mount) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO m_files.mounts (household_id, id, config_id, folder_id, state, created_by) \
+         VALUES (core.current_household(), $1, 'fixture', $2, 'ready', $1)",
+    )
+    .bind(mount)
+    .bind(parent)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, mount_id, ext_path, media_type, size) \
+         VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'external', $6, $4, \
+         'image/jpeg', 1)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(parent)
+    .bind(name)
+    .bind(stube_files::names::name_key(name))
+    .bind(mount)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    id
+}
+
+/// A live share link `link` that lets its visitor view the file `id`.
+pub async fn link_to(db: &Db, actor: &Principal, link: Uuid, id: Uuid) {
+    let household = actor.household_id().unwrap();
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+           token_hash, expires_at, created_by) \
+         VALUES ($1, $2, 'files/file', $3, 'viewer', $4, now() + interval '1 day', $5)",
+    )
+    .bind(link)
+    .bind(household)
+    .bind(id)
+    .bind([7u8; 32].to_vec())
+    .bind(Uuid::now_v7())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = begin(db, household).await;
+    grant(
+        &mut tx,
+        actor,
+        vec![(
+            ObjectRef::new("files/file", id),
+            "viewer",
+            SubjectRef::new("core/link", link),
+        )],
+    )
+    .await;
+    tx.commit().await.unwrap();
 }

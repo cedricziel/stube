@@ -29,6 +29,7 @@ pub mod snapshot;
 pub mod spaces;
 pub mod subtree;
 mod sync_report;
+mod thumbnail;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
@@ -135,7 +136,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.18")
+            .contract("^1.20")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -145,6 +146,7 @@ impl Module for Files {
                 Capability::Search,
                 Capability::Mcp,
                 Capability::Scratch,
+                Capability::Thumbnails,
             ])
             .protocols(&["webdav"])
     }
@@ -168,6 +170,9 @@ impl Module for Files {
         }
         contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
+            contributions.add(path_ids::describe(route));
+        }
+        for route in thumbnail::routes() {
             contributions.add(path_ids::describe(route));
         }
         for route in archive::routes() {
@@ -396,7 +401,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.18");
+        assert_eq!(manifest.contract, "^1.20");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
@@ -410,6 +415,7 @@ mod tests {
                 Capability::Search,
                 Capability::Mcp,
                 Capability::Scratch,
+                Capability::Thumbnails,
             ]
         );
     }
