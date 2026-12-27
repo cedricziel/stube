@@ -477,6 +477,12 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **AND** the filter field appears from 12 loaded albums on, or when more pages remain
 - **AND** pulling the list down, or Refresh albums in its menu, reads it again from the first page
 
+#### Scenario: A large card for a shared album
+
+- **WHEN** a member with a shared album that has a cover looks at their albums on a window at least 600 wide
+- **THEN** the most recently changed one stands above the grid, with who it is shared with, its title and its number of items, and is not repeated in the grid
+- **AND** a phone has no such card, finding an album puts it back in the grid, and an audience that cannot be read leaves the card saying Shared
+
 #### Scenario: Find an album by name or description
 
 - **WHEN** a member types part of a name or description in Find an album in the Albums list or Add to album picker

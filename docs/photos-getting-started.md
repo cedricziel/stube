@@ -20,7 +20,7 @@ When more than one saved account is available, choose **Switch account** on the 
 
 ## Open your albums
 
-Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid. On a phone, an album starts with its cover, and **Share** and **More actions** (⋮) lie on it; everything else you can do with the album, such as **Add photos**, **Edit album** and **Refresh album contents**, is in **More actions**.
+Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. On a tablet or another wide window, the album you shared that changed last stands large above the others, with who sees it. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid. On a phone, an album starts with its cover, and **Share** and **More actions** (⋮) lie on it; everything else you can do with the album, such as **Add photos**, **Edit album** and **Refresh album contents**, is in **More actions**.
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
@@ -78,7 +78,7 @@ To stop seeing an album, open it, choose **More actions** (⋮), then **Leave al
 
 ### Add to a shared album
 
-If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
+If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library (on a narrow screen it is under **More**) and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
 
 Each added photo and video says who added it. You can remove what you added: open it, then **More actions** (⋮) and **Remove from album**. The owner can remove anything. The photo stays in the library of the person who added it. If you change to **Can view**, what you added stays and you can still remove it.
 
@@ -193,12 +193,14 @@ Current `main`, unreleased: Photos on the web can download photos you can see.
 - **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
 - **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
 
-On iPhone or iPad in Stube Photos, choose what to save.
+On iPhone or iPad in Stube Photos or **Hub → Photos**, choose what to save.
 
 - **Selected items.** In Library, tap **Select**, choose 2–500 photos or videos, then tap **Save ZIP to Files**. You can select across months. For a single item, open it and use its copy actions.
 - **An album.** Open a nonempty album and choose **More actions → Save ZIP to Files**. This saves the whole album, even when you are looking at favourites.
 
 Originals can include location data. Choose **Prepare ZIP**, then pick a folder in Files and save `Photos.zip`. You can cancel during the download or in Files. If saving fails, check your album access, connection and free space before trying again.
+
+On Mac, open **Hub → Photos**. Select 2–500 items in Library and choose **Save ZIP…**, or open an album and choose **More actions → Save ZIP…**. Check the location warning, choose **Prepare ZIP**, then choose a new ZIP filename in the Mac save panel. Hub leaves existing files in place. Cancelling leaves the destination unchanged.
 
 Download is unavailable through a shared link. The following steps describe the web download.
 

@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import Cocoa
 import FlutterMacOS
 
@@ -9,6 +10,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    registerPhotosExport(messenger: flutterViewController.engine.binaryMessenger)
     registerOffline(messenger: flutterViewController.engine.binaryMessenger)
     registerStorage(messenger: flutterViewController.engine.binaryMessenger)
 
@@ -156,5 +158,57 @@ private enum OfflineCopy {
     if linkat(parent, temporary, directory, file, 0) == 0 { return true }
     guard errno == EEXIST else { throw Failure.unavailable }
     return try OfflineSnapshot.read(directory, file)?.data == data
+  }
+}
+
+extension MainFlutterWindow {
+  private func registerPhotosExport(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "dev.stube.general/photosArchive", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "save", let path = call.arguments as? String, let window = self
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.allowedContentTypes = [.zip]
+      panel.message = "Choose a new ZIP filename. Hub keeps existing files."
+      panel.nameFieldStringValue = "Photos.zip"
+      panel.canCreateDirectories = true
+      panel.beginSheetModal(for: window) { response in
+        guard response == .OK, let destination = panel.url else {
+          result(false)
+          return
+        }
+        let finish: FlutterResult = { value in
+          destination.stopAccessingSecurityScopedResource()
+          result(value)
+        }
+        let failure = FlutterError(code: "save_failed", message: nil, details: nil)
+        channel.invokeMethod("current", arguments: path) { active in
+          guard active as? Bool == true else {
+            finish(false)
+            return
+          }
+          DispatchQueue.global(qos: .userInitiated).async {
+            do {
+              let export = try PhotosExport(source: URL(fileURLWithPath: path), destination: destination)
+              DispatchQueue.main.async {
+                channel.invokeMethod("current", arguments: path) { answer in
+                  do {
+                    finish(try export.publish(ifCurrent: answer as? Bool == true))
+                  } catch {
+                    finish(failure)
+                  }
+                }
+              }
+            } catch {
+              DispatchQueue.main.async { finish(failure) }
+            }
+          }
+        }
+      }
+    }
   }
 }

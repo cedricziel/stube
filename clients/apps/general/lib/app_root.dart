@@ -391,7 +391,10 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ),
       ),
       _SignedIn(:final session) => ModuleShell(
-        nativeModules: hubModulesFor(_services!.registry),
+        nativeModules: hubModulesFor(
+          _services!.registry,
+          saveDialog: widget.saveDialog,
+        ),
         key: ValueKey(session.record.accountKey),
         session: session,
         sessions: _services!.sessions,

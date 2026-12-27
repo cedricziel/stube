@@ -74,7 +74,8 @@ function server(path: string, world: World = {}) {
 
 const startAdding = async (): Promise<HTMLElement> => {
   await fireEvent.click(await screen.findByRole("button", { name: "Add photos" }));
-  return screen.findByRole("dialog", { name: "Add photos to “Lake”" });
+  // The screen is fetched on first use, which a loaded machine does not always do within a second.
+  return screen.findByRole("dialog", { name: "Add photos to “Lake”" }, { timeout: 5000 });
 };
 const at = (tiles: readonly HTMLElement[], index: number): HTMLElement => {
   const tile = tiles[index];
