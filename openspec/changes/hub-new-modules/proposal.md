@@ -8,7 +8,7 @@ told it has no access.
 
 ## What Changes
 
-- Sign-in asks for the scopes of the modules the server serves now.
+- Hub sign-in asks for the scopes of the modules the server serves now.
 - Hub asks an older sign-in to sign in again when it lacks a module's scope.
 - Settings → Modules lets a household owner or admin turn a module on.
 

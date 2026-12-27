@@ -292,6 +292,7 @@ void main() {
       app: const OAuthApp(
         callbackPath: '/oauth/app-callback/general',
         modules: ['files', 'calendar'],
+        refreshesModules: true,
       ),
     );
 
@@ -319,6 +320,7 @@ void main() {
       app: const OAuthApp(
         callbackPath: '/oauth/app-callback/general',
         modules: ['files', 'calendar'],
+        refreshesModules: true,
       ),
     );
     flow.server.servedModules = ['files', 'calendar'];
@@ -336,6 +338,17 @@ void main() {
 
     final scope = flow.browser.opened!.queryParameters['scope']!.split(' ');
     expect(scope, containsAll(['files:read', 'photos:read']));
+  });
+
+  test('an_app_with_fixed_modules_reads_no_discovery_to_sign_in', () async {
+    final flow = _flow(key: key);
+
+    await flow.client.signIn();
+
+    expect(
+      flow.server.requests.where((r) => r.url.path == '/.well-known/stube'),
+      isEmpty,
+    );
   });
 
   final calendarDocument = jsonEncode({
@@ -366,6 +379,7 @@ void main() {
         app: const OAuthApp(
           callbackPath: '/oauth/app-callback/general',
           modules: ['files', 'calendar'],
+          refreshesModules: true,
         ),
       );
       flow.server.discovery = answer;
@@ -379,7 +393,14 @@ void main() {
   }
 
   test('an_abandoned_sign_in_never_opens_the_browser', () async {
-    final flow = _flow(key: key);
+    final flow = _flow(
+      key: key,
+      app: const OAuthApp(
+        callbackPath: '/oauth/app-callback/general',
+        modules: ['files'],
+        refreshesModules: true,
+      ),
+    );
 
     // The person leaves while the current modules are being read.
     final result = await flow.client.signIn(

@@ -2,8 +2,9 @@
 
 ### Requirement: Sign in for the modules the server serves now
 
-A Stube app SHALL ask for the scopes of the modules the server's discovery
-document lists at sign-in, not only those it listed when the server was added.
+Hub SHALL ask for the scopes of the modules the server's discovery document
+lists at sign-in, not only those it listed when the server was added. An app
+with a fixed set of modules, such as Photos, signs in from the saved document.
 
 #### Scenario: Server gained a module
 

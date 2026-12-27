@@ -28,6 +28,7 @@ import 'web_session_cleanup.dart';
 const generalOAuthApp = OAuthApp(
   callbackPath: '/oauth/app-callback/general',
   modules: ['files', 'photos', 'music', 'tasks', 'calendar', 'contacts'],
+  refreshesModules: true,
 );
 
 sealed class _Page {

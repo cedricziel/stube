@@ -12,8 +12,8 @@ upgrade without a new sign-in, no module settings, no data deletion.
 
 ## Decisions
 
-- Read `/.well-known/stube` just before the authorization request, without
-  redirects, within 5 seconds and 256 KiB. Use the stored module list when it
+- In Hub only, read `/.well-known/stube` just before the authorization request,
+  without redirects, within 5 seconds and 256 KiB. Use the stored module list when it
   cannot be read. Nothing is written to the saved server.
 - Show **Sign in again** when a hosted module is refused and the session holds
   no `<module>:read` scope. A refusal with the scope stays "No access".
@@ -24,5 +24,5 @@ upgrade without a new sign-in, no module settings, no data deletion.
 
 ## Risks / Trade-offs
 
-Sign-in waits for one extra request. An off module has no surface, so Hub shows
+A Hub sign-in waits for one extra request. An off module has no surface, so Hub shows
 its id, capitalised, as its name.

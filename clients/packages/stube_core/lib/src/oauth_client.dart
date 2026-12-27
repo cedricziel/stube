@@ -56,6 +56,7 @@ class OAuthApp {
     required this.modules,
     this.appLinkDomain = defaultAppLinkDomain,
     this.clientId = appClientId,
+    this.refreshesModules = false,
   });
 
   /// The path the app claims on the app-link host, such as
@@ -72,6 +73,10 @@ class OAuthApp {
   /// The public client the apps sign in as; never confidential, never
   /// `instance:admin`.
   final String clientId;
+
+  /// Whether sign-in reads which modules the server has now, for an app that
+  /// shows whatever the server serves. Otherwise the saved document answers.
+  final bool refreshesModules;
 
   /// The claimed `https` redirect the browser returns to.
   ///
@@ -321,7 +326,9 @@ class OAuthClient {
     final state = _randomToken(16);
     final nonce = _randomToken(16);
     final verifier = _randomToken(32);
-    final scopes = _scope(await _servedModules());
+    final scopes = _scope(
+      app.refreshesModules ? await _servedModules() : server.info,
+    );
     if (isCurrent != null && !isCurrent()) return const SignInCancelled();
     final request = metadata.authorizationEndpoint.replace(
       queryParameters: {
