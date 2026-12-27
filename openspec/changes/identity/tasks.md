@@ -164,7 +164,7 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 
 - [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401` and `tests/api_admin.rs::disabled_account_tokens_rejected`
 - [ ] 24.2 Households list (ID, name, status, created_at, member_count only), create, suspend/resume; join-rule approvals; prove with `tests/api_admin.rs::household_listing_has_no_member_identities` and `tests/api_admin.rs::approval_activates_rule`
-- [ ] 24.3 Recovery links and `/recover/{token}` revoking sessions, families (sids), PATs, app passwords, passkeys, password/TOTP, recovery codes and federated links, plus `recovery_audit` row; prove with `tests/api_admin.rs::recovery_link_revokes_everything_once` and `tests/api_admin.rs::recovery_unlinks_federated_identities`
+- [x] 24.3 Replaced by group 38: a recovery link keeps the account's credentials, as the host-issued one does
 - [x] 24.4 Identity providers CRUD with write-only secret; prove with `tests/api_identity_providers.rs::provider_secret_never_returned` and `tests/api_identity_providers.rs::non_admin_gets_403`
 - [ ] 24.5 Client list and delete; prove with `tests/api_admin.rs::client_list_is_admin_only`
 
@@ -232,6 +232,14 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 - [x] 37.1 An account, its membership, the use of the invitation and a first password or passkey are saved in one transaction, or none; prove with `tests/invite_join.rs`.
 - [x] 37.2 The invite page takes the first passkey, or password and code, before the account exists, and counts guesses sent by POST against the address; prove with `tests/invite_page.rs` (`visitor_adds_a_password_and_joins_at_once`, `visitor_adds_a_passkey_and_joins_at_once`, `leaving_the_page_or_a_wrong_code_keeps_the_invitation_and_the_name`, `taken_username_is_409_and_creates_nothing`, `guessing_links_by_post_is_rate_limited_too`) and `tests/invite_join.rs` (a link that dies during set-up, one new-member event, a sign-up ceremony that works once, expires and adds nothing to an account).
+
+## 38. Recovery link from web Admin
+
+An administrator can let a locked-out person back in without a terminal on the server.
+
+- [ ] 38.1 `POST` and `DELETE /api/v1/admin/accounts/{id}/recovery-link` for instance admins with step-up, on the code path of group 34; prove with `tests/api_recovery_links.rs`: `an_admins_link_lets_the_person_back_in_once_and_ends_other_sign_ins`, `only_an_instance_admin_may_make_or_revoke_a_link`, `a_link_needs_recent_authentication`, `there_is_no_link_for_an_administrator_or_an_unknown_account`, `an_expired_replaced_or_revoked_link_does_nothing`, `a_link_dies_with_the_rights_behind_it`, and `stube/tests/admin_recovery_link.rs::a_link_is_never_stored_or_replayed_and_has_no_tool`
+- [ ] 38.2 `GET /api/v1/admin/accounts` with a waiting link's expiry, and the audit entry naming the admin; prove with `tests/api_recovery_links.rs::an_admin_sees_waiting_links_and_owners_see_who_made_them`
+- [ ] 38.3 Admin → Sign-in makes, shows once and revokes a link, naming the person, also for an instance admin without a household role; prove with `web/system/test/admin/recovery-links.test.ts`. A stale admin sign-in is renewed as administrator; prove with `web/shell/test/api.test.ts::stale_admin_sign_in_asks_for_admin`
 
 ## 31. Final verification
 
