@@ -136,15 +136,24 @@ final class MacEnrollment {
     _save(saved, stopping: true);
   }
 
-  /// Includes interrupted stops. Presence alone never proves detach.
-  Iterable<MacPairing> stopping() sync* {
-    if (!_directory.existsSync()) return;
-    for (final file
-        in _directory.listSync(followLinks: false).whereType<File>()) {
-      if (!file.path.endsWith('.json')) continue;
-      final saved = _load(file);
-      if (saved.stopRequested) yield saved;
+  /// Count damaged records separately so unrelated stops can still drain.
+  /// A pending stop alone never proves detach.
+  ({List<MacPairing> pending, int needsRecovery}) stopping() {
+    final pending = <MacPairing>[];
+    var needsRecovery = 0;
+    if (_directory.existsSync()) {
+      for (final file
+          in _directory.listSync(followLinks: false).whereType<File>()) {
+        if (!file.path.endsWith('.json')) continue;
+        try {
+          final saved = _load(file);
+          if (saved.stopRequested) pending.add(saved);
+        } on StateError {
+          needsRecovery++;
+        }
+      }
     }
+    return (pending: pending, needsRecovery: needsRecovery);
   }
 
   /// Resolve uncertain delivery before acknowledgement. A successful response
@@ -161,11 +170,18 @@ final class MacEnrollment {
     }
 
     var value = current();
+    if (value.registration == null) return;
     if (!value.stopRequested) {
       final native = await _channel.invokeMapMethod<String, String>('current', {
         'scope': scope,
       });
       if (native == null || read(native)?.id != saved.id) throw _blocked();
+      // Preferences can outlive a directory renamed or replaced in Finder.
+      await _channel.invokeMethod<void>('verify', {
+        'scope': scope,
+        'folder': value.binding['folder'],
+        'destination': value.binding['name'],
+      });
       value = current();
     }
     final request = value.registration;

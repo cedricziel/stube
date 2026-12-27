@@ -15,6 +15,7 @@ void main() {
     'identity': '1:23',
   };
   late Directory storage;
+  late String? directoryIdentity;
   late Map<String, String>? native;
   MacEnrollment restart([String scope = 'account-home']) =>
       MacEnrollment(storage, scope);
@@ -22,11 +23,20 @@ void main() {
   setUp(() {
     storage = Directory.systemTemp.createTempSync();
     native = original;
+    directoryIdentity = original['identity'];
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map<Object?, Object?>;
       switch (call.method) {
         case 'current':
           return native;
+        case 'verify':
+          expect(args['scope'], 'account-home');
+          expect(args['folder'], native!['folder']);
+          expect(args['destination'], native!['name']);
+          if (directoryIdentity != native!['identity']) {
+            throw PlatformException(code: 'offline_failed');
+          }
+          return null;
         case 'markControlled':
           expect(args['identity'], native!['identity']);
           expect(args['folder'], native!['folder']);
@@ -100,6 +110,49 @@ void main() {
     );
   });
 
+  test('cached preferences cannot authorize a replaced directory', () async {
+    final first = await restart().enroll(original, MacLabel.home);
+    for (directoryIdentity in ['1:24', null]) {
+      await expectLater(
+        restart().settle(first, (_) async => fail('unverified directory')),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(restart().read(native!)!.registration, first.registration);
+    }
+    directoryIdentity = original['identity'];
+    await restart().settle(
+      first,
+      (request) async => expect(request, first.registration),
+    );
+  });
+
+  test(
+    'a corrupt record leaves independent detached stops recoverable',
+    () async {
+      await restart().enroll(original, MacLabel.home);
+      restart().beginStop(native!);
+      final damaged = storage
+          .listSync(recursive: true)
+          .whereType<File>()
+          .single;
+      native = {...original, 'name': 'Stube-new'};
+      final second = await restart().enroll(native!, MacLabel.work);
+      restart().beginStop(native!);
+      native = null;
+      damaged.writeAsStringSync('{');
+      final scan = restart().stopping();
+      expect(scan.needsRecovery, 1);
+      final pending = scan.pending.single;
+      expect(pending.id, second.id);
+      await restart().settle(
+        pending,
+        (request) async => expect(request, second.registration),
+      );
+      expect(restart().stopping().pending.single.registration, isNull);
+      expect(damaged.readAsStringSync(), '{');
+    },
+  );
+
   test('corrupt_enrollment_blocks_fallback', () async {
     final first = await restart().enroll(original, MacLabel.home);
     for (final changed in [
@@ -164,8 +217,8 @@ void main() {
       expect(ack, isNot(first.registration!.key));
       restart().beginStop(native!);
       native = null;
-      expect(restart('another').stopping(), isEmpty);
-      final pending = restart().stopping().single;
+      expect(restart('another').stopping().pending, isEmpty);
+      final pending = restart().stopping().pending.single;
       expect(pending.registration, first.registration);
       expect(pending.acknowledgementKey, ack);
       expect(pending.binding['identity'], original['identity']);
@@ -181,7 +234,7 @@ void main() {
       // A delayed first request can arrive even after the retry succeeded.
       if (!delivered) deliver(attempts.first);
       expect(received.values.single, first.registration);
-      final resolved = restart().stopping().single;
+      final resolved = restart().stopping().pending.single;
       expect(resolved.registration, isNull);
       expect(resolved.acknowledgementKey, ack);
       expect(restart().read(native!)!.registration, next.registration);
