@@ -13,6 +13,7 @@ use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventT
 use crate::exports::{Exporter, ExporterValidator, Importer};
 use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
 use crate::module::{Capability, Manifest};
+use crate::notify::{NotificationKind, NotificationKindValidator};
 use crate::objects::{ObjectResolver, ObjectResolverValidator};
 use crate::purge::{PurgeHook, PurgeHookValidator};
 use crate::registry::StartupOrder;
@@ -201,6 +202,7 @@ impl Validators {
         validators.insert::<SettingsSchema>(Box::new(SettingsSchemaValidator));
         validators.insert::<InstanceSettingsSchema>(Box::new(InstanceSettingsSchemaValidator));
         validators.insert::<BackgroundActivityProvider>(Box::new(BackgroundActivityValidator));
+        validators.insert::<NotificationKind>(Box::new(NotificationKindValidator));
         validators
     }
 
@@ -434,6 +436,7 @@ mod tests {
             Ok(())
         }
     }
+    use crate::notify::Channels;
     use crate::snapshot::SnapshotRecord;
     use crate::well_known::WellKnownClaim;
     use crate::{Capability, Manifest, Module, ModuleError, ModulesConfig, Registry};
@@ -494,6 +497,50 @@ mod tests {
         validators.register::<Thing>(Box::new(KeyedOnly)).unwrap();
         validators.register::<Indexed>(Box::new(KeyedOnly)).unwrap();
         validators
+    }
+
+    #[test]
+    fn notification_kind_with_foreign_prefix_fails_startup() {
+        let errors = collect_from(
+            vec![("music", |c| {
+                c.add(NotificationKind::new(
+                    "files.scan-failed",
+                    "storage",
+                    "Storage",
+                ));
+            })],
+            &Validators::new(),
+        )
+        .unwrap_err();
+
+        assert_eq!(errors[0].item, "files.scan-failed");
+        assert_eq!(errors[0].modules, vec!["music"]);
+    }
+
+    #[test]
+    fn category_with_disagreeing_defaults_fails_startup() {
+        let errors = collect_from(
+            vec![
+                ("files", |c| {
+                    c.add(NotificationKind::new(
+                        "files.folder-shared",
+                        "sharing",
+                        "Shared",
+                    ));
+                }),
+                ("photos", |c| {
+                    c.add(
+                        NotificationKind::new("photos.shared", "sharing", "Shared")
+                            .default_channels(Channels::none()),
+                    );
+                }),
+            ],
+            &Validators::new(),
+        )
+        .unwrap_err();
+
+        assert!(errors[0].reason.contains("sharing"), "{}", errors[0].reason);
+        assert!(errors[0].reason.contains("files.folder-shared"));
     }
 
     #[test]

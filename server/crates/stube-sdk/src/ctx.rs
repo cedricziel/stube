@@ -22,6 +22,9 @@ use crate::events::Events;
 use crate::household_modules::HouseholdModules;
 use crate::jobs::Jobs;
 use crate::module::Capability;
+#[cfg(any(test, feature = "core-mint"))]
+use crate::notify::ModuleNotify;
+use crate::notify::Notify;
 use crate::page::Cursors;
 use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope, TxSource};
@@ -427,6 +430,16 @@ impl ModuleCtx {
         })
     }
 
+    /// Notifications, bound to this module: it refuses another module's kinds.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `notify`;
+    /// [`CapabilityError::WrongType`] when the host provided no notification service.
+    pub fn notify(&self) -> Result<&dyn Notify, CapabilityError> {
+        self.service::<dyn Notify>(Capability::Notify)
+    }
+
     /// The module's scratch directory (music design D16).
     ///
     /// # Errors
@@ -751,6 +764,20 @@ impl ModuleCtxBuilder {
         self
     }
 
+    /// Registers the notification service, kept only when the module declares `notify`
+    /// and bound to the module: it refuses kinds outside `<module>`.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn notify(mut self, notify: Arc<dyn Notify>) -> Self {
+        if self.inner.declared.contains(&Capability::Notify.name()) {
+            let bound: Arc<dyn Notify> = Arc::new(ModuleNotify::new(self.inner.module, notify));
+            self.inner
+                .services
+                .insert(Capability::Notify.name(), Box::new(bound));
+        }
+        self
+    }
+
     /// Registers the change log, kept only when the module declares `db` and bound to
     /// the module: it refuses collections outside `<module>`.
     #[cfg(any(test, feature = "core-mint"))]
@@ -836,6 +863,8 @@ mod tests {
     use crate::blobs::{
         BlobError, BlobHash, BlobMeta, BlobRead, ByteRange, ByteStream, Grant, PutReceipt,
     };
+    use crate::ids::AccountId;
+    use crate::notify::{NewNotification, NotifyError, SendOutcome};
     use crate::{Manifest, Module};
 
     struct NoSealer;
@@ -1101,6 +1130,60 @@ mod tests {
                 module: "notes",
                 capability: "jobs",
             }
+        );
+    }
+
+    /// Records nothing and stores every notification it is given.
+    struct Sends;
+
+    impl Notify for Sends {
+        fn send<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: NewNotification,
+        ) -> BoxFuture<'a, Result<SendOutcome, NotifyError>> {
+            Box::pin(async { Ok(SendOutcome::Suppressed) })
+        }
+    }
+
+    fn notify_ctx(capabilities: &'static [Capability]) -> ModuleCtx {
+        let manifest = Manifest::new("photos", "0.1.0")
+            .contract("^1")
+            .capabilities(capabilities);
+        ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("photos"))
+            .sealer(test_sealer())
+            .household_modules(test_household_modules())
+            .cursors(test_cursors())
+            .notify(Arc::new(Sends))
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn notify_without_capability_is_capability_error() {
+        let error = notify_ctx(&[]).notify().map(|_| ()).unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "photos",
+                capability: "notify",
+            }
+        );
+    }
+
+    #[test]
+    fn notify_handle_is_bound_to_module_id() {
+        let ctx = notify_ctx(&[Capability::Notify]);
+        assert!(ctx.notify().is_ok());
+        let bound = ModuleNotify::new(ctx.module_id(), Arc::new(Sends));
+        let to = AccountId::new();
+        assert_eq!(
+            bound.check(&NewNotification::new(to, "files.folder-shared", "t")),
+            Err(NotifyError::UnknownKind)
+        );
+        assert_eq!(
+            bound.check(&NewNotification::new(to, "photos.album-photos", "t")),
+            Ok(())
         );
     }
 

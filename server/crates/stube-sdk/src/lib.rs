@@ -24,6 +24,7 @@ pub mod jobs;
 pub mod mcp;
 mod migration;
 mod module;
+pub mod notify;
 pub mod objects;
 pub mod page;
 pub mod pattern;

@@ -459,6 +459,8 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 **No type without a user.** `NotificationKind` has `kind`, `category`, `category_title` and `default_channels`; `Channels` has `in_app` only. There is no `urgency`, `ttl`, `Contact`, `AccountContacts`, mail or outbound type, and `mail` and `http_outbound` stay unprovided. Fields arrive with the slice that reads them, which is additive. Preferences list `in_app` only and have no `push_preview`. Retention is 90 days, fixed.
 
+**WIT.** `stube:core/notify` leaves the household transaction implicit in the host call context, as `activity` does, where D9 passes a borrowed resource. `NotifyError` has a `Storage` variant for a failed write, which D4 lacks.
+
 **Surface.** REST: `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `DELETE /api/v1/notifications/{id}`, `GET|PATCH /api/v1/notifications/preferences`. MCP: `core_list_notifications`, which returns what the REST list returns. There is no detail route yet: the list carries all the web list shows. Marking read, dismissal and preferences have no tool yet; each records a `ParityExemption` saying it waits for a later slice.
 
 **The web list fetches.** It loads when the desktop loads, when it is opened and when the page becomes visible. It publishes and subscribes to no notification event, so there is no `core/notification` authorization type yet. Live updates follow with the shell's shared event stream (client-architecture group 22).
