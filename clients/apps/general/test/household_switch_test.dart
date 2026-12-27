@@ -227,6 +227,119 @@ void main() {
     expect(find.byTooltip('Share invitation address'), findsNothing);
   });
 
+  void pend(String id, {String role = 'member'}) =>
+      server.pendingInvites[id] = {
+        'id': id,
+        'role': role,
+        'expires_at': '2027-01-03T12:00:00Z',
+        'max_uses': 1,
+        'uses': 0,
+        'created_at': '2026-12-27T12:00:00Z',
+        'url': '$home/invite/secret-link',
+      };
+
+  Future<void> tapText(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.text(label).first);
+    await tester.tap(find.text(label).first);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('pending_invitation_is_listed_and_revoked_after_confirm', (
+    tester,
+  ) async {
+    server.householdRole = 'owner';
+    pend('a');
+    pend('b', role: 'guest');
+    await openRoster(tester);
+    expect(find.text('Pending invitations'), findsOneWidget);
+    expect(find.textContaining('used 0 of 1'), findsNWidgets(2));
+    expect(find.textContaining('secret-link'), findsNothing);
+    await tapText(tester, 'Revoke');
+    await tapText(tester, 'Cancel');
+    expect(server.revoked, isEmpty);
+    await tapText(tester, 'Revoke');
+    await tapText(tester, 'Revoke invitation');
+    expect(server.revoked, ['a']);
+    expect(find.text('Invitation revoked.'), findsOneWidget);
+    expect(find.textContaining('used 0 of 1'), findsOneWidget);
+  });
+
+  testWidgets('pending_invitations_empty', (tester) async {
+    server.householdRole = 'admin';
+    await openRoster(tester);
+    expect(find.text('No pending invitations.'), findsOneWidget);
+  });
+
+  testWidgets('pending_invitations_hidden_from_members', (tester) async {
+    pend('a');
+    await openRoster(tester);
+    expect(find.text('Pending invitations'), findsNothing);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/invitations')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('pending_invitations_denied', (tester) async {
+    server.householdRole = 'admin';
+    pend('a');
+    server.pendingStatus = 403;
+    await openRoster(tester);
+    expect(find.textContaining('Access denied'), findsOneWidget);
+    expect(find.text('Revoke'), findsNothing);
+    expect(find.text('Alex Lake'), findsOneWidget);
+  });
+
+  testWidgets('revoke_denied_clears_the_list', (tester) async {
+    server.householdRole = 'admin';
+    pend('a');
+    server.revokeStatus = 403;
+    await openRoster(tester);
+    await tapText(tester, 'Revoke');
+    await tapText(tester, 'Revoke invitation');
+    expect(find.textContaining('Access denied'), findsOneWidget);
+    expect(find.textContaining('used 0 of 1'), findsNothing);
+    expect(find.text('Invitation revoked.'), findsNothing);
+  });
+
+  testWidgets('revoke_lost_reply_then_retry', (tester) async {
+    server.householdRole = 'owner';
+    pend('a');
+    server.lostRevokes = 2;
+    await openRoster(tester);
+    await tapText(tester, 'Revoke');
+    server.revokeStatus = 503;
+    await tapText(tester, 'Revoke invitation');
+    expect(find.textContaining('No confirmation received'), findsOneWidget);
+    server.revokeStatus = null;
+    await tapText(tester, 'Retry revoke');
+    expect(find.textContaining('No confirmation received'), findsOneWidget);
+    await tapText(tester, 'Retry revoke');
+    expect(find.textContaining('no longer pending'), findsOneWidget);
+    expect(find.textContaining('used 0 of 1'), findsNothing);
+  });
+
+  testWidgets('revoke_of_a_used_invitation_is_not_claimed', (tester) async {
+    server.householdRole = 'owner';
+    pend('a');
+    await openRoster(tester);
+    await tapText(tester, 'Revoke');
+    server.pendingInvites.clear();
+    await tapText(tester, 'Revoke invitation');
+    expect(server.revoked, isEmpty);
+    expect(find.textContaining('no longer pending'), findsOneWidget);
+    expect(find.text('Invitation revoked.'), findsNothing);
+  });
+
+  testWidgets('new_invitation_appears_without_its_link', (tester) async {
+    server.householdRole = 'owner';
+    await openRoster(tester);
+    server.onInvite = () => pend('a');
+    await createInvite(tester);
+    expect(find.textContaining('used 0 of 1'), findsOneWidget);
+    expect(find.textContaining('test-link'), findsNothing);
+  });
+
   Future<void> openSessions(WidgetTester tester) async {
     await open(tester);
     await openSettings(tester);
