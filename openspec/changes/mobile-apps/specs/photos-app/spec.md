@@ -1027,6 +1027,11 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 - **AND** a refused preview shares nothing, with no fallback to the original or the displayed image
 - **AND** cancelling before confirmation requests nothing and the next question defaults to Original
 
+#### Scenario: A preview carries no metadata
+
+- **WHEN** a preview is about to be shared
+- **THEN** the app drops any EXIF and XMP from the WebP file first, and shares nothing when the bytes are not a whole WebP file
+
 #### Scenario: Copy cannot be prepared
 
 - **WHEN** the original answers 403, 404 or any failure, or its download is cut off

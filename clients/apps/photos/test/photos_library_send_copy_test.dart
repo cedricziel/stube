@@ -19,11 +19,9 @@ const _assetUuid = '018f0f3e-8b2a-7c11-9a4d-000000000001';
 const _thumbnailPath = '/api/photos/v1/assets/$_assetUuid/thumbnail/preview';
 const _originalPath = '/api/photos/v1/assets/$_assetUuid/original';
 
+// A 1x1 WebP, the form the server stores previews in.
 final _pixel = Uint8List.fromList(
-  base64.decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
-    '60e6kgAAAABJRU5ErkJggg==',
-  ),
+  base64.decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='),
 );
 
 /// An original that starts like a JPEG and carries location-looking bytes, so a send that
