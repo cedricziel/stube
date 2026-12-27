@@ -26,7 +26,7 @@ use tracing::dispatcher::WeakDispatch;
 use tracing::field::{Field, Visit};
 use tracing::{Dispatch, Event, Span, Subscriber};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::filter::{FilterExt as _, LevelFilter, Targets};
 use tracing_subscriber::fmt::format::{Format, Writer};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
 use tracing_subscriber::layer::{Layer as _, SubscriberExt};
@@ -157,18 +157,23 @@ impl Telemetry {
         };
         // The log filter applies to log lines only: request spans exist (and carry trace
         // ids) at every log level.
+        let log_parsers = if filter.to_string().contains(EXIF_PARSER) {
+            LevelFilter::TRACE
+        } else {
+            LevelFilter::WARN
+        };
         let subscriber = Registry::default()
             .with(
                 tracing_opentelemetry::layer()
                     .with_tracer(tracer)
-                    .with_filter(not_exporter_internals()),
+                    .with_filter(not_exporter_internals().and(parser_cap(LevelFilter::WARN))),
             )
             .with(
                 tracing_subscriber::fmt::layer()
                     .with_ansi(false)
                     .event_format(format)
                     .with_writer(writer)
-                    .with_filter(filter),
+                    .with_filter(parser_cap(log_parsers).and(filter)),
             );
         let dispatch = Dispatch::new(subscriber);
         // Set once, right here; the formatter cannot use the thread's default dispatcher
@@ -220,6 +225,17 @@ impl Telemetry {
             tracing::warn!(%error, "tracer provider did not shut down cleanly");
         }
     }
+}
+
+/// The photo and video metadata parser. It logs every field it reads, capture times,
+/// device models and whole `MakerNote`s, at INFO.
+const EXIF_PARSER: &str = "nom_exif";
+
+/// Everything, with the metadata parser held at `level`.
+fn parser_cap(level: LevelFilter) -> Targets {
+    Targets::new()
+        .with_default(LevelFilter::TRACE)
+        .with_target(EXIF_PARSER, level)
 }
 
 /// Spans and events of the export path itself (gRPC, HTTP/2, `OpenTelemetry`'s own
