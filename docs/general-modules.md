@@ -290,7 +290,7 @@ Choose **Settings**, then **Modules**. The list shows every app your household h
 
 ![Settings → Modules with Open in Hub and Open in browser for Files (real widgets, synthetic data)](images/general-modules/modules.png)
 
-Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its row and tab disappear. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
+Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its tab disappears. A household owner or admin still sees it in this list, with **Turn on**. To turn an app off, use **Admin → Apps** on the web. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
 
 ## Publish iPhone app links for a self-built Hub
 

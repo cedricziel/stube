@@ -41,6 +41,7 @@ Future<void> _pump(
   ModuleHostMode Function(ModuleItem)? hostModeOf,
   Uri? origin,
   ModuleBrowserLauncher? launch,
+  Future<void> Function(ModuleItem)? turnOn,
   bool dark = false,
   double textScale = 1,
 }) => tester.pumpWidget(
@@ -57,6 +58,7 @@ Future<void> _pump(
         serverOrigin: origin ?? _origin,
         hostModeOf: hostModeOf ?? _browserOnly,
         openInBrowser: launch ?? (url) async => true,
+        turnOn: turnOn,
       ),
     ),
   ),
@@ -65,7 +67,64 @@ Future<void> _pump(
 Finder _openButton(String module) =>
     find.bySemanticsLabel('Open $module in browser');
 
+Finder _turnOn(String module) => find.bySemanticsLabel('Turn on $module');
+
 void main() {
+  testWidgets('a_manager_turns_an_off_module_on', (tester) async {
+    final asked = <String>[];
+    final answer = Completer<void>();
+    await _pump(
+      tester,
+      modules: [_module('calendar', enabled: false)],
+      turnOn: (module) {
+        asked.add(module.id);
+        return answer.future;
+      },
+    );
+    expect(find.text('No modules are turned on'), findsNothing);
+    expect(find.text('Calendar'), findsOneWidget);
+    expect(_openButton('calendar'), findsNothing);
+
+    await tester.tap(_turnOn('Calendar'));
+    await tester.pump();
+    await tester.tap(_turnOn('Calendar'), warnIfMissed: false);
+    await tester.pump();
+    expect(asked, ['calendar'], reason: 'one write while it is in flight');
+
+    answer.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining("couldn't"), findsNothing);
+  });
+
+  testWidgets('a_refused_turn_on_is_explained', (tester) async {
+    var status = 403;
+    await _pump(
+      tester,
+      modules: [_module('calendar', enabled: false)],
+      turnOn: (_) async => throw StubeProblem(
+        type: status == 403
+            ? 'urn:stube:problem:forbidden'
+            : 'urn:stube:problem:unavailable',
+        title: 'No',
+        status: status,
+      ),
+    );
+    await tester.tap(_turnOn('Calendar'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text("You can't turn Calendar on. Ask a household owner or admin."),
+      findsOneWidget,
+    );
+
+    status = 503;
+    await tester.tap(_turnOn('Calendar'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text("Calendar couldn't be turned on. Try again."),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('filter_modules_by_name_or_id_and_clear', (tester) async {
     await _pump(
       tester,

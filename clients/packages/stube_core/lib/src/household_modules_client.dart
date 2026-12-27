@@ -80,17 +80,24 @@ class HouseholdModulesClient {
   /// A 403 (`urn:stube:problem:forbidden`, for a token without `core:read`) and every other
   /// server answer reach the caller as a [StubeProblem].
   Future<List<ModuleItem>> listModules() async {
-    final page = await CoreApi(
-      StubeClient(
-        baseUrl: session.server.origin,
-        httpClient: httpClient,
-        auth: AccountSessionAuthHandler(
-          session,
-          isCurrent: isCurrent,
-          onAuthenticationFailure: onAuthenticationFailure,
-        ),
-      ),
-    ).listHouseholdModules();
+    final page = await _api().listHouseholdModules();
     return page.items;
   }
+
+  /// Turns the module [id] on for the household. Only a person who may manage the household's
+  /// modules can; anyone else gets `urn:stube:problem:forbidden`.
+  Future<void> turnOn(String id) =>
+      _api().setHouseholdModule(id: id, body: const Toggle(enabled: true));
+
+  CoreApi _api() => CoreApi(
+    StubeClient(
+      baseUrl: session.server.origin,
+      httpClient: httpClient,
+      auth: AccountSessionAuthHandler(
+        session,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+    ),
+  );
 }

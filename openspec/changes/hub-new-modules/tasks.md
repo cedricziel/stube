@@ -5,4 +5,4 @@
 
 ## 2. Turn a module on in Hub
 
-- [ ] 2.1 Add **Turn on** for off modules. Prove with `modules_index_test.dart::a_manager_turns_an_off_module_on` and `a_refused_turn_on_is_explained`. Run Flutter tests, analysis, visual and spec checks and applicable PR checks.
+- [x] 2.1 Add **Turn on** for off modules. Prove with `modules_index_test.dart::a_manager_turns_an_off_module_on` and `a_refused_turn_on_is_explained`. Run Flutter tests, analysis, visual and spec checks and applicable PR checks.

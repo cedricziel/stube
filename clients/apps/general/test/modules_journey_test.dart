@@ -284,7 +284,7 @@ void main() {
     expect(openButton('Files'), findsOneWidget, reason: 'the first one opens');
 
     await openModulesFromSettings(tester);
-    expect(find.text('Photos'), findsNothing);
+    expect(find.bySemanticsLabel('Turn on Photos'), findsOneWidget);
     expect(openButton('Photos'), findsNothing);
     expect(openButton('Music'), findsOneWidget);
 

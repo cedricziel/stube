@@ -224,7 +224,12 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 
 ### Requirement: Module index
 
-Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively, as web content or only in the browser, and its link base (`<public_url>/app/<module>`). Each row SHALL offer "Open in browser", which opens the link base in the platform browser. The mode shown is the mode the app actually has for the module; the screen never claims native or web support the app lacks.
+Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively, as web content or only in the browser, and its link base (`<public_url>/app/<module>`). Each enabled module's row SHALL offer "Open in browser", which opens the link base in the platform browser. The mode shown is the mode the app actually has for the module; the screen never claims native or web support the app lacks.
+
+#### Scenario: Module that is off
+
+- **WHEN** a person who may turn modules on opens the screen and a module is off for the household
+- **THEN** it is listed after the enabled modules with **Turn on** and no link (change `hub-new-modules`), and no one else sees it
 
 #### Scenario: Recognize protocol modules without tabs
 

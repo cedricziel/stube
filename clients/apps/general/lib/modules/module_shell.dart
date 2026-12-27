@@ -662,6 +662,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                             if (_selectTab(module)) navigator.pop();
                           },
                     openInBrowser: _openModuleInBrowser,
+                    turnOn: household == null
+                        ? null
+                        : (module) => _turnOn(module, household),
                   ),
           );
         },
@@ -1278,6 +1281,16 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (mounted && outcome is AccountSignedOut) {
       widget.onSignedOut(session.server, 'Sign in again to continue.');
     }
+  }
+
+  Future<void> _turnOn(ModuleItem module, String household) async {
+    await HouseholdModulesClient(
+      session: widget.session,
+      httpClient: widget.httpClient,
+      isCurrent: () => _isCurrentHousehold(household),
+      onAuthenticationFailure: _endSession,
+    ).turnOn(module.id);
+    if (_isCurrentHousehold(household)) await _refresh();
   }
 
   Future<void> _refresh() async {
