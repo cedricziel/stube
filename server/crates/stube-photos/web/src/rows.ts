@@ -18,6 +18,8 @@ export interface RowOptions {
   readonly heading: number;
   /** Three squares across instead of proportional rows. */
   readonly square: boolean;
+  /** All items in one block, whatever their days: an album has no day headings. */
+  readonly flat?: boolean;
 }
 
 export interface Box {
@@ -54,14 +56,14 @@ export function layoutMonth(
   items: readonly Sized[],
   options: RowOptions,
 ): MonthRows {
-  const { width, target, gap, heading, square } = options;
+  const { width, target, gap, heading, square, flat = false } = options;
   const boxes: Box[] = [];
   const days: Day[] = [];
   let top = 0;
   let first = 0;
   while (first < items.length) {
     const date = items[first]?.taken_local.slice(0, 10) ?? "";
-    let end = first + 1;
+    let end = flat ? items.length : first + 1;
     while (items[end]?.taken_local.startsWith(date)) end += 1;
     let y = top + heading;
     if (square) {
