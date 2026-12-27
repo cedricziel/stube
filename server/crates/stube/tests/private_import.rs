@@ -682,6 +682,73 @@ async fn replace_rest_mcp_parity() {
     Arc::into_inner(f).unwrap().stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn note_versions_rest_mcp_parity() {
+    let (f, user, agent, root) = setup().await;
+    let file = stored_file(&f, &agent, &root, "Trip.md", b"one");
+    let id = &file["id"];
+    let content = download_path(id);
+    let path = content.replace("/content", "/versions");
+    let tag = || f.rest(&user, "GET", &content, None).headers["etag"].clone();
+    for text in ["two", "three"] {
+        let args = json!({"id":id,"content":text,"if_match":tag(),"idempotency_key":text});
+        let done = f.mcp_call(&agent, "files_replace", &args);
+        assert!(done.structured()["id"].is_string(), "{}", done.text);
+    }
+    let both = |query: &str, args: Value| {
+        let rest = f.rest(&user, "GET", &format!("{path}{query}"), None);
+        assert_eq!(rest.status, 200, "{}", rest.text);
+        let mcp = f.mcp_call(&agent, "files_versions", &args);
+        // A cursor is sealed anew on every read.
+        let without_cursor = |mut page: Value| {
+            let more = page["next_cursor"].take().is_string();
+            (page, more)
+        };
+        assert_eq!(
+            without_cursor(mcp.structured().clone()),
+            without_cursor(rest.body.clone()),
+            "{}",
+            mcp.text
+        );
+        rest.body
+    };
+    let first = both("?limit=1", json!({"id":id,"limit":1}));
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let second = both(
+        &format!("?limit=1&cursor={cursor}"),
+        json!({"id":id,"limit":1,"cursor":cursor}),
+    );
+    assert_eq!(second["next_cursor"], Value::Null);
+
+    let oldest = &second["items"][0]["version"];
+    let restore = json!({"id":id,"version":oldest,"if_match":tag(),"idempotency_key":"back"});
+    let done = f.mcp_call(&agent, "files_restore_version", &restore);
+    assert_eq!(
+        done.structured()["items"].as_array().unwrap().len(),
+        3,
+        "{}",
+        done.text
+    );
+    assert_eq!(f.rest(&user, "GET", &content, None).text, "one");
+
+    let reader = viewer_of(&f, id.as_str().unwrap()).await;
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    for account in [reader, other] {
+        let agent = f.token_for(account, "agent", SCOPES, "/mcp");
+        let listed = f.mcp_call(&agent, "files_versions", &json!({"id":id}));
+        assert_eq!(listed.tool_problem()["status"], 404, "{}", listed.text);
+        let args = json!({"id":id,"version":oldest,"if_match":tag(),"idempotency_key":"denied"});
+        let restored = f.mcp_call(&agent, "files_restore_version", &args);
+        assert_eq!(restored.tool_problem()["status"], 404, "{}", restored.text);
+        let user = f.token_for(account, "user", SCOPES, "/api");
+        assert_eq!(f.rest(&user, "GET", &path, None).status, 404);
+    }
+    assert_eq!(f.rest(&user, "GET", &content, None).text, "one");
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
 fn stored_file(f: &Fixture, agent: &str, parent: &str, name: &str, bytes: &[u8]) -> Value {
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);

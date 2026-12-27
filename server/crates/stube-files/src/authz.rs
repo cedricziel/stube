@@ -40,12 +40,12 @@ pub fn types() -> [AuthzTypeDef; 4] {
             .visibility("view")
             .share_role("viewer", "view")
             .share_role("editor", "edit"),
-        // A restore temporarily places the save beside the file. Only the
-        // Home owner can view it, at the same depth as the live file.
+        // A save has no parent except inside a restore, which puts it beside the
+        // file, or under it for someone who may edit only the file.
         AuthzTypeDef::new("history")
-            .relation("parent", [S::type_("files/folder")])
+            .relation("parent", [S::type_("files/folder"), S::type_("files/file")])
             .structural_relation("parent")
-            .permission("view", ["parent->own"])
+            .permission("view", ["parent->own", "parent->edit"])
             .visibility("view"),
         AuthzTypeDef::new("mount")
             .relation("folder", [S::type_("files/folder")])

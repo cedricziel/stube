@@ -243,6 +243,10 @@ async fn a_note_keeps_the_save_it_had_before_the_update() {
     );
     assert_eq!(world.retained().await, before);
     assert_eq!(world.versions(id).await, [world.hash(b"current").await]);
+    // Both are listed; nobody recorded when or by whom the earlier one was written.
+    let (_, page) = world.listed(&world.alice, id, "").await;
+    assert_eq!(page["items"][1]["version"], 1);
+    assert!(page["items"][1]["saved_at"].is_null() && page["items"][0]["saved_at"].is_string());
     world
         .expect(
             Method::PATCH,
@@ -269,4 +273,216 @@ async fn a_note_keeps_the_save_it_had_before_the_update() {
     .unwrap();
     assert_eq!(world.retained().await, before);
     assert_eq!(world.versions(id).await.len(), 1);
+}
+
+impl World {
+    /// The versions `p` is shown of `id`: status and body over REST.
+    async fn listed(
+        &self,
+        p: &Principal,
+        id: Uuid,
+        query: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        common::call(
+            self.app(p),
+            Method::GET,
+            &format!("{FILES}/{id}/versions{query}"),
+            TOKEN,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// The version numbers `p` is shown, newest first.
+    async fn shown(&self, p: &Principal, id: Uuid) -> Vec<i64> {
+        let (status, body) = self.listed(p, id, "").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let items = body["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|v| v["version"].as_i64().unwrap())
+            .collect()
+    }
+
+    async fn restore(&self, p: &Principal, id: Uuid, version: i64) -> StatusCode {
+        let (_, item) = common::call(
+            self.app(&self.alice),
+            Method::GET,
+            &format!("/api/files/v1/nodes/{id}"),
+            TOKEN,
+            None,
+            None,
+        )
+        .await;
+        let tag = format!("\"{}\"", item["content_version"]);
+        common::call_with(
+            self.app(p),
+            Method::POST,
+            &format!("{FILES}/{id}/versions/{version}/restore"),
+            TOKEN,
+            Some(&format!("\"{}\"", Uuid::now_v7())),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await
+        .0
+    }
+
+    async fn text(&self, id: Uuid) -> Vec<u8> {
+        let (status, _, body) = request(
+            self.app(&self.alice),
+            Method::GET,
+            &format!("{FILES}/{id}/content"),
+            TOKEN,
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        body.to_vec()
+    }
+
+    async fn grant_on(&self, object: ObjectRef, role: &str, p: &Principal) {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        grant(&mut tx, &self.alice, vec![(object, role, account_of(p))]).await;
+        tx.commit().await.unwrap();
+    }
+
+    /// Neither surface tells `p` anything about `id`, and a restore changes nothing.
+    async fn assert_denied(&self, p: &Principal, id: Uuid, version: i64) {
+        let args = serde_json::json!({"id":format!("stube:files:file:{id}")});
+        let before = (self.text(id).await, self.versions(id).await);
+        let (status, body) = self.listed(p, id, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert!(body.get("items").is_none());
+        assert_eq!(self.restore(p, id, version).await, StatusCode::NOT_FOUND);
+        let restore = serde_json::json!({
+            "id": args["id"], "version": version, "if_match": "\"1\""
+        });
+        for (action, args) in [("versions", args), ("restore_version", restore)] {
+            let error = self.tool(p, action, args).await.unwrap_err();
+            assert_eq!(error.status(), StatusCode::NOT_FOUND, "{action}");
+        }
+        assert_eq!((self.text(id).await, self.versions(id).await), before);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn note_versions_page_and_restore() {
+    let world = World::home().await;
+    let id = create_file(&world, "plan.md", b"save 0").await;
+    for n in 1..=30 {
+        let body = format!("save {n}");
+        assert_eq!(
+            world.overwrite(&world.alice, id, body.as_bytes()).await,
+            StatusCode::OK
+        );
+    }
+    let mut versions = Vec::new();
+    let mut query = "?limit=7".to_owned();
+    loop {
+        let (status, page) = world.listed(&world.alice, id, &query).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["keeps_all"], true);
+        assert_eq!(page["content_etag"], "\"31\"");
+        assert_eq!(page["previous"]["version"], 30);
+        versions.extend(page["items"].as_array().unwrap().clone());
+        let Some(cursor) = page["next_cursor"].as_str() else {
+            break;
+        };
+        query = format!("?limit=7&cursor={cursor}");
+    }
+    let numbers: Vec<i64> = versions
+        .iter()
+        .map(|v| v["version"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers, (1..=30).rev().collect::<Vec<_>>());
+    let oldest = &versions[29];
+    assert_eq!(oldest["size"], 6);
+    assert_eq!(
+        oldest["saved_by"],
+        world.alice.account_id().unwrap().uuid().to_string()
+    );
+    assert!(oldest["saved_at"].is_string() && oldest["replaced_at"].is_string());
+    for version in 1..=30 {
+        assert_eq!(
+            world.restore(&world.alice, id, version).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            world.text(id).await,
+            format!("save {}", version - 1).into_bytes()
+        );
+    }
+    assert_eq!(world.versions(id).await.len(), 60);
+    let (status, _) = world.listed(&world.alice, id, "?cursor=nonsense").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn shared_note_versions_deny_viewers_and_outsiders() {
+    let world = World::shared().await;
+    let id = create_file(&world, "plan.md", b"by alice").await;
+    let h = world.alice.household_id().unwrap();
+    let viewer = member(world.db.db(), h, "member").await;
+    let outsider = member(world.db.db(), h, "member").await;
+    let foreign = household(world.db.db(), "B").await;
+    let stranger = member(world.db.db(), foreign, "owner").await;
+    // Bob may edit this one note and nothing else.
+    world.editor(id).await;
+    world.grant_on(file(id), "viewer", &viewer).await;
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"by bob").await,
+        StatusCode::OK
+    );
+    for editor in [&world.alice, &world.bob] {
+        assert_eq!(world.shown(editor, id).await, [1]);
+    }
+    for denied in [&viewer, &outsider, &stranger] {
+        world.assert_denied(denied, id, 1).await;
+    }
+    assert_eq!(world.restore(&world.bob, id, 1).await, StatusCode::OK);
+    assert_eq!(world.text(id).await, b"by alice");
+    assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
+}
+
+#[tokio::test]
+async fn home_versions_stay_private_in_a_shared_folder() {
+    let mut world = World::shared().await;
+    let shared = world.root;
+    world.root = common::home(&world.context(), &world.alice).await.1;
+    let home = world.root;
+    let id = create_file(&world, "plan.md", b"diary").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"agenda").await,
+        StatusCode::OK
+    );
+    // Sharing a Home note does not share its history.
+    world.editor(id).await;
+    world.assert_denied(&world.bob, id, 1).await;
+
+    let node = format!("/api/files/v1/nodes/{id}");
+    let to =
+        |folder: Uuid| Some(serde_json::json!({"parent":format!("stube:files:folder:{folder}")}));
+    world.expect(Method::PATCH, &node, to(shared)).await;
+    world.grant_on(folder(shared), "editor", &world.bob).await;
+    assert_eq!(world.shown(&world.bob, id).await, Vec::<i64>::new());
+    let (_, page) = world.listed(&world.bob, id, "").await;
+    assert!(page["previous"].is_null() && page["next_cursor"].is_null());
+    // A hidden version is as unknown as one that never existed.
+    assert_eq!(
+        world.restore(&world.bob, id, 1).await,
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(world.shown(&world.alice, id).await, [1]);
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"minutes").await,
+        StatusCode::OK
+    );
+    assert_eq!(world.shown(&world.bob, id).await, [2]);
+    assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
+
+    world.expect(Method::PATCH, &node, to(home)).await;
+    world.assert_denied(&world.bob, id, 2).await;
+    assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
 }

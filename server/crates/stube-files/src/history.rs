@@ -41,7 +41,7 @@ pub(crate) async fn discard(
     Ok(())
 }
 
-async fn keeps_all(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
+pub(crate) async fn keeps_all(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
     sqlx::query_scalar(concat!(
         "SELECT ",
         keeps_all!(),
