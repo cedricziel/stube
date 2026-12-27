@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart';
@@ -321,6 +322,83 @@ void main() {
     expectOwnSessionOnly();
   });
 
+  testWidgets('a_lost_reply_is_remembered_after_choosing_again', (
+    tester,
+  ) async {
+    server.lostSignOuts = 2;
+    await open(tester);
+    await tap(tester, signOut('Sam Reed'));
+    await confirmAndFinish(tester);
+    await tap(tester, find.text('Cancel'));
+
+    browser.answer = FakeBrowser.close;
+    await tap(tester, signOut('Sam Reed'));
+    await confirmAndFinish(tester);
+    expect(find.textContaining('may still be signed in'), findsOneWidget);
+    expect(find.textContaining('was not signed out'), findsNothing);
+
+    // Only a confirmed sign-out settles it.
+    browser.answer = FakeBrowser.approve;
+    await confirmAndFinish(tester, label: 'Retry sign-out');
+    browser.answer = FakeBrowser.close;
+    await tap(tester, signOut('Sam Reed'));
+    await confirmAndFinish(tester);
+    expect(find.textContaining('was not signed out'), findsOneWidget);
+  });
+
+  testWidgets('a_retry_that_stops_early_does_not_hide_the_lost_reply', (
+    tester,
+  ) async {
+    const earlier = 'An earlier request may have signed Sam Reed out.';
+    server.lostSignOuts = 2;
+    await open(tester);
+    await tap(tester, signOut('Sam Reed'));
+    await confirmAndFinish(tester);
+    server.roster[1]['role'] = 'guest';
+    await confirmAndFinish(tester, label: 'Retry sign-out');
+    expect(find.textContaining("Sam Reed's role changed"), findsOneWidget);
+    expect(find.textContaining(earlier), findsOneWidget);
+    expect(find.textContaining('nothing was sent'), findsNothing);
+
+    // Refused by the server, then by the list.
+    server.signOutStatus = 403;
+    await tap(tester, signOut('Sam Reed'));
+    await confirmAndFinish(tester);
+    expect(
+      find.text('Access denied. Check your household role. $earlier'),
+      findsOneWidget,
+    );
+    server.signOutStatus = null;
+    await tap(tester, signOut('Sam Reed'));
+    server.roster.first['role'] = 'member';
+    await confirmAndFinish(tester);
+    expect(
+      find.text('Access denied. Check your household role. $earlier'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a_declined_sign_in_is_worded_neutrally', (tester) async {
+    browser.answer = (request) => Uri.parse(callback).replace(
+      queryParameters: {
+        'error': 'access_denied',
+        'state': request.queryParameters['state']!,
+        'iss': home,
+      },
+    );
+    await open(tester);
+    await tap(tester, signOut('Sam Reed'));
+    await confirmAndFinish(tester);
+    expect(
+      find.text(
+        'This sign-in was not approved. Use your own account for Flat. '
+        'Sam Reed was not signed out.',
+      ),
+      findsOneWidget,
+    );
+    expect(server.signOuts, isEmpty);
+  });
+
   testWidgets('offline_signs_nobody_out_and_opens_no_browser', (tester) async {
     await open(tester);
     await tap(tester, signOut('Sam Reed'));
@@ -357,6 +435,48 @@ void main() {
     expect(phone.secrets.values.keys, everyElement(isNot(contains('step-up'))));
     expect(browser.opened, isEmpty);
     expect(server.signOutRequests, isEmpty);
+  });
+
+  testWidgets('a_signed_out_start_ends_leftovers_of_every_saved_server', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    const old = 'https://old.example.org';
+    await real(tester, () => sessions.signOut(session));
+    await real(
+      tester,
+      () => FileServerStorage(File('${phone.root.path}/servers.json'))
+          .save([serverAt(home, revokes: true), serverAt(old, revokes: true)]),
+    );
+    server.revokedTokens.clear();
+    phone.secrets.values
+      ..['stube.step-up.$home'] = 'left-home'
+      ..['stube.step-up.$old'] = 'left-old';
+    final gate = server.holdRevocation = Completer<void>();
+    await tester.pumpWidget(
+      StubeApp(
+        httpClient: server.client,
+        openStorage: phone.open,
+        secrets: phone.secrets,
+        browser: browser,
+        webviewCookies: FakeCookieStore(),
+        debugServers: false,
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.text('Sign in').evaluate().isNotEmpty,
+      what: 'the sign-in page while the server stalls',
+    );
+    expect(server.revokedTokens, isEmpty);
+    gate.complete();
+    await settleOrFail(
+      tester,
+      done: () => phone.secrets.values.isEmpty,
+      what: 'the revocations',
+    );
+    expect(server.revokedTokens, unorderedEquals(['left-home', 'left-old']));
+    expect(browser.opened, isEmpty);
   });
 
   testWidgets('sign_out_works_with_large_text_and_a_screen_reader', (

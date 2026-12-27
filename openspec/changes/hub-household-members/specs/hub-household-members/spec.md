@@ -69,7 +69,7 @@ Hub SHALL offer signing a member out of all devices wherever it offers removal, 
 - **THEN** no browser opens
 
 #### Scenario: Fresh sign-in not completed
-- **WHEN** the admin cancels, another account signs in, or the household changes or the page closes meanwhile
+- **WHEN** the admin cancels or declines, another account signs in, or the household changes or the page closes meanwhile
 - **THEN** nobody is signed out and the admin's own session stays
 
 #### Scenario: Still not fresh enough
@@ -86,4 +86,8 @@ Hub SHALL offer signing a member out of all devices wherever it offers removal, 
 
 #### Scenario: Reply lost
 - **WHEN** the reply is lost
-- **THEN** Hub says the person may still be signed in, and keeps saying so until the server confirms a retry
+- **THEN** Hub says the person may still be signed in, and keeps saying so while the page is open until the server confirms a sign-out, also after the action was cancelled and chosen again
+
+#### Scenario: Retry stopped early
+- **WHEN** a retry after a lost reply ends without a request or is refused, because a role changed or access was denied
+- **THEN** Hub gives that reason and says that an earlier request may have signed the person out

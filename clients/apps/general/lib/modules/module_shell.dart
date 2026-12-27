@@ -305,8 +305,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     widget.incomingLinks?.addListener(_linksChanged);
     _modules.addListener(_linksChanged);
     unawaited(widget.webSession.settle());
-    // Only here: later it could end a fresh sign-in that is in use.
-    if (widget.stepUp case final stepUp?) unawaited(stepUp.endLeftover());
     unawaited(_refresh());
     widget.sharedLinks?.addListener(_takeShared);
     _takeShared();

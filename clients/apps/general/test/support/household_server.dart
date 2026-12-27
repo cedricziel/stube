@@ -148,6 +148,9 @@ class HouseholdServer {
   FakeBrowser? browser;
   String freshAccount = subject;
 
+  /// Answers a revocation only once this completes.
+  Completer<void>? holdRevocation;
+
   /// The tokens the app revoked.
   final revokedTokens = <String>[];
 
@@ -300,6 +303,7 @@ class HouseholdServer {
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
     if (request.url.path == '/oauth/revoke') {
+      if (holdRevocation case final gate?) await gate.future;
       revokedTokens.add(request.bodyFields['token']!);
     }
     if (left) {

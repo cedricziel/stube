@@ -274,6 +274,10 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         return;
       }
       final services = _services ??= await _build(storage, folder.base);
+      // Before any page can start a fresh sign-in of its own.
+      unawaited(
+        services.sessions.endStepUpLeftovers(services.registry.servers),
+      );
       final result = await services.sessions.restore(services.registry.servers);
       if (!mounted || run != _run) return;
       _show(_route(result, services.registry));

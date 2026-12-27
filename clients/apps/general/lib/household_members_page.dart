@@ -62,7 +62,9 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   bool _signOut = false;
   bool _revokeApps = false;
   bool _signingIn = false;
-  bool _unconfirmed = false;
+
+  // Members whose sign-out was sent without a reply. Only a confirmed one settles it.
+  final _unconfirmed = <String>{};
 
   static const _denied = 'Access denied. Check your household role.';
 
@@ -127,7 +129,6 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         _removing = member;
         _signOut = signOut;
         _revokeApps = false;
-        _unconfirmed = false;
         _revoking = null;
         _memberNotice = null;
         _removeFailure = null;
@@ -214,8 +215,8 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     final current = members.where((m) => m.id == member.id).firstOrNull;
     if (current == null) return '$name is no longer a member of $house.';
     if (current.role != member.role) {
-      return "$name's role changed, so nothing was sent. Check it and try "
-          'again.';
+      return "$name's role changed, so this request was not sent. Check it "
+          'and try again.';
     }
     if (!_maySignOut(members, current)) return _denied;
     try {
@@ -226,12 +227,13 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       );
     } on Object catch (error) {
       // An unanswered request is sent twice, so a later failure can follow a success. Only these refusals prove that nothing happened.
-      _unconfirmed |= switch (error) {
-        StubeProblem(status: 401 || 403 || 404) => false,
-        _ => true,
-      };
+      if (error is! StubeProblem ||
+          !const {401, 403, 404}.contains(error.status)) {
+        _unconfirmed.add(member.id);
+      }
       rethrow;
     }
+    _unconfirmed.remove(member.id);
     return '$name was signed out of $house on all devices.';
   }
 
@@ -272,7 +274,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       failure = switch (stop.problem) {
         StepUpProblem.cancelled => 'You did not finish signing in.',
         StepUpProblem.denied =>
-          'The server refused this sign-in. Use your own account for '
+          'This sign-in was not approved. Use your own account for '
               '${widget.household.name}.',
         StepUpProblem.otherAccount =>
           'Someone else signed in, so that sign-in was not used. You are '
@@ -299,14 +301,17 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     }
     if (!mounted) return;
     final name = member.displayName;
+    final unconfirmed = _unconfirmed.contains(member.id);
     setState(() {
       _removeBusy = false;
       _signingIn = false;
       if (failure == null) {
         _removing = null;
-        _memberNotice = notice;
+        _memberNotice = unconfirmed
+            ? '$notice An earlier request may have signed $name out.'
+            : notice;
       } else {
-        _removeFailure = _unconfirmed
+        _removeFailure = unconfirmed
             ? '$failure $name may still be signed in. Retry to make sure.'
             : '$failure $name was not signed out.';
       }
