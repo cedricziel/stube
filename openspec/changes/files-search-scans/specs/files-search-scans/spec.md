@@ -46,12 +46,17 @@ Files SHALL render and recognize pages only through the sandbox launcher, with t
 
 ### Requirement: Encrypted files are never read
 
-Files SHALL read only a file already recorded as a PDF without a text layer. It SHALL NOT read a PDF that needs a password or any other encrypted file.
+Files SHALL read only a file already recorded as a PDF without a text layer. It SHALL NOT read the text or the pages of an encrypted PDF, also one that opens without a password, and SHALL take out of search words it read from such a file before.
 
 #### Scenario: An encrypted bill
 
 - **WHEN** a private bill is saved, or an encrypted file is named `Rechnung.pdf`
 - **THEN** neither reaches the recognition, and neither counts as failed
+
+#### Scenario: A PDF with only an owner password
+
+- **WHEN** a PDF opens without a password but is encrypted, with everything allowed or with copying denied
+- **THEN** neither its text nor its pages are read, and it is found by its name only
 
 #### Scenario: A password-protected scan
 
@@ -60,7 +65,7 @@ Files SHALL read only a file already recorded as a PDF without a text layer. It 
 
 ### Requirement: Reading is gentle and needs no setup
 
-Files SHALL read existing and new scans in the background, one page at a time on the server and on one processor core. It SHALL read at most 30 pages and work at most five minutes on one file, apart from finishing the page it is on. A scan that could not be read SHALL NOT be tried again until its content or the reader changes; one that storage could not provide SHALL be tried again after about an hour.
+Files SHALL read existing and new scans in the background, one page at a time on the server and on one processor core, and households SHALL take turns page by page. It SHALL read at most 30 pages and work at most five minutes on one file, apart from finishing the page it is on. A scan that could not be read SHALL NOT be tried again until its content or the reader changes; one that storage could not provide SHALL be tried again after about an hour.
 
 #### Scenario: Existing scans
 
@@ -71,6 +76,11 @@ Files SHALL read existing and new scans in the background, one page at a time on
 
 - **WHEN** a scan has 40 pages
 - **THEN** the words of the first 30 are found, and its status is `partial`
+
+#### Scenario: Two households
+
+- **WHEN** one household has many slow scans and another has one new scan
+- **THEN** a page of the other household's scan is read after at most one page of the first
 
 #### Scenario: A restart
 
@@ -88,8 +98,8 @@ Files SHALL store recognized text per household and content. A rename or move SH
 
 #### Scenario: Trash
 
-- **WHEN** a scan is moved to the trash
-- **THEN** no search returns it, and its stored text is removed by the next run
+- **WHEN** a scan, or a folder above it, is moved to the trash
+- **THEN** no search returns it, it is not read, and its stored text is removed by the next run
 
 ### Requirement: A household can turn reading off
 

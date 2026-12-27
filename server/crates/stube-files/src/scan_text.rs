@@ -6,7 +6,7 @@ use std::time::Duration;
 use stube_sdk::db::sqlx;
 use stube_sdk::{HouseholdTx, Problem};
 
-use crate::content_text::{MAX_PDF_BYTES, Pending};
+use crate::content_text::{MAX_PDF_BYTES, Pending, with_gone};
 use crate::search::{LAST_TEXT_STEP, next_step};
 
 /// The version of the reader and of how its output is cleaned. Raise it when the stored
@@ -171,7 +171,8 @@ pub async fn pending(
     limit: i64,
     version: i16,
 ) -> Result<Vec<Pending>, Problem> {
-    sqlx::query_as(
+    sqlx::query_as(concat!(
+        with_gone!(),
         "SELECT n.blob_hash, max(n.size) AS size FROM m_files.nodes n \
          JOIN m_files.content_text c \
            ON c.household_id = n.household_id AND c.blob_hash = n.blob_hash \
@@ -179,7 +180,7 @@ pub async fn pending(
          LEFT JOIN m_files.scan_text s \
            ON s.household_id = n.household_id AND s.blob_hash = n.blob_hash \
          WHERE n.household_id = core.current_household() AND n.kind = 'file' \
-           AND n.origin = 'managed' AND n.trashed_at IS NULL \
+           AND n.origin = 'managed' AND n.id NOT IN (SELECT id FROM gone) \
            AND n.media_type = 'application/pdf' AND n.size BETWEEN 1 AND $1 \
            AND (s.blob_hash IS NULL \
                 OR ((s.status IN ('later', 'off') OR s.reader_version < $2) \
@@ -188,8 +189,8 @@ pub async fn pending(
          GROUP BY n.blob_hash, s.blob_hash, s.status \
          ORDER BY (s.blob_hash IS NOT NULL AND s.status <> 'off'), max(n.modified_at) DESC, \
                   n.blob_hash \
-         LIMIT $4",
-    )
+         LIMIT $4"
+    ))
     .bind(MAX_PDF_BYTES)
     .bind(version)
     .bind(i32::try_from(LAST_TEXT_STEP).map_err(|error| Problem::internal(&error))?)
@@ -205,17 +206,18 @@ pub async fn pending(
 ///
 /// The database refuses.
 pub async fn sweep(tx: &mut HouseholdTx, limit: i64) -> Result<u64, Problem> {
-    let result = sqlx::query(
+    let result = sqlx::query(concat!(
+        with_gone!(),
         "DELETE FROM m_files.scan_text s USING ( \
            SELECT t.blob_hash FROM m_files.scan_text t \
            WHERE t.household_id = core.current_household() \
              AND NOT EXISTS (SELECT 1 FROM m_files.nodes n \
                              WHERE n.household_id = t.household_id AND n.blob_hash = t.blob_hash \
                                AND n.kind = 'file' AND n.origin = 'managed' \
-                               AND n.trashed_at IS NULL) \
-           LIMIT $1) gone \
-         WHERE s.household_id = core.current_household() AND s.blob_hash = gone.blob_hash",
-    )
+                               AND n.id NOT IN (SELECT id FROM gone)) \
+           LIMIT $1) lost \
+         WHERE s.household_id = core.current_household() AND s.blob_hash = lost.blob_hash"
+    ))
     .bind(limit)
     .execute(tx.conn())
     .await

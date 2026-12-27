@@ -44,8 +44,8 @@ On 2026-12-27 Debian listed 14 open Tesseract issues for trixie, all marked mino
 
 ## D2: From a file to its words
 
-1. Take a content with a `no-text` row, a live managed file and no current `scan_text` row. Newest files first, those never tried before those tried again.
-2. Copy it to scratch as the PDF reader does, sharing its code.
+1. Take a content with a `no-text` row, a live managed file and no current `scan_text` row. A file is live when neither it nor a folder above it is in the trash. Newest files first, those never tried before those tried again.
+2. Copy it to scratch as the PDF reader does, sharing its code. An encrypted copy ends here as `protected`: no program is given it.
 3. For each page, run two sandboxed programs:
    - Stage `page-image`: `pdftoppm -q -gray -scale-to 3508 -f N -l N -singlefile`. The longest side is 3508 pixels (A4 at 300 dpi) whatever page size the file claims, so a page is at most about 12 MB.
    - Stage `page-text`: `tesseract <page> stdout -l deu --psm 1 --dpi 300`. The input is the grey bitmap Stube just rendered, checked for its `P5` header first. Tesseract never opens the original file.
@@ -94,9 +94,11 @@ No CloudEvent is added, and no event carries text. Files keeps its present subsc
 
 The recurring job `files.scan-text` runs per household every minute in its own queue `files-scan`, at priority -1. A run starts new files for 45 s and finishes the one it is on. A process-wide gate lets one page be read at a time on the server, whatever the number of households. The gate is separate from the one for text PDFs, so a long scan never delays them.
 
+A run takes the gate for one page at a time and gives it back, and waiting runs are served in the order they asked. So a household with nothing to read never holds it, and the slow scans of one household delay another by a page, not by a file. A run waits at most five minutes for a page, then leaves the file to a later run. The five minutes of a file count its pages, not the waiting. One run at a time reads the scans of a household.
+
 - **Existing scans** are the first backlog, newest first, with no action by anyone. At 1.3 s a page, 1,000 one-page scans take about 25 minutes on the measured processor. Expect several times that on a small server.
 - **Retry:** a file that storage cannot give waits one hour (`later`). Short scratch space or a missing sandbox pauses the job for 15 minutes. `failed`, `partial` and `no-words` are final until the content or `READER_VERSION` changes.
-- **Restart:** an interrupted file starts again from its first page, which costs at most five minutes of work.
+- **Restart:** an interrupted file starts again from its first page, which costs at most five minutes of work. A shutdown stores nothing for the file in hand, also while it looks for a page past the limit.
 - **Engine missing:** the job logs once that reading scans is unavailable and idles. Search by name goes on.
 
 The counter `stube_files_scan_text_total{status}` has no household label.
@@ -110,14 +112,14 @@ The words go only into the file's own search document. The core checks `view` fo
 | Share ended                          | Hidden from that person at the next search                                    |
 | New version                          | The old words leave with the new search document, the old row at the next run |
 | Rename or move                       | Kept                                                                          |
-| File to trash                        | Out of search at once, the row at the next run. Read again after a restore    |
+| File or a folder above it to trash   | Out of search at once, the row at the next run. Read again after a restore    |
 | Same scan in another household       | Read and stored there separately                                              |
 | Files data deleted for the household | Deleted with every Files table                                                |
 | Reading turned off                   | Erased within minutes, see D7                                                 |
 
 **Backups** contain the table, like all of the database. Stube does not encrypt a backup, so its storage must be encrypted, as the backup guide already says. Turning reading off does not change older backups; their text goes when they expire. Restoring one brings the text back, and the job erases it again if the restored setting is off.
 
-**Encrypted files:** `protected` and `not-pdf` are never selected. Private bills are saved as `.age` files and are not PDFs at all.
+**Encrypted files:** neither reader gives an encrypted PDF to a program, also one that opens without a password, as a PDF with only an owner password does. Stube recognizes it by the name `/Encrypt`, which every encrypted PDF carries in its trailer, and records it as `protected`. A PDF that only quotes that name is treated the same. The text PDF reader raises its extractor version to 2, so files it read before are checked again and encrypted ones lose their words. `protected` and `not-pdf` are never selected. Private bills are saved as `.age` files and are not PDFs at all.
 
 ## D7: The household switch
 

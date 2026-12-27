@@ -6,6 +6,7 @@
 //! A scan's words, its name and the programs' messages never reach a log, an event, a trace
 //! or an error: this module logs a count and a status word, nothing else.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,9 +14,12 @@ use std::time::{Duration, Instant};
 
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
-use stube_sdk::jobs::{JobCtx, JobKind, JobOutcome, JobPayload, RecurringJob, typed_handler};
+use stube_sdk::jobs::{JobCtx, JobKind, JobOutcome, JobPayload, typed_handler};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{BlobHash, BoxFuture, ByteRange, Contributions, GlobalId, ModuleCtx, Problem};
+use stube_sdk::{
+    BlobHash, BoxFuture, ByteRange, Contributions, GlobalId, HouseholdId, ModuleCtx, Problem,
+};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
@@ -39,6 +43,9 @@ pub const MAX_PAGES: u32 = 30;
 
 /// How long one file is worked on, apart from finishing the page it is on.
 pub const FILE_TIME: Duration = Duration::from_secs(5 * 60);
+
+/// How long a run waits for its turn to read a page before it leaves the file to a later run.
+pub const TURN_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// The files one run looks at; [`RUN_TIME`] ends a run long before.
 const RUN_FILES: i64 = 100;
@@ -75,6 +82,8 @@ pub struct Budget {
     pub version: i16,
     /// How long a file that could not be read waits before the next try.
     pub retry: Duration,
+    /// How long it waits for its turn to read a page.
+    pub wait: Duration,
 }
 
 impl Budget {
@@ -85,6 +94,7 @@ impl Budget {
         file_time: FILE_TIME,
         version: READER_VERSION,
         retry: RETRY_AFTER,
+        wait: TURN_WAIT,
     };
 }
 
@@ -102,10 +112,14 @@ enum Outcome {
     Busy,
     /// Stop the run: the job was cancelled.
     Cancelled,
+    /// Stop the run: the turn to read a page did not come.
+    NoTurn,
 }
 
 /// Removes words nobody holds and, unless the household turned reading off, reads scans that
-/// have none yet.
+/// have none yet. `gate` gives the turn to read one page; the run takes it page by page, so
+/// that a household with nothing to read never holds it and another household's scan goes on
+/// between two pages. A second run of a household that is being read reads nothing.
 ///
 /// # Errors
 ///
@@ -114,6 +128,7 @@ pub async fn run(
     ctx: &ModuleCtx,
     scope: &TxScope,
     reader: &dyn ReadPage,
+    gate: &Semaphore,
     cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
     counts: &Counts,
     budget: Budget,
@@ -125,6 +140,10 @@ pub async fn run(
     if !crate::settings::read_scans(ctx, scope).await? {
         return Ok(report);
     }
+    let Some(_reading) = Reading::start(scope.household()) else {
+        report.more = true;
+        return Ok(report);
+    };
     let mut tx = ctx.begin(scope).await?;
     let pending = scan_text::pending(&mut tx, RUN_FILES + 1, budget.version).await?;
     tx.commit().await?;
@@ -136,7 +155,7 @@ pub async fn run(
             report.more = true;
             break;
         }
-        let outcome = read_one(ctx, scope, reader, cancelled, &file, &budget).await?;
+        let outcome = read_one(ctx, scope, reader, gate, cancelled, &file, &budget).await?;
         if !matches!(outcome, Outcome::Busy) {
             forget_busy(&file.blob_hash);
         }
@@ -159,7 +178,7 @@ pub async fn run(
                 report.more = true;
                 break;
             }
-            Outcome::Cancelled => {
+            Outcome::Cancelled | Outcome::NoTurn => {
                 report.more = true;
                 break;
             }
@@ -177,6 +196,7 @@ async fn read_one(
     ctx: &ModuleCtx,
     scope: &TxScope,
     reader: &dyn ReadPage,
+    gate: &Semaphore,
     cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
     file: &Pending,
     budget: &Budget,
@@ -207,9 +227,13 @@ async fn read_one(
     let source = format!("{directory}/source.pdf");
     let output = format!("{directory}/output");
     let outcome = match pdf_text::copy_pdf(scratch, &source, &output, blob.body).await {
-        Copied::Ready(input, work) => read_pages(reader, &input, &work, cancelled, budget).await,
+        Copied::Ready(input, work) => {
+            read_pages(reader, gate, &input, &work, cancelled, budget).await
+        }
         // The PDF reader saw a PDF of a readable size in this very content.
         Copied::NotPdf | Copied::TooBig => Outcome::Words(Status::Failed, String::new()),
+        // The first version of the PDF reader recorded some encrypted files as scans.
+        Copied::Encrypted => Outcome::Words(Status::Protected, String::new()),
         Copied::Later => Outcome::Later,
         Copied::Busy => Outcome::Busy,
     };
@@ -217,21 +241,56 @@ async fn read_one(
     Ok(outcome)
 }
 
-/// Reads the pages of the PDF at `input`, one at a time, within the budget.
+/// The turn to read one page, handed out in the order asked for.
+async fn turn<'a>(
+    gate: &'a Semaphore,
+    wait: Duration,
+    cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
+) -> Result<SemaphorePermit<'a>, Outcome> {
+    tokio::select! {
+        biased;
+        () = cancelled() => Err(Outcome::Cancelled),
+        turn = tokio::time::timeout(wait, gate.acquire()) => match turn {
+            Ok(Ok(turn)) => Ok(turn),
+            _ => Err(Outcome::NoTurn),
+        },
+    }
+}
+
+/// Why the run stops when it cannot tell whether there is another page.
+fn stopped(why: &Page) -> Outcome {
+    match why {
+        Page::Pause => Outcome::Pause,
+        Page::Busy => Outcome::Busy,
+        _ => Outcome::Cancelled,
+    }
+}
+
+/// Reads the pages of the PDF at `input`, one at a time, within the budget. The time of a
+/// file is what its pages took, not the waiting for a turn.
 async fn read_pages(
     reader: &dyn ReadPage,
+    gate: &Semaphore,
     input: &Path,
     work: &Path,
     cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
     budget: &Budget,
 ) -> Outcome {
-    let started = Instant::now();
+    let mut worked = Duration::ZERO;
     let mut text = String::new();
     let mut pages_read = 0;
     let mut complete = true;
     for page in 1..=budget.pages {
-        if page > 1 && started.elapsed() >= budget.file_time {
-            complete = !reader.has_page(input, work, page, cancelled).await;
+        let _turn = match turn(gate, budget.wait, cancelled).await {
+            Ok(turn) => turn,
+            Err(stop) => return stop,
+        };
+        let began = Instant::now();
+        if page > 1 && worked >= budget.file_time {
+            match reader.has_page(input, work, page, cancelled).await {
+                Ok(more) => complete = !more,
+                Err(why) => return stopped(&why),
+            }
             break;
         }
         match reader.read(input, work, page, cancelled).await {
@@ -246,9 +305,13 @@ async fn read_pages(
             Page::Busy => return Outcome::Busy,
             Page::Cancelled => return Outcome::Cancelled,
         }
-        if page == budget.pages && reader.has_page(input, work, page + 1, cancelled).await {
-            complete = false;
+        if page == budget.pages {
+            match reader.has_page(input, work, page + 1, cancelled).await {
+                Ok(more) => complete &= !more,
+                Err(why) => return stopped(&why),
+            }
         }
+        worked += began.elapsed();
     }
     if pages_read == 0 {
         return Outcome::Words(Status::Failed, String::new());
@@ -298,7 +361,7 @@ async fn store_words(
         for (id, node_version) in content_text::holders(&mut tx, &file.blob_hash).await? {
             let id = GlobalId::from_parts("files", "file", id)
                 .map_err(|error| Problem::internal(&error))?;
-            let request = crate::search::index_request(&id, node_version)
+            let request = crate::search::words_index_request(&id, node_version)
                 .map_err(|error| Problem::internal(&error))?;
             jobs.enqueue(&mut tx, request)
                 .await
@@ -321,9 +384,34 @@ async fn defer(
     Ok(())
 }
 
-/// At most one scan is read at a time on this server, whatever the household, apart from the
+/// At most one page is read at a time on this server, whatever the household, apart from the
 /// PDF reader's own gate.
-static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static GATE: Semaphore = Semaphore::const_new(1);
+
+/// The households a run is reading the scans of.
+static READING: Mutex<BTreeSet<HouseholdId>> = Mutex::new(BTreeSet::new());
+
+/// Marks a household as being read for as long as it lives.
+struct Reading(HouseholdId);
+
+impl Reading {
+    fn start(household: HouseholdId) -> Option<Self> {
+        let added = READING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(household);
+        added.then(|| Self(household))
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
 
 /// Until when the job rests, after scratch pressure or a missing sandbox.
 static PAUSED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
@@ -331,7 +419,7 @@ static PAUSED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Whether the missing reader was already reported.
 static UNAVAILABLE_REPORTED: AtomicBool = AtomicBool::new(false);
 
-/// Adds the job and its schedule: every minute per household.
+/// Adds the job. It has no schedule yet: see the household switch.
 pub(crate) fn contribute(contributions: &mut Contributions, slot: &Slot, counts: &Counts) {
     let slot = Arc::clone(slot);
     let counts = counts.clone();
@@ -344,7 +432,6 @@ pub(crate) fn contribute(contributions: &mut Contributions, slot: &Slot, counts:
         .priority(-1)
         .lease(Duration::from_secs(150)),
     );
-    contributions.add(RecurringJob::new(JOB, JOB, "*/1 * * * *").per_household());
 }
 
 /// The job takes no parameters: it works on its household's scans.
@@ -387,12 +474,18 @@ async fn job_run(slot: Slot, job: JobCtx, counts: Counts) -> JobOutcome {
         }
         return JobOutcome::Done;
     };
-    // A run that finds the gate taken leaves its files to the next run instead of waiting.
-    let Ok(_permit) = GATE.try_acquire() else {
-        return JobOutcome::Done;
-    };
     let cancelled = || job.cancelled();
-    match run(ctx, &scope, &reader, &cancelled, &counts, Budget::RUN).await {
+    match run(
+        ctx,
+        &scope,
+        &reader,
+        &GATE,
+        &cancelled,
+        &counts,
+        Budget::RUN,
+    )
+    .await
+    {
         Ok(report) => {
             if report.paused {
                 *PAUSED_UNTIL.lock().unwrap_or_else(PoisonError::into_inner) =

@@ -508,16 +508,26 @@ impl JobPayload for IndexRequest {
     const KIND: &'static str = INDEX_JOB;
 }
 
-/// The job that updates `id`'s search document at `revision`, one pending job per node.
+/// The job that updates `id`'s search document at `revision`, one pending job per node. For
+/// changes of the node itself: [`index_node`] waits for their transaction.
 pub(crate) fn index_request(
     id: &GlobalId,
     revision: i64,
 ) -> Result<EnqueueRequest, serde_json::Error> {
-    let request = IndexRequest {
+    Ok(words_index_request(id, revision)?.dedup_key(format!("node:{}", id.uuid())))
+}
+
+/// [`index_request`] for words that changed while the node did not. It is never merged into a
+/// waiting job: that job may read the words before this change is committed, and nothing
+/// would ask again.
+pub(crate) fn words_index_request(
+    id: &GlobalId,
+    revision: i64,
+) -> Result<EnqueueRequest, serde_json::Error> {
+    EnqueueRequest::typed(&IndexRequest {
         id: id.clone(),
         revision,
-    };
-    Ok(EnqueueRequest::typed(&request)?.dedup_key(format!("node:{}", id.uuid())))
+    })
 }
 
 /// Whether `name` is a file the Mac leaves beside the one copied: an `AppleDouble` companion

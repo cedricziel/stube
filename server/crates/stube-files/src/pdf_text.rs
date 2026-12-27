@@ -302,31 +302,49 @@ fn cut(text: &mut String, limit: usize) {
     }
 }
 
-/// Whether the file at `path` mentions `/Encrypt`, which is how a PDF that needs a password
-/// says so in its trailer.
-async fn mentions_encryption(path: &Path) -> bool {
+/// Whether the file at `path` mentions the name `/Encrypt`: every encrypted PDF does so in its
+/// trailer, which is never itself encrypted or compressed. A file that only quotes the name is
+/// taken for encrypted too.
+async fn mentions_encryption(path: &Path) -> std::io::Result<bool> {
     use tokio::io::AsyncReadExt as _;
 
-    const NEEDLE: &[u8] = b"/Encrypt";
-    let Ok(mut file) = tokio::fs::File::open(path).await else {
-        return false;
-    };
+    // `/`, then seven letters that may each be written `#xx`.
+    const LONGEST: usize = 1 + 7 * 3;
+    let mut file = tokio::fs::File::open(path).await?;
     let mut carry: Vec<u8> = Vec::new();
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
-        let Ok(read) = file.read(&mut buffer).await else {
-            return false;
-        };
+        let read = file.read(&mut buffer).await?;
         if read == 0 {
-            return false;
+            return Ok(false);
         }
         carry.extend_from_slice(&buffer[..read]);
-        if carry.windows(NEEDLE.len()).any(|window| window == NEEDLE) {
-            return true;
+        if (0..carry.len()).any(|at| names_encrypt(&carry[at..])) {
+            return Ok(true);
         }
-        let keep = carry.len().min(NEEDLE.len() - 1);
+        let keep = carry.len().min(LONGEST - 1);
         carry.drain(..carry.len() - keep);
     }
+}
+
+/// Whether `bytes` start with the PDF name `/Encrypt`, however its letters are spelled.
+fn names_encrypt(bytes: &[u8]) -> bool {
+    let Some(mut rest) = bytes.strip_prefix(b"/") else {
+        return false;
+    };
+    for &letter in b"Encrypt" {
+        rest = match rest {
+            [b'#', high, low, tail @ ..] if unescaped(*high, *low) == Some(letter) => tail,
+            [byte, tail @ ..] if *byte == letter => tail,
+            _ => return false,
+        };
+    }
+    true
+}
+
+fn unescaped(high: u8, low: u8) -> Option<u8> {
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    u8::try_from(digit(high)? * 16 + digit(low)?).ok()
 }
 
 /// What the status of one file turned out to be.
@@ -497,7 +515,7 @@ async fn store_words(
         for (id, node_version) in content_text::holders(&mut tx, &file.blob_hash).await? {
             let id = GlobalId::from_parts("files", "file", id)
                 .map_err(|error| Problem::internal(&error))?;
-            let request = crate::search::index_request(&id, node_version)
+            let request = crate::search::words_index_request(&id, node_version)
                 .map_err(|error| Problem::internal(&error))?;
             jobs.enqueue(&mut tx, request)
                 .await
@@ -563,6 +581,8 @@ pub(crate) enum Copied {
     /// The content does not start like a PDF: an age-encrypted file that merely carries a
     /// `.pdf` name lands here.
     NotPdf,
+    /// The PDF is encrypted, with or without a password to open it: no program is given it.
+    Encrypted,
     /// Larger than [`MAX_PDF_BYTES`].
     TooBig,
     /// The storage could not give the file.
@@ -619,6 +639,11 @@ pub(crate) async fn copy_pdf(
         return Copied::Busy;
     }
     drop(file);
+    match mentions_encryption(&scratch.dir().join(source)).await {
+        Ok(false) => {}
+        Ok(true) => return Copied::Encrypted,
+        Err(_) => return Copied::Busy,
+    }
     let work = scratch.dir().join(output);
     if tokio::fs::create_dir_all(&work).await.is_err() {
         return Copied::Busy;
@@ -654,6 +679,7 @@ async fn copy_and_extract(
         Copied::Ready(input, work) => (input, work),
         // Never given to the extractor and never logged.
         Copied::NotPdf => return Read::Words(Status::NotPdf, String::new()),
+        Copied::Encrypted => return Read::Words(Status::Protected, String::new()),
         Copied::TooBig => return Read::Words(Status::TooBig, String::new()),
         Copied::Later => return Read::Later,
         Copied::Busy => return Read::Busy,
@@ -667,10 +693,8 @@ async fn copy_and_extract(
                 Read::Words(Status::Text, words)
             }
         }
+        // The file forbids reading its text.
         Raw::Exited(3) => Read::Words(Status::Protected, String::new()),
-        Raw::Exited(1) if mentions_encryption(&input).await => {
-            Read::Words(Status::Protected, String::new())
-        }
         Raw::Exited(_) | Raw::Failed => Read::Words(Status::Failed, String::new()),
         Raw::TooBig => Read::Words(Status::TooBig, String::new()),
         Raw::Pause => Read::Pause,
@@ -847,8 +871,12 @@ mod tests {
         let mut bytes = vec![b'x'; 64 * 1024 - 3];
         bytes.extend_from_slice(b"/Encrypt 12 0 R");
         std::fs::write(&path, &bytes).unwrap();
-        assert!(mentions_encryption(&path).await);
-        std::fs::write(&path, b"%PDF-1.4 plain").unwrap();
-        assert!(!mentions_encryption(&path).await);
+        assert!(mentions_encryption(&path).await.unwrap());
+        std::fs::write(&path, b"%PDF-1.4 plain /Encryp").unwrap();
+        assert!(!mentions_encryption(&path).await.unwrap());
+        let mut bytes = vec![b'x'; 64 * 1024 - 15];
+        bytes.extend_from_slice(b"/#45#6e#63#72#79#70#74 12 0 R");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(mentions_encryption(&path).await.unwrap());
     }
 }

@@ -58,14 +58,15 @@ pub trait ReadPage: Send + Sync + fmt::Debug {
         cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
     ) -> BoxFuture<'a, Page>;
 
-    /// Whether the PDF has page `page`, without reading it; true when it cannot tell.
+    /// Whether the PDF has page `page`, without reading it. `Err` says why it cannot tell and
+    /// the run has to stop: [`Page::Pause`], [`Page::Busy`] or [`Page::Cancelled`].
     fn has_page<'a>(
         &'a self,
         input: &'a Path,
         work: &'a Path,
         page: u32,
         cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
-    ) -> BoxFuture<'a, bool>;
+    ) -> BoxFuture<'a, Result<bool, Page>>;
 }
 
 /// `pdftoppm` and `tesseract`, run through the sandbox launcher.
@@ -205,10 +206,17 @@ impl ReadPage for SandboxReader {
         work: &'a Path,
         page: u32,
         cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
-    ) -> BoxFuture<'a, bool> {
+    ) -> BoxFuture<'a, Result<bool, Page>> {
         Box::pin(async move {
-            let rendered = self.render(input, work, page, cancelled()).await;
-            !matches!(rendered, Err(Failure::Exited(PAST_THE_END)))
+            match self.render(input, work, page, cancelled()).await {
+                Ok(_) => Ok(true),
+                Err(Failure::Exited(PAST_THE_END)) => Ok(false),
+                Err(failure) => match failed(&failure) {
+                    // The page is there and cannot be rendered.
+                    Page::Skipped => Ok(true),
+                    stop => Err(stop),
+                },
+            }
         })
     }
 }

@@ -26,6 +26,7 @@ use stube_files::scan_text::{self, Scanned, Status};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, ModuleCtx};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const LETTER: &[u8] = include_bytes!("../testdata/pdf/scan-letter.pdf");
@@ -94,6 +95,8 @@ async fn a_row_is_held_per_household_and_hash() {
 struct Pages {
     /// The pages asked for, as their content, and past the end as `""`.
     read: Mutex<Vec<String>>,
+    /// The server is shut down while it looks for a page past the limit.
+    stopped_at_the_check: bool,
 }
 
 fn pages_of(input: &Path) -> Vec<String> {
@@ -131,9 +134,14 @@ impl ReadPage for Pages {
         _: &'a Path,
         page: u32,
         _: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
-    ) -> BoxFuture<'a, bool> {
+    ) -> BoxFuture<'a, Result<bool, Page>> {
         let has = page as usize <= pages_of(input).len();
-        Box::pin(async move { has })
+        let answer = if self.stopped_at_the_check {
+            Err(Page::Cancelled)
+        } else {
+            Ok(has)
+        };
+        Box::pin(async move { answer })
     }
 }
 
@@ -146,6 +154,8 @@ struct World {
     space: Uuid,
     dir: Uuid,
     counts: Counts,
+    /// The turn to read a page, one per server.
+    gate: Arc<Semaphore>,
 }
 
 impl World {
@@ -181,6 +191,7 @@ impl World {
             space,
             dir,
             counts: Counts::default(),
+            gate: Arc::new(Semaphore::new(1)),
         }
     }
 
@@ -220,9 +231,17 @@ impl World {
     async fn run(&self, reader: &dyn ReadPage, budget: Budget) -> Report {
         let cancelled = || -> BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
         let scope = TxScope::for_job(self.home, scan_job::JOB);
-        scan_job::run(&self.ctx, &scope, reader, &cancelled, &self.counts, budget)
-            .await
-            .unwrap()
+        scan_job::run(
+            &self.ctx,
+            &scope,
+            reader,
+            &self.gate,
+            &cancelled,
+            &self.counts,
+            budget,
+        )
+        .await
+        .unwrap()
     }
 
     async fn sql(&self, statement: &'static str) {
@@ -277,6 +296,8 @@ async fn a_scan_is_read_and_its_document_asked_for() {
     let index = w.jobs.of_kind("files.index");
     assert_eq!(index.len(), 1);
     assert!(index[0].payload.contains(&id.to_string()));
+    // A waiting job may read the row before these words are committed.
+    assert_eq!(index[0].dedup_key, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -299,6 +320,49 @@ async fn a_protected_or_encrypted_file_is_never_read() {
     let report = w.run(&reader, Budget::RUN).await;
 
     assert_eq!(report.finished, Vec::<Status>::new());
+    assert!(reader.read.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_encrypted_scan_is_never_rendered() {
+    const ENCRYPTED: &[u8] = include_bytes!("../testdata/pdf/owner-scan.pdf");
+    let w = World::new().await;
+    // The first version of the PDF reader recorded it as a scan.
+    let hash = w.blobs.store([5; 32], ENCRYPTED, Some("application/pdf"));
+    w.node("Vertrag.pdf", &hash, content_text::Status::NoText)
+        .await;
+    let reader = Pages::default();
+
+    w.run(&reader, Budget::RUN).await;
+
+    assert!(reader.read.lock().unwrap().is_empty());
+    assert_eq!(w.stored(&hash).await, Some(row("protected", "")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_in_a_trashed_folder_is_not_read_and_loses_its_text() {
+    let w = World::new().await;
+    let old = w.scan("alt.pdf", "Zaunpfosten").await;
+    w.run(&Pages::default(), Budget::RUN).await;
+    let new = w.scan("neu.pdf", "Hecke").await;
+    // Two levels up: the files' own folder keeps no mark.
+    let mut tx = begin(w.db.db(), w.home).await;
+    let inner = folder(&mut tx, w.space, w.dir, "Innen").await;
+    sqlx::query("UPDATE m_files.nodes SET parent_id = $1 WHERE kind = 'file'")
+        .bind(inner)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    w.sql("UPDATE m_files.nodes SET trashed_at = now() WHERE name = 'Belege'")
+        .await;
+    let reader = Pages::default();
+
+    let report = w.run(&reader, Budget::RUN).await;
+
+    assert_eq!(report.swept, 1);
+    assert_eq!(w.stored(&old).await, None);
+    assert_eq!(w.stored(&new).await, None);
     assert!(reader.read.lock().unwrap().is_empty());
 }
 
@@ -357,6 +421,163 @@ async fn pages_past_the_limit_end_as_partial() {
     };
     w.run(&reader, budget).await;
     assert_eq!(w.stored(&slow).await.unwrap(), row("partial", "erste"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_while_looking_past_the_limit_stores_nothing() {
+    let w = World::new().await;
+    let long = w.scan("lang.pdf", "eins|zwei").await;
+    let reader = Pages {
+        stopped_at_the_check: true,
+        ..Pages::default()
+    };
+    // At the page limit, and at the time limit.
+    for budget in [
+        Budget {
+            pages: 2,
+            ..Budget::RUN
+        },
+        Budget {
+            file_time: Duration::ZERO,
+            ..Budget::RUN
+        },
+    ] {
+        let report = w.run(&reader, budget).await;
+
+        assert!(report.more);
+        assert_eq!(report.finished, Vec::<Status>::new());
+        assert_eq!(w.stored(&long).await, None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_household_with_nothing_to_read_takes_no_turn() {
+    let mut w = World::new().await;
+    // Somebody else has the turn and keeps it.
+    w.gate = Arc::new(Semaphore::new(0));
+
+    let report = tokio::time::timeout(
+        Duration::from_secs(5),
+        w.run(&Pages::default(), Budget::RUN),
+    )
+    .await
+    .expect("nothing to read, nothing to wait for");
+
+    assert!(!report.more);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_waited_too_long_for_its_turn_leaves_the_file() {
+    let mut w = World::new().await;
+    w.gate = Arc::new(Semaphore::new(0));
+    let hash = w.scan("a.pdf", "Zaunpfosten").await;
+    let budget = Budget {
+        wait: Duration::from_millis(50),
+        ..Budget::RUN
+    };
+
+    let report = w.run(&Pages::default(), budget).await;
+
+    assert!(report.more && !report.paused);
+    assert_eq!(w.stored(&hash).await, None);
+}
+
+/// Lets somebody else ask for the turn while page 1 is read, and writes down who did what.
+#[derive(Debug)]
+struct Waiting {
+    pages: Pages,
+    gate: Arc<Semaphore>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl ReadPage for Waiting {
+    fn read<'a>(
+        &'a self,
+        input: &'a Path,
+        work: &'a Path,
+        page: u32,
+        cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    ) -> BoxFuture<'a, Page> {
+        Box::pin(async move {
+            assert_eq!(self.gate.available_permits(), 0, "a page is read in turn");
+            self.log.lock().unwrap().push(format!("page {page}"));
+            if page == 1 {
+                let (gate, log) = (self.gate.clone(), self.log.clone());
+                tokio::spawn(async move {
+                    let _turn = gate.acquire().await.unwrap();
+                    log.lock().unwrap().push("another household".to_owned());
+                });
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            self.pages.read(input, work, page, cancelled).await
+        })
+    }
+
+    fn has_page<'a>(
+        &'a self,
+        input: &'a Path,
+        work: &'a Path,
+        page: u32,
+        cancelled: &'a (dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    ) -> BoxFuture<'a, Result<bool, Page>> {
+        self.pages.has_page(input, work, page, cancelled)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_household_gets_its_turn_between_two_pages() {
+    let w = World::new().await;
+    w.scan("a.pdf", "eins|zwei").await;
+    let reader = Waiting {
+        pages: Pages::default(),
+        gate: w.gate.clone(),
+        log: Arc::default(),
+    };
+
+    w.run(&reader, Budget::RUN).await;
+
+    let log = reader.log.lock().unwrap().clone();
+    assert_eq!(log[..3], ["page 1", "another household", "page 2"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_for_a_turn_does_not_count_towards_the_time_of_a_file() {
+    let w = World::new().await;
+    let hash = w.scan("a.pdf", "eins|zwei").await;
+    let turn = w.gate.clone().acquire_owned().await.unwrap();
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        drop(turn);
+    });
+    let budget = Budget {
+        file_time: Duration::from_secs(1),
+        ..Budget::RUN
+    };
+
+    w.run(&Pages::default(), budget).await;
+
+    release.await.unwrap();
+    assert_eq!(w.stored(&hash).await, Some(row("read", "eins zwei")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_run_at_a_time_reads_the_scans_of_a_household() {
+    let w = World::new().await;
+    w.scan("a.pdf", "Zaunpfosten").await;
+    let turn = w.gate.clone().acquire_owned().await.unwrap();
+    let reader = Pages::default();
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // The next minute's run, while the first still waits for its turn.
+        let report = w.run(&reader, Budget::RUN).await;
+        drop(turn);
+        report
+    };
+
+    let (first, second) = tokio::join!(w.run(&reader, Budget::RUN), second);
+
+    assert_eq!(first.finished, vec![Status::Read]);
+    assert_eq!(second.finished, Vec::<Status>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -507,6 +728,24 @@ async fn nothing_of_the_page_reaches_the_log() {
         !log.contains("Zaunpfosten") && !log.contains("4711"),
         "{log}"
     );
+}
+
+#[tokio::test]
+async fn a_shutdown_during_the_check_is_not_an_answer() {
+    let mut config = FilesConfig::default();
+    config.sandbox_runner_path =
+        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-launcher.sh"));
+    config.pdftoppm_path = Some("/bin/sh".into());
+    config.tesseract_path = Some("/bin/sh".into());
+    let reader = SandboxReader::from_config(&config).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source.pdf");
+    std::fs::write(&input, LETTER).unwrap();
+    let shut_down = || -> BoxFuture<'static, ()> { Box::pin(std::future::ready(())) };
+
+    let has = reader.has_page(&input, dir.path(), 31, &shut_down).await;
+
+    assert_eq!(has, Err(Page::Cancelled));
 }
 
 // The tests below need a Linux kernel with Landlock, `stube-photos-sandbox` (point

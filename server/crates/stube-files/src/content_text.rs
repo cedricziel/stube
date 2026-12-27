@@ -8,7 +8,7 @@ use uuid::Uuid;
 /// The version of the extractor and of how its output is cleaned. Raise it when the stored
 /// text would come out different: every row below it is made again, and keeps its old text
 /// until the new arrives.
-pub const EXTRACTOR_VERSION: i16 = 1;
+pub const EXTRACTOR_VERSION: i16 = 2;
 
 const _: () = assert!(
     EXTRACTOR_VERSION > 0 && EXTRACTOR_VERSION < 16,
@@ -28,7 +28,7 @@ pub enum Status {
     Text,
     /// Only whitespace: a scan, an image or an empty page.
     NoText,
-    /// The file needs a password or forbids reading its text.
+    /// The file is encrypted, or forbids reading its text.
     Protected,
     /// The extractor hit its time, memory or output limit.
     TooBig,
@@ -56,6 +56,20 @@ impl Status {
         }
     }
 }
+
+/// Names `gone`, the nodes in the trash and everything below them, for the query that follows.
+/// Only the trashed node itself carries the mark.
+macro_rules! with_gone {
+    () => {
+        "WITH RECURSIVE gone AS ( \
+           SELECT id FROM m_files.nodes \
+           WHERE household_id = core.current_household() AND trashed_at IS NOT NULL \
+           UNION \
+           SELECT b.id FROM m_files.nodes b JOIN gone g ON b.parent_id = g.id \
+           WHERE b.household_id = core.current_household()) "
+    };
+}
+pub(crate) use with_gone;
 
 /// A file content that has no current row.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -204,20 +218,21 @@ pub async fn pending_at(
     limit: i64,
     version: i16,
 ) -> Result<Vec<Pending>, Problem> {
-    sqlx::query_as(
+    sqlx::query_as(concat!(
+        with_gone!(),
         "SELECT n.blob_hash, max(n.size) AS size FROM m_files.nodes n \
          LEFT JOIN m_files.content_text c \
            ON c.household_id = n.household_id AND c.blob_hash = n.blob_hash \
          WHERE n.household_id = core.current_household() AND n.kind = 'file' \
-           AND n.origin = 'managed' AND n.trashed_at IS NULL \
+           AND n.origin = 'managed' AND n.id NOT IN (SELECT id FROM gone) \
            AND n.media_type = 'application/pdf' AND n.blob_hash IS NOT NULL \
            AND n.size BETWEEN 1 AND $1 \
            AND (c.blob_hash IS NULL \
                 OR ((c.status = 'later' OR c.extractor_version < $2) \
                     AND (c.retry_after IS NULL OR c.retry_after <= clock_timestamp()))) \
          GROUP BY n.blob_hash, c.blob_hash \
-         ORDER BY (c.blob_hash IS NOT NULL), max(n.modified_at) DESC, n.blob_hash LIMIT $3",
-    )
+         ORDER BY (c.blob_hash IS NOT NULL), max(n.modified_at) DESC, n.blob_hash LIMIT $3"
+    ))
     .bind(MAX_PDF_BYTES)
     .bind(version)
     .bind(limit)
@@ -232,12 +247,13 @@ pub async fn pending_at(
 ///
 /// The database refuses.
 pub async fn holders(tx: &mut HouseholdTx, hash: &[u8]) -> Result<Vec<(Uuid, i64)>, Problem> {
-    sqlx::query_as(
+    sqlx::query_as(concat!(
+        with_gone!(),
         "SELECT id, version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND kind = 'file' \
-           AND origin = 'managed' AND trashed_at IS NULL AND blob_hash = $1 \
-         ORDER BY id",
-    )
+           AND origin = 'managed' AND id NOT IN (SELECT id FROM gone) AND blob_hash = $1 \
+         ORDER BY id"
+    ))
     .bind(hash)
     .fetch_all(tx.conn())
     .await
@@ -250,17 +266,18 @@ pub async fn holders(tx: &mut HouseholdTx, hash: &[u8]) -> Result<Vec<(Uuid, i64
 ///
 /// The database refuses.
 pub async fn sweep(tx: &mut HouseholdTx, limit: i64) -> Result<u64, Problem> {
-    let result = sqlx::query(
+    let result = sqlx::query(concat!(
+        with_gone!(),
         "DELETE FROM m_files.content_text c USING ( \
            SELECT t.blob_hash FROM m_files.content_text t \
            WHERE t.household_id = core.current_household() \
              AND NOT EXISTS (SELECT 1 FROM m_files.nodes n \
                              WHERE n.household_id = t.household_id AND n.blob_hash = t.blob_hash \
                                AND n.kind = 'file' AND n.origin = 'managed' \
-                               AND n.trashed_at IS NULL) \
-           LIMIT $1) gone \
-         WHERE c.household_id = core.current_household() AND c.blob_hash = gone.blob_hash",
-    )
+                               AND n.id NOT IN (SELECT id FROM gone)) \
+           LIMIT $1) lost \
+         WHERE c.household_id = core.current_household() AND c.blob_hash = lost.blob_hash"
+    ))
     .bind(limit)
     .execute(tx.conn())
     .await

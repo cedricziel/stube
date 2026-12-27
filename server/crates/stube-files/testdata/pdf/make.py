@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerates the PDF fixtures of the PDF text search tests (synthetic content only).
 
-    python3 make.py             # needs qpdf for protected.pdf, pdftoppm for the scans
+    python3 make.py             # needs qpdf for the encrypted files, pdftoppm for the scans
     python3 make.py --set DIR   # writes the wider set the OCR measurements use
 
 text.pdf        a text layer: "Zaunpfosten" and a sentence around it
@@ -9,6 +9,9 @@ umlauts.pdf     German umlauts and sharp s in a non-embedded standard font (WinA
 hyphen.pdf      a word hyphenated at the end of a line: Nebenkosten- / abrechnung
 scan.pdf        one page that is only an image: no text layer
 protected.pdf   needs a password to open
+owner-open.pdf      encrypted, opens without a password, everything allowed
+owner-nocopy.pdf    encrypted, opens without a password, copying denied
+owner-scan.pdf      a scanned letter, encrypted like owner-open.pdf
 scan-letter.pdf     a scanned German letter, "Zaunpfosten" among its printed words
 scan-sideways.pdf   the same letter scanned lying on its side
 scan-english.pdf    a scanned English statement
@@ -222,9 +225,18 @@ open("hyphen.pdf", "wb").write(
     text_page([b"Die Nebenkosten-", b"abrechnung kommt im Mai.", b"Die E-", b"Mail kommt nicht."])
 )
 open("scan.pdf", "wb").write(scan_page())
-open("plain-for-protection.pdf", "wb").write(text_page([b"Geheimer Satz Kaution 4711"]))
-subprocess.run(
-    ["qpdf", "--encrypt", "user-pw-4711", "owner-pw-4711", "256", "--", "plain-for-protection.pdf", "protected.pdf"],
-    check=True,
-)
-os.remove("plain-for-protection.pdf")
+def encrypt(name, plain, user_password, *restrictions):
+    open("plain-for-protection.pdf", "wb").write(plain)
+    subprocess.run(
+        ["qpdf", "--encrypt", user_password, "owner-pw-4711", "256", *restrictions]
+        + ["--", "plain-for-protection.pdf", name],
+        check=True,
+    )
+    os.remove("plain-for-protection.pdf")
+
+
+secret = text_page([b"Geheimer Satz Kaution 4711"])
+encrypt("protected.pdf", secret, "user-pw-4711")
+encrypt("owner-open.pdf", secret, "")
+encrypt("owner-nocopy.pdf", secret, "", "--extract=n")
+encrypt("owner-scan.pdf", scanned(LETTER), "")
