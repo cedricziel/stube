@@ -371,3 +371,10 @@ final class LibraryOpenUnsupported implements Exception {
   @override
   String toString() => 'LibraryOpenUnsupported';
 }
+
+/// A library that can say cheaply, without reading every item, whether it changed.
+abstract interface class ChangeStampSource implements LibrarySource {
+  /// A value that differs once an item was added, removed or edited, or an album of [albums]
+  /// gained or lost one. Null when it cannot tell.
+  Future<String?> changeStamp(Set<String> albums);
+}

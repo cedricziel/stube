@@ -14,7 +14,16 @@ import 'native_uploads.dart';
 /// offset, which the uploader already handles.
 final class QuiescedResumableUploader implements ResumableUploader {
   /// Wraps [inner] for the account [accountKey]; [uploads] is the system's sessions.
-  QuiescedResumableUploader(this._inner, this._uploads, this._accountKey);
+  QuiescedResumableUploader(
+    this._inner,
+    this._uploads,
+    this._accountKey, {
+    this.leaveRunning = false,
+  });
+
+  /// For a run nobody asked for: an item the system is sending is left to it, so that leaving
+  /// the app never leaves less going than before. An unreadable journal leaves every item.
+  final bool leaveRunning;
 
   final ResumableUploader _inner;
   final NativeUploads _uploads;
@@ -33,6 +42,9 @@ final class QuiescedResumableUploader implements ResumableUploader {
     PresenceChecked? presence,
     void Function(int bytes)? onProgress,
   }) async {
+    if (leaveRunning && await _systemSends(itemKey)) {
+      return const UploadFailed(UploadFailureKind.handedOver);
+    }
     if (!await _quiet(itemKey)) {
       return const UploadFailed(UploadFailureKind.busy);
     }
@@ -52,6 +64,15 @@ final class QuiescedResumableUploader implements ResumableUploader {
     Iterable<String> blake3, {
     Future<void>? cancel,
   }) => _inner.checkPresence(blake3, cancel: cancel);
+
+  Future<bool> _systemSends(String itemKey) async {
+    try {
+      return (await _uploads.list(_accountKey))
+          .any((chunk) => chunk.itemKey == itemKey && chunk.running);
+    } on Object {
+      return true;
+    }
+  }
 
   Future<bool> _quiet(String itemKey) async {
     final List<NativeChunk> mine;

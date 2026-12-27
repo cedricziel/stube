@@ -40,7 +40,8 @@ final class PhotoManagerPlatform
     implements
         ListingPhotoLibraryPlatform,
         AlbumPhotoLibraryPlatform,
-        SharedAlbumPhotoLibraryPlatform {
+        SharedAlbumPhotoLibraryPlatform,
+        StampingPhotoLibraryPlatform {
   /// The system photo library.
   const PhotoManagerPlatform({this.titleLookup, this.kit = const PhotoKit()});
 
@@ -61,7 +62,10 @@ final class PhotoManagerPlatform
   /// Every photo and video, whatever its dates, size or duration. A new group
   /// per call: the plugin stamps "now" into its date conditions when it is
   /// built, and a kept instance would carry that moment forever.
-  static FilterOptionGroup _filter({bool titles = true}) {
+  static FilterOptionGroup _filter({
+    bool titles = true,
+    OrderOptionType order = OrderOptionType.createDate,
+  }) {
     final anyDate = DateTimeCond.def().copyWith(ignore: true);
     const anySize = SizeConstraint(ignoreSize: true);
     return FilterOptionGroup(
@@ -76,7 +80,7 @@ final class PhotoManagerPlatform
       ),
       createTimeCond: anyDate,
       updateTimeCond: anyDate,
-      orders: const [OrderOption(type: OrderOptionType.createDate)],
+      orders: [OrderOption(type: order)],
     );
   }
 
@@ -227,6 +231,21 @@ final class PhotoManagerPlatform
       PermissionState.authorized => PlatformPermission.authorized,
       PermissionState.limited => PlatformPermission.limited,
     };
+  }
+
+  @override
+  Future<String> newestChange() async {
+    final paths = await PhotoManager.getAssetPathList(
+      onlyAll: true,
+      type: RequestType.common,
+      filterOption: _filter(titles: false, order: OrderOptionType.updateDate),
+    );
+    if (paths.isEmpty) return '0';
+    final count = await paths.first.assetCountAsync;
+    if (count == 0) return '0';
+    final newest = await paths.first.getAssetListRange(start: 0, end: 1);
+    return '$count:${newest.firstOrNull?.id}:'
+        '${newest.firstOrNull?.modifiedDateSecond}';
   }
 
   @override

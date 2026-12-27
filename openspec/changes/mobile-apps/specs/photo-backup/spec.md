@@ -263,7 +263,7 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 
 ### Requirement: Opening the app backs up on an iPhone
 
-With automatic backup on, the app on an iPhone SHALL start the run an automatic backup makes when it is opened and when it returns to the front, under the same switch, consent, network, charging and battery rules. It SHALL start it after the first frame, only for a signed-in account whose backup is set up, and SHALL NOT ask the person for anything to do so. The open app SHALL send this run's uploads itself; leaving the app SHALL end it, and the system's background runs take up the rest.
+With automatic backup on, the app on an iPhone SHALL start the run an automatic backup makes when it is opened and when it returns to the front, under the same rules, after the first frame and without asking the person for anything. The open app SHALL send this run's uploads itself, SHALL leave an item the system is sending to the system, and SHALL say that a backup is going while it goes.
 
 #### Scenario: Opening with automatic backup on
 
@@ -289,6 +289,21 @@ With automatic backup on, the app on an iPhone SHALL start the run an automatic 
 
 - **WHEN** the person presses "Back up now" while the run that opening started goes
 - **THEN** that run ends and the person's run starts
+
+#### Scenario: A transfer the system has is left alone
+
+- **WHEN** the person opens Photos while iOS is sending an item an earlier run handed over, and leaves again
+- **THEN** that transfer was never cancelled, other items are sent, and one the system has finished is added to Files
+
+#### Scenario: The run is seen
+
+- **WHEN** the run that opening started is sending
+- **THEN** the pill and the Backup screen say it is backing up, and show what came of it when it ends, without a press
+
+#### Scenario: Nothing new
+
+- **WHEN** Photos is opened with nothing waiting and nothing added, removed or edited since the last such run
+- **THEN** the app asks the library only for its size and its latest change, and sends nothing to the server
 
 #### Scenario: The run ends with what allowed it
 

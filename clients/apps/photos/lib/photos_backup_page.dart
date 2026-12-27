@@ -134,6 +134,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _runStates = widget.backup?.launcher.states.listen(_runChanged);
     widget.backup?.startWait.addListener(_startWaitChanged);
     widget.backup?.endsWhenLeft.addListener(_leavingChanged);
+    widget.backup?.openRunning.addListener(_openRunChanged);
     if (widget.backup?.automatic case final automatic?) {
       automatic.on.addListener(_leavingChanged);
       automatic.scheduleFailure.addListener(_leavingChanged);
@@ -194,6 +195,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _choiceNotice when _automaticOn => _choiceNoticeAutomatic,
     final notice => notice,
   };
+
+  // A backup that goes again answers the notice about the one that ended.
+  void _openRunChanged() {
+    if (!mounted || !(widget.backup?.openRunning.value ?? false)) return;
+    if (_notice == _choiceNotice || _notice == _leftNotice) {
+      setState(() => _notice = null);
+    }
+  }
 
   void _leavingChanged() {
     if (mounted) setState(() {});
@@ -652,6 +661,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     unawaited(_runStates?.cancel());
     widget.backup?.startWait.removeListener(_startWaitChanged);
     widget.backup?.endsWhenLeft.removeListener(_leavingChanged);
+    widget.backup?.openRunning.removeListener(_openRunChanged);
     widget.backup?.automatic?.on.removeListener(_leavingChanged);
     widget.backup?.automatic?.scheduleFailure.removeListener(_leavingChanged);
     final route = _setupRoute;

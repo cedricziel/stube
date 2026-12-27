@@ -29,7 +29,7 @@ import 'photo_library_platform.dart';
 /// A library that changes between pages can repeat or skip an asset; both are
 /// harmless because a scan is idempotent and the next one catches up.
 final class PhotoManagerLibrarySource
-    implements LibraryAlbumSource, SharedAlbumSource {
+    implements LibraryAlbumSource, SharedAlbumSource, ChangeStampSource {
   /// A source over [platform] that reads [pageSize] assets at a time.
   PhotoManagerLibrarySource(this._platform, {this.pageSize = 200, this.content})
     : assert(pageSize > 0, 'pageSize must be positive');
@@ -57,6 +57,26 @@ final class PhotoManagerLibrarySource
       PlatformPermission.restricted => LibraryAccess.restricted,
       PlatformPermission.notDetermined => LibraryAccess.notDetermined,
     };
+  }
+
+  @override
+  Future<String?> changeStamp(Set<String> albums) async {
+    final platform = _platform;
+    if (platform is! StampingPhotoLibraryPlatform) return null;
+    final granted = await access();
+    if (granted != LibraryAccess.full && granted != LibraryAccess.limited) {
+      return null;
+    }
+    try {
+      final counts = <String>[
+        if (albums.isNotEmpty)
+          for (final album in [...await this.albums(), ...await sharedAlbums()])
+            if (albums.contains(album.id)) '${album.id}:${album.count}',
+      ]..sort();
+      return [granted.name, await platform.newestChange(), ...counts].join('|');
+    } on Object {
+      return null;
+    }
   }
 
   @override

@@ -20,7 +20,6 @@ import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_news.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
-import 'backup/first_run_launcher.dart' show FirstRunPhase;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/native_account_cleanup.dart';
 import 'backup/native_uploads.dart';
@@ -1339,6 +1338,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_imports?.dispose());
     _imports = null;
     _retireBackup();
+    _openRunChanges.dispose();
     _importsOffer.dispose();
     _recoveryOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
@@ -3409,6 +3409,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           tasks: _tasks,
           offerAutomatic: widget.offerAutomaticBackup,
         );
+    made.openRunning.addListener(_openRunChanged);
     _backup = made;
     _backupSession = session;
     return made;
@@ -3427,6 +3428,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final old = _backup;
     _backup = null;
     _backupSession = null;
+    old?.openRunning.removeListener(_openRunChanged);
     if (old != null) unawaited(old.close());
   }
 
@@ -3636,9 +3638,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         backup: backup,
         overdueNotice: OverdueBackupNotice(
           read: () => _readOverdueBackup(session),
-          changes: backup?.launcher.states.where(
-            (state) => state.phase == FirstRunPhase.ended,
-          ),
+          changes: backup?.runEnds,
           choice: backup?.automatic?.on,
         ),
       ),
@@ -3671,7 +3671,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   bool _backupRunning(AccountSession session) =>
       identical(_backupSession, session) &&
-      (_backup?.launcher.running ?? false);
+      ((_backup?.launcher.running ?? false) ||
+          (_backup?.openRunning.value ?? false));
+
+  // Counts the starts and ends of the runs that opening makes, for the pill to read again.
+  final _openRunChanges = ValueNotifier<int>(0);
+
+  void _openRunChanged() => _openRunChanges.value++;
 
   Future<BackupSummary?> _readBackupSummary(AccountSession session) async {
     final services = _services;
@@ -4377,6 +4383,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                   key: ObjectKey(session),
                   read: () => _readBackupSummary(session),
                   running: () => _backupRunning(session),
+                  changes: _openRunChanges,
                   onOpen: () => _openBackup(session),
                   now: widget.now ?? DateTime.now,
                 ),

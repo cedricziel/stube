@@ -621,3 +621,4 @@ Requires: photos-album-leave-household group 1
 ## 57. Photos app: opening backs up on an iPhone (scope `app-photos`)
 
 - [x] 57.1 With automatic backup on, opening Photos or returning to it starts the automatic run in the open app: at most once a minute, never beside another run, "Back up now" first. Failing tests `apps/photos/test/photos_backup_on_open_test.dart`, `opening and returning to the app back up on an iPhone`, `opening the app starts nothing on Android`.
+- [x] 57.2 Leave what the system is sending, show the run in the pill and the Backup screen, and do not read an unchanged library. Failing tests `opening and leaving never cancels what the system sends`, `is shown as going, and its end by itself`, `reads again at once when a run starts or ends`, `opening does not read the library`, `apps/photos/test/backup/library_change_stamp_test.dart`.

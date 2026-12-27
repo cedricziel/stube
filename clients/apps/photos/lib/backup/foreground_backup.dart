@@ -276,7 +276,8 @@ final class ForegroundBackup {
   final NativeUploads? nativeUploads;
 
   /// Whether a scheduled run hands its chunks to [nativeUploads]. A run in the open app sends
-  /// them itself, so that what it sends is added to Files before it ends.
+  /// them itself, so that what it sends is added to Files before it ends, and leaves alone what
+  /// the system is sending.
   final bool handOver;
 
   /// A clock for the run, for tests.
@@ -440,7 +441,12 @@ final class ForegroundBackup {
           );
           if (handoff != null) return NativeHandoffUploader(inner, handoff);
           if (native != null) {
-            return QuiescedResumableUploader(inner, native, accountKey);
+            return QuiescedResumableUploader(
+              inner,
+              native,
+              accountKey,
+              leaveRunning: !handOver,
+            );
           }
           return inner;
         },

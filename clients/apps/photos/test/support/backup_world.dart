@@ -60,7 +60,7 @@ LibraryAsset backupWorldPhoto(String id) => LibraryAsset(
 
 /// A library with bytes. It counts the enumerations that are open at once, so a test can say that
 /// two runs never read side by side, and can hold the read of an item.
-final class WorldLibrary implements LibraryAlbumSource {
+final class WorldLibrary implements LibraryAlbumSource, ChangeStampSource {
   WorldLibrary(this.items);
 
   List<LibraryAsset> items;
@@ -106,6 +106,13 @@ final class WorldLibrary implements LibraryAlbumSource {
 
   @override
   Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
+
+  @override
+  Future<String?> changeStamp(Set<String> albums) async => [
+    for (final item in items)
+      '${item.localId}@${item.modifiedAt.millisecondsSinceEpoch}',
+    for (final id in albums) '$id:${members[id]?.length}',
+  ].join('|');
 
   @override
   Future<LibraryAsset?> named(String localId) async =>
