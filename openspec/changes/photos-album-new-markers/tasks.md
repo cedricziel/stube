@@ -11,9 +11,8 @@ Requires: photos-album-new-markers group 1
 
 - [x] 2.1 Mark albums in "My albums" and "Shared with me", count the new ones on the latter's switch, and mark an album seen once its photos are shown; prove with the module's web tests.
 - [x] 2.2 Keep an open window current on return and every 30 or 60 s, one check at a time for the app; prove with `fresh.test.ts`, `refresh.test.ts` and `album-photos-refresh.test.ts`.
-- [x] 2.4 Mark the new photos inside an album and say their number in its header for the length of a visit; prove with `albums::tests::an_album_marks_as_many_photos_as_the_list_counts`, `a_visit_keeps_its_marks_after_the_album_is_seen`, `a_new_since_that_is_no_past_time_is_refused`, `album-new-inside.test.ts` and `album-header-phone.browser.test.ts`.
-
 - [x] 2.3 Mark the member's own albums in the sidebar, and count the albums with something new on the "My albums" switch and the section bar; prove with `the_sidebar_says_how_many_are_new_on_your_own_album_and_keeps_the_order`, `the_my_albums_switch_counts_your_albums_with_something_new_beyond_the_loaded_page`, `seeing_your_album_takes_it_out_of_the_switch_count` and `the_albums_entry_says_how_many_albums_have_something_new`
+- [x] 2.4 Mark the new photos inside an album and say their number in its header for the length of a visit; prove with `albums::tests::an_album_marks_as_many_photos_as_the_list_counts`, `a_visit_keeps_its_marks_after_the_album_is_seen`, `a_new_since_that_is_no_past_time_is_refused`, `album-new-inside.test.ts` and `album-header-phone.browser.test.ts`.
 
 ## 3. The apps show it (scope `app-photos`)
 

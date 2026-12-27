@@ -361,7 +361,7 @@ export async function markSeen(api: ApiAccess, id: string, through: string, sign
 }
 
 /** What an album's tile says about what the caller has not seen, or null. */
-export const newLabel = (album: AlbumSummary): string | null => {
+export const newLabel = (album: Pick<AlbumSummary, "never_opened" | "new_count">): string | null => {
   if (album.never_opened) return "New";
   const count = album.new_count ?? 0;
   if (count < 1) return null;
@@ -943,13 +943,8 @@ export function totalsLine(totals: AlbumTotals | null, locale: string): string {
 
 /** `contents` followed by what of the album is new to the member. */
 export function withNews(contents: string, totals: AlbumTotals | null): string {
-  const count = totals?.new ?? 0;
-  const news = totals?.never_opened
-    ? "New"
-    : count > 0
-      ? `${count > 99 ? "99+" : String(count)}${NBSP}new`
-      : "";
-  return [contents, news].filter(Boolean).join(`${NBSP}· `);
+  const news = totals && newLabel({ never_opened: totals.never_opened ?? false, new_count: totals.new ?? 0 });
+  return [contents, news?.replace(" ", NBSP)].filter(Boolean).join(`${NBSP}· `);
 }
 
 /** [`totalsLine`] of a whole album's items. */
