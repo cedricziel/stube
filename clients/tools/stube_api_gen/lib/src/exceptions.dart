@@ -96,6 +96,11 @@ const Map<String, GeneratorException> generatorExceptions = {
     {GeneratorGap.mixedSuccessResponses},
     '2026-12-13: 202 (PurgeAccepted) and 204 (no body) differ; the method is typed by the first success response only.',
   ),
+  'deleteCalendarEvent': GeneratorException(
+    {GeneratorGap.unsupportedHeader},
+    'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Calendar page sends both itself.',
+    omitMethod: true,
+  ),
   'updateNode': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     '2026-12-13: Files declares If-Match without returning an ETag, so the client has no validator to send; remove this when updateNode documents an ETag.',

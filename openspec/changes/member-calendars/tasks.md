@@ -18,9 +18,9 @@ About 480 lines. A member's phone appointments arrive and stay unchanged.
 
 About 380 lines. People can remove what they no longer need, on the phone too.
 
-- [ ] 2.1 Start with `phone_deletes_with_the_current_etag` and `stale_or_denied_delete_keeps_the_event`. Add `DELETE` to CalDAV.
-- [ ] 2.2 Start with `delete_event_parity` and `retried_delete_answers_once`. Add REST and `calendar_delete_event` for a whole event.
-- [ ] 2.3 Start with "asks before deleting and restores the list on failure". Add Delete to the web list.
+- [x] 2.1 Start with `phone_deletes_with_the_current_etag` and `stale_or_denied_delete_keeps_the_event`. Add `DELETE` to CalDAV.
+- [x] 2.2 Start with `delete_event_parity` and `retried_delete_answers_once`. Add REST and `calendar_delete_event` for a whole event.
+- [x] 2.3 Start with "asks before deleting and restores the list on failure". Add Delete to the web list.
 
 ## 3. Work out the days of an event
 

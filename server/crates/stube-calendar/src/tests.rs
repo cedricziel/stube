@@ -173,6 +173,37 @@ async fn stale_edit_keeps_newer_bytes() {
 }
 
 #[tokio::test]
+async fn only_members_of_the_household_delete_an_event() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let home = homes.create("Home").await.unwrap().id;
+    let other = homes.create("Other").await.unwrap().id;
+    let module = Calendar::default();
+    module.start(ctx.clone()).await.unwrap();
+    let id = Uuid::now_v7();
+    let mut store = Store::open(&ctx, &user(home, Role::Member), true)
+        .await
+        .unwrap();
+    let tag = store.put(id, None, PICKUP).await.unwrap();
+    store.commit().await.unwrap();
+    let args = json!({"id":format!("stube:calendar:event:{id}"),"if_match":format!("\"{tag}\"")});
+    for (who, status) in [
+        (user(home, Role::Guest), 403),
+        (user(other, Role::Member), 404),
+    ] {
+        let caller = call(who);
+        let refused = module.call_tool(&caller, "delete_event", args.clone());
+        assert_eq!(refused.await.unwrap_err().status(), status);
+    }
+    let mut store = Store::open(&ctx, &user(home, Role::Member), true)
+        .await
+        .unwrap();
+    assert_eq!(store.get(id).await.unwrap().unwrap().0, tag);
+    store.delete(id, tag).await.unwrap();
+    assert!(store.get(id).await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn token_scope_cannot_be_upgraded_by_membership() {
     let (db, ctx) = setup().await;
     let h = Households::new(db.db().clone())

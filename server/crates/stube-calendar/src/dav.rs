@@ -41,8 +41,12 @@ async fn handle(
     if principal.kind() != PrincipalKind::User {
         return Status::FORBIDDEN.into_response();
     }
-    let write = method == Method::PUT;
-    let limit = if write { stube_ical::MAX_BYTES } else { 4096 };
+    let write = matches!(method, Method::PUT | Method::DELETE);
+    let limit = if method == Method::PUT {
+        stube_ical::MAX_BYTES
+    } else {
+        4096
+    };
     let Ok(bytes) = to_bytes(body, limit).await else {
         return Status::PAYLOAD_TOO_LARGE.into_response();
     };
@@ -55,13 +59,14 @@ async fn handle(
             Status::NO_CONTENT,
             [
                 ("dav", "1, calendar-access"),
-                ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT"),
+                ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT, DELETE"),
             ],
         )
             .into_response()),
         "PROPFIND" => find(&mut store, uri.path(), &headers, &bytes).await,
         "REPORT" if uri.path() == COLLECTION => report::report(&mut store, &bytes).await,
         "PUT" => upload(&mut store, uri.path(), &headers, matching, &bytes).await,
+        "DELETE" => remove(&mut store, uri.path(), &headers, matching).await,
         "GET" | "HEAD" => {
             download(
                 &mut store,
@@ -341,6 +346,28 @@ async fn upload(
         }
         Err(e) => Err(e.status()),
     }
+}
+
+async fn remove(
+    store: &mut Store,
+    path: &str,
+    headers: &HeaderMap,
+    matching: IfMatch,
+) -> Result<Response, Status> {
+    if matches!(path, HOME | ME | COLLECTION) {
+        return Err(Status::FORBIDDEN);
+    }
+    let href = resource(path).ok_or(Status::NOT_FOUND)?;
+    let mut tags = headers.get_all(http::header::IF_MATCH).iter();
+    if tags.next().and_then(ETag::parse).is_none() || tags.next().is_some() {
+        return Err(Status::PRECONDITION_REQUIRED);
+    }
+    // A phone that repeats a deletion after a lost answer learns that nothing is left.
+    let (id, tag, _) = store.lookup(href).await?.ok_or(Status::NOT_FOUND)?;
+    let current = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+    matching.check(&current).map_err(|e| e.status())?;
+    store.delete(id, tag).await.map_err(|e| e.status())?;
+    Ok(Status::NO_CONTENT.into_response())
 }
 
 fn calendar_error(element: &str) -> Response {

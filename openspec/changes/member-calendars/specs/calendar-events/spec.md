@@ -136,6 +136,11 @@ change does not name SHALL keep its bytes.
 - **WHEN** a member deletes the event without `recurrence_id`, or a phone sends `DELETE` with the current ETag
 - **THEN** no day of it remains, and its ID answers 404
 
+#### Scenario: Deletion without access or revision
+
+- **WHEN** a guest, a caller without `calendar:write` or a member of another household deletes an event, or the request names no revision
+- **THEN** REST and MCP answer 403 `urn:stube:problem:forbidden`, 404 `urn:stube:problem:not-found` or 400 `urn:stube:problem:validation`, CalDAV answers 403, 404 or 428, and the event stays
+
 #### Scenario: Changed days would be lost
 
 - **WHEN** a member changes the time or repeat of a series with changed or left-out days

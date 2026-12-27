@@ -161,7 +161,8 @@ For a single member-only collection, Calendar's `Store::open` checks
 guests. Keep the token scope check separate and reauthorize before replay.
 Calendar discovery uses the same member check for GET /events and
 `calendar_list_events`. Return global IDs only. Use the UUID segment for
-the module's REST event path and the complete ID for MCP.
+the module's REST event path and the complete ID for MCP. `Store::delete` serves
+REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision.
 
 ### Connecting a phone
 

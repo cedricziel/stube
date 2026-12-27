@@ -4,7 +4,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     response::Response,
-    routing::{get, put},
+    routing::{delete, get, put},
 };
 use http::{
     HeaderMap, Method,
@@ -65,21 +65,22 @@ async fn read(store: &mut Store, id: Uuid) -> Result<CalendarEvent, Problem> {
     })
 }
 
+/// The revision in a quoted `ETag`. Anything else names no revision of ours.
+fn revision(value: &str) -> Result<Uuid, Problem> {
+    value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .and_then(|tag| tag.parse::<Uuid>().ok().filter(|id| id.to_string() == tag))
+        .ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))
+}
+
 async fn save(
     store: &mut Store,
     id: Uuid,
     expected: Option<&str>,
     source: &str,
 ) -> Result<CalendarRevision, Problem> {
-    let previous = expected.map(|value| {
-        let tag = value.strip_prefix('"')?.strip_suffix('"')?;
-        let parsed = tag.parse::<Uuid>().ok()?;
-        (parsed.to_string() == tag).then_some(parsed)
-    });
-    let previous = match previous {
-        Some(None) => return Err(Problem::core(CoreProblem::PreconditionFailed)),
-        v => v.flatten(),
-    };
+    let previous = expected.map(revision).transpose()?;
     let tag = store.put(id, previous, source).await?;
     Ok(CalendarRevision {
         etag: format!("\"{tag}\""),
@@ -129,6 +130,16 @@ async fn export(
     Ok(Json(event))
 }
 
+fn if_match(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
+    if headers.get_all(IF_MATCH).iter().count() > 1 || headers.contains_key(IF_NONE_MATCH) {
+        return Err(invalid());
+    }
+    headers
+        .get(IF_MATCH)
+        .map(|h| h.to_str().map_err(|_| invalid()))
+        .transpose()
+}
+
 async fn import(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -142,13 +153,7 @@ async fn import(
     let stored = if let Some(Extension(stored)) = replay {
         stored
     } else {
-        if headers.get_all(IF_MATCH).iter().count() > 1 || headers.contains_key(IF_NONE_MATCH) {
-            return Err(invalid());
-        }
-        let expected = headers
-            .get(IF_MATCH)
-            .map(|h| h.to_str().map_err(|_| invalid()))
-            .transpose()?;
+        let expected = if_match(&headers)?;
         let input: CalendarImport = serde_json::from_slice(&body).map_err(|_| invalid())?;
         let revision = save(&mut store, id, expected, &input.ical).await?;
         let response = StoredResponse {
@@ -167,6 +172,39 @@ async fn import(
         response
     };
     store.commit().await?;
+    respond(stored)
+}
+
+async fn remove(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    replay: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let mut store = Store::open(&ctx, &p, true).await?;
+    let stored = if let Some(Extension(stored)) = replay {
+        stored
+    } else {
+        let expected = if_match(&headers)?.ok_or_else(invalid)?;
+        store.delete(id, revision(expected)?).await?;
+        let response = StoredResponse {
+            status: 204,
+            headers: Vec::new(),
+            body: Vec::new().into(),
+        };
+        if let Some(Extension(ticket)) = completion {
+            ticket.complete(store.tx.conn(), &response).await?;
+        }
+        response
+    };
+    store.commit().await?;
+    respond(stored)
+}
+
+/// The answer to a change, marked so that the gateway can replay it.
+fn respond(stored: StoredResponse) -> Result<Response, Problem> {
     let mut builder = Response::builder().status(stored.status);
     for (key, value) in &stored.headers {
         builder = builder.header(key, value);
@@ -178,7 +216,36 @@ async fn import(
     Ok(response)
 }
 
-pub(super) fn routes() -> [RouteSpec; 3] {
+fn parameter(name: &str, location: ParameterIn, required: Required) -> Parameter {
+    Parameter::builder()
+        .name(name)
+        .parameter_in(location)
+        .required(required)
+        .schema(Some(Schema::Object(
+            ObjectBuilder::new().schema_type(Type::String).build(),
+        )))
+        .build()
+}
+
+fn delete_route(id: Parameter) -> RouteSpec {
+    RouteSpec::new(
+        1,
+        Method::DELETE,
+        PATH,
+        delete(remove),
+        OperationBuilder::new()
+            .operation_id(Some("deleteCalendarEvent"))
+            .tag("calendar")
+            .description(Some("Deletes the event with all its days"))
+            .parameter(id)
+            .parameter(parameter("If-Match", ParameterIn::Header, Required::True))
+            .response("204", ApiResponse::new("Deleted"))
+            .build(),
+    )
+    .with_meta(RouteMeta::rest(&Method::DELETE).with_idempotency(IdempotencyMode::ReplayAuthorized))
+}
+
+pub(super) fn routes() -> [RouteSpec; 4] {
     let mut schemas = Components::new();
     schemas
         .schemas
@@ -192,16 +259,6 @@ pub(super) fn routes() -> [RouteSpec; 3] {
     schemas
         .schemas
         .insert("CalendarListing".into(), CalendarListing::schema());
-    let parameter = |name, location, required| {
-        Parameter::builder()
-            .name(name)
-            .parameter_in(location)
-            .required(required)
-            .schema(Some(Schema::Object(
-                ObjectBuilder::new().schema_type(Type::String).build(),
-            )))
-            .build()
-    };
     let operation = |name, schema, description, etag_header: bool| {
         let mut response = ApiResponse::new(description);
         response.content.insert(
@@ -270,10 +327,11 @@ pub(super) fn routes() -> [RouteSpec; 3] {
                 .with_idempotency(IdempotencyMode::ReplayAuthorized)
                 .with_body_limit(2 << 20),
         ),
+        delete_route(id),
     ]
 }
 
-pub(super) fn tools() -> Result<[ToolSpec; 3], stube_sdk::mcp::IncompleteTool> {
+pub(super) fn tools() -> Result<[ToolSpec; 4], stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let read = ToolSpec::builder(
         "get_event",
@@ -295,6 +353,19 @@ pub(super) fn tools() -> Result<[ToolSpec; 3], stube_sdk::mcp::IncompleteTool> {
 .output_trust(OutputTrust::Trusted)
  .annotations(ToolAnnotations::new(false,true,true,false)).transactional_replay()
 .rest_counterpart("PUT",PATH).build()?;
+    let delete = ToolSpec::builder(
+        "delete_event",
+        "Delete household event",
+        "Delete a shared event with all its days for all household members, also on their phones. This cannot be undone. Supply the current quoted if_match from calendar_get_event.",
+    )
+    .input_schema(json!({
+"type":"object","properties":{"id":id,"if_match":{"type":"string"}},"required":["id","if_match"],"additionalProperties":false}))
+    .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"}},"required":["deleted"]}))
+    .output_trust(OutputTrust::Trusted)
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .transactional_replay()
+    .rest_counterpart("DELETE", PATH)
+    .build()?;
     let list = ToolSpec::builder(
         "list_events",
         "List household events",
@@ -306,7 +377,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 3], stube_sdk::mcp::IncompleteTool> {
     .annotations(ToolAnnotations::new(true, false, true, false))
     .rest_counterpart("GET", COLLECTION)
     .build()?;
-    Ok([read, write, list])
+    Ok([read, write, delete, list])
 }
 
 impl Calendar {
@@ -324,7 +395,8 @@ impl Calendar {
             if action == "list_events" {
                 return Ok(json!(listing(ctx, call.principal()).await?));
             }
-            let mut store = Store::open(ctx, call.principal(), action == "put_event").await?;
+            let write = matches!(action, "put_event" | "delete_event");
+            let mut store = Store::open(ctx, call.principal(), write).await?;
             let id = args["id"]
                 .as_str()
                 .and_then(|s| s.parse::<GlobalId>().ok())
@@ -333,19 +405,19 @@ impl Calendar {
                 .uuid();
             let result = match action {
                 "get_event" => json!(read(&mut store, id).await?),
-                "put_event" => {
+                "put_event" | "delete_event" => {
                     if let Some(ToolReplay::Stored(value)) = call.replay() {
                         value.clone()
                     } else {
-                        let value = json!(
-                            save(
-                                &mut store,
-                                id,
-                                args["if_match"].as_str(),
-                                args["ical"].as_str().ok_or_else(invalid)?
-                            )
-                            .await?
-                        );
+                        let expected = args["if_match"].as_str();
+                        let value = if action == "put_event" {
+                            let ical = args["ical"].as_str().ok_or_else(invalid)?;
+                            json!(save(&mut store, id, expected, ical).await?)
+                        } else {
+                            let expected = revision(expected.ok_or_else(invalid)?)?;
+                            store.delete(id, expected).await?;
+                            json!({"deleted": true})
+                        };
                         if let Some(ticket) = call.replay() {
                             ticket.complete(&mut store.tx, &value).await?;
                         }

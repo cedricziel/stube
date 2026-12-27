@@ -713,6 +713,7 @@ impl Fixture {
                     "calendar_list_events".to_owned(),
                     "calendar_get_event".to_owned(),
                     "calendar_put_event".to_owned(),
+                    "calendar_delete_event".to_owned(),
                     "files_read".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_list_lists".to_owned(),

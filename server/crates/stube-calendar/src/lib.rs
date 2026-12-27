@@ -220,6 +220,40 @@ impl Store {
         }))
     }
 
+    /// Delete exactly the revision seen by the client, with all its days.
+    ///
+    /// # Errors
+    /// Rejects missing permissions, unknown events and stale revisions.
+    pub async fn delete(&mut self, id: Uuid, expected: Uuid) -> Result<(), Problem> {
+        if !self.write {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let household = self.tx.household().uuid();
+        let deleted = sqlx::query("DELETE FROM events WHERE household_id=$1 AND id=$2 AND etag=$3")
+            .bind(household)
+            .bind(id)
+            .bind(expected)
+            .execute(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+        if deleted.rows_affected() == 1 {
+            return Ok(());
+        }
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM events WHERE household_id=$1 AND id=$2)",
+        )
+        .bind(household)
+        .bind(id)
+        .fetch_one(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        Err(Problem::core(if exists {
+            CoreProblem::PreconditionFailed
+        } else {
+            CoreProblem::NotFound
+        }))
+    }
+
     /// Complete the transaction.
     ///
     /// # Errors
