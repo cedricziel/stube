@@ -1,5 +1,5 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { axeViolations } from "./axe.ts";
 import { HOME, SPACES, fileId, filesContext, folder, folderId, node } from "./fixtures.ts";
@@ -13,7 +13,12 @@ const SCAN = node(fileId(9), "scan.pdf", {
 });
 
 const cleanup: (() => unknown)[] = [];
+// The rows leave out this year's year, so "this year" must not be the day the tests run.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-01T12:00:00Z") });
+});
 afterEach(async () => {
+  vi.useRealTimers();
   for (const off of cleanup.splice(0)) await off();
   Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
   document.body.replaceChildren();

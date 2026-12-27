@@ -386,14 +386,18 @@
   }
 
   /* A narrow list is one column, the date and size under the name. */
-  @container items (inline-size < 480px) {
-    .header,
+  @container items (inline-size < 560px) {
+    .header {
+      grid-template-columns: minmax(0, 1fr) 5rem;
+    }
+
     .row {
       grid-template-columns: minmax(0, 1fr);
     }
 
+    /* The header keeps Size to sort by. */
     .modified,
-    .size {
+    .row .size {
       display: none;
     }
 

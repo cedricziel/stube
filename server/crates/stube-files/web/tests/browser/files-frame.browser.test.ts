@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 describe("The Files frame on a phone", () => {
-  it.each([320, 390])("fits_%i_px_with_the_date_and_size_under_the_name", async (width) => {
+  it.each([320, 390, 520])("fits_%i_px_with_the_date_and_size_under_the_name", async (width) => {
     await page.viewport(width, 844);
     const el = document.createElement("div");
     el.style.height = "600px";
@@ -39,6 +39,9 @@ describe("The Files frame on a phone", () => {
     expect(row.querySelector("[data-tile]")?.getBoundingClientRect().width).toBe(32);
     const under = row.querySelector<HTMLElement>(".under");
     expect(under?.getBoundingClientRect().height).toBeGreaterThan(0);
+    // Sorting by size stays, though the size moves under the name.
+    const bySize = el.querySelector('button[aria-label="Sort by size"]');
+    expect(bySize?.getBoundingClientRect().width).toBeGreaterThan(0);
     for (const label of ["Add", "More"]) {
       const button = el.querySelector(`button[aria-label="${label}"]`)?.getBoundingClientRect();
       expect(button?.width, label).toBeGreaterThan(0);

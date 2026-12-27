@@ -53,7 +53,7 @@ The toolbar SHALL be laid out by the room its own pane has, not the window's. Ev
 
 ### Requirement: The phone layout
 
-Below 560 px a row SHALL show the date and size under the name, the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.
+A list narrower than 560 px, and so every list in a window below that width, SHALL show the date and size under the name and keep sorting by name and size. Below 560 px the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.
 
 #### Scenario: Adding on a phone
 
