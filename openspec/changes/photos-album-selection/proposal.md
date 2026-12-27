@@ -6,6 +6,7 @@ A member who picks photos inside an album on the web can only remove them. To ad
 
 - The album's selection bar offers **Add to album** and **Download** beside **Remove from album**, with the Library's picker, ZIP download and limits.
 - Every photo of the album can be picked where the member may add or download. An action that does not apply to the choice is disabled and says why.
+- After a partly failed add, from an album or from the Library, the photos that failed stay picked.
 - Link visitors get nothing new. No new route, setting or migration.
 
 ## Capabilities

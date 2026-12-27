@@ -476,6 +476,9 @@
         id={album.id}
         {openFile}
         {onannounce}
+        ontoast={(message: string) => {
+          ctx.toast(message);
+        }}
         ontitle={() => {
           heading?.focus();
         }}

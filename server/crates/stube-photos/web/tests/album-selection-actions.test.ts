@@ -79,7 +79,8 @@ describe("Picked photos of an album", () => {
     });
     await settle();
     expect(s.adds).toEqual([{ assets: [asset(1), asset(3)] }]);
-    expect(status.stop()).toContain("Added 2 photos.");
+    expect(s.ctx.calls.toast.map((toast) => toast.message)).toEqual(["Added 2 photos."]);
+    expect(status.stop()).not.toContain("Added 2 photos.");
   });
 
   it("keeps_the_photos_that_could_not_be_added_picked", async () => {
@@ -100,6 +101,11 @@ describe("Picked photos of an album", () => {
     });
     await settle();
     expect(selected()).toEqual([tile(2), tile(3)]);
+    const note = document.querySelector("[data-selection-note]");
+    expect(note?.getAttribute("aria-hidden")).toBe("true");
+    expect(note?.textContent).toBe(
+      "Added 1 photo. 2 photos couldn't be added.",
+    );
     expect(status.stop()).toContain("Added 1 photo. 2 photos couldn't be added.");
   });
 
