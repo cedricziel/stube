@@ -12,6 +12,7 @@ export 'src/photos_album_card.dart';
 export 'src/photos_album_cover.dart';
 export 'src/photos_album_feature_card.dart';
 export 'src/photos_album_row.dart';
+export 'src/photos_archive_save.dart' show PhotosArchivePanel;
 export 'src/photos_jpeg_strip.dart';
 export 'src/photos_library_failure.dart';
 export 'src/photos_library_filter.dart' show PhotosLibraryFilter;

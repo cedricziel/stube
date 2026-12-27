@@ -200,6 +200,8 @@ On iPhone or iPad in Stube Photos or **Hub → Photos**, choose what to save.
 
 Originals can include location data. Choose **Prepare ZIP**, then pick a folder in Files and save `Photos.zip`. You can cancel during the download or in Files. If saving fails, check your album access, connection and free space before trying again.
 
+On Mac, open **Hub → Photos**. Select 2–500 items in Library and choose **Save ZIP…**, or open an album and choose **More actions → Save ZIP…**. Check the location warning, choose **Prepare ZIP**, then choose a new ZIP filename in the Mac save panel. Hub leaves existing files in place. Cancelling leaves the destination unchanged.
+
 Download is unavailable through a shared link. The following steps describe the web download.
 
 Photos says what is coming, below the buttons, for example "Downloading 12 items, about 31.2 MB." Your browser then saves a file called `Photos 2026-07-12.zip`, or the album's name, and shows its own progress. The size is a guess made when you chose Download. If nothing starts, choose **Didn't start? Try again**. If there is nothing to download, because the photos were removed meanwhile, Photos says so and starts nothing.

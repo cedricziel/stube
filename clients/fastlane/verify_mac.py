@@ -23,6 +23,7 @@ def verify_metadata(info, rights, bundle, team, version, number):
         or rights.get("com.apple.developer.team-identifier") != team
         or rights.get("com.apple.security.app-sandbox") is not True
         or rights.get("com.apple.security.network.client") is not True
+        or rights.get("com.apple.security.files.user-selected.read-write") is not True
         or rights.get("com.apple.security.get-task-allow")
     ):
         raise ValueError("Unexpected Mac signing entitlements")
