@@ -38,7 +38,8 @@
     type Change,
     type Selection,
   } from "./selection.ts";
-  import { gridGeometry, tileId, type TimelineAsset } from "./timeline.ts";
+  import { corners, layoutMonth, neighbour } from "./rows.ts";
+  import { tileId, type TimelineAsset } from "./timeline.ts";
 
   /**
    * The photos of one album, as the server lists them (it leaves the caller's hidden photos and a
@@ -109,7 +110,7 @@
     /** The photos are on screen: after the first page, and when others added more to them. */
     onshown?: () => void;
     /** How many photos are listed, once the first page is in and whenever that changes. */
-    oncount?: (count: number) => void;
+    oncount?: (items: readonly TimelineAsset[], whole: boolean) => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
     oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
@@ -121,7 +122,7 @@
   let more: "idle" | "loading" | "error" = $state("idle");
   let moreProblem: ProblemError | null = $state(null);
   $effect(() => {
-    if (status === "ready") oncount?.(items.length);
+    if (status === "ready") oncount?.(items, nextCursor === null);
   });
   let moreArea: HTMLElement | undefined = $state();
   let box: HTMLElement | undefined = $state();
@@ -148,8 +149,8 @@
   const untaken = (list: readonly TimelineAsset[]): readonly TimelineAsset[] =>
     taken.size === 0 ? list : list.filter((asset) => !taken.has(asset.id) || !mayRemove(asset));
   let width = $state(0);
-  let baseRow = $state(192);
-  let touchTarget = $state(44);
+  /** `--space-16`, which the row height is counted in. */
+  let spaceUnit = $state(64);
   const failed = new SvelteSet<string>();
 
   /** Reads the album again where nothing else is at work on it; false when the read failed. */
@@ -169,8 +170,7 @@
       const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
       return Number.isFinite(value) && value > 0 ? value : null;
     };
-    baseRow = (token("--space-16") ?? 64) * 3;
-    touchTarget = token("--touch-target") ?? 44;
+    spaceUnit = token("--space-16") ?? 64;
     void load();
     const stopFresh = keepFresh(refresh, ALBUM_MS);
     return () => {
@@ -208,13 +208,21 @@
     onannounce(`${String(size)} selected`);
   });
 
-  const geometry = $derived(gridGeometry(width || 960, baseRow, touchTarget));
+  /** Rows as the timeline draws them, squares where the grid is narrow. */
+  const laid = $derived(
+    layoutMonth(items, {
+      width: width || 960,
+      target: spaceUnit * 2.75,
+      gap: spaceUnit / 16,
+      heading: 0,
+      square: width > 0 && width < 720,
+      flat: true,
+    }),
+  );
   const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
   const activeAsset = $derived(items[active]);
   const viewed = $derived(items.find((candidate) => candidate.id === viewerId));
   const removable = $derived(items.filter(mayRemove));
-  const columns = $derived(geometry.columns);
-  const rowHeight = $derived(geometry.rowHeight);
 
   /** A failure without a problem of its own is an internal one, which offers "Try again". */
   const asProblem = (error: unknown, title: string): ProblemError =>
@@ -667,8 +675,9 @@
     const target: Record<string, number> = {
       ArrowRight: active + 1,
       ArrowLeft: active - 1,
-      ArrowDown: active + columns,
-      ArrowUp: active - columns,
+      // The photo nearest below or above; past the first or last row, the end of the album.
+      ArrowDown: neighbour(laid.boxes, active, 1) ?? items.length - 1,
+      ArrowUp: neighbour(laid.boxes, active, -1) ?? 0,
       Home: 0,
       End: items.length - 1,
     };
@@ -805,24 +814,28 @@
       aria-multiselectable={selecting ? "true" : undefined}
       aria-activedescendant={activeAsset ? tileId(activeAsset) : undefined}
       tabindex="0"
-      style:height="{Math.ceil(items.length / columns) * rowHeight}px"
+      style:height="{laid.height}px"
       onkeydown={onKeydown}
       use:askable={askMenu}
       onclick={onClick}
     >
       {#each items as asset, index (asset.id)}
-        <PhotoTile
-          {asset}
-          {api}
-          {failed}
-          top={Math.floor(index / columns) * rowHeight}
-          left={((index % columns) * 100) / columns}
-          width={100 / columns}
-          height={rowHeight}
-          active={index === active}
-          picked={selecting && selection.ids.has(asset.id)}
-          selecting={selecting && mayRemove(asset)}
-        />
+        {@const place = laid.boxes[index]}
+        {#if place}
+          <PhotoTile
+            {asset}
+            {api}
+            {failed}
+            top={place.top}
+            left={(place.left * 100) / (width || 960)}
+            width={(place.width * 100) / (width || 960)}
+            height={place.height}
+            corners={corners(laid, index, "var(--radius-sm)")}
+            active={index === active}
+            picked={selecting && selection.ids.has(asset.id)}
+            selecting={selecting && mayRemove(asset)}
+          />
+        {/if}
       {/each}
     </div>
     {#if more === "error" && moreProblem}

@@ -278,7 +278,8 @@ async fn write_item(
         }
         None => (names.claim(&source.name), None),
     };
-    stube_zip_stream::write_body(zip, &still_name, source.taken_at, read.body)
+    let length = read.range.end - read.range.start;
+    stube_zip_stream::write_body(zip, &still_name, source.taken_at, length, read.body)
         .await
         .map_err(|error| Problem::internal(&error))?;
     let mut complete = item.clip.is_none() || clip.is_some();
@@ -289,7 +290,8 @@ async fn write_item(
         };
         match read {
             Some(read) => {
-                stube_zip_stream::write_body(zip, &name, source.taken_at, read.body)
+                let length = read.range.end - read.range.start;
+                stube_zip_stream::write_body(zip, &name, source.taken_at, length, read.body)
                     .await
                     .map_err(|error| Problem::internal(&error))?;
             }

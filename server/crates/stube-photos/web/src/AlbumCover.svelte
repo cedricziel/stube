@@ -1,0 +1,190 @@
+<script lang="ts">
+  import { coverUrl } from "./albums.ts";
+  import type { ApiAccess } from "@stube/sdk";
+
+  /** The wide top of an album: its cover, its title, what is in it and who it is shared with. */
+  let {
+    api,
+    title,
+    cover,
+    contents,
+    people,
+    everyone,
+    heading = $bindable(),
+  }: {
+    api: ApiAccess;
+    title: string;
+    cover: string | null;
+    /** Dates and counts; empty while they are not all known. */
+    contents: string;
+    /** The names of the people the album is shared with, for those who may be told. */
+    people: readonly string[];
+    everyone: boolean;
+    heading?: HTMLElement | undefined;
+  } = $props();
+
+  const SHOWN = 4;
+  let frame: HTMLElement | undefined = $state();
+  /** A narrow window has no room for the people on the picture. */
+  let narrow = $state(false);
+  $effect(() => {
+    const node = frame;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      narrow = node.clientWidth > 0 && node.clientWidth <= 480;
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  });
+  const source = $derived(cover ? coverUrl(api, cover, "preview") : null);
+  /** The cover that could not be shown; another one is tried again. */
+  let broken: string | null = $state(null);
+  const pictured = $derived(source !== null && broken !== source);
+  const shared = $derived(
+    everyone
+      ? "Shared with everyone in the household"
+      : people.length > 0
+        ? `Shared with ${new Intl.ListFormat("en").format(people)}`
+        : "",
+  );
+</script>
+
+<div class="frame" class:narrow bind:this={frame}>
+<div class="cover" data-album-header data-plain={pictured ? undefined : ""}>
+  {#if pictured && source}
+    <img
+      src={source}
+      alt=""
+      onerror={() => {
+        broken = source;
+      }}
+    />
+  {/if}
+  <div class="caption">
+    <div class="words">
+      <h1 tabindex="-1" data-album-heading bind:this={heading}>{title}</h1>
+      {#if contents}<p>{contents}</p>{/if}
+    </div>
+    {#if !narrow}{@render audience()}{/if}
+  </div>
+</div>
+{#if narrow}{@render audience()}{/if}
+</div>
+
+{#snippet audience()}
+  {#if shared}
+    <div class="people">
+      <span class="spoken">{shared}</span>
+      {#if everyone}
+        <span class="all" aria-hidden="true">Everyone</span>
+      {:else}
+        <span class="initials" aria-hidden="true">
+          {#each people.slice(0, SHOWN) as name, index (index)}
+            <span data-initial>{String.fromCodePoint(name.codePointAt(0) ?? 63).toUpperCase()}</span>
+          {/each}
+          {#if people.length > SHOWN}<span data-initial>+{people.length - SHOWN}</span>{/if}
+        </span>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+<style>
+  .frame {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .cover {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: calc(var(--space-16) * 4);
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: var(--media);
+    color: var(--on-media);
+  }
+  .cover[data-plain] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .caption {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: var(--space-10) var(--space-4) var(--space-4);
+  }
+  /* Dark enough behind every line for white text on a white photo. */
+  .cover:not([data-plain]) .caption {
+    background: linear-gradient(
+      transparent,
+      color-mix(in srgb, var(--media) 70%, transparent) var(--space-10),
+      color-mix(in srgb, var(--media) 80%, transparent)
+    );
+  }
+  .words {
+    min-width: 0;
+  }
+  h1 {
+    margin: 0;
+    overflow-wrap: anywhere;
+    outline: none;
+    font: var(--type-title);
+    letter-spacing: var(--type-title-tracking);
+  }
+  p {
+    margin: 0;
+    font: var(--type-body);
+    letter-spacing: var(--type-body-tracking);
+  }
+  .initials {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .initials > span,
+  .all {
+    display: grid;
+    place-items: center;
+    min-width: var(--control-md);
+    min-height: var(--control-md);
+    border-radius: var(--radius-full);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+  }
+  .all {
+    padding-inline: var(--space-3);
+  }
+  .spoken {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* An edge of its own, so that a chip shows on any picture in either theme. */
+  .cover:not([data-plain]) :is(.initials > span, .all) {
+    border: 1px solid var(--on-media);
+  }
+  .narrow .cover {
+    min-height: calc(var(--space-10) * 5);
+  }
+</style>

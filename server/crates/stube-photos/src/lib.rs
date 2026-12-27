@@ -23,6 +23,7 @@ mod download_stream;
 mod downloads;
 mod extract;
 mod geocode;
+mod handoff;
 mod handover;
 pub mod http;
 mod identify;
@@ -66,7 +67,7 @@ pub use manifest::MODULE_ID;
 
 /// The Photos module.
 #[derive(Debug, Default, Clone)]
-pub struct Photos(Arc<OnceLock<ModuleCtx>>);
+pub struct Photos(Arc<OnceLock<ModuleCtx>>, handoff::Store);
 
 impl Module for Photos {
     fn manifest(&self) -> Manifest {
@@ -81,6 +82,12 @@ impl Module for Photos {
             contributions.add(route);
         }
         albums::contribute(contributions);
+        for route in handoff::routes(&self.1) {
+            contributions.add(route);
+        }
+        for tool in handoff::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
         ingest::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         identify::contribute(contributions, self.0.clone());
@@ -124,6 +131,9 @@ impl Module for Photos {
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             match action {
+                "suggest_album" | "get_album_suggestion" => {
+                    self.1.call(module, ctx, action, args).await
+                }
                 "list_phone_backups" => phone_backups::call_tool(module, ctx).await,
                 "lookup" => lookup::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,

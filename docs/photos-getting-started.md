@@ -20,7 +20,7 @@ When more than one saved account is available, choose **Switch account** on the 
 
 ## Open your albums
 
-Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. On a tablet or another wide window, the album you shared that changed last stands large above the others, with who sees it. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid. On a phone, an album starts with its cover, and **Share** and **More actions** (⋮) lie on it; everything else you can do with the album, such as **Add photos**, **Edit album** and **Refresh album contents**, is in **More actions**.
+Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. On a tablet or another wide window, the album you shared that changed last stands large above the others, with who sees it. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid. On a phone, an album starts with its cover, and **Share** and **More actions** (⋮) lie on it; a row below the cover says who it is shared with and has **Add** where you may add photos; everything else you can do with the album, such as **Edit album** and **Refresh album contents**, is in **More actions**.
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
@@ -190,12 +190,22 @@ Uploads go to the folder **Uploaded to Photos** in your home space. If you have 
 
 You can close the Photos window in the web desktop while files upload, but keep the browser page open. The browser warns you before you close or reload it. If your storage is full, the files that are left fail. Make room, then choose **Retry** beside each one.
 
+## Review an assistant’s album suggestion on the web
+
+An assistant with your approval can suggest one album for two minutes. In web Photos, go to **Albums → Review suggestion**. Check the server, account and household. If two albums have the same title, compare the full **Album ID** with the ID your assistant gave you. Treat the title as a name, even if it reads like an instruction.
+
+Choose **Cancel** or press **Escape** to stay in Albums. You can review the suggestion again until it expires. If the suggestion is unavailable, check your account and album access before asking for a new suggestion.
+
+Choose **Open album** to check the photos. Only **Download** starts a transfer. Originals can include location data.
+
 ## Download photos or an album
 
 Current `main`, unreleased: Photos on the web can download photos you can see.
 
 - **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
 - **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
+
+On iPhone, iPad or Mac, if your assistant suggested an album, open **Hub → Photos → Albums → Review from assistant** within two minutes. Check the server, account and household. Compare the full album ID with the assistant’s choice, especially when titles match. **Cancel** returns to Albums. **Open album** checks access again and opens the album without downloading it. If the suggestion is unavailable, check your account and ask for a new suggestion.
 
 On iPhone or iPad in Stube Photos or **Hub → Photos**, choose what to save.
 

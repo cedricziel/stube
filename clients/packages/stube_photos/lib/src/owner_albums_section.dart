@@ -10,6 +10,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'album_add.dart';
 import 'album_contributions.dart';
 import 'album_page.dart';
+import 'album_suggestion_review.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_album_card.dart';
@@ -42,6 +43,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.addsVideo = false,
     this.pickerBack,
     this.openAlbumId,
+    this.reviewSuggestions = false,
     this.findRequests,
     this.copies,
     this.filledByBackup,
@@ -86,6 +88,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
+
+  /// Enables explicit assistant review in Apple Hub's Albums list.
+  final bool reviewSuggestions;
 
   /// Focuses the filter on each notification, for a host whose shortcut works outside this list.
   final Listenable? findRequests;
@@ -195,12 +200,18 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   bool _wasShown = false;
   Timer? _deadlineTimer;
 
+  final _reviewButton = FocusNode();
+  bool _reviewing = false;
   bool _coversBar = false;
   final _innerBack = AlbumInnerBack();
 
   /// Whether a page is open over the album list.
   bool get _pageOpen =>
-      _openAlbum != null || _editing != null || _creating || _leftBehindOpen;
+      _reviewing ||
+      _openAlbum != null ||
+      _editing != null ||
+      _creating ||
+      _leftBehindOpen;
 
   /// Whether a system Back is for this section. The album picker sits on a page of its own.
   bool get _takesBack =>
@@ -210,6 +221,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   /// A system Back: one step at a time, as the arrow or Cancel of what is open.
   void _back() {
+    if (_reviewing) {
+      final opener = _sectionFocus.hasFocus ? _reviewButton : null;
+      if (opener != null) _sectionFocus.requestFocus();
+      setState(() => _reviewing = false);
+      _returnToList(opener);
+      return;
+    }
     if (_creating || _editing != null) return _leaveEditor();
     if (_openAlbum != null) {
       if (!_innerBack.close()) _returnToAlbums();
@@ -341,6 +359,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     widget.findRequests?.removeListener(_findAlbum);
     widget.newAlbum?.withdraw(this);
     _deadlineTimer?.cancel();
+    _reviewButton.dispose();
     _sectionFocus.dispose();
     _ownNewAlbum.dispose();
     _albumRow.dispose();
@@ -394,10 +413,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Reads the pages on screen again and swaps them in once all are there, so the list neither
   /// empties nor gets shorter. While something covers the list, it waits for the way back.
   Future<void> _refreshQuietly() async {
-    if (_openAlbum != null ||
-        _editing != null ||
-        _creating ||
-        _leftBehindOpen) {
+    if (_pageOpen) {
       _stale = true;
       return;
     }
@@ -527,6 +543,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _returnToList(opener);
   }
 
+  void _showAlbumById(PhotosAlbumSummary album) {
+    setState(() {
+      _reviewing = false;
+      _linkedId = null;
+      _listUnread = true;
+      _shared = album.shared;
+      _openAlbum = album;
+    });
+    if (_shared) unawaited(_loadNames());
+  }
+
   Future<void> _openLinkedAlbum() async {
     final id = _linkedId;
     final session = widget.session;
@@ -539,25 +566,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         httpClient: widget.httpClient,
         isCurrent: () => _current(generation, session),
         onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).album(id);
-      if (!_current(generation, session)) return;
-      setState(() {
-        _linkedId = null;
-        _listUnread = true;
-        _shared = album.role != 'owner';
-        // Only the list shows a count, and it reloads before it is shown.
-        _openAlbum = PhotosAlbumSummary(
-          id: album.id,
-          title: album.title,
-          description: album.description,
-          role: album.role,
-          count: 0,
-          shared: _shared,
-          updatedAt: album.updatedAt,
-          owner: album.owner,
-        );
-      });
-      if (_shared) unawaited(_loadNames());
+      ).albumForOpening(id);
+      if (_current(generation, session)) _showAlbumById(album);
     } on Object catch (error) {
       if (!_current(generation, session)) return;
       final problem = error is StubeProblem ? error : null;
@@ -1358,6 +1368,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _filter.text.isNotEmpty;
 
   bool get _canFind =>
+      !_reviewing &&
       _showFilter &&
       _started &&
       !_busy &&
@@ -1542,6 +1553,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
+      if (_reviewing) const SingleActivator(LogicalKeyboardKey.escape): _back,
       if (_creating || _editing != null)
         const SingleActivator(LogicalKeyboardKey.escape): _leaveEditor,
     },
@@ -1627,7 +1639,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         (context, cover) => PhotosAlbumFeatureCard(
           focusNode: album.id == _albumRowId ? _albumRow : null,
           title: album.title,
-          sharedWith: _sharedWith(audience, people),
+          sharedWith: albumSharedWith(audience, people),
           count: AlbumPage.count(album.count),
           people: people,
           cover: cover,
@@ -1635,19 +1647,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         ),
       ),
     );
-  }
-
-  String _sharedWith(AlbumAudience? audience, List<String> people) {
-    if (audience?.everyone ?? false) return 'Shared with everyone at home';
-    return switch (people) {
-      [] => 'Shared',
-      [final one] => 'Shared with $one',
-      [final one, final two] => 'Shared with $one and $two',
-      [final one, final two, final three] =>
-        'Shared with $one, $two and $three',
-      [final one, final two, ...final others] =>
-        'Shared with $one, $two and ${others.length} others',
-    };
   }
 
   /// Nobody asked for this, so a failure says nothing and ends no session.
@@ -1834,6 +1833,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   Widget _body() {
     _offerNewAlbum();
+    if (_reviewing) {
+      return AlbumSuggestionReview(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        active: (session) => _reviewing && widget.isSessionActive(session),
+        cancel: _back,
+        open: _showAlbumById,
+      );
+    }
     final editing = _editing;
     if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
@@ -1916,6 +1924,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               ? null
               : (shared) => _showList(shared: shared),
         ),
+        if (widget.reviewSuggestions)
+          TextButton(
+            focusNode: _reviewButton,
+            onPressed: _canRefresh && _error == null
+                ? () => setState(() => _reviewing = true)
+                : null,
+            child: const Text('Review from assistant'),
+          ),
         _list(remaining),
       ],
     );

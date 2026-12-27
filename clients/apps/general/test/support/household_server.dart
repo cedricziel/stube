@@ -27,8 +27,8 @@ String _segment(Map<String, Object?> json) =>
     base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
 
 /// An access token the way the server mints it: unsigned here, with the household claim.
-String accessFor(String household) =>
-    'e30.${_segment({'sub': subject, 'hh': household})}.sig';
+String accessFor(String household, {String account = subject}) =>
+    'e30.${_segment({'sub': account, 'hh': household})}.sig';
 
 /// One module of a household's `GET /household/modules`.
 Map<String, Object?> navModule(
@@ -446,6 +446,7 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   Phone phone,
   http.Client client, {
   String household = homeId,
+  String account = subject,
   AccountSignOutHooks hooks = const AccountSignOutHooks.none(),
   Duration signOutLockTimeout = const Duration(seconds: 5),
 }) async {
@@ -463,13 +464,13 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
     serverAt(home),
     SignInSucceeded(
       tokens: TokenSet(
-        accessToken: accessFor(household),
+        accessToken: accessFor(household, account: account),
         refreshToken: refreshToken,
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
         scopes: const ['openid', 'core:read'],
       ),
       account: SignedInAccount(
-        subject: subject,
+        subject: account,
         sessionId: 'session-1',
         name: 'Alex',
         household: household,

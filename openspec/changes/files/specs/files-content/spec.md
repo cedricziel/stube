@@ -129,7 +129,7 @@ A content response SHALL be `inline` only when `?disposition=inline` is requeste
 
 ### Requirement: Folder archives
 
-`GET /api/files/v1/folders/{id}/archive` SHALL stream a ZIP (stored entries, ZIP64, UTF-8 names) of the folder's live subtree to callers holding `view` on the folder, leaving out entries the caller cannot view, and listing external entries that could not be read in a final `_stube-skipped.txt` entry.
+`GET /api/files/v1/folders/{id}/archive` SHALL stream a ZIP (stored entries, UTF-8 names, ZIP64 only where a size, offset or count needs it; change `zip-unpack-compat`) of the folder's live subtree to callers holding `view` on the folder, leaving out entries the caller cannot view, and listing external entries that could not be read in a final `_stube-skipped.txt` entry.
 
 #### Scenario: Archive of a shared folder
 

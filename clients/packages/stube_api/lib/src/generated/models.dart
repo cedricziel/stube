@@ -2762,6 +2762,16 @@ class PhotosAlbumPage {
   };
 }
 
+class PhotosAlbumPending {
+  const PhotosAlbumPending({required this.pending});
+
+  factory PhotosAlbumPending.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumPending(pending: json['pending'] as bool);
+
+  final bool pending;
+  Map<String, dynamic> toJson() => {'pending': pending};
+}
+
 /// What `POST /albums/{id}/seen` takes.
 class PhotosAlbumSeen {
   const PhotosAlbumSeen({required this.through});
@@ -2772,6 +2782,23 @@ class PhotosAlbumSeen {
   final DateTime through;
   Map<String, dynamic> toJson() => {
     'through': through.toUtc().toIso8601String(),
+  };
+}
+
+class PhotosAlbumSuggestion {
+  const PhotosAlbumSuggestion({required this.album, required this.expiresAt});
+
+  factory PhotosAlbumSuggestion.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumSuggestion(
+        album: json['album'] as String,
+        expiresAt: DateTime.parse(json['expires_at'] as String),
+      );
+
+  final String album;
+  final DateTime expiresAt;
+  Map<String, dynamic> toJson() => {
+    'album': album,
+    'expires_at': expiresAt.toUtc().toIso8601String(),
   };
 }
 
@@ -3570,6 +3597,16 @@ enum PhotosStateStatus {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+class PhotosSuggestAlbum {
+  const PhotosSuggestAlbum({required this.album});
+
+  factory PhotosSuggestAlbum.fromJson(Map<String, dynamic> json) =>
+      PhotosSuggestAlbum(album: json['album'] as String);
+
+  final String album;
+  Map<String, dynamic> toJson() => {'album': album};
 }
 
 class PhotosTimelineBucket {
