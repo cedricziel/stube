@@ -67,23 +67,28 @@ A queued preview that nobody asked for during the last 15 seconds SHALL be dropp
 - **WHEN** a member scrolls back to a picture whose job was dropped
 - **THEN** it is queued again and its preview appears
 
-### Requirement: A picture that cannot be decoded is remembered
+### Requirement: A picture over a limit is remembered
 
-A picture the decoder rejects, or one over the pixel limit, SHALL be remembered for that content with the decoder's version, and SHALL NOT be tried again until that version, the recipe or the limit changes.
+A picture over the pixel limit, with an unreadable size, or too large for the scratch quota SHALL be remembered for that content, and SHALL NOT be tried again until the preview recipe, the pixel limit or the scratch quota changes.
 
-#### Scenario: A broken file
+#### Scenario: A picture over the limit
 
-- **WHEN** a member opens a folder with a broken picture twice
-- **THEN** the decoder ran for it once and the icon stays
+- **WHEN** a member opens a folder with a picture over the pixel limit twice
+- **THEN** no decoder runs for it and the icon stays
 
-#### Scenario: After an update
+#### Scenario: After a change of limits
 
-- **WHEN** the decoder version changed since the failure
+- **WHEN** the pixel limit changed since the picture was remembered and the server has started again
 - **THEN** the next look tries once more
 
 ### Requirement: A server's failure is temporary
 
-A timeout, a memory limit, a killed sandbox or an I/O error SHALL be remembered for 24 hours only, after which the next request tries again.
+A timeout, a memory limit, a killed sandbox, an I/O error, or any failure that cannot be told apart from these SHALL be tried three times and then remembered for 24 hours only, after which the next request tries again.
+
+#### Scenario: A broken file
+
+- **WHEN** a member opens a folder with a broken picture
+- **THEN** it is tried three times, the icon stays, and a look 24 hours later tries again
 
 #### Scenario: A busy server
 

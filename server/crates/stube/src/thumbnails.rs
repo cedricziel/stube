@@ -30,7 +30,7 @@ fn decoder_settings(photos: Option<&Value>) -> DecoderSettings {
 
 /// Gives the render job its services. A worker that runs none of the core's queues has
 /// no scratch directory for the core and is left without.
-pub(crate) fn start(
+pub(crate) async fn start(
     handle: &ThumbnailsHandle,
     services: &crate::ctx::SharedServices,
     photos: Option<&Value>,
@@ -46,6 +46,9 @@ pub(crate) fn start(
             scratch,
             decoder_settings(photos),
         );
+        if let Err(error) = handle.forget_outdated().await {
+            tracing::warn!(%error, "forgetting refused previews failed");
+        }
     }
 }
 
