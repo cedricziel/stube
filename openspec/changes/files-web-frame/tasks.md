@@ -6,11 +6,10 @@
 - [ ] 1.2 The phone layout at 390 and 320 px, light and dark; prove with `frame.test.ts` and `browser/files-frame.browser.test.ts`.
 - [ ] 1.3 The widths between, with Details closed and open; prove with `browser/files-widths.test.ts`.
 
-## 2. Previews and folder item counts (scope `files`)
+## 2. Folder item counts (scope `files`)
 
-Requires: files-web-frame group 1
-
-- [ ] 2.1 Amend this change with what previews and counts cost the server and who may learn a count, then build them; prove with the failing tests that amendment names.
+- [ ] 2.1 `child_count` in the folder listing; prove with `tests/folders.rs` and `tests/sharing.rs`.
+- [ ] 2.2 The number in the rows; prove with `web/test/folder-counts.test.ts`.
 
 ## 3. Shares of a page of items (scope `core`)
 
