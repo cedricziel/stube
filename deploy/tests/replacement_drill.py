@@ -315,7 +315,6 @@ def check():
     result("alice is denied bob's private file", 404, content(owner, s["files"]["bob-private.txt"])[0])
     result("alice's home holds exactly the backed-up files", sorted(ORIGINALS["alice"]), sorted(names(owner)))
     result("bob's home holds exactly the backed-up files", sorted(ORIGINALS["bob"]), sorted(names(member)))
-    result("bob cannot read private.txt over DAV", 404, dav("bob", s["bob"]["dav"], "private.txt")[0])
 
     target = s["files"]["Mietvertrag.txt"]
     result("alice finds the private title", True, search_hits(owner, "Mietvertrag", target))

@@ -67,7 +67,7 @@ copies exec -T backup stube backup verify /backups/scheduled/SET
 
 On success it prints only the set's path and exits with status 0.
 Before you unmount or unplug the drive, stop the scheduler with
-`copies stop backup`.
+`copies stop backup`. After you reconnect it, run `copies up -d --no-deps backup`.
 
 For an immediate
 additional set run `copies exec -T backup stube backup create --with-blobs`.
@@ -130,7 +130,9 @@ and redo those changes before you let others in.
    name. Start only PostgreSQL, then provision the application login.
 
    Set the other values as in the saved `.env`, including `STUBE_PORT` if the
-   public origin contains a port. The container user (UID/GID 10001 by default)
+   public origin contains a port, except these: leave `COMPOSE_PROFILES` and
+   `COMPOSE_FILE` empty so that no scheduler starts, and keep `STUBE_BIND` at
+   `127.0.0.1` so that the port is not open to your network. The container user (UID/GID 10001 by default)
    must be able to read the set, or verify and restore refuse it. Moving the
    drive keeps the owners. If you copy the set instead, use `sudo cp -a`, or
    afterwards run `sudo chown -R 10001:10001 /mnt/offsite/stube`.
@@ -171,23 +173,35 @@ and redo those changes before you let others in.
    backup directory is a host directory, not a volume, so it stays. Then repeat
    the commands above from `docker compose up -d --wait db`. Do not delete
    anything in the backup directory, and keep your offline master key.
-3. Only after successful restore, run `docker compose up -d --wait`. Sign in as
+3. A restore brings back access that you ended after the backup. Before you
+   start the server, make sure that only your own device can reach it: if a
+   reverse proxy or DNS name leads to this host, block everyone else there. Keep
+   it that way until you have finished the first list below.
+
+   Only after successful restore, run `docker compose up -d --wait`. Sign in as
    each person. Compare downloaded bytes with your originals, check the album
    contents and shared file, and confirm the private document remains hidden.
    Record the date and set you restored separately from the last backup time.
 
-   Sign-ins that were live at the backup work again, even ones signed out
-   later; newer ones do not. Removed members and ended shares are back too.
-   Until you have redone these changes, let only your own device reach the
-   replacement, for example with a rule in your reverse proxy:
+   Web sign-ins that were live at the backup work again unless they have
+   expired, even ones signed out later; newer ones do not. Apps may ask you to
+   sign in again. Removed members, ended shares, lowered roles, revoked
+   invitations, and changed passwords and passkeys are as they were at the
+   backup.
+
+   Before you let others in:
 
    - For yourself, open **Settings → Sessions and devices** on the web and choose
      **Sign out everywhere**.
-   - For each member, as a household owner or admin, choose **Sign out** under
-     **Admin → Members**. It covers that household only.
+   - For each other person, choose **Sign out** under **Admin → Members**. An
+     owner can do this for everyone else, an admin only for members and guests.
+     It covers that household only.
    - In both dialogs, tick the box that also revokes app passwords and access
      tokens if any were deleted after the backup: those work again too.
-   - Remove members and end shares again.
+   - Remove members, end shares, lower roles and revoke invitations again.
+
+   Then let them in, and ask each person to choose **Sign out everywhere** and to
+   change their password or remove passkeys again where they had done so.
 
 4. Turn backups back on. Nothing backs up the replacement until you do. Set up
    the marked destination as in step 4 of [Prepare a separate
@@ -196,7 +210,10 @@ and redo those changes before you let others in.
    a recent scheduled set, such as the one you restored from, counts: the
    scheduler makes no copy and logs nothing until that set is as old as the
    schedule, 24 hours by default. So take one now. The command prints a path under
-   `manual`:
+   `manual`. On a new destination the scheduler starts a copy at once instead, so
+   wait for that one. On the old destination its later runs remove old scheduled
+   sets beyond `STUBE_BACKUP_KEEP`, including the old server's: copy elsewhere any
+   set you want to keep.
 
    ```sh
    copies exec -T backup stube backup create --with-blobs
