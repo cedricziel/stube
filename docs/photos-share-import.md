@@ -28,6 +28,7 @@ Choose **Add** to confirm, or **Cancel**: cancelling deletes what the sheet copi
 | The sheet | ![The Add to Stube Photos sheet in Day](images/photos-share-import/share-sheet.png) | ![The Add to Stube Photos sheet in Evening](images/photos-share-import/share-sheet-evening.png) |
 | On mobile data | ![The sheet with the mobile data switch in Day](images/photos-share-import/share-sheet-mobile-data.png) | ![The sheet with the mobile data switch in Evening](images/photos-share-import/share-sheet-mobile-data-evening.png) |
 | Items left out | ![The sheet naming a left-out file in Day](images/photos-share-import/share-sheet-left-out.png) | ![The sheet naming a left-out file in Evening](images/photos-share-import/share-sheet-left-out-evening.png) |
+| A shared album chosen | ![The sheet with another person's album chosen, its warning and the box to tick, in Day](images/photos-share-import/share-sheet-shared-album.png) | ![The sheet with another person's album chosen, its warning and the box to tick, in Evening](images/photos-share-import/share-sheet-shared-album-evening.png) |
 
 ## Wi-Fi first, mobile data when you say so
 
