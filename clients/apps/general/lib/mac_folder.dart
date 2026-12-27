@@ -19,6 +19,45 @@ import 'mac_remote_stop.dart';
 import 'mac_snapshot.dart';
 import 'mac_stop.dart';
 
+// The binding is stored under this key alone, so another account or household
+// can never find it.
+String _scopeOf(AccountSession session, String household) =>
+    digest(utf8.encode(jsonEncode([session.record.accountKey, household])));
+
+File _lastHousehold(Directory storage) =>
+    File('${storage.path}/last-household');
+
+/// Remember which [household] the server last confirmed for this account.
+void rememberHousehold(Directory storage, String household) {
+  final file = _lastHousehold(storage);
+  try {
+    if (file.existsSync() && file.readAsStringSync() == household) return;
+    storage.createSync(recursive: true);
+    file.writeAsStringSync(household, flush: true);
+  } on FileSystemException {
+    // Only an offline restart needs it.
+  }
+}
+
+/// The household of this account whose folder is paired on this Mac, without
+/// asking the server. Null when the one last confirmed has none.
+Future<String?> pairedHousehold(
+  AccountSession session,
+  Directory storage,
+) async {
+  var household = session.tokens.household;
+  try {
+    household ??= _lastHousehold(storage).readAsStringSync();
+  } on FileSystemException {
+    household = session.record.household;
+  }
+  if (household == null) return null;
+  final binding = await _channel.invokeMapMethod<String, String>('current', {
+    'scope': _scopeOf(session, household),
+  });
+  return binding == null ? null : household;
+}
+
 /// One private offline copy per account and household on this Mac.
 class MacFolderPage extends StatefulWidget {
   /// Open the folder for the current household.
@@ -30,8 +69,13 @@ class MacFolderPage extends StatefulWidget {
     required this.httpClient,
     required this.isCurrent,
     required this.onAuthenticationFailure,
+    this.unconfirmed = false,
     super.key,
   });
+
+  /// [household] comes from [pairedHousehold], because no server has confirmed
+  /// one since Hub started. The page ends when the server names another.
+  final bool unconfirmed;
 
   /// Account-private metadata outside the editable folder.
   final Directory storage;
@@ -90,7 +134,26 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       mounted &&
       run == _generation &&
       widget.isCurrent() &&
-      widget.session.tokens.household == widget.household;
+      (widget.session.tokens.household ??
+              (widget.unconfirmed ? widget.household : null)) ==
+          widget.household;
+
+  /// The server named another household than the one Hub assumed.
+  bool get _replaced =>
+      widget.unconfirmed &&
+      widget.session.tokens.household != null &&
+      widget.session.tokens.household != widget.household;
+  void _showReplaced() => setState(() {
+    _busy = _stopping = false;
+    // A stop that finished before the server answered stays finished.
+    if (_message == _ended) {
+      _message = _unshared;
+      return;
+    }
+    _show(null);
+    _summary = null;
+    _message = 'Another household is active now. Your files are safe. Go back and switch households in Settings to use this folder.';
+  });
   String? _summary;
   bool get _canSend =>
       widget.session.tokens.hasScope('core:write') &&
@@ -340,6 +403,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
             _stopping = false;
             _readStatus();
           });
+        } else if (mounted && _replaced) {
+          _showReplaced();
         }
       }
     });
@@ -439,6 +504,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     final binding = _binding;
     // A check can finish this stop just before the button disappears.
     if (binding == null) return;
+    if (_replaced) return _showReplaced();
     _stopping = true;
     MacPairing? pairing;
     var recorded = true;
@@ -538,7 +604,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       title: 'Stop from another device',
       value:
           'Not set up. This folder can only be stopped on this Mac.'
-          '${allowed ? '' : ' Sign in with upload access to change this.'}',
+          '${allowed || widget.session.tokens.household == null ? '' : ' Sign in with upload access to change this.'}',
       onTap: _busy || !allowed ? null : _discover,
     );
   }
@@ -720,9 +786,7 @@ mixin _MacReceive {
   void _describe(DateTime? checked, DraftCounts counts) {}
 
   late final _journalKey = '${_storage.absolute.path}/$_scope';
-  late final _scope = digest(
-    utf8.encode(jsonEncode([_session.record.accountKey, _household])),
-  );
+  late final _scope = _scopeOf(_session, _household);
   Map<String, String>? _binding;
   Map<String, Object?> get _args => {
     'scope': _scope,

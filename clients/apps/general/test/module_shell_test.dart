@@ -3,11 +3,13 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/mac_enrollment.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/desktop_folder.dart' show digest;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -37,7 +39,11 @@ void main() {
 
   tearDown(() => phone.dispose());
 
-  Future<void> open(WidgetTester tester, {http.Client? client}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    http.Client? client,
+    bool settled = true,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -54,7 +60,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    settled ? await tester.pumpAndSettle() : await tester.pump();
   }
 
   Finder inBar(String label) => find.descendant(
@@ -354,45 +360,61 @@ void main() {
         (_) {},
       );
 
+  /// A new process that only keeps what the last one saved.
+  Future<http.Client> restart(
+    WidgetTester tester, {
+    required bool Function() online,
+    String household = 'stube:identity:household:h1',
+  }) async {
+    final access = accessFor(household);
+    final server = MockClient((request) async {
+      if (!online()) throw http.ClientException('offline');
+      if (request.url.path == '/oauth/token') {
+        return http.Response(
+          jsonEncode({
+            'access_token': access,
+            'refresh_token': 'refresh-SECRET-2',
+            'expires_in': 600,
+          }),
+          200,
+        );
+      }
+      // The 401 is what makes Hub refresh its token.
+      return request.headers['authorization'] == 'Bearer $access'
+          ? http.Response.fromStream(
+              await list.client.send(
+                http.Request(request.method, request.url)
+                  ..headers.addAll(request.headers)
+                  ..bodyBytes = request.bodyBytes,
+              ),
+            )
+          : http.Response(
+              jsonEncode({
+                'type': 'urn:stube:problem:unauthenticated',
+                'title': 'Unauthenticated',
+                'status': 401,
+              }),
+              401,
+              headers: {'content-type': 'application/problem+json'},
+            );
+    });
+    session = (await real(
+      tester,
+      () => AccountSessions(
+        base: phone.accounts,
+        secrets: phone.secrets,
+        hooks: const AccountSignOutHooks.none(),
+        httpClient: server,
+      ).restore([serverAt(home)]),
+    )).sessions.single;
+    expect(session.tokens.household, isNull);
+    return server;
+  }
+
   for (final signal in ['network', 'retry']) {
     testWidgets('reopened_hub_checks_its_folder after $signal', (tester) async {
       var online = false;
-      final access = accessFor('stube:identity:household:h1');
-      final server = MockClient((request) async {
-        if (!online) throw http.ClientException('offline');
-        if (request.url.path == '/oauth/token') {
-          return http.Response(
-            jsonEncode({
-              'access_token': access,
-              'refresh_token': 'refresh-SECRET-2',
-              'expires_in': 600,
-            }),
-            200,
-          );
-        }
-        // The 401 is what makes Hub refresh its token.
-        return request.headers['authorization'] == 'Bearer $access'
-            ? http.Response.fromStream(await list.client.send(request))
-            : http.Response(
-                jsonEncode({
-                  'type': 'urn:stube:problem:unauthenticated',
-                  'title': 'Unauthenticated',
-                  'status': 401,
-                }),
-                401,
-                headers: {'content-type': 'application/problem+json'},
-              );
-      });
-      session = (await real(
-        tester,
-        () => AccountSessions(
-          base: phone.accounts,
-          secrets: phone.secrets,
-          hooks: const AccountSignOutHooks.none(),
-          httpClient: server,
-        ).restore([serverAt(home)]),
-      )).sessions.single;
-      expect(session.tokens.household, isNull);
+      final server = await restart(tester, online: () => online);
       final calls = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('dev.stube.general/offline'),
@@ -408,7 +430,12 @@ void main() {
         done: () => find.text('Retry').evaluate().isNotEmpty,
         what: 'the refused start',
       );
-      expect(calls, isEmpty);
+      await settleOrFail(
+        tester,
+        done: () => calls.isNotEmpty,
+        what: 'the lookup for a local stop',
+      );
+      calls.clear();
       online = true;
       if (signal == 'network') {
         await networkReturns(tester);
@@ -423,6 +450,216 @@ void main() {
       expect(calls, ['current']);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
+
+  group('offline restart', () {
+    late Map<String, Map<String, String>> paired;
+    late List<String> calls;
+    late bool online;
+    String key(String household) =>
+        digest(utf8.encode(jsonEncode([session.record.accountKey, household])));
+    const h1 = 'stube:identity:household:h1';
+    const h2 = 'stube:identity:household:h2';
+    const binding = {
+      'folder': 'stube:files:folder:00000000-0000-4000-8000-000000000002',
+      'name': 'Stube-Test',
+      'identity': '1:2',
+      'source': 'Trip',
+    };
+
+    setUp(() {
+      paired = {};
+      calls = [];
+      online = false;
+    });
+
+    Future<void> start(WidgetTester tester, {String household = h1}) async {
+      final server = await restart(
+        tester,
+        online: () => online,
+        household: household,
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('dev.stube.general/offline'),
+        (call) async {
+          final scope = (call.arguments as Map)['scope'];
+          calls.add(call.method);
+          if (call.method == 'current') return paired[scope];
+          if (call.method == 'markControlled') {
+            return paired[scope as String] = {
+              ...paired[scope]!,
+              'controlled': '1',
+              'pairing': (call.arguments as Map)['pairing'] as String,
+            };
+          }
+          if (call.method == 'stop') return paired.remove(scope) != null;
+          return null;
+        },
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, client: server, settled: false);
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.text('Retry').evaluate().isNotEmpty ||
+            find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the start',
+      );
+    }
+
+    final offer = find.text('Open offline folder');
+    Future<void> openFolder(WidgetTester tester) async {
+      await settleOrFail(
+        tester,
+        done: () => offer.evaluate().isNotEmpty,
+        what: 'the way to the folder',
+      );
+      await tester.tap(offer);
+      await settleOrFail(
+        tester,
+        done: () => find.text('Check now').evaluate().isNotEmpty,
+        what: 'the paired folder',
+      );
+    }
+
+    testWidgets('offline_restart_reaches_local_stop', (tester) async {
+      paired[key(h1)] = binding;
+      await start(tester);
+      await openFolder(tester);
+      expect(find.text('Home / Trip'), findsOneWidget);
+      await tester.tap(find.text('Stop and keep files'));
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.textContaining('Files kept on this Mac').evaluate().isNotEmpty,
+        what: 'the local stop',
+      );
+      expect(paired, isEmpty);
+      await tester.pageBack();
+      await settleOrFail(
+        tester,
+        done: () => offer.evaluate().isEmpty,
+        what: 'nothing left to stop',
+      );
+      expect(find.text('Retry'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('another_binding_is_never_offered', (tester) async {
+      paired[key(h2)] = binding;
+      paired['f' * 64] = binding;
+      await start(tester);
+      await settleOrFail(
+        tester,
+        done: () => calls.isNotEmpty,
+        what: 'the lookup',
+      );
+      await tester.pumpAndSettle();
+      expect(offer, findsNothing);
+      expect(calls, everyElement('current'));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a_switched_household_is_remembered', (tester) async {
+      online = true;
+      await start(tester, household: h2);
+      expect(session.tokens.household, h2);
+      expect(offer, findsNothing);
+      online = false;
+      paired[key(h1)] = {...binding, 'source': 'Old'};
+      paired[key(h2)] = binding;
+      await start(tester);
+      await openFolder(tester);
+      expect(find.text('Home / Trip'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a_failed_refresh_keeps_the_folder_page', (tester) async {
+      paired[key(h1)] = binding;
+      await start(tester);
+      await openFolder(tester);
+      await backgroundAndBack(tester);
+      await networkReturns(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Stop and keep files'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('stop_waits_once_another_household_is_known', (tester) async {
+      paired[key(h1)] = binding;
+      await start(tester, household: h2);
+      final enrollment = MacEnrollment(
+        phone.sessions().durableFor(session),
+        key(h1),
+      );
+      await real(tester, () => enrollment.enroll(binding, MacLabel.work));
+      await openFolder(tester);
+      online = true;
+      await networkReturns(tester);
+      await settleOrFail(
+        tester,
+        done: () => session.tokens.household == h2,
+        what: 'the household from the server',
+      );
+      await tester.tap(find.text('Stop and keep files'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Another household is active'),
+        findsOneWidget,
+      );
+      expect(paired, hasLength(1));
+      expect(calls, isNot(contains('stop')));
+      expect(enrollment.stopping().pending, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a_finished_stop_is_never_called_unchanged', (tester) async {
+      paired[key(h1)] = binding;
+      await start(tester, household: h2);
+      await openFolder(tester);
+      online = true;
+      await tester.tap(find.text('Stop and keep files'));
+      await settleOrFail(
+        tester,
+        done: () => find
+            .textContaining('Status could not be shared')
+            .evaluate()
+            .isNotEmpty,
+        what: 'the finished stop',
+      );
+      expect(session.tokens.household, h2);
+      expect(paired, isEmpty);
+      expect(find.textContaining('Another household'), findsNothing);
+      await tester.pageBack();
+      await settleOrFail(
+        tester,
+        done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the apps, now that the server answers',
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a_different_household_ends_the_page', (tester) async {
+      paired[key(h1)] = binding;
+      await start(tester, household: h2);
+      await openFolder(tester);
+      online = true;
+      list.requests.clear();
+      calls.clear();
+      await tester.tap(find.text('Check now'));
+      await settleOrFail(
+        tester,
+        done: () => find
+            .textContaining('Another household is active')
+            .evaluate()
+            .isNotEmpty,
+        what: 'the explained end',
+      );
+      expect(session.tokens.household, h2);
+      expect(find.text('Stop and keep files'), findsNothing);
+      expect(
+        list.requests.where((r) => r.url.path.contains('/files/')),
+        isEmpty,
+      );
+      expect(calls, isNot(contains('install')));
+      expect(calls, isNot(contains('stop')));
+      expect(paired, hasLength(1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
 
   testWidgets('foreground_checks_paired_folder_outside_settings', (
     tester,
