@@ -19,7 +19,7 @@ use stube_sdk::scratch::{ScratchError, ScratchFile, ScratchUsage};
 use stube_sdk::{AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, Thumbnails};
 use stube_testkit::fakes::TempScratch;
 
-use stube_sdk::BlobError;
+use stube_sdk::{BlobError, ContentGrant};
 
 use super::*;
 use crate::ModuleThumbnails;
@@ -232,7 +232,7 @@ impl Fixture {
     }
 
     async fn ask(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
-        ModuleThumbnails::new(self.store.clone(), "files")
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
             .request(&self.scope(), file, hash, "image/gif")
             .await
             .unwrap()
@@ -244,7 +244,7 @@ impl Fixture {
             .with_household_id(self.home)
             .with_account_id(account);
         let scope = TxScope::from_principal(&member).unwrap();
-        ModuleThumbnails::new(self.store.clone(), "files")
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
             .request(&scope, file, hash, "image/gif")
             .await
             .unwrap()
@@ -498,7 +498,7 @@ async fn a_full_disk_starts_nothing() {
     let file = f.file(PICTURE).await;
     f.free.store(0, Ordering::SeqCst);
 
-    let refused = ModuleThumbnails::new(f.store.clone(), "files")
+    let refused = ModuleThumbnails::new(f.store.clone(), "files", Arc::new(NoAuthz))
         .request(&f.scope(), &file.0, &file.1, "image/gif")
         .await;
     assert!(matches!(
@@ -756,4 +756,140 @@ async fn two_removals_at_once_still_drop_the_image_they_shared() {
 
     assert_eq!(f.count(PREVIEWS).await, 0);
     assert_eq!(f.count(DROPPED).await, 1);
+}
+
+impl Fixture {
+    /// The grant the host gives module `files` for reading `file`.
+    fn grant(&self, (file, hash): &(GlobalId, BlobHash)) -> ContentGrant {
+        ContentGrant::mint(self.home, "files", file.clone(), *hash)
+    }
+
+    async fn offer(&self, grant: &ContentGrant, image: &[u8]) -> Result<(), BlobError> {
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+            .offer(&self.scope(), grant, image.to_vec().into())
+            .await
+    }
+}
+
+#[tokio::test]
+async fn an_offered_preview_is_ready_without_decoding_and_without_metadata() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+
+    f.offer(&f.grant(&file), WRITTEN).await.unwrap();
+
+    let Thumbnail::Ready {
+        width,
+        height,
+        data,
+        ..
+    } = f.ask(&file).await
+    else {
+        panic!("not ready");
+    };
+    assert_eq!((width, height, &data[..]), (2, 1, PREVIEW));
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.count(JOBS).await, 0);
+}
+
+#[tokio::test]
+async fn an_offer_never_replaces_a_preview() {
+    let f = Fixture::new().await;
+    let ready = f.previewed(PICTURE).await;
+    let waiting = f.file("GIF89a\x04\x00\x03\x00 another").await;
+    f.ask(&waiting).await;
+    let other = [&PREVIEW[..PREVIEW.len() - 6], b"other!"].concat();
+
+    f.offer(&f.grant(&ready), &other).await.unwrap();
+    f.offer(&f.grant(&waiting), &other).await.unwrap();
+
+    let Thumbnail::Ready { data, .. } = f.ask(&ready).await else {
+        panic!("not ready");
+    };
+    assert_eq!(&data[..], PREVIEW);
+    assert_eq!(f.ask(&waiting).await, Thumbnail::Pending);
+    assert_eq!(f.count(PREVIEWS).await, 1);
+}
+
+#[tokio::test]
+async fn an_offer_reaches_only_its_own_file() {
+    let f = Fixture::new().await;
+    let offered = f.file(PICTURE).await;
+    let same = f.file(PICTURE).await;
+
+    f.offer(&f.grant(&offered), PREVIEW).await.unwrap();
+
+    assert_eq!(f.ask(&same).await, Thumbnail::Pending);
+}
+
+#[tokio::test]
+async fn an_offer_needs_a_grant_of_this_module_and_household_for_content_still_there() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    let another_module = ContentGrant::mint(f.home, "photos", file.0.clone(), file.1);
+    let another_home = ContentGrant::mint(HouseholdId::new(), "files", file.0.clone(), file.1);
+
+    assert_eq!(
+        f.offer(&another_module, PREVIEW).await,
+        Err(BlobError::ForeignOwner)
+    );
+    assert_eq!(
+        f.offer(&another_home, PREVIEW).await,
+        Err(BlobError::NotFound)
+    );
+    let member = Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+        .with_household_id(f.home)
+        .with_account_id(AccountId::new());
+    let asked = ModuleThumbnails::new(f.store.clone(), "files", Arc::new(NoAuthz))
+        .offer(
+            &TxScope::from_principal(&member).unwrap(),
+            &f.grant(&file),
+            PREVIEW.to_vec().into(),
+        )
+        .await;
+    assert_eq!(asked, Err(BlobError::NotFound));
+    // Content that left meanwhile is skipped, not an error.
+    f.release(&file.0, None).await;
+    f.offer(&f.grant(&file), PREVIEW).await.unwrap();
+    assert_eq!(f.count(ROWS).await, 0);
+}
+
+#[tokio::test]
+async fn only_a_small_webp_is_kept() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    let grant = f.grant(&file);
+    // The canvas width, one less than stated: 513.
+    let mut wide = PREVIEW.to_vec();
+    wide[24..26].copy_from_slice(&512_u16.to_le_bytes());
+
+    for image in [PICTURE.as_bytes(), &wide, &vec![0; (1 << 20) + 1]] {
+        f.offer(&grant, image).await.unwrap();
+    }
+
+    assert_eq!(f.count(ROWS).await, 0);
+}
+
+#[tokio::test]
+async fn an_offer_on_a_full_disk_is_skipped() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.free.store(0, Ordering::SeqCst);
+
+    f.offer(&f.grant(&file), PREVIEW).await.unwrap();
+
+    assert_eq!(f.count(ROWS).await, 0);
+}
+
+#[tokio::test]
+async fn an_offer_leaves_a_failed_row_as_it_is() {
+    let f = Fixture::new().await;
+    let file = f.file("GIF89a\x40\x01\x00\x01 too large").await;
+    f.ask(&file).await;
+    f.render().await;
+
+    f.offer(&f.grant(&file), PREVIEW).await.unwrap();
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.count(PREVIEWS).await, 0);
 }

@@ -153,7 +153,7 @@ impl Fixture {
     }
 
     fn thumbnails(&self) -> ModuleThumbnails {
-        ModuleThumbnails::new(self.store.clone(), "files")
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
     }
 
     /// Stores `bytes` for `module` and makes `owner` reference them.

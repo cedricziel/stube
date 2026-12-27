@@ -13,7 +13,7 @@
 use bytes::Bytes;
 
 use crate::scope::TxScope;
-use crate::{BlobError, BlobHash, BoxFuture, GlobalId};
+use crate::{BlobError, BlobHash, BoxFuture, ContentGrant, GlobalId};
 
 /// The answer to a request for a preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +53,30 @@ pub trait Thumbnails: Send + Sync {
         hash: &'a BlobHash,
         media_type: &'a str,
     ) -> BoxFuture<'a, Result<Thumbnail, BlobError>>;
+
+    /// Hands over a preview the module made of the content `grant` proves it read, for
+    /// that one object, in a job or event scope. It is stored without metadata, and only
+    /// when the object still holds the content and has no preview of it, made, waiting
+    /// or failed.
+    ///
+    /// The caller's job must not fail for it, so what cannot be kept is skipped: a full
+    /// disk, a failing store, or an image that is not a WebP of at most 512 pixels and
+    /// 1 MiB.
+    ///
+    /// # Errors
+    ///
+    /// Only for a grant the caller may not use: [`BlobError::ForeignOwner`] when it is
+    /// another module's, [`BlobError::NotFound`] in a request scope or for another
+    /// household's. The default refuses every offer.
+    fn offer<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        grant: &'a ContentGrant,
+        preview: Bytes,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        let _ = (scope, grant, preview);
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
 }
 
 #[cfg(test)]
@@ -63,5 +87,6 @@ mod tests {
         let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
         assert!(wit.lines().any(|line| line == package), "not `{package}`");
         assert!(wit.contains("request: func(owner: string, hash: blob-hash, media-type: string)"));
+        assert!(wit.contains("offer: func(grant: borrow<content-grant>, preview: list<u8>)"));
     }
 }

@@ -4,11 +4,12 @@ use bytes::Bytes;
 use futures_util::TryStreamExt as _;
 use stube_blobs::store::BlobStore;
 use stube_jobs::{KindRegistry, ModuleJobs};
+use stube_sdk::authz::Authz;
 use stube_sdk::jobs::{EnqueueRequest, Jobs as _};
 use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
-    BlobError, BlobHash, BoxFuture, ByteRange, CORE_ID, GlobalId, Problem, QuotaScope, Thumbnail,
-    Thumbnails,
+    BlobError, BlobHash, Blobs, BoxFuture, ByteRange, CORE_ID, ContentGrant, GlobalId, Problem,
+    QuotaScope, Thumbnail, Thumbnails,
 };
 use uuid::Uuid;
 
@@ -16,6 +17,8 @@ use crate::job::{Payload, RENDER_JOB, ThumbnailsHandle, kind};
 
 /// The one preview size: the longer side in pixels.
 const SIZE: i16 = 512;
+/// The most bytes of an offered preview, as many as the decoder may write.
+const LIMIT: usize = 1 << 20;
 
 /// The most previews waiting to be made for one account, and on the whole server. The
 /// first cap is per account so that reaching it says nothing about what others do.
@@ -39,6 +42,8 @@ pub struct ModuleThumbnails {
     store: BlobStore,
     module: &'static str,
     jobs: Arc<ModuleJobs>,
+    /// The core's own blobs, under which offered previews are stored.
+    blobs: Arc<dyn Blobs>,
 }
 
 impl std::fmt::Debug for ModuleThumbnails {
@@ -59,6 +64,21 @@ struct Row {
     job_id: Option<Uuid>,
 }
 
+/// `preview` without metadata and its size, when it is a WebP image small enough to keep.
+fn offered(preview: &[u8]) -> Option<(Vec<u8>, (i32, i32))> {
+    if preview.len() > LIMIT {
+        return None;
+    }
+    let image = stube_image_size::webp::without_metadata(preview)?;
+    let (width, height) = stube_image_size::size(&image)?;
+    let largest = u32::from(SIZE.unsigned_abs());
+    if width > largest || height > largest {
+        return None;
+    }
+    let size = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
+    Some((image, size))
+}
+
 /// What became of a pending row.
 enum Queued {
     /// A job is waiting or running.
@@ -72,15 +92,17 @@ enum Queued {
 impl ModuleThumbnails {
     /// The handle of module `module`.
     #[must_use]
-    pub fn new(store: BlobStore, module: &'static str) -> Self {
+    pub fn new(store: BlobStore, module: &'static str, authz: Arc<dyn Authz>) -> Self {
         // The kind alone, to enqueue by; the core's contribution runs it.
         let mut kinds = KindRegistry::default();
         kinds.register(CORE_ID, kind(ThumbnailsHandle::default()));
         let jobs = Arc::new(ModuleJobs::new(CORE_ID, Arc::new(kinds)));
+        let blobs = Arc::new(store.for_module(CORE_ID, authz));
         Self {
             store,
             module,
             jobs,
+            blobs,
         }
     }
 
@@ -148,6 +170,92 @@ impl ModuleThumbnails {
             "failed" => Ok(Thumbnail::Unavailable),
             _ => Ok(Thumbnail::Pending),
         }
+    }
+
+    /// Stores `image` as the preview of the content `grant` names, unless the file has a
+    /// row for it, made, waiting or failed, or no longer holds it.
+    async fn keep_offered(
+        &self,
+        scope: &TxScope,
+        grant: &ContentGrant,
+        image: Vec<u8>,
+        (width, height): (i32, i32),
+    ) -> Result<(), BlobError> {
+        let body = futures_util::stream::iter([Ok(Bytes::from(image))]);
+        let (meta, receipt) = self
+            .blobs
+            .put(scope, Box::pin(body), None, Some("image/webp"))
+            .await?;
+        let (owner, hash) = (grant.object(), grant.hash());
+        let mut tx = self.store.begin(scope).await?;
+        // A release takes this row first, so the content cannot leave under the insert.
+        sqlx::query("SELECT 1 FROM core.blobs WHERE household_id = $1 AND hash = $2 FOR UPDATE")
+            .bind(tx.household())
+            .bind(hash.as_bytes().as_slice())
+            .execute(tx.conn())
+            .await
+            .map_err(backend)?;
+        if !self.store.referenced(&mut tx, hash, owner).await? {
+            return Ok(());
+        }
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO core.thumbnails \
+               (household_id, id, owner_module, owner_type, owner_id, source_hash, size, state, \
+                thumb_hash, width, height) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8, $9, $10) \
+             ON CONFLICT (household_id, owner_module, owner_type, owner_id, source_hash, size) \
+             DO NOTHING RETURNING id",
+        )
+        .bind(tx.household())
+        .bind(Uuid::now_v7())
+        .bind(owner.module())
+        .bind(owner.type_name())
+        .bind(owner.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(SIZE)
+        .bind(meta.hash.as_bytes().as_slice())
+        .bind(width)
+        .bind(height)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        let Some(id) = id else {
+            return Ok(());
+        };
+        let preview = GlobalId::from_parts(CORE_ID, "thumbnail", id).map_err(backend)?;
+        self.blobs
+            .reference_scoped(&mut tx, scope, &meta.hash, &preview, &receipt, None)
+            .await?;
+        tx.commit().await.map_err(problem)
+    }
+
+    async fn take(
+        &self,
+        scope: &TxScope,
+        grant: &ContentGrant,
+        preview: Bytes,
+    ) -> Result<(), BlobError> {
+        if grant.module() != self.module {
+            return Err(BlobError::ForeignOwner);
+        }
+        if matches!(scope.actor(), Actor::Principal(_)) || grant.household() != scope.household() {
+            return Err(BlobError::NotFound);
+        }
+        let Some((image, size)) = offered(&preview) else {
+            tracing::warn!(
+                module = self.module,
+                "an offered preview is no small WebP image"
+            );
+            return Ok(());
+        };
+        if self.store.backend().staging_available() == 0 {
+            return Ok(());
+        }
+        // The job that read the content must not fail for a preview it can do without.
+        if let Err(error) = self.keep_offered(scope, grant, image, size).await {
+            tracing::warn!(%error, "keeping an offered preview failed");
+        }
+        Ok(())
     }
 
     /// Whether no further preview may wait for `account`.
@@ -298,6 +406,15 @@ impl Thumbnails for ModuleThumbnails {
         media_type: &'a str,
     ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
         Box::pin(self.answer(scope, owner, hash, media_type))
+    }
+
+    fn offer<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        grant: &'a ContentGrant,
+        preview: Bytes,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(self.take(scope, grant, preview))
     }
 }
 
