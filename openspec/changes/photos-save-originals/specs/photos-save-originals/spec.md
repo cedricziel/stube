@@ -33,3 +33,15 @@ Standalone iOS Photos SHALL offer the same confirmed ZIP export for 2–500 dist
 #### Scenario: Single item or album contribution
 - **WHEN** one item is selected or the picker is adding items to an album
 - **THEN** the ZIP action stays hidden and single-original actions remain unchanged
+
+### Requirement: Save an album inside Hub
+
+Hub on iPhone and iPad SHALL offer the same album export in its native Photos tab, with the same authorization and cleanup rules. Android SHALL retain its existing copy action.
+
+#### Scenario: Confirm in Hub
+- **WHEN** a signed-in viewer confirms a nonempty album in Hub
+- **THEN** the system picker receives the complete ZIP without opening a browser and cancellation reports no success
+
+#### Scenario: Access changes during preparation
+- **WHEN** the household or session changes or the archive returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** Hub offers no archive and removes staged data

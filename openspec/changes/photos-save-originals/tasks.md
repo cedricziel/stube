@@ -15,6 +15,14 @@
 - [x] 3.1 Reuse the save flow for 2–500 selected originals. Prove with selection_zip_only_chosen_items, selection_limit_and_denial and single_original_unchanged and selection_zip_refresh_revokes_pending_save. Run verify.
 - [ ] 3.2 Confirm selection CI and record native Files evidence under #1833.
 
-## 4. Follow-up Hub
+## 4. Save an album from Hub on iPhone and iPad
 
-- [ ] 4.1 Enable album and selection saving in Hub on iPhone and iPad, then a native Mac save panel. Prove with hub_zip_no_browser, mac_save_cancel_and_revocation and android_copy_unchanged. Run verify and CI.
+- [x] 4.1 Connect the existing Hub picker to embedded Photos. Prove with hub_zip_no_browser, hub_zip_cancel, hub_zip_revoked and android_copy_unchanged. Run verify and CI.
+
+## 5. Save a selection from Hub on iPhone and iPad
+
+- [ ] 5.1 After groups 3 and 4, prove hub_selection_zip_only_chosen_items and hub_selection_denied through the same picker. Run verify and CI.
+
+## 6. Save from Hub on Mac
+
+- [ ] 6.1 After group 5, use the native Mac save panel for albums and selections. Prove with mac_save_cancel_and_revocation and mac_save_complete_only. Run verify and CI.

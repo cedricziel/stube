@@ -1,7 +1,8 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
-import 'package:stube_module/stube_module.dart' show NativeModule;
+import 'package:stube_module/stube_module.dart' show NativeModule, SaveDialog;
 import 'package:stube_photos/stube_photos.dart';
 
 import 'native_module_mount.dart';
@@ -14,7 +15,10 @@ const hubNativeModules = <String, NativeModuleFactory>{
 };
 
 /// Binds availability checks to the same stored servers Hub signed in with.
-Map<String, NativeModuleFactory> hubModulesFor(ServerRegistry registry) => {
+Map<String, NativeModuleFactory> hubModulesFor(
+  ServerRegistry registry, {
+  SaveDialog? saveDialog,
+}) => {
   ...hubNativeModules,
   'photos':
       ({
@@ -28,11 +32,15 @@ Map<String, NativeModuleFactory> hubModulesFor(ServerRegistry registry) => {
         onSignInAgain: onSignInAgain,
         openSourceFile: openSourceFile,
         discovery: DiscoveryAvailability(registry: registry),
+        archiveDialog: defaultTargetPlatform == TargetPlatform.iOS
+            ? saveDialog
+            : null,
       ),
 };
 
 NativeModule _photos({
   DiscoveryAvailability? discovery,
+  SaveDialog? archiveDialog,
   required AccountSession session,
   required http.Client httpClient,
   SourceFileOpener? openSourceFile,
@@ -43,7 +51,10 @@ NativeModule _photos({
   onSignInAgain: onSignInAgain,
   discovery: discovery,
   openSourceFile: openSourceFile,
-  sendCopy: PhotosSendCopyService(sharer: const SharePlusCopySharer()),
+  sendCopy: PhotosSendCopyService(
+    archiveDialog: archiveDialog,
+    sharer: const SharePlusCopySharer(),
+  ),
 );
 
 NativeModule _tasks({

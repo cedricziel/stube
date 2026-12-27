@@ -336,6 +336,10 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     }
   }
 
+  // Hosts without archive saving retain their existing album actions.
+  PhotosSendCopyService? get _albumCopies =>
+      _module.sendCopy?.archiveDialog == null ? null : _module.sendCopy;
+
   DateTime? _albumRetryAfter;
 
   Future<void> _openAlbums([String? albumId]) async {
@@ -350,6 +354,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     route = MaterialPageRoute<void>(
       builder: (_) => _AlbumsRoute(
         child: OwnerAlbumsSection(
+          copies: _albumCopies,
           fillsPage: true,
           openAlbumId: albumId,
           session: session,
@@ -393,6 +398,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         snapshots: discovery.snapshots,
         gate: _gate,
         albums: PhotosSearchAlbumsHost(
+          copies: _albumCopies,
           session: _session,
           httpClient: _module.httpClient,
           isSessionActive: (account) => _live && identical(account, _session),
