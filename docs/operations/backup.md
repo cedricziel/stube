@@ -130,9 +130,10 @@ and redo those changes before you let others in.
    name. Start only PostgreSQL, then provision the application login.
 
    Set the other values as in the saved `.env`, including `STUBE_PORT` if the
-   public origin contains a port, except these: leave `COMPOSE_PROFILES` and
-   `COMPOSE_FILE` empty so that no scheduler starts, and keep `STUBE_BIND` at
-   `127.0.0.1` so that the port is not open to your network. The container user (UID/GID 10001 by default)
+   public origin contains a port, except three for now: leave
+   `COMPOSE_PROFILES` empty and leave out the `COMPOSE_FILE` line, so that no
+   scheduler starts, and keep `STUBE_BIND` at `127.0.0.1`, so that the port is
+   not open to your network. The container user (UID/GID 10001 by default)
    must be able to read the set, or verify and restore refuse it. Moving the
    drive keeps the owners. If you copy the set instead, use `sudo cp -a`, or
    afterwards run `sudo chown -R 10001:10001 /mnt/offsite/stube`.
@@ -200,8 +201,12 @@ and redo those changes before you let others in.
      tokens if any were deleted after the backup: those work again too.
    - Remove members, end shares, lower roles and revoke invitations again.
 
-   Then let them in, and ask each person to choose **Sign out everywhere** and to
-   change their password or remove passkeys again where they had done so.
+   If someone changed a password because another person knew it, have them
+   change it again from your device first. Then let the others in: set
+   `STUBE_BIND` back to its saved value, run `docker compose up -d --wait` and
+   remove the block in the proxy. Ask each person to choose **Sign out
+   everywhere** and to change passwords or remove passkeys again where they had
+   done so.
 
 4. Turn backups back on. Nothing backs up the replacement until you do. Set up
    the marked destination as in step 4 of [Prepare a separate
@@ -218,6 +223,9 @@ and redo those changes before you let others in.
    ```sh
    copies exec -T backup stube backup create --with-blobs
    ```
+
+   Then put `COMPOSE_FILE` and `COMPOSE_PROFILES` back as in the saved `.env`,
+   so that [updates](#what-an-update-does) make their copy again.
 
 ## Going back to an older version
 
