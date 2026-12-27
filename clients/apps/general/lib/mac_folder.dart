@@ -141,7 +141,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     if (!_active(run) || _consent != approved) return EditOutcome.retained;
     final doc = approved.review.document;
     final base = _base(doc.id);
-    final attempt = _attempt = _source(run).reviewedEdit(
+    final source = _source(run);
+    final attempt = _attempt = source.reviewedEdit(
       approved: approved,
       current: () => _active(run) && _stops.permits(_binding!) ? _live : null,
       base: base,
@@ -156,6 +157,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       onProgress: progress,
     );
     try {
+      await _stops.contact(_binding!, source);
       final result = await attempt.attempt(
         recovery: widget.documents,
         resolvingConflict: _conflicts.containsKey(doc),
@@ -254,13 +256,11 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         : 'Choose a folder in Home.';
   }
 
-  DesktopFolder _source(int run) => DesktopFolder.forSession(
-    widget.session,
-    httpClient: widget.httpClient,
-    abortTrigger: _abort?.future,
-    isCurrent: () => _active(run),
-    onAuthenticationFailure: widget.onAuthenticationFailure,
-  );
+  @override
+  http.Client get _httpClient => widget.httpClient;
+  @override
+  Future<void> Function(AccountSession) get _failure =>
+      widget.onAuthenticationFailure;
 
   Future<void> _run(
     String message,
@@ -566,7 +566,23 @@ mixin _MacReceive {
   String get _household;
   Directory get _storage;
   Future<Directory> Function() get _documents;
+  http.Client get _httpClient;
+  Future<void> Function(AccountSession) get _failure;
   bool _active(int run);
+
+  /// Asks the server again before each file request of the paired folder.
+  DesktopFolder _source(int run) {
+    late final DesktopFolder source;
+    return source = DesktopFolder.forSession(
+      _session,
+      httpClient: _httpClient,
+      abortTrigger: _abort?.future,
+      isCurrent: () => _active(run),
+      onAuthenticationFailure: _failure,
+      permit: () => _stops.permit(_binding, source),
+    );
+  }
+
   late final _stops = MacStop(
     storage: _storage,
     scope: _scope,
@@ -646,12 +662,16 @@ mixin _MacReceive {
     Future<void> Function()? create,
     required void Function(int, int) progress,
   }) async {
-    if (_binding != null && !_stops.permits(_binding!)) {
-      throw StateError('Stopped');
-    }
+    if (_binding case final binding?) await _stops.contact(binding, source);
     _conflicts.clear();
     final conflicts = <VerifiedDocument, int>{};
     late MacJournal journal;
+    // Every write of downloaded bytes on this Mac.
+    Future<bool?> place(String method, Map<String, Object?> args) async {
+      await source.permitted();
+      return _channel.invokeMethod<bool>(method, args);
+    }
+
     final result = await source.receive(
       folder,
       prepare: () async {
@@ -690,7 +710,7 @@ mixin _MacReceive {
           final local = await _read(old);
           if (!_active(run)) return false;
           if (local != null && digest(local.bytes) == old.hash) {
-            final updated = await _channel.invokeMethod<bool>('update', {
+            final updated = await place('update', {
               ..._args,
               'identity': _live.binding,
               'entry': local.identity,
@@ -731,7 +751,7 @@ mixin _MacReceive {
             // A different file in a previously allocated slot may be an
             // edited recovery copy. Keep it and try the next private slot.
             for (var copy = 0; _active(run); copy++) {
-              final saved = await _channel.invokeMethod<bool>('saveSibling', {
+              final saved = await place('saveSibling', {
                 ..._sibling(doc, copy),
                 'bytes': data,
               });
@@ -751,7 +771,7 @@ mixin _MacReceive {
             return false;
           }
         }
-        return await _channel.invokeMethod<bool>('install', {
+        return await place('install', {
               ..._args,
               'name': node.name,
               'bytes': data,
@@ -792,7 +812,9 @@ final class MacReconnect with _MacReceive {
   @override
   final Future<Directory> Function() _documents;
   final bool Function() _current;
+  @override
   final http.Client _httpClient;
+  @override
   final Future<void> Function(AccountSession) _failure;
   bool _stopped = false;
 
@@ -848,13 +870,7 @@ final class MacReconnect with _MacReceive {
   Future<void> _check() async {
     if (!_active(0)) return;
     try {
-      final source = DesktopFolder.forSession(
-        _session,
-        httpClient: _httpClient,
-        abortTrigger: _abort!.future,
-        isCurrent: () => _active(0),
-        onAuthenticationFailure: _failure,
-      );
+      final source = _source(0);
       await _stops.resume(active: () => _active(0));
       if (!_active(0)) return;
       final saved = await _stops.current();

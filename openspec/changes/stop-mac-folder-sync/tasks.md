@@ -28,7 +28,7 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 6. Protect transfers and staged replacements
 
-- [ ] 6.1 Fail `stop_before_staged_install`, `edit_lost_after_contact`, `stop_between_chunks_blocks_publish` and `lost_contact_reply_needs_fresh_read`. Require the individual live check for each transfer request and install. Keep enrollment disabled.
+- [x] 6.1 Fail `stop_before_staged_install`, `edit_lost_after_contact`, `stop_between_chunks_blocks_publish` and `lost_contact_reply_needs_fresh_read`. Require the individual live check for each transfer request and install. Keep enrollment disabled.
 
 ## 7. Honor the request in Mac Hub
 

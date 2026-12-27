@@ -40,6 +40,13 @@ void main() {
   late List<String> reports, contacts;
   late bool full;
   Completer<void>? contact;
+  // Null for an ordinary folder, which must never ask.
+  ({String state, int status, String? id}) Function()? pairing;
+  void Function()? onDownload;
+  Future<void> Function()? holdPairing;
+  late bool loseContact;
+  late int reads;
+  late List<String> contactKeys;
   late String local;
   late FakeUploadServer uploads;
   late http.Client transport;
@@ -64,6 +71,12 @@ void main() {
     reports = [];
     contacts = [];
     contact = null;
+    pairing = null;
+    onDownload = null;
+    holdPairing = null;
+    loseContact = false;
+    reads = 0;
+    contactKeys = [];
     full = false;
     local = '';
   });
@@ -181,8 +194,29 @@ void main() {
         if (loseReply) throw http.ClientException('Lost reply');
         return http.Response('{}', 200);
       }
+      if (request.method == 'GET' && path.contains('/sync-pairings/')) {
+        reads++;
+        await holdPairing?.call();
+        final row = pairing!();
+        return http.Response(
+          jsonEncode({
+            'pairing_id': row.id ?? path.split('/').last,
+            'label': 'work',
+            'received_at': '2026-12-27T12:00:00Z',
+            'stale': false,
+            'state': row.state,
+          }),
+          row.status,
+          headers: {'content-type': 'application/json'},
+        );
+      }
       if (path.endsWith('/contact')) {
         await contact?.future;
+        contactKeys.add(request.headers['idempotency-key']!);
+        if (loseContact) {
+          loseContact = false;
+          throw http.ClientException('Lost reply');
+        }
         contacts.add((jsonDecode(request.body) as Map)['kind'] as String);
         return http.Response('', 204);
       }
@@ -193,6 +227,7 @@ void main() {
       if (path.endsWith('/content')) {
         downloads++;
         await download?.future;
+        onDownload?.call();
         return http.Response(remote, 200);
       }
       final items = path.endsWith('/spaces')
@@ -325,6 +360,219 @@ void main() {
       ),
     ),
   );
+
+  const reported = (state: 'reported', status: 200, id: null);
+  const stopRequested = (state: 'stop_requested', status: 200, id: null);
+
+  /// Pair [binding] for remote control and reopen the page.
+  Future<void> control(WidgetTester t) async {
+    pairing = () => reported;
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+  }
+
+  Future<void> check(WidgetTester t) async {
+    await t.tap(find.text('Check now'));
+    await t.pump();
+    await settleOrFail(
+      t,
+      done: () => find.text('Check now').evaluate().isNotEmpty,
+      what: 'finished check',
+    );
+  }
+
+  testWidgets('controlled_folder_checks_before_every_file_step', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    expect(reads, 0);
+    expect(contacts, isEmpty);
+    await control(t);
+    remote = 'Plane';
+    writes = 1;
+    await check(t);
+    expect(local, 'Plane');
+    expect(contacts, ['register', 'check']);
+    expect(reads, 3, reason: 'pass start, one download, one replacement');
+    await check(t);
+    expect(contacts, ['register', 'check', 'check']);
+    expect(contactKeys.toSet(), hasLength(3));
+  });
+
+  for (final kind in ['new', 'replacement', 'conflict']) {
+    testWidgets('stop_before_staged_install $kind', (t) async {
+      if (kind == 'new') {
+        // Paired without history, so the document has never been here.
+        binding = {'folder': folder, 'identity': '1:2', 'name': 'Stube-Test'};
+        await open(t);
+      } else {
+        await open(t);
+        await tap(t, 'Trip');
+        await tap(t, 'Create private copy');
+      }
+      if (kind == 'conflict') local = 'My edit';
+      await control(t);
+      final (before, fetched, reported) = (local, downloads, [...reports]);
+      remote = 'Plane';
+      writes = 1;
+      onDownload = () => pairing = () => stopRequested;
+      await check(t);
+      expect(downloads, fetched + 1);
+      expect(local, before);
+      expect(recovered, isNull);
+      expect(binding, isNot(contains('recovery')));
+      expect(reports, reported);
+    });
+  }
+
+  for (final (name, row) in [
+    ('edit_lost_after_contact', (state: '', status: 404, id: null)),
+    ('server_error', (state: 'reported', status: 503, id: null)),
+    ('stopped', (state: 'stopped', status: 200, id: null)),
+    ('unknown_state', (state: 'paused', status: 200, id: null)),
+    ('another_pairing', (state: 'reported', status: 200, id: 'other')),
+  ]) {
+    testWidgets(name, (t) async {
+      await pending(t);
+      await control(t);
+      pairing = () => row;
+      final before = downloads;
+      remote = 'Plane';
+      await check(t);
+      expect(contacts.last, 'check');
+      expect(downloads, before);
+      await tap(t, 'Review edit');
+      await t.tap(find.text('Send'));
+      await settleOrFail(
+        t,
+        done: () => find.text('Close').evaluate().isNotEmpty,
+        what: 'refused send',
+      );
+      expect(uploads.seen, isEmpty);
+      expect((checks, writes), (0, 0));
+      expect(local, 'Draft');
+    });
+  }
+
+  for (final last in [false, true]) {
+    testWidgets('stop_between_chunks_blocks_publish last=$last', (t) async {
+      await pending(t);
+      await control(t);
+      uploads.limitExtra = ', max-append-size=3';
+      uploads.intercept = (request) {
+        if (request.method == 'PATCH' &&
+            uploads.requests('PATCH').length == (last ? 2 : 1)) {
+          pairing = () => stopRequested;
+        }
+        return null;
+      };
+      await tap(t, 'Review edit');
+      await t.tap(find.text('Send'));
+      await settleOrFail(
+        t,
+        done: () => find.text('Close').evaluate().isNotEmpty,
+        what: 'stopped send',
+      );
+      expect(uploads.requests('PATCH'), hasLength(last ? 2 : 1));
+      expect(writes, 0, reason: 'nothing is published');
+      expect(remote, 'Train');
+      expect(local, 'Draft');
+      await tap(t, 'Close');
+      await tap(t, 'Stop and keep files');
+      await settleOrFail(t, done: () => binding == null, what: 'local stop');
+      final saved = phone.support.listSync().whereType<Directory>().singleWhere(
+        (d) => d.path.contains('/Unsent-'),
+      );
+      expect(File('${saved.path}/Trip: notes.txt').readAsStringSync(), 'Draft');
+    });
+  }
+
+  testWidgets('lost_contact_reply_needs_fresh_read', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await control(t);
+    await check(t);
+    final before = downloads;
+    final asked = reads;
+    contactKeys.clear();
+    loseContact = true;
+    pairing = () => stopRequested;
+    remote = 'Plane';
+    writes = 1;
+    await check(t);
+    expect(contactKeys, hasLength(2));
+    expect(contactKeys.toSet(), hasLength(1), reason: 'the same request');
+    expect(reads, asked + 1);
+    expect(downloads, before);
+    expect(local, 'Train');
+  });
+
+  testWidgets('stop_while_publish_is_checked_sends_nothing', (t) async {
+    await pending(t);
+    await control(t);
+    final held = Completer<void>();
+    var waiting = false;
+    holdPairing = () async {
+      if (uploads.requests('PATCH').isEmpty) return;
+      waiting = true;
+      await held.future;
+    };
+    await tap(t, 'Review edit');
+    await t.tap(find.text('Send'));
+    await settleOrFail(t, done: () => waiting, what: 'check before publishing');
+    await tap(t, 'Stop');
+    held.complete();
+    await settleOrFail(
+      t,
+      done: () => find.text('Close').evaluate().isNotEmpty,
+      what: 'stopped send',
+    );
+    expect(writes, 0);
+    expect(remote, 'Train');
+    expect(local, 'Draft');
+  });
+
+  testWidgets('unconfirmed_registration_blocks_transfer', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await control(t);
+    denied = true;
+    final before = downloads;
+    await check(t);
+    denied = false;
+    expect(downloads, before);
+    expect(enrollment().read(binding!)!.registration, isNotNull);
+  });
+
+  testWidgets('reconnect_checks_a_controlled_folder', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await control(t);
+    await t.pumpWidget(const SizedBox());
+    pairing = () => stopRequested;
+    remote = 'Plane';
+    writes = 1;
+    final before = downloads;
+    await real(
+      t,
+      () => MacReconnect(
+        session: session,
+        household: session.tokens.household!,
+        storage: phone.sessions().durableFor(session),
+        documents: () async => phone.support,
+        httpClient: transport,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      ).check(),
+    );
+    expect(contacts, ['register', 'check']);
+    expect(downloads, before);
+    expect(local, 'Train');
+  });
 
   testWidgets('blocked_stop_pauses_page_and_retries', (t) async {
     await pending(t);
