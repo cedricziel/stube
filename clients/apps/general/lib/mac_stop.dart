@@ -84,6 +84,24 @@ final class MacStop {
     return pairing;
   }
 
+  /// The intact pairing of [binding], or null when there is none to show.
+  MacPairing? pairing(Map<String, String> binding) {
+    try {
+      return enrollment.read(binding);
+    } on StateError {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// Macs already set up for this folder. Offer enrollment only after this
+  /// answered, because an enrolled folder cannot sync without the server.
+  Future<List<ReportedPairing>> others(
+    Map<String, String> binding,
+    DesktopFolder source,
+  ) => source.pairings(binding['folder']!).timeout(_wait);
+
   /// Save the intent to stop [binding]. Null when it was never enrolled or its
   /// record is damaged, so there is nothing to acknowledge. A record that
   /// cannot be read right now throws, because a retry can still report it.
@@ -111,7 +129,8 @@ final class MacStop {
   }
 
   /// Throws unless the server confirms this exact pairing right now. An
-  /// ordinary folder never asks.
+  /// ordinary folder never asks. A stop asked for on another device is recorded
+  /// here, so no later answer can resume this pairing.
   Future<void> permit(
     Map<String, String>? binding,
     DesktopFolder source,
@@ -119,14 +138,20 @@ final class MacStop {
     if (binding == null) throw const TransferBlocked();
     final pairing = _unstopped(binding);
     if (pairing == null) return;
-    if (pairing.registration != null ||
-        !await source
-            .pairingReported(binding['folder']!, pairing.id)
-            .timeout(_wait, onTimeout: () => false) ||
-        // Stop can begin on this Mac while the server answers.
-        !permits(binding)) {
+    if (pairing.registration != null) throw const TransferBlocked();
+    final state = await source
+        .pairingState(binding['folder']!, pairing.id)
+        .timeout(_wait, onTimeout: () => null);
+    if (state == 'stop_requested' || state == 'stopped') {
+      try {
+        enrollment.beginStop(binding);
+      } on Object {
+        // Not recorded, so the next check asks the server again.
+      }
       throw const TransferBlocked();
     }
+    // Stop can begin on this Mac while the server answers.
+    if (state != 'reported' || !permits(binding)) throw const TransferBlocked();
   }
 
   /// Export every unsent draft of [binding], or throw and leave it paired.

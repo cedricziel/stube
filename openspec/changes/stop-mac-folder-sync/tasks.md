@@ -32,7 +32,7 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 7. Honor the request in Mac Hub
 
-- [ ] 7.1 Fail `upgrade_keeps_unenrolled_sync`, `rollback_blocks_enrolled_sync`, `mac_reconnect_stop_before_download`, `check_now_missing_registration` and `revoked_grant_never_resumes`. Gate manual, foreground, reconnect and reviewed transfers, including existing bindings. Offer opt-in and preset selection. Show the label, code and recovery state in Offline folder. Run native and Dart regressions including disabled or older servers.
+- [x] 7.1 Fail `upgrade_keeps_unenrolled_sync`, `rollback_blocks_enrolled_sync`, `mac_reconnect_stop_before_download`, `check_now_missing_registration` and `revoked_grant_never_resumes`. Gate manual, foreground, reconnect and reviewed transfers, including existing bindings. Offer opt-in and preset selection. Show the label, code and recovery state in Offline folder. Run native and Dart regressions including disabled or older servers.
 
 ## 8. Finish from web and Apple Hub
 

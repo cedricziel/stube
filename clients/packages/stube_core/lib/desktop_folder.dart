@@ -118,6 +118,12 @@ final class TransferBlocked implements Exception {
   const TransferBlocked();
 }
 
+/// One of the member's Macs that reported for a folder. [label] is its preset.
+typedef ReportedPairing = ({String id, String label, String state});
+
+/// Short display code from the random tail, never used to address requests.
+String pairingCode(String id) => id.substring(30).toUpperCase();
+
 /// Counts from one receive-only pass. No local edit is sent to Files.
 typedef CopyResult = ({
   int verified,
@@ -372,16 +378,32 @@ final class DesktopFolder {
   Future<void> pairingSeen(String folder, String pairing) =>
       _contact(folder, pairing, const SyncPairingContactCheck());
 
-  /// Whether the server still lets [pairing] transfer, read fresh each time.
-  /// Any other state, another pairing or a failed read means no.
-  Future<bool> pairingReported(String folder, String pairing) async {
-    if (!_active() || !_folderId.hasMatch(folder)) return false;
+  /// The member's Macs that reported for [folder]. Throws when the server has
+  /// no pairing support, so an answer proves that it does.
+  Future<List<ReportedPairing>> pairings(String folder) async {
+    _check();
+    if (!_folderId.hasMatch(folder)) throw const FormatException('Folder');
+    final answer = await FilesApi(_client)
+        .listSyncPairings(id: folder.split(':').last);
+    _check();
+    return [
+      for (final row in answer.items)
+        row.pairingId.length == 36
+            ? (id: row.pairingId, label: row.label, state: row.state)
+            : throw const FormatException('Pairing'),
+    ];
+  }
+
+  /// The state the server holds for exactly [pairing], read fresh each time.
+  /// Null when it did not answer. Only `reported` permits a transfer.
+  Future<String?> pairingState(String folder, String pairing) async {
+    if (!_active() || !_folderId.hasMatch(folder)) return null;
     try {
       final row = await FilesApi(_client)
           .getSyncPairing(id: folder.split(':').last, pairing: pairing);
-      return _active() && row.pairingId == pairing && row.state == 'reported';
+      return _active() && row.pairingId == pairing ? row.state : null;
     } on Object {
-      return false;
+      return null;
     }
   }
 
