@@ -486,6 +486,14 @@ async fn derive(
     tx.commit()
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
+    if row.kind == "photo"
+        && let Some(grant) = original.grant.as_ref()
+        && let Some((thumb, ..)) = stored
+            .iter()
+            .find(|(output, ..)| output.variant == "thumb" && output.format == "webp")
+    {
+        crate::thumbnails::offer(ctx, scope, grant, thumb.bytes.clone()).await;
+    }
     Ok(())
 }
 

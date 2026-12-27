@@ -50,6 +50,7 @@ mod sidecar;
 mod state;
 mod summaries;
 pub mod surface;
+mod thumbnails;
 #[cfg(test)]
 mod test_support;
 pub mod timeline;
