@@ -4,14 +4,16 @@
 use serde::{Deserialize, Serialize};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    FieldError, HouseholdTx, ModuleCtx, Page, PageRequest, Principal, Problem, query_fingerprint,
+    FieldError, HouseholdTx, ModuleCtx, PageRequest, Principal, Problem, query_fingerprint,
 };
+use time::PrimitiveDateTime;
 use uuid::Uuid;
 
 use crate::album_items::{Readable, readable_album};
 use crate::album_viewer;
 use crate::album_viewer::Shown;
 use crate::albums::account_id;
+use crate::albums_rest::PhotosAlbumTotals;
 use crate::http::{
     PhotosTimelineBucketItem, PhotosTimelineBucketItemRow, item_of, playable_stills,
 };
@@ -34,6 +36,15 @@ struct Row {
     added_by: Uuid,
 }
 
+/// One page of [`list_assets`].
+#[derive(Debug)]
+pub(crate) struct AlbumAssets {
+    pub(crate) items: Vec<PhotosTimelineBucketItem>,
+    pub(crate) next_cursor: Option<String>,
+    /// On the first page only.
+    pub(crate) totals: Option<PhotosAlbumTotals>,
+}
+
 /// [`list_assets`] in its own household transaction, as the route and the tool call it.
 pub(crate) async fn list_album_assets(
     ctx: &ModuleCtx,
@@ -41,7 +52,7 @@ pub(crate) async fn list_album_assets(
     principal: &Principal,
     album: Uuid,
     page: &PageRequest,
-) -> Result<Page<PhotosTimelineBucketItem>, Problem> {
+) -> Result<AlbumAssets, Problem> {
     let max_set = crate::http::config(ctx)?.max_library_set;
     let mut tx = ctx.begin(scope).await?;
     let items = list_assets(ctx, &mut tx, principal, album, page, max_set).await?;
@@ -106,7 +117,7 @@ pub(crate) async fn list_assets(
     album: Uuid,
     page: &PageRequest,
     max_set: u32,
-) -> Result<Page<PhotosTimelineBucketItem>, Problem> {
+) -> Result<AlbumAssets, Problem> {
     let opened = Opened::new(ctx, tx, principal, album, max_set).await?;
     let sort = opened.readable.sort.clone();
     let fingerprint = query_fingerprint(&serde_json::json!({ "album": album, "sort": sort }))?;
@@ -120,6 +131,11 @@ pub(crate) async fn list_assets(
             })
         })
         .transpose()?;
+    // Only once: a later page is of the same album.
+    let totals = match after {
+        None => Some(opened.totals(tx, album).await?),
+        Some(_) => None,
+    };
     let limit = i64::from(page.limit());
     let mut rows: Vec<Row> = opened
         .rows(
@@ -157,7 +173,11 @@ pub(crate) async fn list_assets(
             Ok(item)
         })
         .collect::<Result<Vec<_>, Problem>>()?;
-    Ok(Page { items, next_cursor })
+    Ok(AlbumAssets {
+        items,
+        next_cursor,
+        totals,
+    })
 }
 
 /// The ids of every photo the album shows the caller, in the album's `sort`: the listing of
@@ -219,6 +239,39 @@ fn statement(sort: &str, select: &str) -> String {
 }
 
 impl Opened {
+    /// The counts and dates of everything the listing shows: the rows [`statement`] keeps,
+    /// those of an item that is not in the trash, without what only a page needs.
+    async fn totals(
+        &self,
+        tx: &mut HouseholdTx,
+        album: Uuid,
+    ) -> Result<PhotosAlbumTotals, Problem> {
+        let (photos, videos, first, last): (
+            i64,
+            i64,
+            Option<PrimitiveDateTime>,
+            Option<PrimitiveDateTime>,
+        ) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE a.kind <> 'video'), \
+             count(*) FILTER (WHERE a.kind = 'video'), min(a.taken_local), max(a.taken_local) \
+             FROM m_photos.assets a \
+             WHERE a.household_id = core.current_household() AND a.id = ANY($1) \
+               AND a.trashed_at IS NULL \
+               AND a.id IN (SELECT i.asset_id FROM album_items i WHERE i.album_id = $2)",
+        )
+        .bind(&self.entries.shown.ids)
+        .bind(album)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        Ok(PhotosAlbumTotals {
+            photos,
+            videos,
+            first_taken: first.map(|at| at.to_string()),
+            last_taken: last.map(|at| at.to_string()),
+        })
+    }
+
     async fn new(
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -268,7 +321,7 @@ impl Opened {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use stube_sdk::PageRequest;
+    use stube_sdk::{Page, PageRequest};
 
     use stube_sdk::principal::{Jti, PrincipalKind, Role};
 

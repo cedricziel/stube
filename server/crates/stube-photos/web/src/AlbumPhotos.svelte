@@ -16,6 +16,7 @@
     createEditKeyHolder,
     createRemoveKeyHolder,
     listAlbumAssets,
+    type AlbumTotals,
     removeAnswer,
     removeFailure,
     removeFromAlbum,
@@ -110,19 +111,21 @@
     /** The photos are on screen: after the first page, and when others added more to them. */
     onshown?: () => void;
     /** How many photos are listed, once the first page is in and whenever that changes. */
-    oncount?: (items: readonly TimelineAsset[], whole: boolean) => void;
+    oncount?: (items: readonly TimelineAsset[], whole: boolean, totals: AlbumTotals | null) => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
     oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
   let nextCursor: string | null = $state(null);
+  /** What the whole album holds, as the latest first page said. */
+  let totals: AlbumTotals | null = $state.raw(null);
   let status: "loading" | "ready" | "error" = $state("loading");
   let problem: ProblemError | null = $state(null);
   let more: "idle" | "loading" | "error" = $state("idle");
   let moreProblem: ProblemError | null = $state(null);
   $effect(() => {
-    if (status === "ready") oncount?.(items, nextCursor === null);
+    if (status === "ready") oncount?.(items, nextCursor === null, totals);
   });
   let moreArea: HTMLElement | undefined = $state();
   let box: HTMLElement | undefined = $state();
@@ -256,6 +259,7 @@
       if (mine !== epoch) return;
       items = untaken(first.items);
       nextCursor = first.nextCursor;
+      totals = first.totals;
       cursors = [null];
       activeId = null;
       status = "ready";
@@ -618,6 +622,7 @@
     const fresh: TimelineAsset[] = [];
     const seen = new SvelteSet<string>();
     let last: string | null = null;
+    let said: AlbumTotals | null = null;
     try {
       for (const cursor of used) {
         const next = await listAlbumAssets(api, id, cursor, controller.signal);
@@ -627,6 +632,7 @@
             fresh.push(asset);
           }
         last = next.nextCursor;
+        if (cursor === null) said = next.totals;
       }
     } catch (error) {
       // What is shown stays; the next write or a retry reads again. A cursor that is refused is
@@ -645,6 +651,8 @@
       return true;
     const next = untaken(fresh);
     nextCursor = last;
+    // Before the quiet way out: a page not loaded may have changed.
+    totals = said;
     if (quiet) {
       if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id))
         return true;

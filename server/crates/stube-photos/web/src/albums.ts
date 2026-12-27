@@ -331,6 +331,8 @@ export interface AlbumAssetPage {
   readonly items: readonly TimelineAsset[];
   /** The cursor of the next page; null on the last page. */
   readonly nextCursor: string | null;
+  /** On the first page only. */
+  readonly totals: AlbumTotals | null;
 }
 
 /** The module-local REST path of an album, from its global id. */
@@ -547,6 +549,7 @@ export async function listAlbumAssets(
   const body = (await response.json()) as {
     items?: readonly TimelineAsset[] | null;
     next_cursor?: string | null;
+    totals?: AlbumTotals;
   } | null;
   // A page that is no list of photos is a failure like any other, never something for the screen.
   if (!Array.isArray(body?.items)) {
@@ -555,7 +558,7 @@ export async function listAlbumAssets(
       response,
     );
   }
-  return { items: body.items, nextCursor: body.next_cursor ?? null };
+  return { items: body.items, nextCursor: body.next_cursor ?? null, totals: body.totals ?? null };
 }
 
 /** What `POST /albums/{id}/assets` answers. */
@@ -857,23 +860,46 @@ export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
   contributor: "Can view and add",
 };
 
-/** The dates and counts of a whole album, from all of its items: "Jul 12 – 14, 2026 · 2 photos, 1 video". */
-export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken_local">[], locale: string): string {
-  if (items.length === 0) return "";
-  const days = items.map((item) => Date.parse(`${item.taken_local.slice(0, 10)}T00:00:00Z`)).filter(Number.isFinite);
+/** What all pages of an album hold together, as the server says it on the first one. */
+export interface AlbumTotals {
+  readonly photos: number;
+  readonly videos: number;
+  readonly first_taken?: string;
+  readonly last_taken?: string;
+}
+
+/** "Jul 12 – 14, 2026 · 2 photos, 1 video"; nothing for an empty album or one not known. */
+export function totalsLine(totals: AlbumTotals | null, locale: string): string {
+  if (!totals) return "";
+  const { photos, videos } = totals;
+  const [first, last] = [totals.first_taken, totals.last_taken].map((taken) =>
+    Date.parse(`${taken?.slice(0, 10) ?? ""}T00:00:00Z`),
+  );
   const dates =
-    days.length === 0
+    first === undefined || last === undefined || !Number.isFinite(first) || !Number.isFinite(last)
       ? ""
-      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).formatRange(
-          days.reduce((first, day) => Math.min(first, day)),
-          days.reduce((last, day) => Math.max(last, day)),
-        );
-  const videos = items.filter((item) => item.kind === "video").length;
+      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).formatRange(first, last);
   const counted = (count: number, one: string): string =>
     `${count.toLocaleString(locale)} ${one}${count === 1 ? "" : "s"}`;
   const counts = [
-    ...(items.length > videos ? [counted(items.length - videos, "photo")] : []),
+    ...(photos > 0 ? [counted(photos, "photo")] : []),
     ...(videos > 0 ? [counted(videos, "video")] : []),
   ].join(", ");
-  return dates ? `${dates} · ${counts}` : counts;
+  return dates && counts ? `${dates} · ${counts}` : counts;
+}
+
+/** [`totalsLine`] of a whole album's items. */
+export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken_local">[], locale: string): string {
+  // The day leads `taken_local` at a fixed width, so the text orders by day.
+  const days = items.map((item) => item.taken_local.slice(0, 10)).filter((day) => !Number.isNaN(Date.parse(day)));
+  const videos = items.filter((item) => item.kind === "video").length;
+  const totals: AlbumTotals = {
+    photos: items.length - videos,
+    videos,
+    ...(days.length > 0 && {
+      first_taken: days.reduce((first, day) => (day < first ? day : first)),
+      last_taken: days.reduce((last, day) => (day > last ? day : last)),
+    }),
+  };
+  return totalsLine(totals, locale);
 }
