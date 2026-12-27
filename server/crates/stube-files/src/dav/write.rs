@@ -341,11 +341,11 @@ async fn transfer_in(
         Ok(resolved) => resolved,
         Err(response) => return response,
     };
-    let replacing = destination_resource
+    let replaced = destination_resource
         .as_ref()
         .and_then(|r| r.node.as_ref())
-        .and_then(|n| nodes::node_id(&n.id).ok())
-        .is_some_and(|id| id != source_id);
+        .and_then(|n| nodes::node_id(&n.id).ok());
+    let replacing = replaced.is_some_and(|id| id != source_id);
     if replacing && options.overwrite == stube_dav::Overwrite::No {
         return raw(StatusCode::PRECONDITION_FAILED);
     }
@@ -358,6 +358,13 @@ async fn transfer_in(
         && let Err(response) = check_dav_copy_limit(&mut tx, source_id).await
     {
         return response;
+    }
+    if options.if_match.is_some()
+        && let Some(replaced) = replaced
+        && let Err(problem) =
+            crate::history::follow_rename(ctx, &mut tx, principal, replaced, source_id).await
+    {
+        return raw_problem(&problem);
     }
     if let Err(response) = trash_replaced_target(
         ctx,

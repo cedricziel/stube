@@ -16,7 +16,7 @@
 
 ## 4. Saving by rename
 
-- [ ] 4.1 Start with `an_overwriting_move_keeps_the_notes_versions`.
+- [x] 4.1 Start with `an_overwriting_move_keeps_the_notes_versions`.
 
 ## 5. Details
 

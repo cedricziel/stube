@@ -8,7 +8,7 @@ CREATE TABLE note_versions (
   file_id uuid NOT NULL,
   owner_account uuid,
   content_version bigint NOT NULL,
-  saved_at timestamptz NOT NULL,
+  saved_at timestamptz,
   saved_by uuid,
   replaced_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   size bigint NOT NULL CHECK (size >= 0),

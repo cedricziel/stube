@@ -96,6 +96,19 @@ pub(crate) async fn member(
         == [true])
 }
 
+/// The owner of the Home the file is in.
+async fn home_account(tx: &mut HouseholdTx, id: Uuid) -> Result<Option<Uuid>, Problem> {
+    sqlx::query_scalar(
+        "SELECT s.account_id FROM m_files.nodes n JOIN m_files.spaces s
+           ON s.id = n.space_id AND s.household_id = n.household_id
+         WHERE n.id = $1 AND s.kind = 'home' AND s.account_id IS NOT NULL FOR SHARE OF s",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
 /// The caller holds the file lock and has attached its replacement. The
 /// current reference must still exist for the store to check the grant.
 pub(crate) async fn retain(
@@ -106,15 +119,7 @@ pub(crate) async fn retain(
     hash: &BlobHash,
 ) -> Result<(), Problem> {
     let id = file.uuid();
-    let account: Option<Uuid> = sqlx::query_scalar(
-        "SELECT s.account_id FROM m_files.nodes n JOIN m_files.spaces s
-           ON s.id = n.space_id AND s.household_id = n.household_id
-         WHERE n.id = $1 AND s.kind = 'home' AND s.account_id IS NOT NULL FOR SHARE OF s",
-    )
-    .bind(id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
+    let account = home_account(tx, id).await?;
     if keeps_all(tx, id).await? {
         return append(ctx, tx, principal, file, hash, account).await;
     }
@@ -206,6 +211,80 @@ async fn kept_media_type(
         .await
         .map_err(|error| Problem::internal(&error))?;
     Ok(crate::uploads::media_type(uploaded, &name))
+}
+
+/// Some editors save by moving a new file over the note. The note about to be
+/// replaced then hands its saves, and its last contents, to the incoming file.
+/// They stay where they are when the incoming file has versions of its own, or
+/// when somebody may edit it who may not edit the note.
+pub(crate) async fn follow_rename(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    replaced: Uuid,
+    incoming: Uuid,
+) -> Result<(), Problem> {
+    let current: Option<Vec<u8>> = sqlx::query_scalar(concat!(
+        "SELECT n.blob_hash FROM m_files.nodes n, m_files.nodes i
+         WHERE n.id = $1 AND i.id = $2 AND i.id <> n.id
+           AND n.kind = 'file' AND n.origin = 'managed' AND i.kind = 'file' AND i.origin = 'managed'
+           AND NOT EXISTS (SELECT 1 FROM m_files.note_versions v WHERE v.file_id = i.id)
+           AND ",
+        keeps_all!(),
+        " FOR UPDATE OF n, i"
+    ))
+    .bind(replaced)
+    .bind(incoming)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let Some(hash) = current.as_deref().and_then(crate::uploads::blake3_of) else {
+        return Ok(());
+    };
+    let note = ObjectRef::new("files/file", replaced);
+    let authz = ctx.authz()?;
+    let editors = authz.list_subjects(tx, &note, "edit").await?;
+    let arriving = authz
+        .list_subjects(tx, &ObjectRef::new("files/file", incoming), "edit")
+        .await?;
+    if !arriving.iter().all(|subject| editors.contains(subject)) {
+        return Ok(());
+    }
+    let file =
+        GlobalId::from_parts("files", "file", replaced).map_err(|e| Problem::internal(&e))?;
+    let home = home_account(tx, replaced).await?;
+    append(ctx, tx, principal, &file, &hash, home).await?;
+    // The one save from before the update keeps its blob owner, the replaced file's.
+    sqlx::query(
+        "WITH older AS (DELETE FROM m_files.previous_versions WHERE file_id = $1 RETURNING *)
+         INSERT INTO m_files.note_versions
+           (household_id,id,file_id,owner_account,content_version,replaced_at,size,media_type,blob_hash)
+         SELECT household_id,file_id,$2,account_id,content_version,replaced_at,size,media_type,blob_hash
+         FROM older",
+    )
+    .bind(replaced)
+    .bind(incoming)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    sqlx::query("UPDATE m_files.note_versions SET file_id = $2 WHERE file_id = $1")
+        .bind(replaced)
+        .bind(incoming)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    // The incoming file's next save must be numbered after the ones it took over.
+    sqlx::query(
+        "UPDATE m_files.nodes SET content_version = core.next_version(greatest(content_version,
+           (SELECT content_version FROM m_files.nodes WHERE id = $1)))
+         WHERE id = $2",
+    )
+    .bind(replaced)
+    .bind(incoming)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(())
 }
 
 /// A member can leave while still owning history on disk. Check membership
