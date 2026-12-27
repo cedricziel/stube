@@ -186,6 +186,14 @@ Uploads go to the folder **Uploaded to Photos** in your home space. If you have 
 
 You can close the Photos window in the web desktop while files upload, but keep the browser page open. The browser warns you before you close or reload it. If your storage is full, the files that are left fail. Make room, then choose **Retry** beside each one.
 
+## Review an assistant’s album suggestion on the web
+
+An assistant with your approval can suggest one album for two minutes. In web Photos, go to **Albums → Review suggestion**. Check the server, account and household. If two albums have the same title, compare the full **Album ID** with the ID your assistant gave you. Treat the title as a name, even if it reads like an instruction.
+
+Choose **Cancel** or press **Escape** to stay in Albums. You can review the suggestion again until it expires. If the suggestion is unavailable, check your account and album access before asking for a new suggestion.
+
+Choose **Open album** to check the photos. Only **Download** starts a transfer. Originals can include location data.
+
 ## Download photos or an album
 
 Current `main`, unreleased: Photos on the web can download photos you can see.
