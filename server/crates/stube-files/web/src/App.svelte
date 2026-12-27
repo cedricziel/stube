@@ -231,7 +231,7 @@
    * Each folder's list scroll, so going back shows it where it was left. The list binds this
    * folder's entry: it opens there and writes the position back as it scrolls.
    */
-  const scrolled: Record<string, number> = {};
+  const scrolled: Record<string, number> = $state({});
 
   async function load(
     folder: string | null,
