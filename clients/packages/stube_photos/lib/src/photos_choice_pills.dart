@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_new_mark.dart';
+
 /// One line of pills choosing what a tab shows, the chosen one in the bar's
 /// soft accent. It scrolls where the line is too narrow, so far that the chosen
 /// pill is in view.
@@ -12,6 +14,7 @@ class PhotosChoicePills<T> extends StatefulWidget {
     required this.label,
     required this.onSelected,
     this.icon,
+    this.newCount,
     super.key,
   });
 
@@ -26,6 +29,9 @@ class PhotosChoicePills<T> extends StatefulWidget {
 
   /// The icon before the words, by its name in the shared set.
   final String? Function(T choice)? icon;
+
+  /// How many things behind a choice are new, shown after its words.
+  final int Function(T choice)? newCount;
 
   /// Null while the choice cannot change.
   final ValueChanged<T>? onSelected;
@@ -77,6 +83,7 @@ class _PhotosChoicePillsState<T> extends State<PhotosChoicePills<T>> {
       :selected,
       :label,
       :icon,
+      :newCount,
       :onSelected,
     ) = widget;
     final theme = Theme.of(context);
@@ -92,7 +99,13 @@ class _PhotosChoicePillsState<T> extends State<PhotosChoicePills<T>> {
             if (i > 0) SizedBox(width: tokens.space2),
             ChoiceChip(
               key: _pills.putIfAbsent(choice, GlobalKey.new),
-              label: Text(label(choice)),
+              label: switch (newCount?.call(choice)) {
+                final count? when count > 0 => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [Text(label(choice)), PhotosNewCount(count)],
+                ),
+                _ => Text(label(choice)),
+              },
               avatar: switch (icon?.call(choice)) {
                 final name? => StubeIcon(name),
                 null => null,

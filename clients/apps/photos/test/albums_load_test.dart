@@ -115,7 +115,7 @@ void main() {
         theme: StubeTheme.light(),
         home: SignedInScreen(
           session: session,
-          httpClient: server.client,
+          httpClient: NoNewCounts(server.client),
           isSessionActive: (AccountSession _) => active,
           onAuthenticationFailure: (_) async => ended++,
           onReauthenticate: (_) => signInsOffered++,

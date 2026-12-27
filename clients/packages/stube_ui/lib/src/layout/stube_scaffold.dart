@@ -17,6 +17,7 @@ class StubeDestination {
     this.subtitle,
     this.largeTitle = false,
     this.keepAlive = false,
+    this.newCount,
   });
 
   /// What the destination is called, in the bar, the rail and the "More" list.
@@ -44,6 +45,10 @@ class StubeDestination {
   /// while another destination is open, so a page that is costly to rebuild (a web view) keeps
   /// its state. Off by default: a page that is not shown is dropped.
   final bool keepAlive;
+
+  /// How many things in the destination are new, on its icon while above zero; a screen reader
+  /// hears "2 new" with the label. Shown in the bar and the rail, not behind "More".
+  final ValueListenable<int>? newCount;
 }
 
 /// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6,
@@ -291,6 +296,33 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     );
   }
 
+  /// The destination's icon, with its count of new things.
+  Widget _icon(StubeDestination destination) {
+    final icon = StubeIcon(destination.icon);
+    final newCount = destination.newCount;
+    if (newCount == null) return icon;
+    return ValueListenableBuilder(
+      valueListenable: newCount,
+      builder: (context, count, _) {
+        if (count < 1) return icon;
+        final scheme = Theme.of(context).colorScheme;
+        final tokens = Theme.of(context).extension<StubeTokens>();
+        return Semantics(
+          label: '$count new',
+          excludeSemantics: true,
+          child: Badge(
+            label: Text('$count'),
+            backgroundColor: scheme.primary,
+            textColor: scheme.onPrimary,
+            // Clear of the icon, which says where this goes.
+            offset: Offset(tokens?.space3 ?? 0, -(tokens?.space2 ?? 0)),
+            child: icon,
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
@@ -379,7 +411,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                 destinations: <Widget>[
                   for (final (index, destination) in shown.indexed)
                     NavigationDestination(
-                      icon: _Slot(this, index, StubeIcon(destination.icon)),
+                      icon: _Slot(this, index, _icon(destination)),
                       label: destination.label,
                     ),
                   if (_more)
@@ -413,11 +445,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                       destinations: <NavigationRailDestination>[
                         for (final (index, destination) in destinations.indexed)
                           NavigationRailDestination(
-                            icon: _Slot(
-                              this,
-                              index,
-                              StubeIcon(destination.icon),
-                            ),
+                            icon: _Slot(this, index, _icon(destination)),
                             label: Text(destination.label),
                           ),
                       ],

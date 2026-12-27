@@ -148,6 +148,14 @@ class NativeServer extends http.BaseClient {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     final path = request.url.path;
+    // The read that counts albums with something new, which no test here is
+    // about: the only one that asks for 100 to a page. It stays out of
+    // [requests] and [albumFilter], which follow what the person opened.
+    if (path == '/api/photos/v1/albums' &&
+        request.method == 'GET' &&
+        request.url.queryParameters['limit'] == '100') {
+      return _json({'items': <Object>[]}, request);
+    }
     requests.add((method: request.method, path: path, household: household));
     const downloads = '/api/photos/v1/downloads';
     final address = '$downloads/${'a' * 43}';

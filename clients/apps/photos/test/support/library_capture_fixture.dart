@@ -11,6 +11,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_session.dart';
 import 'app_fixture.dart';
 
 /// The production Library screens that are exported and asserted together.
@@ -232,7 +233,7 @@ class LibraryCaptureFixture {
                 : StubeTheme.light())
             .copyWith(splashFactory: NoSplash.splashFactory),
     home: AppRoot(
-      httpClient: client,
+      httpClient: NoNewCounts(client),
       openStorage: phone.open,
       secrets: phone.secrets,
       browser: _NoBrowser(),
