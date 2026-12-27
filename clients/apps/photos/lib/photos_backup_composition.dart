@@ -536,8 +536,32 @@ base class PhotosBackup {
       albumsFedByBackup(durable, scope, source: _source);
 
   /// The albums backup fills that are shared, with who sees each.
-  Future<List<SharedPhoneAlbum>> _sharedPhoneAlbums(Directory durable) async {
-    final fed = await filledAlbums(durable);
+  Future<List<SharedPhoneAlbum>> _sharedPhoneAlbums(Directory durable) async =>
+      _sharedAmong(await filledAlbums(durable));
+
+  // The shared albums that filling [chosen] and [shared] adds to those filled now.
+  Future<List<SharedPhoneAlbum>> _newlySharedAlbums(
+    Directory durable,
+    Set<String>? chosen,
+    Set<String> shared,
+  ) async {
+    try {
+      await PhoneAlbumRecord.of(durable).choice();
+    } on PhoneAlbumsUnreadable {
+      // Nothing is filled while it cannot be read.
+      return const [];
+    }
+    final before = await filledAlbums(durable);
+    final after = await albumsFilledWith(
+      durable,
+      source: _source,
+      chosen: chosen,
+      shared: shared,
+    );
+    return _sharedAmong(after.difference(before));
+  }
+
+  Future<List<SharedPhoneAlbum>> _sharedAmong(Set<String> fed) async {
     if (fed.isEmpty) return const [];
     final albums = PhotosAlbumsClient.forSession(
       session,
@@ -620,9 +644,49 @@ base class PhotosBackup {
       return tidied && applied.uploadsSettled;
     }
 
+    // False when something of what was taken out could not be tidied away.
+    Future<bool> chooseAlbums(
+      Set<String>? albums,
+      Set<String> sharedAlbums,
+    ) async {
+      final before = await setup();
+      var tidied = true;
+      if (!setEquals(before.albums, albums) ||
+          !setEquals(before.sharedAlbums ?? const {}, sharedAlbums)) {
+        final copies = StagedCopies(
+          backupStagingDirectory(durable, deviceId),
+          deviceId: deviceId,
+        );
+        tidied = await saveAlbumChoice(
+          durable: durable,
+          scope: scope,
+          albums: albums,
+          sharedAlbums: sharedAlbums,
+          ledger: ledger,
+          assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+          assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
+          discard: (row) async {
+            final blake3 = row.blake3;
+            if (blake3 == null) return;
+            await copies.discard(
+              AssetKey(
+                deviceId: deviceId,
+                localId: row.localId,
+                resource: row.resource,
+              ),
+              blake3,
+            );
+          },
+        );
+      }
+      return tidied;
+    }
+
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
       sharedWith: () => _sharedPhoneAlbums(durable),
+      newlyShared: (chosen, shared) =>
+          _newlySharedAlbums(durable, chosen, shared),
       albums: albums.withUnread(() => ledger.unreadSharedByAlbum(deviceId)),
       read: () async {
         final saved = await setup();
@@ -644,36 +708,7 @@ base class PhotosBackup {
         );
       },
       save: (choices) => changed(() async {
-        final before = await setup();
-        var tidied = true;
-        if (!setEquals(before.albums, choices.albums) ||
-            !setEquals(before.sharedAlbums ?? const {}, choices.sharedAlbums)) {
-          final copies = StagedCopies(
-            backupStagingDirectory(durable, deviceId),
-            deviceId: deviceId,
-          );
-          tidied = await saveAlbumChoice(
-            durable: durable,
-            scope: scope,
-            albums: choices.albums,
-            sharedAlbums: choices.sharedAlbums,
-            ledger: ledger,
-            assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
-            assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
-            discard: (row) async {
-              final blake3 = row.blake3;
-              if (blake3 == null) return;
-              await copies.discard(
-                AssetKey(
-                  deviceId: deviceId,
-                  localId: row.localId,
-                  resource: row.resource,
-                ),
-                blake3,
-              );
-            },
-          );
-        }
+        final tidied = await chooseAlbums(choices.albums, choices.sharedAlbums);
         await writeBackupRules(
           durable,
           scope,
@@ -697,6 +732,8 @@ base class PhotosBackup {
         }
         return tidied;
       }),
+      saveAlbums: (albums, sharedAlbums) =>
+          changed(() => chooseAlbums(albums, sharedAlbums)),
       saveRules:
           ({
             required cellular,

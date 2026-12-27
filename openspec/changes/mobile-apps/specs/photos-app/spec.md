@@ -128,8 +128,8 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the Backup screen is opened or returned to
 - **THEN** it says how many items are not backed up yet and to press "Back up now", never "up to date"
 - **AND** an item already listed as waiting or failed is not counted again, the count never holds up the screen, and leaving the screen or starting a run ends it
-- **AND** while the phone has not been counted, or when it cannot be, it says only that everything was backed up at the last backup
-- **AND** while it is counting, it says below that it is checking for new photos
+- **AND** while it is counting it says "Checking for photos that aren't backed up yet…", also after a restart and whatever the backup takes, and nothing about what the last backup took
+- **AND** when the phone cannot be counted it says only "Nothing waiting to back up"
 
 #### Scenario: A short network loss does not end a run the person started
 
