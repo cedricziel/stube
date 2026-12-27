@@ -1,6 +1,6 @@
 ## Decisions
 
-Use Hub’s NativeModule mount, manifest gate and household-bound client. Read both paged lists and the current roster before displaying a snapshot. The existing generated models are additive Dart exports. Use explicit keys on writes so manual retries survive a lost response. Serialize actions and refresh on return. A denied read or write clears the whole snapshot and draft.
+Use Hub’s NativeModule mount, manifest gate and household-bound client. Read both paged lists and the current roster before displaying a snapshot. The existing generated models are additive Dart exports. Use explicit keys on writes so manual retries survive a lost response. Serialize actions and refresh on return. A denied read or write clears the whole snapshot and draft. Any other refresh failure keeps the last snapshot of the same list, marked stale. The first due date comes from the platform date picker, shown in the device locale and sent as `YYYY-MM-DD`.
 
 ## Risks
 

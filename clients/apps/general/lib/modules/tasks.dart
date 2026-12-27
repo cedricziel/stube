@@ -40,7 +40,9 @@ class _TasksState extends State<_Tasks> {
   _Edit? editing;
   _ListInfo? original;
   final label = TextEditingController();
-  final due = TextEditingController();
+  DateTime? due;
+  String? loaded;
+  bool stale = false;
   bool weekly = false, visible = false, busy = false, denied = false;
   String? assignee, notice;
   List<ShoppingItem>? shopping;
@@ -73,14 +75,13 @@ class _TasksState extends State<_Tasks> {
     lifecycle.dispose();
     listName.dispose();
     label.dispose();
-    due.dispose();
     super.dispose();
   }
 
   void clearDraft() {
     weekly = false;
     label.clear();
-    due.clear();
+    due = null;
     assignee = null;
   }
 
@@ -133,7 +134,12 @@ class _TasksState extends State<_Tasks> {
     refreshAgain = false;
     setState(() {
       busy = true;
-      shopping = null;
+      // Rows stay during a refresh, but never under another list.
+      if (loaded != selected) {
+        shopping = null;
+        chores = [];
+        stale = false;
+      }
       notice = message;
     });
     try {
@@ -177,6 +183,8 @@ class _TasksState extends State<_Tasks> {
       };
       if (!names.containsKey(assignee)) assignee = null;
       shopping = items;
+      loaded = selected;
+      stale = false;
       // A member can leave between the chore and roster reads.
       chores = [
         for (final row in weeklyRows)
@@ -192,7 +200,12 @@ class _TasksState extends State<_Tasks> {
       ];
     } catch (e) {
       if (!mounted) return;
-      if (!deny(e)) notice = 'Could not refresh tasks.';
+      if (deny(e)) return;
+      if (shopping == null) {
+        notice = 'Could not refresh tasks.';
+      } else {
+        stale = true;
+      }
     } finally {
       if (mounted) {
         setState(() => busy = false);
@@ -211,6 +224,8 @@ class _TasksState extends State<_Tasks> {
     selected = null;
     endEdit();
     shopping = null;
+    loaded = null;
+    stale = false;
     chores = [];
     names = {};
     retry = null;
@@ -336,8 +351,8 @@ class _TasksState extends State<_Tasks> {
 
   void add() {
     final text = label.text.trim();
-    final date = due.text.trim();
-    if (text.isEmpty || weekly && (assignee == null || date.isEmpty)) {
+    final date = due?.toIso8601String().substring(0, 10);
+    if (text.isEmpty || weekly && (assignee == null || date == null)) {
       setState(
         () => notice = weekly
             ? 'Enter a task, date and assignee.'
@@ -349,12 +364,38 @@ class _TasksState extends State<_Tasks> {
       write('chores', {
         'list_id': ?selected,
         'title': text,
-        'due_on': date,
+        'due_on': date!,
         'assignee': assignee!,
       }, add: true);
     } else {
       write('shopping', {'label': text, 'list_id': ?selected}, add: true);
     }
+  }
+
+  // Hub's words are English; the date and its picker follow the device.
+  Widget inDeviceLocale(Widget child) => Builder(
+    builder: (context) {
+      final device = View.of(context).platformDispatcher.locale;
+      return Localizations.override(
+        context: context,
+        locale: GlobalMaterialLocalizations.delegate.isSupported(device)
+            ? device
+            : const Locale('en'),
+        delegates: GlobalMaterialLocalizations.delegates,
+        child: child,
+      );
+    },
+  );
+
+  Future<void> pickDue() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: due,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100, 12, 31),
+      builder: (_, child) => inDeviceLocale(child!),
+    );
+    if (picked != null && mounted) setState(() => due = picked);
   }
 
   @override
@@ -384,7 +425,7 @@ class _TasksState extends State<_Tasks> {
       ),
     );
 
-    return ListView(
+    final list = ListView(
       padding: EdgeInsets.all(tokens.space4),
       children: [
         if (items != null && !originalApi && editing == null)
@@ -425,9 +466,6 @@ class _TasksState extends State<_Tasks> {
             ),
           ],
         ),
-        if (notice != null) Semantics(liveRegion: true, child: Text(notice!)),
-        if (retry != null)
-          FilledButton(onPressed: retry, child: const Text('Retry')),
         if (items != null && editing != null) ...[
           TextField(
             controller: listName,
@@ -470,11 +508,17 @@ class _TasksState extends State<_Tasks> {
             ),
           ),
           if (weekly) ...[
-            TextField(
-              controller: due,
-              enabled: enabled,
-              decoration: const InputDecoration(
-                labelText: 'First due date (YYYY-MM-DD)',
+            inDeviceLocale(
+              Builder(
+                builder: (context) => OutlinedButton(
+                  onPressed: enabled ? () => unawaited(pickDue()) : null,
+                  child: Text(
+                    due == null
+                        ? 'Choose first due date'
+                        : 'First due date: '
+                              '${MaterialLocalizations.of(context).formatFullDate(due!)}',
+                  ),
+                ),
               ),
             ),
             DropdownButton<String>(
@@ -546,6 +590,43 @@ class _TasksState extends State<_Tasks> {
               if (item.checked) itemTile(item),
           ],
         ],
+      ],
+    );
+    // Status sits outside the scroll view, so it shows at any scroll position.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: tokens.space1,
+          child: busy
+              ? const LinearProgressIndicator(semanticsLabel: 'Updating tasks')
+              : null,
+        ),
+        if (stale || notice != null || retry != null)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (stale)
+                  Semantics(
+                    liveRegion: true,
+                    child: const StubeMessageBlock.error(
+                      message:
+                          'Could not refresh. These tasks may be out of date.',
+                    ),
+                  ),
+                if (notice != null)
+                  Semantics(liveRegion: true, child: Text(notice!)),
+                if (stale || retry != null)
+                  FilledButton(
+                    onPressed: retry ?? (busy ? null : refresh),
+                    child: const Text('Retry'),
+                  ),
+              ],
+            ),
+          ),
+        Expanded(child: list),
       ],
     );
   }
