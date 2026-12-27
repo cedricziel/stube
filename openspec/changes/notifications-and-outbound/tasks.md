@@ -2,6 +2,19 @@
 
 Each numbered group is one PR of under ~500 changed lines. Write the named test first and watch it fail. Database tests use the `stube-db` testcontainers support; egress tests use local listeners and a test resolver, never the internet; mail tests use an in-process SMTP sink. This change follows the eight core changes (and lands before any module that declares `notify`, `mail` or `http_outbound`), so `Requires:` lines cite core groups by number and exact title. Groups 1 to 3 touch only `stube-sdk`; groups 4 to 8 are `http_outbound`, 9 to 14 `mail`, 15 to 25 `notify` and Web Push. Migrations are forward-only and schema-only; there are no down migrations.
 
+## Phase 1: the in-app inbox (design D13)
+
+Build these first, one pull request each, stacked and under about 500 changed lines. Within a group, leave out what design D13 lists as out, and the tests that only prove it.
+
+1. Contract: 3.1, 3.2, 3.3 and, for `notify` only, 3.4 and 3.5. `Channels` is `in_app` only.
+2. Crate, schema and send: 15.1 without config, 15.2 without the push and VAPID tables and the channel columns, 16.1 without core kinds, 16.2, 16.3 without the delivery job.
+3. Read side: 17.1, 17.2, 18.1.
+4. Preferences and tools: 19.1, 19.2, 20.1, 20.2.
+5. Lifecycle, stream and client: 22.1, 22.2, 22.3, 27.1, 28.1, and the `stube-module` part of 29.1.
+6. Web tray: client-architecture group 35 without Web Push.
+
+The Photos notice (`photos-album-notices`) follows the tray and turns `features.notifications` on. Task 30.2 applies to each pull request.
+
 ## 1. `http_outbound` contract in stube-sdk
 
 Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)")
@@ -124,7 +137,9 @@ Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events grou
 
 Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)")
 
-- [ ] 17.1 Register `GET /api/v1/notifications` and `GET /api/v1/notifications/{id}` (own rows only, sealed cursors, `unread_count`, subject rendering through object resolution with `check_batch`, actor name rule); prove with failing tests `http::tests::member_lists_only_own_notifications`, `http::tests::other_household_notifications_are_excluded`, `http::tests::invisible_subject_renders_null_with_stored_text`, `http::tests::former_member_actor_has_no_name`, `http::tests::cursor_of_other_caller_is_validation_problem`, `http::tests::other_members_notification_is_404_not_found`, `http::tests::share_link_principal_is_403_forbidden`, `http::tests::instance_admin_token_is_household_required`, `http::tests::unauthenticated_is_401_problem`
+- [ ] 17.1 Register `GET /api/v1/notifications` and `GET /api/v1/notifications/{id}` (own rows only, sealed cursors, `unread_count`, subject rendering through object resolution with `check_batch`, actor name rule); prove with failing tests `http::tests::member_lists_only_own_notifications`, `http::tests::other_household_notifications_are_excluded`, `http::tests::former_member_actor_has_no_name`, `http::tests::cursor_of_other_caller_is_validation_problem`, `http::tests::other_members_notification_is_404_not_found`, `http::tests::share_link_principal_is_403_forbidden`, `http::tests::instance_admin_token_is_household_required`, `http::tests::unauthenticated_is_401_problem`
+
+- [ ] 17.2 Hide a notification whose subject the caller cannot view or whose module is off, in the list, `unread_count`, detail, mark-read and dismissal (D13); prove with failing tests `http::tests::unshared_subject_hides_the_item_and_its_count`, `http::tests::hidden_item_is_404_on_detail_and_dismissal`, `http::tests::mark_read_skips_hidden_items`, `http::tests::reshared_subject_shows_the_item_again`, `http::tests::disabled_module_hides_its_items`
 
 ## 18. `stube-notify`: read and dismiss over REST
 

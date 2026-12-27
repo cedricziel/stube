@@ -6,6 +6,20 @@ Lets each person decide, per household and per notification category, which chan
 
 ## ADDED Requirements
 
+### Requirement: Only existing channels are offered
+
+Preferences SHALL list, and a patch SHALL accept, only the channels this server can deliver on at all. In phase 1 that is `in_app`: the response has no `push`, `email` or `push_preview`, and a patch naming one SHALL be a 400 `urn:stube:problem:validation` with a JSON Pointer that changes nothing. The scenarios below that name `push`, `email` or `push_preview` apply from phase 2.
+
+#### Scenario: Phase 1 preferences
+
+- **WHEN** a member reads preferences on a server without push and mail
+- **THEN** every category has exactly the channel `in_app` and there is no `push_preview`
+
+#### Scenario: Patching a channel that does not exist
+
+- **WHEN** a member patches `{"categories":{"photos-albums":{"email":true}}}` on that server
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` pointing at `/categories/photos-albums/email` and nothing changes
+
 ### Requirement: Categories and defaults
 
 The system SHALL expose the notification categories of every kind contributed by the core and by modules enabled for the household, each with an `id`, a `title` and default channels `in_app`, `push` and `email`. The core SHALL contribute category `sharing` (defaults on, on, on) for kind `core.share-received` and category `household` (defaults on, off, off) for kind `core.member-joined`.

@@ -449,6 +449,36 @@ max_subscriptions_per_account = 10
 
 Unknown keys fail startup. `mail.password` is a registered secret key (core-foundation D9). `private_allow` is TOML-file only (arrays of tables are not expressible in `STUBE_*` variables). Validation errors name the key (`mail.security`, `notify.web_push.contact`).
 
+### D13. Phase 1: the in-app inbox ships alone
+
+Where D1 to D12 and this section differ, this section holds until phase 2.
+
+**In.** The `notify` part of the SDK contract (task group 3 without `mail`, `http_outbound` and `AccountContacts`), `stube-notify` with its two tables, `Notify::send`, list, detail, read, dismiss, preferences, the two pairs of MCP tools, the per-recipient event stream, retention and lifecycle, and the Dart client. The web tray is client-architecture group 35 without Web Push.
+
+**Out.** `stube-egress`, `stube-mail`, identity's `AccountContacts` and invitation mail, Web Push, delivery jobs, the admin mail routes, every `[notify]`, `[mail]` and `[http_outbound]` key, and the core kinds of group 21 (`core.share-received`, `core.member-joined`). Group 21 needs no outbound path and can follow on its own.
+
+**Only what exists is shown.** `Channels` has one field, `in_app`. Preferences list that channel only and have no `push_preview`; a patch that names `push`, `email` or `push_preview` is a `validation` problem like any unknown name. Phase 2 adds the fields, which is additive. Discovery has `notifications.href` and no `web_push`. Retention is 90 days, fixed.
+
+**Access is checked when the list is read.** A notification with a `subject` exists for its recipient only while the recipient can `view` that subject and the subject's module is on. Otherwise it is absent everywhere: the list, `unread_count`, the detail route (404), marking read and dismissal. It is kept, and shows again if access returns. This replaces D5's `subject: null`.
+
+**Stored text names nothing.** A title or body holds no name of an object or a person, because a stored name outlives the access to it. The reader sees names from the live `subject` summary and `actor`, both rendered at read time. The producer contract says so, and each producer proves it with a test.
+
+**Who sees what.** A notification is its recipient's. No route or tool lets an owner or an administrator read another account's notifications, whether they were read, or when. The household export holds each member's channel switches and nothing else, so whoever may export the household can see who switched a category off. Whoever runs the server can read the database, as with all household data.
+
+**When access ends or data goes.**
+
+| What happens | What happens to the notice |
+| --- | --- |
+| A share is removed, or the person leaves a household share | Hidden, by the read check |
+| The same access is given again | Shown again |
+| The subject is deleted | Deleted (`*.deleted` subscriber) |
+| The recipient dismisses it | Deleted |
+| The person leaves the household | Deleted, with their preferences |
+| The household is deleted, or a module's data is purged | Deleted |
+| 90 days pass | Deleted by the daily job |
+
+**The bell comes last.** The server reports `features.notifications` only from the change that completes the tray and the first producer, so no released build shows a bell that stays empty.
+
 ## Problem types
 
 | Type                                                | Status | Used when                                                                                  |

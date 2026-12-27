@@ -262,6 +262,8 @@ Requires: search-and-activity group 10 ("Search REST, MCP and discovery")
 
 ## 35. Notifications tray and Web Push
 
+In phase 1 (notifications-and-outbound design D13) this group needs no Web Push: groups 17 to 19 and 27 are enough, and the group 24 requirement applies from phase 2. An entry shows its title, the live name of its subject and the actor.
+
 Requires: notifications-and-outbound group 17 ("`stube-notify`: list and detail over REST"); notifications-and-outbound group 18 ("`stube-notify`: read and dismiss over REST"); notifications-and-outbound group 19 ("`stube-notify`: preferences"); notifications-and-outbound group 24 ("Web Push: keys, discovery and subscription REST"); notifications-and-outbound group 27 ("Per-recipient event stream end to end"); client-architecture group 22 ("Shared event stream"); client-architecture group 25 ("Background surfaces and mini-player host")
 
 - [ ] 35.1 Notifications in the tray (unread count from `dev.stube.core.notification.*` CloudEvent data, list, mark read, mark all, dismiss, open object, toast on new unread), hidden without the feature; prove with failing tests `tray.test.ts::created_event_increments_count_and_toasts`, `read_event_from_other_tab_updates_count`, `open_marks_read_and_opens_deep_link`, `hidden_without_feature`, `other_members_notifications_do_not_appear`.

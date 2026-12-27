@@ -10,6 +10,12 @@ core-foundation reserves the capabilities `notify`, `mail` and `http_outbound` b
 
 Without one shared egress guard, each of these re-implements "fetch a URL safely" or "send a message", and the next module (Calendar with ICS subscriptions and iMIP) would do it a third time.
 
+## Delivery in two phases
+
+**Phase 1, the in-app inbox, ships alone.** A person sees in the web desktop that something happened, without anybody configuring anything. Its first producer is the Photos album notice (change `photos-album-notices`). It sends nothing outside the server and adds no setting. Design D13 says what is in it.
+
+**Phase 2** is everything else here: `http_outbound`, `mail`, Web Push, the `email` and `push` channels, and the core's own share and new-member notices. It waits until the household's operator wants push or mail.
+
 ## What Changes
 
 - **`http_outbound` provider (new core crate `stube-egress`).** One HTTP client for modules and core crates: schemes, ports and userinfo restricted; private, loopback, link-local and other non-global addresses refused unless the instance configuration allow-lists a range for named callers; a single guarded DNS resolution pinned to the connection plus a peer-address check (DNS rebinding defence); manual redirects re-validated per hop; time, request-size, response-size and concurrency limits that a caller may only tighten; per-module host allowlists from the manifest (`Hosts::Allow`). Identity's one-off guard moves into it.

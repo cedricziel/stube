@@ -8,7 +8,7 @@ Gives every account an inbox of notifications per household: modules and the cor
 
 ### Requirement: Producer API and capability
 
-A module SHALL send notifications only through `ctx.notify()`, which SHALL fail unless it declares `notify`, and is bound to the calling module. `Notify::send` SHALL run in the caller's `HouseholdTx` and fail with `UnknownKind` for a kind the module does not contribute, `Invalid` for an empty or over-long title (120) or body (500), `ModuleDisabled` when the module is off for the household, and `RecipientNotMember` for a non-member. Text is plain text.
+A module SHALL send notifications only through `ctx.notify()`, which SHALL fail unless it declares `notify`, and is bound to the calling module. `Notify::send` SHALL run in the caller's `HouseholdTx` and fail with `UnknownKind` for a kind the module does not contribute, `Invalid` for an empty or over-long title (120) or an over-long body (500), `ModuleDisabled` when the module is off for the household, and `RecipientNotMember` for a non-member.
 
 #### Scenario: Undeclared capability
 
@@ -39,6 +39,15 @@ A module SHALL send notifications only through `ctx.notify()`, which SHALL fail 
 
 - **WHEN** a module sends a 121-character title
 - **THEN** `send` fails with `Invalid` and nothing is stored
+
+### Requirement: Stored text names nothing
+
+A notification's title and body SHALL be plain text that names neither an object nor a person, because a stored name outlives the access to it.
+
+#### Scenario: A notice about an album
+
+- **WHEN** a module sends a notification about an album that somebody added to
+- **THEN** neither title nor body contains the album's name or a person's name
 
 ### Requirement: Kinds and categories
 
@@ -124,21 +133,35 @@ A `NotificationKind` contribution SHALL carry `kind` (`<module>.<name>`, with th
 
 ### Requirement: Notification item rendering
 
-Each item SHALL carry `id` (`stube:core:notification:<uuid>`), `kind`, `category`, `title`, `body`, `created_at`, `read_at`, `subject` and `actor`. `subject` SHALL be rendered through object resolution with an authorization check on the caller and be `null` when the caller cannot view it, it is gone or its module is off. `actor` SHALL be `{id, name}`, with `name` omitted once the account left the household.
-
-#### Scenario: Subject no longer visible
-
-- **WHEN** a notification's subject is a file whose share to the caller was revoked
-- **THEN** the item is returned with the stored `title` and `body` and `subject: null`
+Each item SHALL carry `id` (`stube:core:notification:<uuid>`), `kind`, `category`, `title`, `body`, `created_at`, `read_at`, `subject` and `actor`. `subject` SHALL be the live object summary, and `actor` SHALL be `{id, name}` with `name` omitted once the account left the household, or `null`.
 
 #### Scenario: Former member as actor
 
 - **WHEN** the actor of a notification has left the household
 - **THEN** the item's `actor` has the `id` and no `name`
 
+### Requirement: Access is checked when notifications are read
+
+A notification with a subject SHALL exist for its recipient only while the recipient can view the subject and the subject's module is on for the household. Otherwise it SHALL be absent from the list and from `unread_count`, answer 404 `urn:stube:problem:not-found` on the detail route and on dismissal, and be skipped by marking read. It SHALL be kept until another rule deletes it. A page MAY therefore hold fewer than `limit` items while `next_cursor` is set.
+
+#### Scenario: Access removed after the notice was written
+
+- **WHEN** a notification's subject is an album whose share to the caller was removed, and the caller lists
+- **THEN** the item is absent, `unread_count` does not count it, `GET /api/v1/notifications/{id}` is 404 and no response contains the album's name
+
+#### Scenario: Access returns
+
+- **WHEN** the album is shared with the caller again within the retention time
+- **THEN** the item is listed again, with its earlier read state
+
+#### Scenario: Renamed subject
+
+- **WHEN** the subject is renamed after the notification was written
+- **THEN** the item's `subject` carries the new name
+
 ### Requirement: Notification detail
 
-`GET /api/v1/notifications/{id}` SHALL return the caller's own notification in the item form above, and SHALL return 404 with problem type `urn:stube:problem:not-found` for a missing id, a malformed id, another account's notification or a row that is not in-app.
+`GET /api/v1/notifications/{id}` SHALL return the caller's own notification in the item form above, and SHALL return 404 with problem type `urn:stube:problem:not-found` for a missing id, a malformed id, another account's notification, a row that is not in-app or one whose subject the caller cannot view.
 
 #### Scenario: Own notification
 
@@ -330,14 +353,14 @@ The open link of a push or email SHALL be `<public_url>/?open=<subject global id
 
 ### Requirement: Retention
 
-The system SHALL delete notifications older than `[notify] retention_days` (default 90, minimum 7) by a daily per-household job in batches of at most 1,000 rows.
+The system SHALL delete notifications older than 90 days (from phase 2: `[notify] retention_days`, default 90, minimum 7) by a daily per-household job in batches of at most 1,000 rows.
 
 #### Scenario: Retention
 
-- **WHEN** a notification is 91 days old and the retention is 90 days
+- **WHEN** a notification is 91 days old
 - **THEN** the daily job deletes it
 
-#### Scenario: Minimum retention
+#### Scenario: Minimum retention, from phase 2
 
 - **WHEN** `[notify] retention_days = 3` is configured
 - **THEN** startup fails naming `notify.retention_days`
