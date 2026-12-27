@@ -1,5 +1,6 @@
 import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js/index-native.js";
 import { expect, it } from "vitest";
+import { cdp } from "vitest/browser";
 import { archiveFolder } from "../../src/nextcloud-archive.ts";
 import { inspect } from "../../src/nextcloud.ts";
 
@@ -35,6 +36,34 @@ it.each([
 ])("unsafe archive sends nothing (%s)", async (...names) => {
   const source = await archive(names);
   await expect(archiveFolder(source, signal)).rejects.toThrow();
+});
+it.each([
+  // Nextcloud stores only the DOS time, in UTC.
+  ["DOS time alone", false],
+  ["an extended timestamp", true],
+])("keeps the modified time away from UTC (%s)", async (_, extendedTimestamp) => {
+  const modified = Date.UTC(2025, 4, 6, 15, 6, 20);
+  const session = cdp() as unknown as {
+    send: (method: string, params: object) => Promise<unknown>;
+  };
+  await session.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Berlin" });
+  try {
+    const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+    // zip.js writes the DOS time from local fields, so hand it UTC ones.
+    const utc = new Date(modified);
+    const lastModDate = extendedTimestamp
+      ? utc
+      : new Date(2025, 4, 6, utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds());
+    await zip.add("Holiday/a.txt", new BlobReader(new Blob(["abc"])), {
+      extendedTimestamp,
+      lastModDate,
+    });
+    const root = await archiveFolder(new File([await zip.close()], "Holiday.zip"), signal);
+    const preview = await inspect(root, signal);
+    expect(preview.entries.find((entry) => entry.file)?.file?.lastModified).toBe(modified);
+  } finally {
+    await session.send("Emulation.setTimezoneOverride", { timezoneId: "" });
+  }
 });
 it("refuses symlinks", async () => {
   await expect(archiveFolder(await archive(["Holiday/link"], true), signal)).rejects.toThrow();
