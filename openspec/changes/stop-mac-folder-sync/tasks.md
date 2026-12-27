@@ -40,4 +40,4 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 9. Verify both Macs
 
-- [ ] 9.1 Fail `closed_mac_stop_then_reconnect_keeps_both_drafts` against a disposable gateway. Record synthetic REST, MCP, web and Hub results and remaining physical Mac, iPhone and iPad proof on #1824. Check Finder copies, offline restart, revoked access and the unaffected second Mac. Run focused Rust, web, Dart and native tests, make check-dart-visuals, make spec-check, make check, the verify skill and every applicable required CI check.
+- [x] 9.1 Fail `closed_mac_stop_then_reconnect_keeps_both_drafts` against a disposable gateway. Record synthetic REST, MCP, web and Hub results and remaining physical Mac, iPhone and iPad proof on #1824. Check Finder copies, offline restart, revoked access and the unaffected second Mac. Run focused Rust, web, Dart and native tests, make check-dart-visuals, make spec-check, make check, the verify skill and every applicable required CI check.
