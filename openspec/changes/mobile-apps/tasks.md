@@ -601,3 +601,4 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 ## 53. Photos app: clean a preview before sharing (scope `app-photos`)
 
 - [x] 53.1 Drop EXIF and XMP from a WebP preview before it is shared, and refuse anything else. Failing tests `apps/photos/test/photos_preview_metadata_test.dart`.
+- [x] 53.2 Share the JPEG previews a server makes, rewritten without metadata. Failing tests `a server preview is shared as it is`, `several server previews are shared together`, against real server output in `apps/photos/test/fixtures/`.

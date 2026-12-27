@@ -1184,7 +1184,14 @@ class PhotosSendCopyService {
       if (ended != null) return ended;
       sink = null;
       if (preview && !motion && !ofVideo) {
-        return await _cleanPreview(described!);
+        return await _cleanPreview(
+          described!,
+          () => transfer.isCancelled
+              ? PhotosSendCopyStatus.cancelled
+              : isCurrent()
+              ? null
+              : PhotosSendCopyStatus.stale,
+        );
       }
       return described!;
     } finally {
@@ -1204,9 +1211,19 @@ class PhotosSendCopyService {
     }
   }
 
-  /// Rewrites the preview [copy] without EXIF and XMP, which a server may have stored with
-  /// it. One that is not a whole WebP file cannot be checked, so it is not handed on.
-  Future<Object> _cleanPreview(PhotosCopyFile copy) async {
+  /// Rewrites the preview [copy] without the metadata a server may have stored with it. A
+  /// server makes previews as JPEG, or as WebP. Anything else, or one that cannot be checked,
+  /// is not handed on.
+  Future<Object> _cleanPreview(
+    PhotosCopyFile copy,
+    PhotosSendCopyStatus? Function() interrupted,
+  ) async {
+    if (copy.mimeType == 'image/jpeg') {
+      final clean = await _withoutMetadata(copy, interrupted);
+      return clean == PhotosSendCopyStatus.metadataNotRemoved
+          ? PhotosSendCopyStatus.unavailable
+          : clean;
+    }
     final file = File(copy.path);
     final clean = webpWithoutMetadata(await file.readAsBytes());
     if (clean == null) return PhotosSendCopyStatus.unavailable;
