@@ -112,7 +112,6 @@ impl stube_sdk::jobs::Jobs for NoJobs {
     }
 }
 
-/// A Search service that indexes and finds nothing.
 /// No test here reads a preview.
 struct NoThumbnails;
 
@@ -128,6 +127,7 @@ impl stube_sdk::thumbnails::Thumbnails for NoThumbnails {
     }
 }
 
+/// A Search service that indexes and finds nothing.
 #[derive(Debug)]
 struct NoSearch;
 
