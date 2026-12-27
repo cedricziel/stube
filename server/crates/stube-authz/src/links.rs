@@ -550,7 +550,14 @@ pub(crate) async fn revoke_with_replay(
             .require()?;
     }
     if replay.is_some() {
-        require_revoke_grant(tx.conn(), household, principal, &object).await?;
+        require_revoke_grant(
+            tx.conn(),
+            household,
+            principal,
+            &object,
+            "core_revoke_share_link",
+        )
+        .await?;
     }
     if let Some(ToolReplay::Stored(value)) = replay {
         tx.commit().await?;
@@ -599,14 +606,15 @@ pub(crate) async fn revoke_with_replay(
     Ok(result)
 }
 
-// The catalogue knows the core scope, but only the link row tells us the
-// target module. Hold the current approval through commit, even on a retry
+// The core tool also needs write access to the target module.
+// Hold the current approval through commit, even on a retry
 // with a still-valid token issued before the person narrowed their grant.
-async fn require_revoke_grant(
+pub(crate) async fn require_revoke_grant(
     conn: &mut sqlx::PgConnection,
     household: HouseholdId,
     principal: &Principal,
     object: &ObjectRef,
+    tool: &str,
 ) -> Result<(), Problem> {
     let forbidden = || Problem::core(CoreProblem::Forbidden);
     let account = principal.account_id().ok_or_else(forbidden)?;
@@ -619,7 +627,7 @@ async fn require_revoke_grant(
     sqlx::query(
         "SELECT 1 FROM core.mcp_approvals
           WHERE household_id = $1 AND account_id = $2 AND client_id = $3
-            AND revoked_at IS NULL AND 'core_revoke_share_link' = ANY(tool_snapshot)
+            AND revoked_at IS NULL AND $5 = ANY(tool_snapshot)
             AND 'core:write' = ANY(scopes) AND $4 = ANY(scopes)
           FOR SHARE",
     )
@@ -627,6 +635,7 @@ async fn require_revoke_grant(
     .bind(account.uuid())
     .bind(client.as_str())
     .bind(write)
+    .bind(tool)
     .fetch_optional(conn)
     .await
     .map_err(|error| Problem::internal(&error))?

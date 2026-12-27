@@ -306,7 +306,12 @@ pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
             .to_owned()
-    } else if role == Some(Role::Guest) || tool.action == crate::core_tools::REVOKE_SHARE_LINK {
+    } else if role == Some(Role::Guest)
+        || matches!(
+            tool.action.as_str(),
+            crate::core_tools::REVOKE_SHARE_LINK | crate::core_tools::UNSHARE
+        )
+    {
         "It needs an app that can ask.".to_owned()
     } else {
         format!("To allow it, connect the app to Stube again and tick \"{UNATTENDED_LABEL}\".")
@@ -642,7 +647,7 @@ impl Confirm {
         // A core grant alone cannot authorize an unattended change in a
         // linked module. Its identity is only known inside the transaction.
         if !exposes(tool)
-            && request.name != crate::core_tools::REVOKE_LINK_NAME
+            && !crate::core_tools::always_confirm(request.name)
             && approval.unattended_writes
             && may_leave_unwatched
             && approval.scopes.contains(&write)
@@ -712,6 +717,17 @@ impl Confirm {
     /// The question for `request`, with the names that `principal` may see and its app may
     /// read. An object without one, also when the lookup fails, shows as its ID.
     async fn message(&self, request: Request<'_>, principal: &Principal) -> String {
+        if request.name == crate::core_tools::UNSHARE_NAME {
+            // Only schema-validated IDs and the role enum, never a user-authored title.
+            let field = |key: &str| request.args[key].as_str().unwrap_or_default();
+            return format!(
+                "Remove the direct {} grant {} for {} on {}? Other grants may still give access.",
+                field("role"),
+                field("id"),
+                field("subject"),
+                field("object")
+            );
+        }
         let targets = Targets::of(request.args);
         let readable: Vec<GlobalId> = targets
             .single

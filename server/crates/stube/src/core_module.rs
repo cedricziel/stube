@@ -104,6 +104,18 @@ impl CoreTools {
         serde_json::to_value(page).map_err(|error| Problem::internal(&error))
     }
 
+    async fn unshare(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
+        let grant = serde_json::from_value(args).map_err(|_| {
+            Problem::validation([FieldError::new("", "expected a direct Files grant")])
+        })?;
+        let replay = ctx
+            .replay()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        self.authz
+            .unshare(self.context()?, ctx.principal(), &grant, replay)
+            .await
+    }
+
     async fn revoke_link(&self, ctx: &dyn ToolCallCtx, args: &Value) -> Result<Value, Problem> {
         let context = self
             .context
@@ -201,6 +213,7 @@ impl CoreTools {
                     serde_json::to_value(crate::objects::ResolveResult { items, not_found })
                         .map_err(|error| Problem::internal(&error))
                 }
+                stube_mcp::core_tools::UNSHARE => self.unshare(ctx, args).await,
                 stube_mcp::core_tools::LIST_SHARES => self.file_shares(principal, &args).await,
                 stube_mcp::core_tools::LIST_MY_LINKS => self.my_links(principal, &args).await,
                 stube_mcp::core_tools::REVOKE_SHARE_LINK => self.revoke_link(ctx, &args).await,
