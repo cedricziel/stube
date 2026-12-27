@@ -919,3 +919,81 @@ mod export {
         }
     }
 }
+
+mod lifecycle {
+    mod wiring {
+        use std::time::Duration;
+
+        use stube_sdk::GlobalId;
+        use stube_sdk::db::sqlx;
+        use stube_sdk::events::NewEvent;
+
+        use super::super::parity::{Fixture, SearchNotes};
+
+        async fn publish(f: &Fixture, type_: &str, subject: &GlobalId) {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            stube_jobs::events::publish_instance(
+                &mut tx,
+                f.home,
+                NewEvent::new(type_, subject.clone(), "{}".to_owned()),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Waits until `left` notifications remain.
+        async fn remaining(f: &Fixture, left: i64) -> bool {
+            for _ in 0..200 {
+                let mut tx = f.db().instance_tx().await.unwrap();
+                let count: i64 = sqlx::query_scalar("SELECT count(*) FROM core.notifications")
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                if count == left {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            false
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn the_events_reach_the_inbox() {
+            let f = Fixture::with_modules(vec![Box::new(SearchNotes)]).await;
+            let note = f.seed_search_note("Private", "body").await;
+            let other = f.new_member().await;
+            f.seed_notification(f.account, "notes.new", Some(&note))
+                .await;
+            f.seed_notification(f.account, "notes.new", None).await;
+            f.seed_notification(other, "notes.new", None).await;
+            let id = |kind: &str, uuid| GlobalId::from_parts("core", kind, uuid).unwrap();
+
+            publish(&f, "dev.stube.notes.note.deleted", &note).await;
+            assert!(remaining(&f, 2).await, "about a deleted note");
+            let mut tx = f.db().instance_tx().await.unwrap();
+            sqlx::query("DELETE FROM core.memberships WHERE account_id = $1")
+                .bind(other.uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            publish(
+                &f,
+                "dev.stube.core.membership.removed",
+                &id("account", other.uuid()),
+            )
+            .await;
+            assert!(remaining(&f, 1).await, "of a former member");
+            publish(
+                &f,
+                "dev.stube.core.household.deleted",
+                &id("household", f.home.uuid()),
+            )
+            .await;
+            assert!(remaining(&f, 0).await, "of a deleted household");
+            f.stop().await;
+        }
+    }
+}

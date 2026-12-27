@@ -63,9 +63,9 @@ Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `
 
 Requires: jobs-and-events group 6 ("Recurring jobs"); jobs-and-events group 15 ("Retention and purges"); identity group 27 ("Household, membership and token events")
 
-- [ ] 22.1 Implement recurring per-household `core.notify-prune`; prove with failing tests `lifecycle::tests::ninety_one_day_old_notification_is_pruned`, `lifecycle::tests::prune_deletes_at_most_one_thousand_rows_per_transaction`
-- [ ] 22.2 Implement subscriber `core.notify-member-removed` (notifications and preferences of that account in that household); prove with failing test `lifecycle::tests::removal_deletes_account_rows_in_that_household_only`
-- [ ] 22.3 Implement `core.notify-household-purge` (instance scope, deduplicated resumable batches), `core.notify-module-purge` and `core.notify-subject-deleted`; prove with failing tests `lifecycle::tests::household_purge_leaves_no_rows_even_after_interruption`, `lifecycle::tests::module_purge_removes_only_that_modules_kinds`, `lifecycle::tests::deleted_object_removes_notifications_about_it`
+- [x] 22.1 Implement recurring per-household `core.notify-prune`; prove with failing tests `lifecycle::tests::ninety_one_day_old_notification_is_pruned`, `lifecycle::tests::prune_deletes_at_most_one_thousand_rows_per_transaction`
+- [x] 22.2 Implement subscriber `core.notify-member-removed` (notifications and preferences of that account in that household); prove with failing test `lifecycle::tests::removal_deletes_account_rows_in_that_household_only`
+- [x] 22.3 Implement `core.notify-household-purge` (instance scope, deduplicated resumable batches), the module purge (`stube_notify::purge_module`, in the purge's transaction) and `core.notify-subject-deleted`; prove with failing tests `lifecycle::tests::household_purge_leaves_no_rows_even_after_interruption`, `lifecycle::tests::module_purge_removes_only_that_modules_kinds`, `lifecycle::tests::deleted_object_removes_notifications_about_it`
 
 ## 19. `stube-notify`: preferences
 

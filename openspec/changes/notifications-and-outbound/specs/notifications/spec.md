@@ -437,7 +437,7 @@ The system SHALL delete notifications older than 90 days (once configurable: `[n
 
 ### Requirement: Lifecycle purges
 
-Removing a membership SHALL delete that account's notifications, preferences and push subscriptions in the household and their tuples. Deleting a household SHALL delete its rows of the three notify tables in a resumable instance-scope job. Purging a module's data SHALL delete notifications of kinds with its prefix, and deleting an object SHALL delete notifications whose subject it is.
+Removing a membership SHALL delete that account's notifications and preferences in the household; after a return, only those from before it ended. Deleting a household SHALL delete its notify rows in a resumable instance-scope job. Purging a module's data SHALL delete notifications of its kinds in the purge's transaction, and deleting an object SHALL delete notifications about it.
 
 #### Scenario: Member removal stops everything
 

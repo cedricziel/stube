@@ -17,9 +17,11 @@ serde = { workspace = true }
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["derive", "json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
+stube-jobs.workspace = true
 stube-mcp.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 url = { workspace = true }
+tracing.workspace = true
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["serde", "v7"] }
 

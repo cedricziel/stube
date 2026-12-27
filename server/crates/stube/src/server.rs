@@ -1181,6 +1181,7 @@ pub async fn serve(
         Arc::new(ObjectCatalog(services.objects.clone())),
         services.db.clone(),
         stube_notify::Catalog::from_contributions(&contributions),
+        Arc::clone(&services.kind_registry),
     );
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();

@@ -7,12 +7,14 @@ use stube_sdk::Migration;
 mod export;
 pub mod http;
 pub mod kinds;
+mod lifecycle;
 pub mod preferences;
 pub mod prefs;
 mod send;
 pub mod write;
 
 pub use kinds::Catalog;
+pub use lifecycle::purge_module;
 pub use send::NotifyService;
 
 const MIGRATIONS: [Migration; 2] = [
