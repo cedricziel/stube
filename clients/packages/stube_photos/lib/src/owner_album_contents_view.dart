@@ -44,6 +44,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     required this.onBack,
+    this.onSeen,
     this.onEdit,
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
@@ -82,6 +83,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Returns to the owner list.
   final VoidCallback onBack;
+
+  /// The server took it that the album was seen, so nothing in it is new.
+  final VoidCallback? onSeen;
 
   /// Opens the owner list's revision-checked editor.
   final VoidCallback? onEdit;
@@ -314,6 +318,34 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
+  /// The time to mark the album seen with; null from a server without marks,
+  /// or when the album cannot be read, which the photos then say.
+  Future<DateTime?> _readAt(OwnerAlbumContentsClient client) async {
+    try {
+      return (await client.album(widget.album.id)).readAt;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Sent even when the person has already gone back: they saw the photos.
+  Future<void> _markSeen(DateTime through) async {
+    final session = widget.session;
+    final isSessionActive = widget.isSessionActive;
+    final onSeen = widget.onSeen;
+    try {
+      await OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: () => isSessionActive(session),
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).markAlbumSeen(widget.album.id, through);
+      onSeen?.call();
+    } on Object {
+      // The mark stays until the album is opened again.
+    }
+  }
+
   Future<void> _loadPage({String? cursor, bool replace = true}) async {
     if (_remaining != null) {
       setState(() {
@@ -336,17 +368,20 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _error = null;
     });
     try {
-      final page =
-          await OwnerAlbumContentsClient(
-            session: widget.session,
-            httpClient: widget.httpClient,
-            isCurrent: () => _current(generation),
-            onAuthenticationFailure: widget.onAuthenticationFailure,
-          ).listAlbumAssets(
-            albumId: widget.album.id,
-            cursor: cursor,
-            limit: _pageSize,
-          );
+      final client = OwnerAlbumContentsClient(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: () => _current(generation),
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      );
+      // Read before the photos, so that what arrives meanwhile stays new.
+      final readAt = cursor == null ? await _readAt(client) : null;
+      if (!_current(generation)) return;
+      final page = await client.listAlbumAssets(
+        albumId: widget.album.id,
+        cursor: cursor,
+        limit: _pageSize,
+      );
       if (!_current(generation)) return;
       final pageCandidates = page.items.where((item) {
         final previewDeniedAt = _previewDeniedAssets[item.id];
@@ -411,6 +446,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       }
       if (_addedBy.isNotEmpty) unawaited(_loadNames());
       _pageArrived(repeated: page.nextCursor == cursor);
+      if (readAt != null) unawaited(_markSeen(readAt));
     } on Object catch (error) {
       if (!_current(generation)) return;
       final problem = error is StubeProblem

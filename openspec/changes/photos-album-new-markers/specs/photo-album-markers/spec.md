@@ -80,3 +80,17 @@ On the web an album's tile and its sidebar row, for the member's own albums as f
 
 - **WHEN** the member saw the album's photos
 - **THEN** its row and the counts no longer include it
+
+### Requirement: The apps say what is new on an album
+
+In the Photos app and Hub an album's tile, for the member's own albums as for shared ones, SHALL say "New" or how many photos are new, as part of its accessible name. Choosing an album to add to SHALL show no mark. The app SHALL mark an album seen, with the time it read the album before its photos, only once the photos are shown, and SHALL keep the mark when loading them or marking fails. With a server that does not say what is new, it SHALL show no mark and send nothing.
+
+#### Scenario: Seen in the app
+
+- **WHEN** the member opens a marked album, its photos show and they go back
+- **THEN** its tile has no mark
+
+#### Scenario: The photos do not load
+
+- **WHEN** the member opens a marked album and its photos fail to load
+- **THEN** it is not marked seen and its tile keeps the mark

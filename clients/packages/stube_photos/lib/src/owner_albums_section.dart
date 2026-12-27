@@ -20,6 +20,7 @@ import 'photos_choice_pills.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
 import 'photos_new_album_action.dart';
+import 'photos_new_mark.dart';
 import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
@@ -129,6 +130,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// From this many albums on, the list has a filter.
   static const _filterFrom = 12;
   final _albums = <PhotosAlbumSummary>[];
+
+  /// Albums marked seen here, with how many list reads had been sent by then.
+  /// Their mark stays hidden until a later read lists them again.
+  final _seen = <String, int>{};
+  int _listReads = 0;
 
   /// Whether the list holds what others share instead of the account's own albums.
   bool _shared = false;
@@ -710,14 +716,23 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     bool? shared,
   }) {
     final session = widget.session;
+    final read = ++_listReads;
     return OwnerAlbumListClient(
-      session: session,
-      httpClient: widget.httpClient,
-      isCurrent: () => _current(generation, session),
-      onAuthenticationFailure: asked || widget.onReauthenticate == null
-          ? widget.onAuthenticationFailure
-          : (_) async {},
-    ).listAlbums(cursor: cursor, limit: _pageSize, shared: shared ?? _shared);
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _current(generation, session),
+          onAuthenticationFailure: asked || widget.onReauthenticate == null
+              ? widget.onAuthenticationFailure
+              : (_) async {},
+        )
+        .listAlbums(cursor: cursor, limit: _pageSize, shared: shared ?? _shared)
+        .then((page) {
+          // Sent after the mark, so it says what is new now.
+          for (final album in page.items) {
+            if ((_seen[album.id] ?? read) < read) _seen.remove(album.id);
+          }
+          return page;
+        });
   }
 
   void _showPage(
@@ -1580,6 +1595,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return Text(details, maxLines: 2, overflow: TextOverflow.ellipsis);
   }
 
+  /// Nothing while a destination is chosen: that is about adding.
+  String? _newMark(PhotosAlbumSummary album) =>
+      widget.addAssetIds != null || _seen.containsKey(album.id)
+      ? null
+      : albumNewMark(album);
+
+  void _sawAlbum(String id) {
+    if (mounted) setState(() => _seen[id] = _listReads);
+  }
+
   String _albumDetails(PhotosAlbumSummary album) {
     final description = album.description.trim();
     final details = [
@@ -1642,6 +1667,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
           sharedWith: albumSharedWith(audience, people),
           count: AlbumPage.count(album.count),
           people: people,
+          newMark: _newMark(album),
           cover: cover,
           onOpen: () => _openOwnerAlbum(album),
         ),
@@ -1725,6 +1751,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       focusNode: album.id == _albumRowId ? _albumRow : null,
       title: album.title,
       details: _albumDetails(album),
+      newMark: _newMark(album),
       cover: cover,
       onOpen: () => _openOwnerAlbum(album),
     );
@@ -1868,6 +1895,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             FocusManager.instance.highlightMode ==
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
+        onSeen: () => _sawAlbum(openAlbum.id),
         contributions: widget.contributions,
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );

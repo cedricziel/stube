@@ -510,6 +510,19 @@ class OwnerAlbumContentsClient {
     );
   }
 
+  /// Records that the person saw the album as it was at [through], the time
+  /// its detail was read.
+  Future<void> markAlbumSeen(String albumId, DateTime through) async {
+    final id = _localId(albumId, 'album');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    await api.markAlbumSeen(
+      id: id,
+      body: PhotosAlbumSeen(through: through),
+    );
+    _checkCurrent();
+  }
+
   /// Reads one album the account owns or that is shared with it.
   Future<PhotosAlbum> album(String albumId) async {
     final id = _localId(albumId, 'album');
