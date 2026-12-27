@@ -91,6 +91,13 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("DELETE", "/identity-providers/{id}") => {
             operation.response("204", Response::new("The provider is gone"))
         }
+        ("POST", "/accounts/{id}/recovery-link") => operation.response(
+            "201",
+            json("The link, sent only this once", "CreatedRecoveryLink"),
+        ),
+        ("DELETE", "/accounts/{id}/recovery-link") => {
+            operation.response("204", Response::new("The link no longer works"))
+        }
         _ => operation,
     }
 }
@@ -98,7 +105,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 18] = [
+    const ROUTES: [(&str, &str); 20] = [
+        ("POST", "/accounts/{id}/recovery-link"),
+        ("DELETE", "/accounts/{id}/recovery-link"),
         ("POST", "/household/members/{id}/sign-out"),
         ("POST", "/me/sign-out"),
         ("GET", "/me/households"),
@@ -125,7 +134,7 @@ pub(super) fn documents(method: &str, path: &str) -> bool {
 #[must_use]
 pub(super) fn components() -> Components {
     let mut components = Components::new();
-    for (name, schema) in [
+    for (name, schema) in vec![
         ("JoinRule", rule()),
         ("JoinRuleRequest", rule_request()),
         ("JoinRuleProvider", provider()),
@@ -146,6 +155,7 @@ pub(super) fn components() -> Components {
         ("MyHousehold", my_household()),
         ("Restore", restore()),
         ("MyHouseholds", my_households()),
+        ("CreatedRecoveryLink", created_recovery_link()),
         ("IdentityProvider", identity_provider()),
         ("IdentityProviders", identity_providers()),
         ("IdentityProviderRequest", identity_provider_request()),
@@ -494,6 +504,14 @@ fn identity_provider_change() -> Schema {
     )
 }
 
+/// A recovery link, in the one answer that carries it.
+fn created_recovery_link() -> Schema {
+    object(
+        &[("url", inline(text())), ("expires_at", inline(text()))],
+        &["url", "expires_at"],
+    )
+}
+
 /// Whether a recovery code is left to use.
 fn recovery_code_status() -> Schema {
     object(&[("unused", inline(flag()))], &["unused"])
@@ -543,6 +561,9 @@ fn json(description: &str, name: &str) -> Response {
 fn path_id(path: &str) -> Option<&'static str> {
     let (collection, _) = path.split_once("/{id}")?;
     Some(match collection {
+        "/accounts" => {
+            "The person's full ID, `stube:core:account:<uuid>`; the UUID alone is not found"
+        }
         "/household/members" => {
             "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found"
         }

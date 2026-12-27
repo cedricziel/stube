@@ -301,7 +301,15 @@ macro_rules! live_link {
     };
 }
 
-/// Makes the `/recover/{token}` URL for the active person `account`, whose row `tx` has locked, and
+/// A new recovery link. Its URL is a secret, so it has no `Debug`.
+pub(crate) struct RecoveryLink {
+    /// The `/recover/{token}` URL.
+    pub(crate) url: String,
+    /// When it stops working.
+    pub(crate) expires_at: OffsetDateTime,
+}
+
+/// Makes a recovery link for the active person `account`, whose row `tx` has locked, and
 /// records it in the audit; `issued_by` is `None` for one made on the server host.
 pub(crate) async fn issue_recovery_link_in(
     tx: &mut InstanceTx,
@@ -309,11 +317,12 @@ pub(crate) async fn issue_recovery_link_in(
     account: AccountId,
     issued_by: Option<AccountId>,
     now: OffsetDateTime,
-) -> Result<String, BootstrapError> {
+) -> Result<RecoveryLink, BootstrapError> {
     revoke_recovery_link_in(tx, account).await?;
     let token = OpaqueToken::generate(OpaqueKind::Bare)?;
     // The audit entry shares the link's ID, so using the link finds it.
     let id = Uuid::now_v7();
+    let expires_at = now + RECOVERY_LINK_LIFE;
     sqlx::query(
         "INSERT INTO core.one_time_links (id, kind, token_hash, account_id, issued_by, expires_at) \
          VALUES ($1, 'recovery', $2, $3, $4, $5)",
@@ -322,7 +331,7 @@ pub(crate) async fn issue_recovery_link_in(
     .bind(token.hash().as_bytes().as_slice())
     .bind(account)
     .bind(issued_by)
-    .bind(now + RECOVERY_LINK_LIFE)
+    .bind(expires_at)
     .execute(tx.conn())
     .await?;
     sqlx::query(
@@ -338,7 +347,10 @@ pub(crate) async fn issue_recovery_link_in(
     let url = public_url
         .join(&format!("/recover/{}", token.expose()))
         .map_err(std::io::Error::other)?;
-    Ok(url.into())
+    Ok(RecoveryLink {
+        url: url.into(),
+        expires_at,
+    })
 }
 
 /// Deletes the unused recovery link of `account`; whether there was one.
@@ -380,9 +392,9 @@ impl Bootstrap {
         .fetch_optional(tx.conn())
         .await?;
         let account = account.ok_or(BootstrapError::Unavailable)?;
-        let url = issue_recovery_link_in(&mut tx, &self.public_url, account, None, now).await?;
+        let link = issue_recovery_link_in(&mut tx, &self.public_url, account, None, now).await?;
         tx.commit().await?;
-        Ok(url)
+        Ok(link.url)
     }
 
     /// Whether `token` is an unused recovery link that still works at `now`.

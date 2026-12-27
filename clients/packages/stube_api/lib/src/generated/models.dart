@@ -1207,6 +1207,20 @@ class CreatedLink {
   };
 }
 
+class CreatedRecoveryLink {
+  const CreatedRecoveryLink({required this.expiresAt, required this.url});
+
+  factory CreatedRecoveryLink.fromJson(Map<String, dynamic> json) =>
+      CreatedRecoveryLink(
+        expiresAt: json['expires_at'] as String,
+        url: json['url'] as String,
+      );
+
+  final String expiresAt;
+  final String url;
+  Map<String, dynamic> toJson() => {'expires_at': expiresAt, 'url': url};
+}
+
 class CreatedServiceAccount {
   const CreatedServiceAccount({
     required this.clientId,

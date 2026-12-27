@@ -1,0 +1,258 @@
+//! `/api/v1/admin/accounts`: an instance admin lets a locked-out person back in.
+
+#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+
+pub mod common;
+
+use axum::body::Body;
+use common::Fixture;
+use common::api::{Api, Response, instance_admin};
+use http::{Method, Request, StatusCode, header};
+use stube_identity::accounts::Accounts;
+use stube_identity::authn::session::NewSession;
+use stube_sdk::principal::ClientId;
+use stube_sdk::{AccountId, HouseholdId, Principal, Role};
+use tower::ServiceExt as _;
+
+const ACCOUNTS: &str = "/admin/accounts";
+
+/// Ada runs the server; Olga owns a household that Mia belongs to.
+struct Home {
+    f: Fixture,
+    api: Api,
+    ada: Principal,
+    household: HouseholdId,
+    olga: AccountId,
+    mia: AccountId,
+}
+
+impl Home {
+    async fn new() -> Self {
+        let f = Fixture::new().await;
+        let api = f.api().await;
+        let ada = instance_admin(&f, "ada", true).await;
+        let household = f.household("Home").await;
+        let olga = f.account("olga").await;
+        f.member(household, olga, "owner").await;
+        let mia = f.account("mia").await;
+        f.member(household, mia, "member").await;
+        Self {
+            f,
+            api,
+            ada,
+            household,
+            olga,
+            mia,
+        }
+    }
+
+    fn role(&self, account: AccountId, role: Role) -> Principal {
+        self.f.principal(
+            account,
+            Some((self.household, role)),
+            &["openid", "core:read", "core:write", "core:admin"],
+        )
+    }
+
+    async fn send(&self, who: &Principal, method: Method, account: &str) -> Response {
+        let path = format!("{ACCOUNTS}/{account}/recovery-link");
+        self.api.send(who, method, &path, None, &[]).await
+    }
+
+    /// The path of a new link for Mia.
+    async fn link(&self) -> String {
+        let made = self
+            .send(&self.ada, Method::POST, &self.mia.to_string())
+            .await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+        let url = made.body["url"].as_str().unwrap();
+        url.strip_prefix("https://home.example").unwrap().to_owned()
+    }
+
+    /// Opens (`GET`) or continues from (`POST`) a link, as a browser does.
+    async fn open(&self, method: Method, path: &str) -> StatusCode {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::ORIGIN, "https://home.example")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [192, 0, 2, 10],
+                40000,
+            ))))
+            .body(Body::empty())
+            .unwrap();
+        self.f.pages().oneshot(request).await.unwrap().status()
+    }
+
+    async fn assert_dead(&self, path: &str) {
+        for method in [Method::GET, Method::POST] {
+            assert_eq!(self.open(method, path).await, StatusCode::NOT_FOUND);
+        }
+    }
+
+    async fn count(&self, sql: &'static str) -> i64 {
+        let mut tx = self.f.db().instance_tx().await.unwrap();
+        sqlx::query_scalar(sql)
+            .bind(self.mia)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    async fn links(&self) -> i64 {
+        self.count("SELECT count(*) FROM core.one_time_links WHERE account_id = $1")
+            .await
+    }
+}
+
+#[tokio::test]
+async fn an_admins_link_lets_the_person_back_in_once_and_ends_other_sign_ins() {
+    let home = Home::new().await;
+    home.f
+        .sessions()
+        .create(NewSession {
+            account: home.mia,
+            restricted: false,
+            amr: Vec::new(),
+            auth_time: home.f.now(),
+            ip: None,
+            user_agent: None,
+        })
+        .await
+        .unwrap();
+
+    let made = home
+        .send(&home.ada, Method::POST, &home.mia.to_string())
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.headers[header::CACHE_CONTROL], "no-store");
+    let url = made.body["url"].as_str().unwrap();
+    let path = url.strip_prefix("https://home.example").unwrap();
+
+    assert_eq!(home.open(Method::GET, path).await, StatusCode::OK);
+    assert_eq!(home.open(Method::POST, path).await, StatusCode::SEE_OTHER);
+    let sessions = "SELECT count(*) FROM core.sessions WHERE account_id = $1";
+    let restricted = "SELECT count(*) FROM core.sessions WHERE account_id = $1 AND restricted";
+    assert_eq!(home.count(sessions).await, 1);
+    assert_eq!(home.count(restricted).await, 1);
+    home.assert_dead(path).await;
+}
+
+#[tokio::test]
+async fn only_an_instance_admin_may_make_or_revoke_a_link() {
+    let home = Home::new().await;
+    let link = home.link().await;
+    let ada = home.ada.account_id().unwrap();
+    home.f.member(home.household, ada, "admin").await;
+
+    for (who, refused) in [
+        ("a member", home.role(home.mia, Role::Member)),
+        ("a household owner", home.role(home.olga, Role::Owner)),
+        (
+            "an instance admin's household token",
+            home.role(ada, Role::Admin),
+        ),
+        (
+            "an account that lost the flag",
+            instance_admin(&home.f, "fred", false).await,
+        ),
+        (
+            "another app of the admin",
+            home.ada.clone().with_client_id(ClientId::new("some-tool")),
+        ),
+    ] {
+        for method in [Method::POST, Method::DELETE] {
+            let answer = home
+                .send(&refused, method.clone(), &home.mia.to_string())
+                .await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{method} by {who}");
+            assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+        }
+    }
+
+    // Nobody replaced or revoked it.
+    assert_eq!(home.links().await, 1);
+    assert_eq!(home.open(Method::GET, &link).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_link_needs_recent_authentication() {
+    let home = Home::new().await;
+    let link = home.link().await;
+    home.f.clock.advance(time::Duration::minutes(11));
+
+    for method in [Method::POST, Method::DELETE] {
+        let refused = home.send(&home.ada, method, &home.mia.to_string()).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(refused.problem(), "urn:stube:problem:step-up-required");
+    }
+    assert_eq!(home.links().await, 1);
+    assert_eq!(home.open(Method::GET, &link).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn there_is_no_link_for_an_administrator_or_an_unknown_account() {
+    let home = Home::new().await;
+    let other = instance_admin(&home.f, "bea", true).await;
+    for admin in [&home.ada, &other] {
+        let id = admin.account_id().unwrap().to_string();
+        let refused = home.send(&home.ada, Method::POST, &id).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+        assert_eq!(refused.problem(), "urn:stube:problem:conflict");
+    }
+
+    Accounts::new(home.f.db().clone())
+        .set_status(home.mia, stube_identity::accounts::AccountStatus::Disabled)
+        .await
+        .unwrap();
+    for id in [
+        home.mia.to_string(),
+        AccountId::new().to_string(),
+        "mia".into(),
+    ] {
+        for method in [Method::POST, Method::DELETE] {
+            let refused = home.send(&home.ada, method, &id).await;
+            assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.text);
+            assert_eq!(refused.problem(), "urn:stube:problem:not-found");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_expired_replaced_or_revoked_link_does_nothing() {
+    let home = Home::new().await;
+    let first = home.link().await;
+    let second = home.link().await;
+    home.assert_dead(&first).await;
+
+    let mia = home.mia.to_string();
+    let revoked = home.send(&home.ada, Method::DELETE, &mia).await;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.text);
+    home.assert_dead(&second).await;
+    let again = home.send(&home.ada, Method::DELETE, &mia).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+
+    let third = home.link().await;
+    home.f.clock.advance_secs(3601);
+    home.assert_dead(&third).await;
+}
+
+#[tokio::test]
+async fn a_link_dies_with_the_rights_behind_it() {
+    let home = Home::new().await;
+    let accounts = Accounts::new(home.f.db().clone());
+    let link = home.link().await;
+
+    accounts.set_instance_admin(home.mia, true).await.unwrap();
+    home.assert_dead(&link).await;
+
+    // Mia runs the server now; a link by Ada for Olga ends with Ada's flag.
+    let olga = home.olga.to_string();
+    let made = home.send(&home.ada, Method::POST, &olga).await;
+    let url = made.body["url"].as_str().unwrap();
+    let link = url.strip_prefix("https://home.example").unwrap();
+    assert_eq!(home.open(Method::GET, link).await, StatusCode::OK);
+    let ada = home.ada.account_id().unwrap();
+    accounts.set_instance_admin(ada, false).await.unwrap();
+    home.assert_dead(link).await;
+}
