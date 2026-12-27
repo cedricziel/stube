@@ -28,7 +28,7 @@ final class CheckedCopy {
     directories.append(fd)
   }
 
-  private func handle(_ call: FlutterMethodCall) throws -> Any? {
+  func handle(_ call: FlutterMethodCall) throws -> Any? {
     if call.method == "choose" {
       guard directories.isEmpty else { throw Failure.unavailable }
       let panel = NSOpenPanel()
