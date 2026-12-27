@@ -43,6 +43,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.onReauthenticate,
     this.addAssetIds,
     this.addsVideo = false,
+    this.onAdded,
     this.pickerBack,
     this.openAlbumId,
     this.newAlbums,
@@ -85,6 +86,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Whether a video is among [addAssetIds].
   final bool addsVideo;
+
+  /// Told which of [addAssetIds] the server did not put into the chosen album.
+  final void Function(List<String> failed)? onAdded;
 
   /// Lets the host of the picker close the name editor before the picker.
   final AlbumInnerBack? pickerBack;
@@ -875,6 +879,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       );
       if (!current()) return;
       _added = _creating && !result.contains(AlbumAddResult.unavailable);
+      widget.onAdded?.call([
+        for (final (index, outcome) in result.indexed)
+          if (outcome == AlbumAddResult.unavailable) assets[index],
+      ]);
       _notice = albumAddNotice(result, title, video: widget.addsVideo);
     } on Object catch (error) {
       if (!current()) return;

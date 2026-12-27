@@ -588,3 +588,7 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 ## 50. Photos app: a locked backup record (scope `app-photos`)
 
 - [x] 50.1 Wait for another connection's lock on the backup record, for writes, status reads and a new record. Failing tests `a_run_starts_although_the_status_is_being_read`, `a_transaction_that_cannot_commit_is_done_again_as_a_whole`, `the_status_waits_for_a_writer_to_commit`, `a_new_ledger_waits_for_a_lock_like_an_existing_one`; guard `a_ledger_that_stays_locked_leaves_the_task_to_try_again`.
+
+## 51. Photos app: several photos of an album (scope `app-photos`)
+
+- [x] 51.1 Choose photos in an open album and add them to another album, remove them or save them as a ZIP. Failing tests `apps/photos/test/album_selection_test.dart`.
