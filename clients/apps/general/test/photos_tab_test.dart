@@ -144,6 +144,88 @@ void main() {
     await idle(tester);
   }
 
+  /// The count on the Photos tab of the bar or the rail, if any.
+  Finder tabCount(String count) =>
+      find.descendant(of: find.byType(Badge), matching: find.text(count));
+
+  /// The count beside Albums inside Photos.
+  Finder albumsCount(String count) => find.descendant(
+    of: find.widgetWithText(TextButton, 'Albums'),
+    matching: find.text(count),
+  );
+
+  testWidgets('the Photos tab counts new albums before Photos was opened', (
+    tester,
+  ) async {
+    server.newAlbums = 2;
+    await open(tester);
+    await settle(tester, done: () => tabCount('2').evaluate().isNotEmpty);
+    expect(server.libraryReads(), 0);
+  });
+
+  testWidgets('no count is shown when it cannot be read', (tester) async {
+    server
+      ..newAlbums = 2
+      ..countFails = true;
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    await idle(tester);
+    expect(find.byType(Badge), findsNothing);
+  });
+
+  testWidgets('a failed read keeps the count and the next return reads again', (
+    tester,
+  ) async {
+    server.countFails = true;
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    server
+      ..countFails = false
+      ..newAlbums = 2;
+    await openPhotos(tester);
+    await settle(tester, done: () => tabCount('2').evaluate().isNotEmpty);
+    expect(albumsCount('2'), findsOneWidget);
+    server.countFails = true;
+    // Hub and the open Photos pages each read on the way back, every time.
+    for (var back = 0; back < 2; back++) {
+      final reads = server.countReads;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await settle(tester, done: () => server.countReads >= reads + 2);
+      await idle(tester);
+      expect(tabCount('2'), findsOneWidget);
+      expect(albumsCount('2'), findsOneWidget);
+    }
+  });
+
+  testWidgets('a household without Photos reads no count', (tester) async {
+    households.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
+    server.newAlbums = 2;
+    await open(tester);
+    await idle(tester);
+    expect(server.countReads, 0);
+  });
+
+  testWidgets('the Photos tab follows what the open Photos pages report', (
+    tester,
+  ) async {
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    server.newAlbums = 3;
+    await openPhotos(tester);
+    await settle(tester, done: () => tabCount('3').evaluate().isNotEmpty);
+    expect(tabCount('3'), findsOneWidget);
+    expect(albumsCount('3'), findsOneWidget);
+  });
+
   Future<void> openSettings(WidgetTester tester) async {
     await tester.tap(inBar('Settings'));
     await settle(
@@ -560,6 +642,135 @@ void main() {
       expect(photo, findsNothing);
       expect(find.text('No matches'), findsOneWidget);
       expect(launched, isEmpty);
+    });
+
+    Map<String, Object?> hit(String id, String type, String title) => {
+      'id': id,
+      'type': type,
+      'title': title,
+      'deep_link': '/$type/$id',
+      'score': 1.0,
+      'icon': 'file',
+      'snippet': '',
+      'updated_at': '2026-01-01T00:00:00Z',
+    };
+    String music(String kind) =>
+        'stube:music:$kind:0190aa00-0000-7000-8000-000000000009';
+    const unopenable = "Some results can't be opened in Hub.";
+
+    void enableMusic({bool authorized = true}) {
+      households.modules[homeId]!.add(
+        navModule('music', 'Music', icon: 'music'),
+      );
+      households.extraManifestModules.add({
+        'id': 'music',
+        'version': '0.1.0',
+        'authorized': authorized,
+        'surface': {
+          'nav': {'name': 'Music', 'icon': 'music'},
+          'routes': ['/music', '/music/album/{id}'],
+          'open_with': <Object>[],
+          'share_targets': <Object>[],
+        },
+        'bundle': {
+          'entry': '/ui/modules/music/index.js',
+          'css': <String>[],
+          'contract': '^1.3',
+          'runtime': 'shared',
+          'windows': {'multi': false},
+          'backgrounds': <Object>[],
+          'accepts': <String>[],
+        },
+        'content_reads': <String>[],
+      });
+    }
+
+    Future<void> findHits(WidgetTester tester, List<Object> hits) async {
+      server.tripHits = hits;
+      await open(tester);
+      await searchPage(tester);
+      await tester.enterText(find.byType(TextField), 'Marienplatz');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await idle(tester);
+    }
+
+    final albumHit = hit(
+      'stube:photos:album:$albumUuid',
+      'photos/album',
+      'Spring',
+    );
+
+    testWidgets('search_opens_a_photo_album', (tester) async {
+      await findHits(tester, [albumHit]);
+      expect(find.text('Photos · Album'), findsOneWidget);
+      expect(find.text(unopenable), findsNothing);
+      await tester.tap(find.text('Spring'));
+      await turnPage(tester);
+      expect(server.count('/api/photos/v1/albums/$albumUuid'), greaterThan(0));
+      expect(find.text('Hillside'), findsWidgets);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_album_denied_on_open', (tester) async {
+      await findHits(tester, [albumHit]);
+      server.albumReadStatus = 403;
+      await tester.tap(find.text('Spring'));
+      await turnPage(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(find.text('Hillside'), findsNothing);
+    });
+
+    for (final kind in ['track', 'album', 'artist']) {
+      testWidgets('search_opens_music_$kind', (tester) async {
+        enableMusic();
+        await findHits(tester, [hit(music(kind), 'music/$kind', 'Sunday')]);
+        expect(find.text(unopenable), findsNothing);
+        await tester.tap(find.text('Sunday'));
+        await turnPage(tester);
+        await readyFiles(tester);
+        expect(platform.page.scripts.join(), contains('/$kind/${music(kind)}'));
+        expect(launched, isEmpty);
+      });
+    }
+
+    testWidgets('search_music_denied_on_open', (tester) async {
+      enableMusic(authorized: false);
+      await findHits(tester, [hit(music('album'), 'music/album', 'Sunday')]);
+      await tester.tap(find.text('Sunday'));
+      await turnPage(tester);
+      expect(find.text('No access to Music'), findsOneWidget);
+    });
+
+    testWidgets('search_refresh_denied_drops_albums_and_music', (tester) async {
+      enableMusic();
+      await findHits(tester, [
+        albumHit,
+        hit(music('album'), 'music/album', 'Sunday'),
+      ]);
+      expect(find.text('Sunday'), findsOneWidget);
+      server.denySearch = true;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text('Spring'), findsNothing);
+      expect(find.text('Sunday'), findsNothing);
+      expect(find.text(unopenable), findsNothing);
+      expect(find.text('No matches'), findsNothing);
+    });
+
+    testWidgets('search_says_when_results_cannot_be_opened', (tester) async {
+      await findHits(tester, [
+        hit(music('playlist'), 'music/playlist', 'Road mix'),
+        hit(music('album'), 'music/album', 'Sunday'),
+      ]);
+      expect(find.text(unopenable), findsOneWidget);
+      expect(find.text('No matches'), findsNothing);
+      expect(find.text('Road mix'), findsNothing);
+      expect(find.text('Sunday'), findsNothing);
+      server.tripHits = [];
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text(unopenable), findsNothing);
+      expect(find.text('No matches'), findsOneWidget);
     });
 
     testWidgets('trip_search_refreshes_when_uncovered', (tester) async {

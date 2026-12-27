@@ -18,6 +18,7 @@ import 'package:stube_module/module_web_view.dart'
         UiManifestClient;
 import 'package:stube_module/stube_module.dart'
     show ModuleHostRegistry, SaveDialog, UploadsHandoff;
+import 'package:stube_photos/stube_photos.dart' show PhotosNewAlbums;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
@@ -47,6 +48,7 @@ import 'hosted_module_page.dart';
 import 'native_module_mount.dart';
 import 'native_module_page.dart';
 import 'native_modules.dart';
+import 'photos_tab_count.dart';
 import 'web_module_mount.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
@@ -181,6 +183,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// The native mount of each compiled-in module for this account and household.
   final _nativeMounts = <String, NativeModuleMount>{};
+
+  /// What the Photos tab counts as new, of this household.
+  final _photosCount = PhotosTabCount();
 
   /// The native modules the person has opened since the household was loaded; a native page is
   /// built, and starts reading, only from its first visit and is then kept alive.
@@ -330,6 +335,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       });
     }
     _retireMounts(notify: false, disposing: true);
+    _photosCount.dispose();
     _mountChanges.dispose();
     _refreshPending.dispose();
     _modules.dispose();
@@ -394,7 +400,36 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onAuthenticationFailure: _endSession,
       onSignInAgain: widget.onSignInAgain,
       openProgress: _openProgress,
+      onBadge: id == _photosId ? _photosCount.report : null,
     )..addListener(_mountChanged);
+  }
+
+  /// Counts what is new for the Photos tab, while the household has Photos.
+  void _countPhotos() {
+    if (!mounted || _signingOut || _switching != null) return;
+    if (!_hostsPhotos) return _photosCount.clear();
+    final session = widget.session;
+    final household = session.tokens.household;
+    unawaited(
+      _photosCount.refresh(() async {
+        // One read of its own, which only says it succeeded by notifying.
+        final albums = PhotosNewAlbums(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () =>
+              mounted &&
+              identical(session, widget.session) &&
+              session.tokens.household == household &&
+              !_signingOut &&
+              _switching == null,
+        );
+        int? count;
+        albums.addListener(() => count = albums.value);
+        await albums.refresh();
+        albums.dispose();
+        return count;
+      }),
+    );
   }
 
   /// A new sink for one host of [moduleId], or null when the household is not the one the store
@@ -478,6 +513,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       mount.removeListener(_mountChanged);
       mount.retire(notify: false);
     }
+    if (ids == null || ids.contains(_photosId)) _photosCount.clear();
     // With the hosts gone no row can be left; the next household starts with a store of its own.
     if (ids == null) {
       _progress?.dispose();
@@ -730,6 +766,21 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _photosPath(url) == '/asset/${item.id}') {
         return 'Photos';
       }
+      if (item.type_ == 'photos/album' &&
+          _photosPath(url) == '/album/${item.id}') {
+        return 'Photos · Album';
+      }
+      final kind = switch (item.type_) {
+        'music/track' => 'Track',
+        'music/album' => 'Album',
+        'music/artist' => 'Artist',
+        _ => null,
+      };
+      if (kind != null &&
+          _hostsMusic &&
+          musicObjectPath(item.id) == '/${kind.toLowerCase()}/${item.id}') {
+        return 'Music · $kind';
+      }
       return null;
     }
 
@@ -750,13 +801,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         source: source,
         open: (item, fresh) async {
           bool active() => current() && fresh();
-          if (!active()) return false;
-          switch (source(item)) {
-            case 'Photos':
+          if (!active() || source(item) == null) return false;
+          switch (item.type_.split('/').first) {
+            case 'photos':
               navigator.pop();
-              _showPhotos('/asset/${item.id}');
+              _showPhotos(_photosPath(address(item))!);
               return true;
-            case 'Files':
+            case 'music':
+              // The bundle reads the item anew and says when it can't.
+              navigator.pop();
+              unawaited(_showWebRoute('music', musicObjectPath(item.id)!));
+              return true;
+            default:
               final error = await _filesLinkOpener(
                 isCurrent: active,
                 showRoute: _showFilesRoute,
@@ -764,8 +820,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               if (error != null || !active()) return false;
               navigator.pop();
               return true;
-            default:
-              return false;
           }
         },
       ),
@@ -1283,6 +1337,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (_open == 'music') unawaited(_mounts[_open]?.refreshRoute());
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
+      _countPhotos();
     } else {
       _stopChecks();
     }
@@ -1495,6 +1550,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     _deliverShared();
     _deliverSharedFiles();
+    _countPhotos();
   }
 
   @override
@@ -1658,6 +1714,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           // A hosted module's webview stays mounted while another destination is open.
           // Constant, so the pages keep one place in the tree while one is built or dropped.
           keepAlive: hosted(module) || native(module),
+          newCount: module.id == _photosId ? _photosCount : null,
           // iOS and macOS have no system Back, so a file opened in Files needs one here.
           onBack: _backInside(module.id),
           page: native(module)

@@ -9,7 +9,8 @@ import 'package:stube_module/stube_module.dart' as host;
 /// It supplies what the app can say truthfully: the session `GET /api/v1/me/session` reported, an
 /// authenticated client for the household, the app's theme, toasts and progress rows, and the
 /// end of the mount. A member the app cannot honor yet refuses with an [UnsupportedError] instead
-/// of doing nothing; the window's title, badge and close are advisory hints the app ignores.
+/// of doing nothing; the window's title and close are advisory hints the app ignores, and its
+/// badge is a count the app may show on the module's destination.
 final class HubNativeContext implements host.NativeModuleContext {
   /// Creates the context for one mount.
   HubNativeContext({
@@ -20,6 +21,7 @@ final class HubNativeContext implements host.NativeModuleContext {
     required this.showToast,
     required this.progressSink,
     required this.theme,
+    this.onBadge,
     String path = '/',
   }) : _route = host.ModuleRoute(path: path);
 
@@ -37,6 +39,9 @@ final class HubNativeContext implements host.NativeModuleContext {
 
   /// Shows a message as the app's toast.
   final void Function(String message, host.ToastKind kind) showToast;
+
+  /// Takes the count the module sets on its window, or null when the app shows none.
+  final void Function(int? count)? onBadge;
 
   /// Where `progress` rows go, or null when the app shows none.
   final ModuleProgressSink? progressSink;
@@ -130,7 +135,9 @@ final class HubNativeContext implements host.NativeModuleContext {
   Future<void> get disposed => _disposed.future;
 
   @override
-  host.WindowHandle get window => _Window(module.id);
+  host.WindowHandle get window => _Window(module.id, (count) {
+    if (!_disposed.isCompleted) onBadge?.call(count);
+  });
 
   @override
   host.ModuleRoute get route => _route;
@@ -200,7 +207,9 @@ final class _NoBackground implements host.BackgroundControl {
 }
 
 final class _Window implements host.WindowHandle {
-  const _Window(this.id);
+  const _Window(this.id, this._onBadge);
+
+  final void Function(int? count) _onBadge;
 
   @override
   final String id;
@@ -212,7 +221,7 @@ final class _Window implements host.WindowHandle {
   void setTitle(String title) {}
 
   @override
-  void setBadge(int? count) {}
+  void setBadge(int? count) => _onBadge(count);
 
   @override
   void close() {}

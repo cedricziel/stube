@@ -838,6 +838,8 @@
   const menus = $derived(compact || (paneWidth > 0 && paneWidth < 600));
   /** Room for the folder's own buttons, not for the selection's too: those sit in the footer. */
   const tight = $derived(!menus && paneWidth > 0 && paneWidth < 920);
+  /** Too narrow to name New note beside New folder and still show the folder's name. */
+  const crowded = $derived(paneWidth > 0 && paneWidth < 660);
   $effect(() => {
     const files = filesEl;
     const pane = paneEl;
@@ -871,8 +873,40 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
-  let note = $state<{ parent: string; label: string; source?: FileNode } | null>(null);
+  let note = $state<{
+    parent: string;
+    label: string;
+    source?: FileNode;
+    created?: string;
+  } | null>(null);
   let editing = $state(false);
+  /** True while the New note dialog asks for a name. */
+  let namingNote = $state(false);
+
+  /** Asks for a new note's name, or reopens the one draft this window holds. */
+  function startNote(): void {
+    if (!note) {
+      namingNote = true;
+      return;
+    }
+    editing = true;
+    ctx.toast("Discard this draft before starting another note.");
+  }
+
+  function nameNote(name: string): Promise<void> {
+    const parent = uploadTarget.folder;
+    if (parent === null) return Promise.resolve();
+    if (/[/\\]/.test(name))
+      return Promise.reject(
+        clientProblem("Invalid name", "A name can't contain / or \\."),
+      );
+    note = {
+      parent,
+      label: dropLabel,
+      created: /\.(md|markdown)$/i.test(name) ? name : `${name}.md`,
+    };
+    return Promise.resolve();
+  }
   let bills = $state(false);
   let requests = $state(false);
 
@@ -1412,6 +1446,13 @@
     disabled: !canCreate,
     onselect: startNaming,
   });
+  const newNoteItem = $derived<MenuItem>({
+    id: "new-note",
+    label: "New note",
+    icon: "file-text",
+    disabled: !canCreate,
+    onselect: startNote,
+  });
   const uploadItems = $derived<MenuItem[]>([
     {
       id: "files",
@@ -1655,7 +1696,11 @@
       </div>
       {#if menus}
         {#if view.kind === "folder" && !viewOnly}
-          <MenuButton label="Add" icon="plus" items={[newFolderItem, ...uploadItems]} />
+          <MenuButton
+            label="Add"
+            icon="plus"
+            items={[newFolderItem, newNoteItem, ...uploadItems]}
+          />
         {/if}
         <MenuButton label="More" icon="more" items={moreItems} />
       {:else}
@@ -1666,7 +1711,17 @@
             <Icon name="folder" size="sm" />
             New folder
           </Button>
-          <MenuButton label="Upload" variant="primary" items={[...uploadItems, ...toolItems]} />
+          {#if !crowded}
+            <Button disabled={!canCreate} onclick={startNote}>
+              <Icon name="file-text" size="sm" />
+              New note
+            </Button>
+          {/if}
+          <MenuButton
+            label="Upload"
+            variant="primary"
+            items={[...(crowded ? [newNoteItem] : []), ...uploadItems, ...toolItems]}
+          />
         {/if}
         {#if !tight}
           {@render selectionActions("md")}
@@ -1837,6 +1892,17 @@
       action="Create"
       initial="New folder"
       submit={newFolder}
+    />
+    <NameDialog
+      bind:open={namingNote}
+      title="New note"
+      action="Write note"
+      initial="New note"
+      submit={nameNote}
+      onclose={() => {
+        // Opening after the name dialog is gone lets the editor return focus to its opener.
+        if (note?.created) editing = true;
+      }}
     />
     <NameDialog
       bind:open={renameOpen}

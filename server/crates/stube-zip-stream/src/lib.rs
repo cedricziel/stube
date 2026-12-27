@@ -2,7 +2,8 @@
 //!
 //! The archive is the plain kind unless it has to be ZIP64: only a size, an offset or a count that
 //! does not fit 32 (or 16) bits gets a ZIP64 field, so macOS's own unpacker and `unzip` read the
-//! archives of small files, and entries carry Unix modes (files 0644, folders 0755).
+//! archives of small files, and entries carry Unix modes (files 0644, folders 0755) and their
+//! modification time in UTC, which the DOS time of ZIP cannot say.
 //!
 //! A producer writes entries into a small pipe; the reader side is a byte stream for an HTTP
 //! body. Nothing is kept on disk, memory is one buffer, and the producer stops when the client
