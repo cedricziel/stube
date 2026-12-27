@@ -50,23 +50,57 @@ const DOCUMENT_VERSION: u32 = 2;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
 /// How many document revisions one node version spans: the words of a PDF arrive after the
-/// file, at the same node version, and the core only replaces a document by a higher revision.
-const REVISIONS_PER_VERSION: i64 = 16;
+/// file, and those of a scan come and go, at the same node version, and the core only
+/// replaces a document by a higher revision.
+const REVISIONS_PER_VERSION: i64 = 1024;
+
+/// The revision within a node version that only a removal carries: above every document.
+const REMOVAL_OFFSET: i64 = REVISIONS_PER_VERSION - 1;
+
+/// The most times the stored text of one scan changes. With up to 15 extractor versions it
+/// stays below [`REMOVAL_OFFSET`].
+pub(crate) const MAX_STEP: i64 = 1007;
+
+/// The last step from which new text may still be stored: the step after that text is kept
+/// for erasing it.
+pub(crate) const LAST_TEXT_STEP: i64 = MAX_STEP - 2;
+
+/// The step of a scan whose stored text changes, at `step` before; `None` when new text no
+/// longer fits and the file stays without words. Erasing always fits.
+pub(crate) fn next_step(step: i64, erases: bool) -> Option<i64> {
+    (erases || step <= LAST_TEXT_STEP).then(|| step + 1)
+}
+
+/// A revision outside the range of its node version. It must never be saturated or wrapped:
+/// two equal revisions would leave erased words in search.
+#[derive(Debug, thiserror::Error)]
+#[error("a Files search revision is out of range")]
+pub(crate) struct RevisionOverflow;
 
 /// The search revision of a node at `version` whose document holds the words made by
-/// extractor version `words` (0: none). A new node version always outranks any words of the
-/// old one, and new words outrank a document without them.
-fn search_revision(version: i64, words: i64) -> i64 {
-    version
-        .saturating_mul(REVISIONS_PER_VERSION)
-        .saturating_add(words.clamp(0, REVISIONS_PER_VERSION - 1))
+/// extractor version `words` (0: no text layer), after `step` changes of its scan text. A
+/// new node version always outranks any document of the old one.
+fn search_revision(version: i64, words: i64, step: i64) -> Result<i64, RevisionOverflow> {
+    let offset = words
+        .checked_add(step)
+        .filter(|offset| (0..REMOVAL_OFFSET).contains(offset))
+        .ok_or(RevisionOverflow)?;
+    revision_at(version, offset)
 }
 
 /// The revision a removal of a node last seen at `version` carries: above every document
 /// revision of that version, so a queued document of it never outlives the removal.
-fn removal_revision(version: i64) -> i64 {
-    search_revision(version, REVISIONS_PER_VERSION - 1)
+fn removal_revision(version: i64) -> Result<i64, RevisionOverflow> {
+    revision_at(version, REMOVAL_OFFSET)
 }
+
+fn revision_at(version: i64, offset: i64) -> Result<i64, RevisionOverflow> {
+    version
+        .checked_mul(REVISIONS_PER_VERSION)
+        .and_then(|base| base.checked_add(offset))
+        .ok_or(RevisionOverflow)
+}
+
 /// The most core search hits one folder query scans before reporting truncation: the core
 /// serves at most this many ranked hits per query, so a scan that reaches it may have
 /// missed descendants.
@@ -631,6 +665,7 @@ async fn document(
         .map_err(|error| Problem::internal(&error))?;
     let mut body = String::new();
     let mut words = 0;
+    let mut step = 0;
     if kind == Kind::File
         && row.origin == "managed"
         && row.media_type.as_deref() == Some("application/pdf")
@@ -638,7 +673,12 @@ async fn document(
     {
         let mut tx = ctx.begin(scope).await?;
         let stored = crate::content_text::text(&mut tx, hash).await?;
+        let scan = crate::scan_text::scanned(&mut tx, hash).await?;
         tx.commit().await?;
+        if let Some(scan) = scan {
+            body = scan.text;
+            step = scan.step;
+        }
         if let Some(stored) = stored {
             body = stored.text;
             words = i64::from(stored.extractor_version);
@@ -681,7 +721,7 @@ async fn document(
     }
     let mut document = IndexDocument::new(
         id,
-        search_revision(row.version, words),
+        search_revision(row.version, words, step).map_err(|error| Problem::internal(&error))?,
         row.name,
         body,
         row.created_at,
@@ -770,7 +810,11 @@ async fn index_node(
     let Some(row) = row else {
         ctx.search()
             .map_err(|error| Problem::internal(&error))?
-            .remove(&mut tx, &request.id, removal_revision(request.revision))
+            .remove(
+                &mut tx,
+                &request.id,
+                removal_revision(request.revision).map_err(|error| Problem::internal(&error))?,
+            )
             .await
             .map_err(|error| Problem::internal(&error))?;
         tx.commit().await?;
@@ -795,7 +839,8 @@ async fn index_node(
             .remove(
                 &mut tx,
                 &id,
-                removal_revision(row.version.max(request.revision)),
+                removal_revision(row.version.max(request.revision))
+                    .map_err(|error| Problem::internal(&error))?,
             )
             .await
             .map_err(|error| Problem::internal(&error))?;
@@ -816,17 +861,58 @@ fn error_code(name: &'static str) -> ErrorCode {
 mod tests {
     use super::*;
 
+    fn revision(version: i64, words: i64, step: i64) -> i64 {
+        search_revision(version, words, step).unwrap()
+    }
+
+    /// A node version after a restore: at least the time in microseconds.
+    const RESTORED: i64 = 1_800_000_000_000_000;
+
     #[test]
-    fn words_outrank_the_document_without_them_and_a_new_version_outranks_any_words() {
-        assert!(search_revision(7, 1) > search_revision(7, 0));
-        assert!(search_revision(7, 2) > search_revision(7, 1));
-        assert!(search_revision(8, 0) > search_revision(7, 15));
-        assert!(
-            search_revision(7, 99) == removal_revision(7),
-            "a version past the range stays within its node version"
-        );
-        assert!(removal_revision(7) < search_revision(8, 0));
-        assert!(removal_revision(7) >= search_revision(7, 15));
+    fn a_new_revision_outranks_every_old_one_of_the_same_version() {
+        // The old scheme used `version * 16 + extractor version`, removals at 15.
+        for version in [1, 7, RESTORED] {
+            assert!(revision(version, 0, 0) > version * 16 + 15, "{version}");
+        }
+    }
+
+    #[test]
+    fn each_change_of_the_scan_text_outranks_the_one_before() {
+        assert!(revision(7, 1, 0) > revision(7, 0, 0));
+        assert!(revision(7, 0, 2) > revision(7, 0, 1));
+        assert!(revision(7, 2, 1) > revision(7, 1, 1));
+        assert!(removal_revision(7).unwrap() > revision(7, 15, MAX_STEP));
+        assert!(revision(8, 0, 0) > removal_revision(7).unwrap());
+    }
+
+    #[test]
+    fn after_a_restore_an_erasure_and_the_next_version_still_outrank_the_words() {
+        let indexed = revision(RESTORED, 0, 1);
+        let erased = revision(RESTORED, 0, 2);
+        let next = revision(RESTORED + 1, 0, 2);
+        assert!(indexed < erased && erased < next && next < i64::MAX);
+    }
+
+    #[test]
+    fn a_revision_that_does_not_fit_is_an_error() {
+        let largest = i64::MAX / 1024;
+        assert!(search_revision(largest, 15, MAX_STEP).is_ok());
+        assert!(removal_revision(largest).is_ok());
+        assert!(search_revision(largest + 1, 0, 0).is_err());
+        assert!(removal_revision(largest + 1).is_err());
+        // Nor may an offset reach the removal revision or the next version's room.
+        assert!(search_revision(1, 15, MAX_STEP + 1).is_err());
+        assert!(search_revision(1, 0, i64::MAX).is_err());
+    }
+
+    #[test]
+    fn the_last_step_is_kept_for_erasing() {
+        let (text, erased) = (false, true);
+        assert_eq!(next_step(0, text), Some(1));
+        assert_eq!(next_step(1005, text), Some(1006));
+        assert_eq!(next_step(1006, text), None, "the text stays erased");
+        assert_eq!(next_step(1006, erased), Some(MAX_STEP));
+        assert!(search_revision(7, 15, MAX_STEP).unwrap() < removal_revision(7).unwrap());
     }
 
     #[test]
