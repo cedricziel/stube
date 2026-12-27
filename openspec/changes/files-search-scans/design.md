@@ -79,7 +79,12 @@ A new table under forced row-level security, by a schema-only migration with the
 
 `status` is `read`, `partial`, `no-words`, `failed`, `later` or `off`. Text is present only with `read` and `partial`. A separate table keeps the versions of the two readers independent: raising one does not redo the other.
 
-The core replaces a search document only by a higher revision, and today a node version has room for 16. Erasing words must also win, and a household may switch more than once. So `step` rises by one whenever the stored text changes or is erased, and a node version gets room for 2^20 revisions: `version * 2^20 + extractor version (0 without a text layer) + step`, with removals at the top of the range. Every new revision is above every old one of the same node, so no reindex is needed. The row stays while a live file holds the hash, so `step` never falls back.
+The core replaces a search document only by a higher revision, and today a node version has room for 16. Erasing words must also win, and a household may switch more than once. So `step` rises by one whenever the stored text changes or is erased, and a node version gets room for 1,024 revisions: `version * 1024 + extractor version (0 without a text layer) + step`, with removals at 1,023, the top of the range. Every new revision is above every old one of the same node, so no reindex is needed. The row stays while a live file holds the hash, so `step` never falls back.
+
+The room is bounded on both sides:
+
+- **Large versions:** after a restore, a node version is at least the time in microseconds, about 1.8e15 today. Times 1,024 that is 1.8e18, below the `i64` limit of 9.2e18 until the year 2255. The arithmetic is checked: an overflow is an error, never a saturated or wrapped revision, because two equal revisions would leave erased words in search.
+- **Many changes:** the extractor version is at most 15 and `step` at most 1,007, so no document reaches the removal revision. The last step is reserved for erasing: new text is stored only while `step` is at most 1,005 before it. After that, about 500 switches of one unchanged file, its text stays erased and it is found by name until its content changes. Erasing always works.
 
 **Rollback:** the migration only adds a table. An older binary refuses a database with an unknown migration, so the way back is the backup made before the update, restored with the previous image, as for migration 13. The text is derived and is read again after the next update.
 
