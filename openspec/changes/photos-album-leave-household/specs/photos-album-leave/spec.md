@@ -4,7 +4,7 @@
 
 ### Requirement: Leave album works however the album reaches the member
 
-"Leave album" SHALL end every share by name that reaches the member and SHALL leave the household share. The album and what only it gave the member SHALL then be gone from the member's lists, search and reads. The member's own timeline SHALL be unchanged.
+"Leave album" SHALL first leave the household share and then end every share by name that reaches the member, so that a failure in between is repaired by leaving again. The album and what only it gave the member SHALL then be gone from the member's lists, search and reads. The member's own timeline SHALL be unchanged.
 
 #### Scenario: Shared with everyone
 
@@ -15,6 +15,11 @@
 
 - **WHEN** B holds both and leaves
 - **THEN** B no longer sees the album
+
+#### Scenario: Interrupted in between
+
+- **WHEN** the household share was left and removing B's named share fails
+- **THEN** B still sees the album through the named share, and leaving again ends it
 
 #### Scenario: Added again by the owner
 
@@ -37,7 +42,7 @@ The web app SHALL ask before leaving, naming the album and how many of the membe
 #### Scenario: The household share
 
 - **WHEN** B chooses "Leave album" on an album shared with everyone
-- **THEN** the dialog says B will no longer see it and offers "Leave", not only "Close"
+- **THEN** the dialog says B will no longer see it says how many photos B added that others will no longer see, and offers "Leave", not only "Close"
 
 #### Scenario: A left-behind album
 

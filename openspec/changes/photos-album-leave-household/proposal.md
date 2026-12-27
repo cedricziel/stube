@@ -39,10 +39,10 @@ This is core work rather than a filter in Photos because album access is judged 
 
 Leaving a Files share, a list of albums one has left, undoing a leave by oneself, and the phone app.
 
-## Questions before building
+## Decided
 
-1. **Added photos.** The request says they "stay, exactly as when leaving a personally shared album". Today those two differ: after leaving a named share the rows are kept but others no longer see the photos. The spec follows today's behaviour. Should they instead stay visible to others? That would change named leaving too.
-2. **"All photos".** It never holds photos from a shared album, so there is nothing to remove there. The spec says only that it is unaffected. Is there another view you meant?
-3. **Left-behind albums.** Nobody can share one again, so leaving it cannot be undone. The spec allows it and the dialog says so. Should it be refused instead?
-4. **What the owner sees.** The share screen keeps saying "Everyone in the household" and nobody is told who left, so the owner learns it only by being told. The spec keeps that. Should the share screen name those who left?
-5. **Leaving the household and coming back.** The spec forgets the record, so the album shows again, as for any new member. Is that right?
+- Added photos are hidden from others, as after leaving a named share, and the dialog says how many.
+- "All photos" holds no shared photo and is unaffected.
+- A left-behind album can be left; the dialog says it cannot be undone.
+- Nobody is told who left, and the share screen stays as it is.
+- Someone who leaves the household and returns sees the album again.
