@@ -48,6 +48,21 @@ Map<String, Object?> navModule(
   },
 };
 
+/// One row of `GET /household/members`.
+Map<String, Object?> rosterMember(
+  String id,
+  String username,
+  String name,
+  String role,
+) => {
+  'id': id,
+  'kind': 'person',
+  'username': username,
+  'display_name': name,
+  'email': 'hidden@example.test',
+  'role': role,
+};
+
 /// A Stube server for an account that belongs to several households: it answers every request
 /// for the household its bearer token is bound to, and moves the token with `token-exchange`.
 class HouseholdServer {
@@ -89,6 +104,20 @@ class HouseholdServer {
 
   /// Active household role.
   String householdRole = 'member';
+
+  /// The members of Flat. The first row is the signed-in account.
+  final roster = <Map<String, Object?>>[
+    rosterMember(subject, 'alex', 'Alex Lake', 'admin'),
+  ];
+
+  /// The ids the app asked to remove.
+  final removals = <String>[];
+
+  /// Optional refusal of a member removal.
+  int? removeStatus;
+
+  /// Number of removals applied whose reply is lost.
+  int lostRemoves = 0;
 
   /// Response to invitation creation.
   int? inviteStatus;
@@ -352,19 +381,20 @@ class HouseholdServer {
         if (household != homeId) return _problem(403);
         if (holdRoster case final gate?) await gate.future;
         if (rosterStatus case final status?) return _problem(status);
-        return _json({
-          'items': [
-            {
-              'id': 'stube:core:account:00000000-0000-7000-8000-000000000003',
-              'kind': 'person',
-              'username': 'alex',
-              'display_name': 'Alex Lake',
-              'email': 'hidden@example.test',
-              'role': 'admin',
-            },
-          ],
-          'next_cursor': null,
-        });
+        return _json({'items': roster, 'next_cursor': null});
+      case final path
+          when request.method == 'DELETE' &&
+              path.startsWith('/api/v1/household/members/'):
+        if (household != homeId) return _problem(403);
+        final id = request.url.pathSegments.last;
+        removals.add(id);
+        if (removeStatus case final status?) return _problem(status);
+        roster.removeWhere((member) => member['id'] == id);
+        if (lostRemoves > 0) {
+          lostRemoves--;
+          throw http.ClientException('Lost reply');
+        }
+        return http.Response('', 204);
       case '/api/v1/me/households':
         final status = householdsStatus;
         if (status != null) return _problem(status);
@@ -460,9 +490,11 @@ class HouseholdServer {
 
   static http.Response _problem(int status) => http.Response(
     jsonEncode({
-      'type': status == 403
-          ? 'urn:stube:problem:forbidden'
-          : 'urn:stube:problem:unavailable',
+      'type': switch (status) {
+        403 => 'urn:stube:problem:forbidden',
+        409 => 'urn:stube:problem:conflict',
+        _ => 'urn:stube:problem:unavailable',
+      },
       'title': 'problem',
       'status': status,
     }),

@@ -4,6 +4,10 @@ Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **
 
 To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes. On the web, open **Settings → Households** and choose **Members of** followed by the current household name.
 
+To remove someone, find them under **Household members**, tap **Remove**, check the name and household, and tap **Remove member**. They lose access to the household at once. Nothing is deleted: their own files and photos stay on the server, where other members cannot open them, and what they shared with others stays shared. Household owners can remove anyone else; household admins can remove members and guests. If Hub loses the response, choose **Retry removal**: Hub checks the list before it asks again.
+
+To sign a member out of their devices without removing them, for example after a lost phone, use **Admin → Members** on the web.
+
 An assistant you approve for **List household members (includes email addresses if you manage members)** can also show the current roster. If you manage members, the assistant can see their email addresses.
 
 If you own or administer the household, choose **Invite a member**. Check the household name and choose **Create invitation**. Tap the share icon and choose the recipient privately. Anyone with the link can join once as a member within seven days. **Done** hides the link and leaves it valid. If Hub loses the response, choose **Retry invitation** to recover the same link.

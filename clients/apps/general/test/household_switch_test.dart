@@ -126,7 +126,7 @@ void main() {
     await openRoster(tester);
     expect(find.text('Flat'), findsOneWidget);
     expect(find.text('Alex Lake'), findsOneWidget);
-    expect(find.text('@alex · Household admin'), findsOneWidget);
+    expect(find.text('@alex · Household admin (you)'), findsOneWidget);
     expect(find.textContaining('hidden@example.test'), findsNothing);
     expect(find.text('Invite a member'), findsNothing);
     expect(server.handoffs, isEmpty);

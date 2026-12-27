@@ -44,6 +44,11 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   String? _revokeNotice;
   String? _revokeFailure;
 
+  HouseholdMember? _removing;
+  bool _removeBusy = false;
+  String? _memberNotice;
+  String? _removeFailure;
+
   static const _denied = 'Access denied. Check your household role.';
 
   bool get _manages => const {'owner', 'admin'}.contains(widget.household.role);
@@ -70,7 +75,142 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     }
   }
 
+  String get _me => widget.client.session.record.accountId;
+
+  // Read the own role from the roster: it can change while this page is open.
+  bool _mayRemove(List<HouseholdMember> members, HouseholdMember target) {
+    if (target.id == _me) return false;
+    return switch (members.where((m) => m.id == _me).firstOrNull?.role) {
+      'owner' => true,
+      'admin' => target.role == 'member' || target.role == 'guest',
+      _ => false,
+    };
+  }
+
+  void _selectMember(HouseholdMember? member) => setState(() {
+    _removing = member;
+    _revoking = null;
+    _memberNotice = null;
+    _removeFailure = null;
+  });
+
+  Future<void> _remove(HouseholdMember member) async {
+    if (_removeBusy) return;
+    setState(() {
+      _removeBusy = true;
+      _removeFailure = null;
+    });
+    final name = member.displayName;
+    final house = widget.household.name;
+    final gone = '$name is no longer a member of $house.';
+    String notice;
+    try {
+      // The confirmation names what was true when it opened, so look again.
+      final members = await widget.client.listMembers();
+      final current = members.where((m) => m.id == member.id).firstOrNull;
+      if (current == null) {
+        notice = gone;
+      } else if (current.role != member.role) {
+        notice =
+            "$name's role changed, so nothing was removed. Check it and "
+            'try again.';
+      } else if (!_mayRemove(members, current)) {
+        notice = _denied;
+      } else {
+        await widget.client.removeMember(
+          member.id,
+          household: widget.household.id,
+        );
+        notice = '$name was removed from $house.';
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      switch (error) {
+        case StubeProblem(status: 404):
+          notice = gone;
+        case StubeProblem(status: 403):
+          notice = _denied;
+        default:
+          setState(() {
+            _removeBusy = false;
+            _removeFailure = 'No confirmation received. Retry to check $name.';
+          });
+          return;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _removeBusy = false;
+      _removing = null;
+      _memberNotice = notice;
+    });
+    await _load();
+  }
+
+  /// The step between choosing a destructive action and doing it.
+  List<Widget> _confirmation({
+    required String question,
+    required String? failure,
+    required bool busy,
+    required String busyLabel,
+    required String action,
+    required VoidCallback onCancel,
+    required VoidCallback onConfirm,
+  }) => [
+    Text(question),
+    if (failure != null) StubeMessageBlock.error(message: failure),
+    if (busy)
+      StubeLoading(label: busyLabel)
+    else ...[
+      TextButton(
+        onPressed: onCancel,
+        style: touchTarget(),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: onConfirm,
+        style: touchTarget(),
+        child: Text(action),
+      ),
+    ],
+  ];
+
+  List<Widget> _member(List<HouseholdMember> members, HouseholdMember member) {
+    final name = member.displayName;
+    final house = widget.household.name;
+    final you = member.id == _me ? ' (you)' : '';
+    return [
+      StubeValueTile(
+        title: name,
+        value: '@${member.username} · ${_role(member)}$you',
+      ),
+      if (_removing?.id == member.id) ...[
+        Semantics(header: true, child: Text('Remove $name from $house?')),
+        ..._confirmation(
+          question:
+              '$name loses access to $house at once. Nothing is deleted: their '
+              'own files and photos stay on the server, where other members '
+              'cannot open them. What they shared with others stays shared.',
+          failure: _removeFailure,
+          busy: _removeBusy,
+          busyLabel: 'Removing member',
+          action: _removeFailure == null ? 'Remove member' : 'Retry removal',
+          onCancel: () => _selectMember(null),
+          onConfirm: () => unawaited(_remove(_removing!)),
+        ),
+      ] else if (_mayRemove(members, member))
+        TextButton(
+          onPressed: _confirming || _removeBusy || _revokeBusy
+              ? null
+              : () => _selectMember(member),
+          style: touchTarget(),
+          child: Text('Remove', semanticsLabel: 'Remove $name'),
+        ),
+    ];
+  }
+
   void _select(PendingInvitation? invitation) => setState(() {
+    _removing = null;
     _revoking = invitation;
     _revokeNotice = null;
     _revokeFailure = null;
@@ -159,7 +299,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         if (_revoking?.id != invitation.id)
           TextButton(
             // An open invite flow may be showing the link this would end.
-            onPressed: _confirming || _revokeBusy
+            onPressed: _confirming || _revokeBusy || _removeBusy
                 ? null
                 : () => _select(invitation),
             style: touchTarget(),
@@ -170,30 +310,20 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                   'expires ${_expiry(invitation)}',
             ),
           )
-        else ...[
-          Text(
-            'Revoke the ${_roleName(invitation.role)} invitation that '
-            'expires ${_expiry(invitation)}? Its link stops working.',
+        else
+          ..._confirmation(
+            question:
+                'Revoke the ${_roleName(invitation.role)} invitation that '
+                'expires ${_expiry(invitation)}? Its link stops working.',
+            failure: _revokeFailure,
+            busy: _revokeBusy,
+            busyLabel: 'Revoking invitation',
+            action: _revokeFailure == null
+                ? 'Revoke invitation'
+                : 'Retry revoke',
+            onCancel: () => _select(null),
+            onConfirm: () => unawaited(_revoke(invitation)),
           ),
-          if (_revokeFailure case final message?)
-            StubeMessageBlock.error(message: message),
-          if (_revokeBusy)
-            const StubeLoading(label: 'Revoking invitation')
-          else ...[
-            TextButton(
-              onPressed: () => _select(null),
-              style: touchTarget(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => unawaited(_revoke(invitation)),
-              style: touchTarget(),
-              child: Text(
-                _revokeFailure == null ? 'Revoke invitation' : 'Retry revoke',
-              ),
-            ),
-          ],
-        ],
       ],
     ];
   }
@@ -279,13 +409,19 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
           const {'owner', 'admin'}.contains(widget.household.role))
         FilledButton(
           onPressed: () {
-            if (!_loading) setState(() => _confirming = true);
+            if (_loading || _removeBusy) return;
+            // The roster is not read again while an invitation is open.
+            setState(() {
+              _removing = null;
+              _confirming = true;
+            });
           },
           child: const Text('Invite a member'),
         ),
       TextButton(
         onPressed: () {
           _revokeNotice = null;
+          _memberNotice = null;
           unawaited(_load());
         },
         child: const Text('Reload'),
@@ -300,7 +436,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   }
 
   Future<void> _load() async {
-    if (_loading || _confirming) return;
+    if (_loading || _confirming || _removeBusy) return;
     setState(() {
       _loading = true;
       _members = null;
@@ -308,6 +444,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       _pending = null;
       _pendingError = null;
       _revoking = null;
+      _removing = null;
     });
     try {
       final members = await widget.client.listMembers();
@@ -349,26 +486,26 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       body: _loading
           ? const StubeLoading(label: 'Loading members')
           : StubeActionPage(
-              body: members == null
-                  ? StubeMessageBlock.error(message: _error!)
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          widget.household.name,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const Text(
-                          'These roles apply to this household only. Server administration is separate.',
-                        ),
-                        for (final member in members)
-                          StubeValueTile(
-                            title: member.displayName,
-                            value: '@${member.username} · ${_role(member)}',
-                          ),
-                        if (_manages) ..._invitations(),
-                      ],
+              body: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_memberNotice case final notice?)
+                    Semantics(liveRegion: true, child: Text(notice)),
+                  if (members == null)
+                    StubeMessageBlock.error(message: _error!)
+                  else ...[
+                    Text(
+                      widget.household.name,
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
+                    const Text(
+                      'These roles apply to this household only. Server administration is separate.',
+                    ),
+                    for (final member in members) ..._member(members, member),
+                    if (_manages) ..._invitations(),
+                  ],
+                ],
+              ),
               actions: _actions(),
             ),
     );
