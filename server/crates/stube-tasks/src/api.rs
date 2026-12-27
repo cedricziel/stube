@@ -175,15 +175,20 @@ impl Write {
                     .await?;
                 return Ok((json!(chore), service.into_transaction()));
             }
+            Self::Delete(Kind::Chore, id, input) => {
+                let mut service = Chores::from(shop);
+                let deleted = service.delete(ctx, id, input.revision).await?;
+                return Ok((json!(deleted), service.into_transaction()));
+            }
             Self::Delete(kind, id, input) => {
                 let mut tx = shop.into_transaction();
                 let deleted = deletions::delete(&mut tx, kind, id, input.revision).await?;
                 return Ok((json!(deleted), tx));
             }
             Self::Restore(id) => {
-                let mut tx = shop.into_transaction();
-                let restored = deletions::restore(&mut tx, id).await?;
-                return Ok((json!(restored), tx));
+                let mut service = Chores::from(shop);
+                let restored = service.restore(ctx, id).await?;
+                return Ok((json!(restored), service.into_transaction()));
             }
         };
         Ok((json!(result), shop.into_transaction()))

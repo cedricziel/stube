@@ -18,6 +18,7 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 - [x] 3.1 `delete_and_undo_parity` covers items, chores, position, stale revisions and repeated undo.
 - [x] 3.2 `deletion_denied_and_retried` covers revoked access, another household and replays. `deleted_tasks_leave_export_and_resolution` in `stube-tasks` covers export and object resolution. Regenerate clients.
+- [x] 3.3 `demoted_caller_cannot_delete_or_restore_a_chore_after_open` rechecks the caller once the chore rows are locked.
 
 ## 4. Clear completed and purge expired deletions
 

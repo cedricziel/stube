@@ -1,4 +1,5 @@
 //! Household weekly assignments.
+use crate::deletions::{self, Deletion, Kind, Restored};
 use crate::shopping::Shopping;
 use futures_util::TryStreamExt as _;
 use serde::Serialize;
@@ -244,6 +245,35 @@ impl Chores {
             assignee: Some(assignee),
             revision,
         })
+    }
+    /// Run once the rows are locked: a demotion may have committed since `open`.
+    async fn still_editor(&mut self, ctx: &ModuleCtx) -> Result<(), Problem> {
+        if editors(ctx, &mut self.0).await?.contains(&self.1.uuid()) {
+            Ok(())
+        } else {
+            Err(Problem::core(CoreProblem::Forbidden))
+        }
+    }
+    /// Deletes a chore for the revision the member saw.
+    pub(super) async fn delete(
+        &mut self,
+        ctx: &ModuleCtx,
+        id: Uuid,
+        revision: i64,
+    ) -> Result<Deletion, Problem> {
+        let deleted = deletions::delete(&mut self.0, Kind::Chore, id, revision).await;
+        self.still_editor(ctx).await?;
+        deleted
+    }
+    /// Undoes one deletion, which may hold chores.
+    pub(super) async fn restore(
+        &mut self,
+        ctx: &ModuleCtx,
+        deletion_id: Uuid,
+    ) -> Result<Restored, Problem> {
+        let restored = deletions::restore(&mut self.0, deletion_id).await;
+        self.still_editor(ctx).await?;
+        restored
     }
     /// Returns the transaction for atomic reply storage and commit.
     #[must_use]

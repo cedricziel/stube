@@ -399,3 +399,48 @@ async fn demoted_caller_cannot_edit_after_open() {
         ("Bins", "2026-12-29")
     );
 }
+
+async fn demote(db: &TestDb, scope: &TxScope, id: Uuid) {
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
+        .bind(id)
+        .bind(scope.household())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn demoted_caller_cannot_delete_or_restore_a_chore_after_open() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let sam = member(&db, &a, "member").await;
+    let alex = member(&db, &a, "member").await;
+    let other = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
+    let kept = bins(&ctx, &a, sam).await.uuid();
+    let gone = bins(&ctx, &a, sam).await.uuid();
+    let mut service = Chores::open(&ctx, &other).await.unwrap();
+    let deletion = serde_json::json!(service.delete(&ctx, gone, 0).await.unwrap());
+    let deletion = deletion["deletion_id"].as_str().unwrap().parse().unwrap();
+    service.into_transaction().commit().await.unwrap();
+    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    demote(&db, &a, alex).await;
+    for id in [kept, Uuid::now_v7()] {
+        assert_eq!(
+            service
+                .delete(&ctx, id, 0)
+                .await
+                .unwrap_err()
+                .status()
+                .as_u16(),
+            403
+        );
+    }
+    let refused = service.restore(&ctx, deletion).await.unwrap_err();
+    assert_eq!(refused.status().as_u16(), 403);
+    drop(service);
+    let shown = list(&ctx, &other, &PageRequest::default()).await.unwrap();
+    assert_eq!(shown.items.iter().map(|c| c.id).collect::<Vec<_>>(), [kept]);
+}
