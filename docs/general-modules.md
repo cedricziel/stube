@@ -8,7 +8,9 @@ To remove someone, find them under **Household members**, tap **Remove**, check 
 
 To leave a household yourself, open **Household members**, tap **Leave household** and confirm. The same applies to your files and shares. Hub signs you out, so sign in again to use another household; if this was your only one, you need a new invitation first. The only owner of a household cannot leave it: first make someone else an owner in web **Admin → Members**.
 
-To sign a member out of their devices without removing them, for example after a lost phone, use **Admin → Members** on the web.
+To sign a member out without removing them, for example after a lost phone, find them under **Household members** and tap **Sign out of all devices**. Check the name and household, and tap **Sign out**. Their browsers, apps and connected devices such as phone backup lose access to this household until they sign in again. They stay a member, nothing is deleted, and other households are not affected. App passwords and access tokens keep working unless you tick **Also revoke app passwords and access tokens**. Household owners can sign out anyone else; household admins can sign out members and guests.
+
+If you signed in more than 10 minutes ago, your browser opens and asks you to sign in again. Use your own account. Hub uses this sign-in for this one action and then ends it, so your own sign-in and running uploads stay as they are. Hub signs nobody out if you close the browser, sign in as someone else or change the household. If Hub loses the response, it says that the person may still be signed in: choose **Retry sign-out**. You may have to sign in again. To sign out your own devices, use **Settings → Sessions and devices** on the web.
 
 An assistant you approve for **List household members (includes email addresses if you manage members)** can also show the current roster. If you manage members, the assistant can see their email addresses.
 

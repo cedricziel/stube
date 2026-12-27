@@ -79,6 +79,7 @@ class ModuleShell extends StatefulWidget {
     this.shareUpload,
     this.saveDialog,
     this.nativeModules = hubNativeModules,
+    this.stepUp,
     super.key,
   });
 
@@ -136,6 +137,10 @@ class ModuleShell extends StatefulWidget {
   /// The modules compiled into the app, by module id; a module in it is shown natively when the
   /// server's contract admits it (amendment A21), every other module as above.
   final Map<String, NativeModuleFactory> nativeModules;
+
+  /// Asks for a fresh sign-in of [session]'s account; actions that need one are not offered when
+  /// null.
+  final StepUp? stepUp;
 
   @override
   State<ModuleShell> createState() => _ModuleShellState();
@@ -300,6 +305,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     widget.incomingLinks?.addListener(_linksChanged);
     _modules.addListener(_linksChanged);
     unawaited(widget.webSession.settle());
+    // Only here: later it could end a fresh sign-in that is in use.
+    if (widget.stepUp case final stepUp?) unawaited(stepUp.endLeftover());
     unawaited(_refresh());
     widget.sharedLinks?.addListener(_takeShared);
     _takeShared();
@@ -637,6 +644,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             )
           : HouseholdMembersPage(
               household: household,
+              stepUp: widget.stepUp,
               onLeft: () => _leftHousehold(session, household.name),
               client: HouseholdMembersClient(
                 session: session,

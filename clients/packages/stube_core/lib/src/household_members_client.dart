@@ -6,6 +6,7 @@ import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
+import 'step_up.dart';
 
 /// Reads who is in the household (`GET /api/v1/household/members`), and who was.
 ///
@@ -17,7 +18,23 @@ final class HouseholdMembersClient {
     required this.httpClient,
     required this.isCurrent,
     required this.onAuthenticationFailure,
-  });
+  }) : _freshToken = null;
+
+  HouseholdMembersClient._fresh(
+    HouseholdMembersClient from,
+    String this._freshToken,
+  ) : session = from.session,
+      httpClient = from.httpClient,
+      isCurrent = from.isCurrent,
+      onAuthenticationFailure = from.onAuthenticationFailure;
+
+  /// The access token of a [StepUp], used instead of the session's.
+  final String? _freshToken;
+
+  /// The same requests with the [accessToken] of a fresh sign-in. A refusal of that token never
+  /// refreshes or ends [session].
+  HouseholdMembersClient steppedUp(String accessToken) =>
+      HouseholdMembersClient._fresh(this, accessToken);
 
   /// The account whose household is read.
   final AccountSession session;
@@ -83,15 +100,21 @@ final class HouseholdMembersClient {
   ///
   /// The path names no household, so nothing is sent once the account is no longer in
   /// [household].
-  Future<void> removeMember(String id, {required String household}) => CoreApi(
-    _client(
-      _GuardedTransport(httpClient, () {
-        if (!isCurrent() || session.tokens.household != household) {
-          throw StateError('Household changed');
-        }
-      }),
-    ),
-  ).removeHouseholdMember(id: Uri.encodeComponent(id));
+  Future<void> removeMember(String id, {required String household}) =>
+      _apiIn(household).removeHouseholdMember(id: Uri.encodeComponent(id));
+
+  /// Ends member [id]'s sign-ins for [household] until they sign in again; they stay a member.
+  ///
+  /// The server asks for a sign-in from the last 10 minutes with a [StubeProblem] of type
+  /// [stepUpRequired]. Like [removeMember], nothing is sent from another household.
+  Future<void> signOutMember(
+    String id, {
+    required String household,
+    required bool revokeAppCredentials,
+  }) => _apiIn(household).signOutHouseholdMember(
+    id: Uri.encodeComponent(id),
+    body: MemberSignOutRequest(revokeAppCredentials: revokeAppCredentials),
+  );
 
   /// Starts one single-use member invitation. Reuse it for retries.
   MemberInvitation inviteMember({DateTime Function()? now}) =>
@@ -99,15 +122,48 @@ final class HouseholdMembersClient {
 
   CoreApi get _api => CoreApi(_client(httpClient));
 
+  CoreApi _apiIn(String household) => CoreApi(
+    _client(
+      _GuardedTransport(httpClient, () {
+        if (!isCurrent() || session.tokens.household != household) {
+          throw StateError('Household changed');
+        }
+      }),
+    ),
+  );
+
   StubeClient _client(http.Client transport) => StubeClient(
     baseUrl: session.server.origin,
     httpClient: transport,
-    auth: AccountSessionAuthHandler(
-      session,
-      isCurrent: isCurrent,
-      onAuthenticationFailure: onAuthenticationFailure,
-    ),
+    auth: switch (_freshToken) {
+      final token? => _FreshSignIn(token),
+      null => AccountSessionAuthHandler(
+        session,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+    },
   );
+}
+
+/// The problem type of a route that needs a more recent sign-in.
+const stepUpRequired = 'urn:stube:problem:step-up-required';
+
+/// A fresh sign-in is used as it is: it has nothing to refresh and no session to end.
+final class _FreshSignIn implements AuthHandler {
+  const _FreshSignIn(this.accessToken);
+
+  @override
+  final String accessToken;
+
+  @override
+  Future<String?> refresh() async => null;
+
+  @override
+  Future<void> startStepUp() async {}
+
+  @override
+  Future<void> signOut() async {}
 }
 
 /// An invitation that can still be accepted.
