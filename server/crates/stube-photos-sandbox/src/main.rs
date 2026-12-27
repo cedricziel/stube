@@ -153,6 +153,7 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
         .env("LANG", "C.UTF-8")
         .env("TMPDIR", output_dir.as_os_str())
         .env("VIPS_BLOCK_UNTRUSTED", "1")
+        .envs(stage_environment(&request.stage).iter().copied())
         .current_dir(output_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -408,13 +409,25 @@ fn open_regular_at(
 
 /// The kinds of work the launcher confines a decoder for.
 #[cfg(target_os = "linux")]
-const STAGES: [&str; 5] = [
+const STAGES: [&str; 7] = [
     "video-probe",
     "video-poster",
     "thumbnail",
     "preview",
     "pdf-text",
+    "page-image",
+    "page-text",
 ];
+
+/// What a stage adds to its decoder's cleared environment. Tesseract would otherwise start
+/// a thread per core.
+#[cfg(target_os = "linux")]
+fn stage_environment(stage: &str) -> &'static [(&'static str, &'static str)] {
+    match stage {
+        "page-text" => &[("OMP_THREAD_LIMIT", "1")],
+        _ => &[],
+    }
+}
 
 #[cfg(target_os = "linux")]
 fn validate_request(request: &Request) -> Result<(), Box<dyn std::error::Error>> {
@@ -764,11 +777,28 @@ mod tests {
             "thumbnail",
             "preview",
             "pdf-text",
+            "page-image",
+            "page-text",
         ] {
             assert!(super::validate_request(&request(stage)).is_ok(), "{stage}");
         }
         assert!(super::validate_request(&request("ocr")).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn only_page_text_runs_on_one_thread() {
+        assert_eq!(
+            super::stage_environment("page-text"),
+            [("OMP_THREAD_LIMIT", "1")]
+        );
+        for stage in super::STAGES {
+            assert_eq!(
+                super::stage_environment(stage).is_empty(),
+                stage != "page-text",
+                "{stage}"
+            );
+        }
     }
 
     #[test]

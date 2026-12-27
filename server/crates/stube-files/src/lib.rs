@@ -18,6 +18,7 @@ mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod page_reader;
 mod path_ids;
 pub mod pdf_text;
 pub mod purge;
