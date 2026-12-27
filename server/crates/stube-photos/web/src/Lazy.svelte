@@ -1,4 +1,4 @@
-<script lang="ts" generics="Part">
+<script lang="ts" generics="Part extends object | string">
   import { untrack, type Snippet } from "svelte";
   import { Button, Spinner } from "@stube/ui";
 
