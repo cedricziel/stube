@@ -78,7 +78,7 @@ async function search(
   document.body.append(el);
   const app = mount(el, ctx);
   cleanup.push(() => app.unmount());
-  (await screen.findByRole("button", { name: "Upload" })).click();
+  (await screen.findByRole("button", { name: "More" })).click();
   (await screen.findByText("Private bills")).click();
   const input = await screen.findByLabelText("Bill key");
   const transfer = new DataTransfer();
@@ -187,7 +187,7 @@ it("requires confirmation and reselection of a generated key", async () => {
     filesContext({ api: { ...SPACES, ...folder(node(HOME, ""), []) } }),
   );
   cleanup.push(() => app.unmount());
-  (await screen.findByRole("button", { name: "Upload" })).click();
+  (await screen.findByRole("button", { name: "More" })).click();
   (await screen.findByText("Private bills")).click();
   const blob = vi.spyOn(URL, "createObjectURL");
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(

@@ -10,7 +10,7 @@ import {
   SHELL_DIST,
   startBackend,
 } from "./backend.ts";
-import { filesHostPage, openFilesHost } from "./files-host.ts";
+import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 
 const WIDE = { width: 1024, height: 600 };
 
@@ -396,7 +396,7 @@ it("hub_downloads_folder_by_id", async () => {
   );
   page = host.page;
   await enterReports();
-  await page.getByRole("button", { name: "Details" }).tap();
+  await toolbar(page, "Details");
   await page.getByRole("button", { name: "Download ZIP" }).tap();
   await expect
     .poll(() =>
@@ -481,7 +481,7 @@ it.each(["member", "guest"])(
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
     if (member) {
-      await button("Details").tap();
+      await toolbar(page, "Details");
       await page.getByRole("combobox", { name: "Access" }).tap();
       await page.getByRole("option", { name: "Can edit" }).tap();
       await button("Share").tap();
@@ -489,8 +489,7 @@ it.each(["member", "guest"])(
       await button("Remove access").waitFor({ state: "detached" });
     } else {
       const requests = async () => {
-        await button("Upload").tap();
-        await page.getByRole("menuitem", { name: "File requests" }).tap();
+        await toolbar(page, "File requests");
       };
       await requests();
       await button("Create upload link").tap();
@@ -537,7 +536,7 @@ it("Hub hides the folder audience when sharing is denied", async () => {
   };
   ({ page, errors } = await openFilesHost(browser, backend, PHONE));
   await enterReports();
-  await page.getByRole("button", { name: "Details" }).tap();
+  await toolbar(page, "Details");
   await page
     .getByText("Only people who can share this item see who has access.")
     .waitFor();

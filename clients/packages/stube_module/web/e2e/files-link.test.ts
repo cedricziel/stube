@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
-import { filesHostPage, openFilesHost } from "./files-host.ts";
+import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 
 const WIDE = { width: 1024, height: 768 };
 const COMPACT = { width: 390, height: 844, hasTouch: true };
@@ -164,7 +164,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.context().setOffline(true);
     await editor.fill("# Detour");
     await page.getByRole("button", {name:"Close", exact:true}).tap();
-    await page.getByRole("button", {name:"Resume note", exact:true}).tap();
+    await toolbar(page, "Resume note");
     expect(await editor.inputValue()).toBe("# Detour");
     const box = (await editor.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(size.width);
@@ -193,7 +193,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.getByText("Replacement failed.", { exact: false }).waitFor();
     expect(await saved.isVisible()).toBe(false);
     await page.getByRole("button", { name: "Close", exact: true }).tap();
-    await page.getByRole("button", { name: "Resume note", exact: true }).tap();
+    await toolbar(page, "Resume note");
     await saved.waitFor();
     const opened = page.waitForEvent("popup");
     await page.evaluate(() => { window.open("about:blank"); });
@@ -231,7 +231,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.getByRole("button", { name: "Lock draft" }).tap();
     await page.getByText("Locked copy saved on this device.").waitFor();
     await page.getByRole("button", { name: "Close", exact: true }).tap();
-    await page.getByRole("button", { name: "Resume note", exact: true }).tap();
+    await toolbar(page, "Resume note");
     await editor.fill("# Private detour updated");
     await page.getByText("Later edits are unsaved.").waitFor();
     await page.getByRole("button", { name: "Update locked copy" }).tap();
@@ -246,8 +246,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     await page.reload();
     await page.getByText("Reports").first().dblclick();
     await option(NOTE.name).waitFor();
-    await page.getByRole("button", { name: "Upload", exact: true }).tap();
-    await page.getByText("Edit offline note").tap();
+    await toolbar(page, "Edit offline note");
     await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
     await page.getByRole("button", { name: "Unlock draft" }).tap();
     await editor.waitFor();
@@ -289,7 +288,7 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
   it("refused_clipboard_shows_the_link_to_select", async () => {
     await openReports(COMPACT, true);
     await option(MINE.name).click();
-    await page.getByRole("button", { name: "Details" }).click();
+    await toolbar(page, "Details");
     await detailsPane().getByRole("button", { name: "Copy link" }).click();
     const field = detailsPane().getByLabel("Link to Mine.pdf");
     await field.waitFor();

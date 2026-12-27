@@ -122,7 +122,7 @@ async function trial(
   document.body.append(el);
   let app = mount(el, ctx);
   async function select() {
-    await button("Upload").click();
+    await button("More").click();
     await page.getByText("Preview Nextcloud folder").click();
     if (inApp) {
       const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });

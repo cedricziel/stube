@@ -80,7 +80,9 @@ async function drop(
 }
 
 const button = (el: HTMLElement, label: string): HTMLElement => {
-  const found = el.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+  const found = [...el.querySelectorAll<HTMLElement>("button")].find(
+    (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent.trim()) === label,
+  );
   if (!found) throw new Error(`no ${label} button`);
   return found;
 };

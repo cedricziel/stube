@@ -42,7 +42,7 @@ Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…
 
 To give someone in your household access, open the folder with nothing selected and tap **Details**. Under **Sharing**, check **Person** and **Access** before tapping **Share**. Choose **Can edit** only if they should be able to change files. To end that grant, tap **Remove access** beside their name. Other grants and copies they already downloaded may remain.
 
-To collect files without sharing the folder, open **Upload → File requests** in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests use the [upload page](file-requests.md) in a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
+To collect files without sharing the folder, open **Upload → File requests** (**More → File requests** on a phone) in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests use the [upload page](file-requests.md) in a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
 
 On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
 
