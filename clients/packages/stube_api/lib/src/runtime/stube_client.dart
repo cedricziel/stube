@@ -72,7 +72,14 @@ class StubeClient {
   Future<Stream<List<int>>> getStream(
     String path, {
     Map<String, String?>? query,
-  }) => _request('GET', path, query: query, streamResponse: true);
+    Future<void>? abortTrigger,
+  }) => _request(
+    'GET',
+    path,
+    query: query,
+    streamResponse: true,
+    abortTrigger: abortTrigger,
+  );
 
   /// `POST` with [body], retrying once with the same key.
   Future<T> post<T>(
