@@ -12,12 +12,20 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
     let text = guide()?;
     assert!(text.contains("All sample content in this guide is synthetic."));
     for sentence in [
-        "Only the text layer is read.",
+        "Only the text layer is read this way.",
         "Only the first 200 pages of a PDF are read, and only the first 256 KiB of its text is kept.",
         "A PDF over 100 MiB is not read.",
         "`not-pdf` (the content is not a PDF, whatever the name says)",
         "A PDF over 100 MiB is never given to the reader, so it is not counted at all.",
-        "**Scans and photographs of paper.**",
+        "**Photographs of paper.**",
+        "German and English print is read.",
+        "Only the first 30 pages of a scan are read.",
+        "A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.",
+        "Nothing leaves your server.",
+        "one page at a time on one processor core",
+        "An encrypted file or a PDF that needs a password is never read.",
+        "`stube_files_scan_text_total{status}`",
+        "`{\"read_scans\": false}` to `/api/v1/settings/files/household`",
         "**Protected PDFs.**",
         "found as `Nebenkostenabrechnung` and also by `Nebenkosten` and `abrechnung`",
         "Ending a share hides the file and its sentence from that person at once.",
