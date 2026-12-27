@@ -57,7 +57,7 @@ In the timeline and in an album, a right click or a long press on an item, or th
 
 ### Requirement: What the menu offers
 
-The menu SHALL offer only the actions that exist there and that the person may do: Open, Set as album cover, Add to album, Favourite or Unfavourite, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item.
+The menu SHALL offer only the actions that exist there and that the person may do: Open, Set as album cover, Add to album, Favourite or Unfavourite, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
 
 #### Scenario: An album of one's own
 
@@ -77,3 +77,30 @@ On a phone the month strip SHALL take less of the width than a touch target, and
 
 - **WHEN** the timeline is shown at 390 px
 - **THEN** the strip is at most 32 px wide and the slider covers no item
+
+### Requirement: One bar while selecting
+
+While a selection is being made in the timeline, one selection bar SHALL take the toolbar's place without moving the grid: a control to leave, the count, the actions on the selection and the month's selection. It SHALL keep one line, with what does not fit in "More". On a wide window the month jump SHALL stay. Escape and the leave control SHALL end the selection and give focus to Select.
+
+#### Scenario: A phone
+
+- **WHEN** two photos are selected at 390 px
+- **THEN** the bar is one line, the rest is in "More" and the grid has not moved
+
+### Requirement: The order of the selection actions
+
+The actions SHALL come as Add to album, Download, Favourite, Archive and the month's selection, and "Add to album" SHALL move to "More" only after the others. In a narrow bar the count SHALL be drawn as a number and spoken with "selected", and Download and "More" SHALL be icons with those names.
+
+#### Scenario: A phone with Download
+
+- **WHEN** photos are selected at 390 px
+- **THEN** "Add to album" and Download are both in the bar
+
+### Requirement: Download in the selection bar
+
+Where Download is offered, it SHALL stay in the selection bar rather than move to "More", and what it says SHALL appear below the bar without moving the grid or the bar's buttons. Its message SHALL be closable, which gives focus back to Download.
+
+#### Scenario: A download is started
+
+- **WHEN** Download is chosen for selected photos on a phone
+- **THEN** its message appears below the bar and the grid has not moved

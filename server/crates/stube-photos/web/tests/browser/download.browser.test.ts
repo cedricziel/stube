@@ -169,13 +169,19 @@ function fits(): void {
 }
 
 async function selectMonth(): Promise<void> {
+  // Only the rows in view are drawn; the month selects all of them.
   await waitFor(() => {
-    expect(document.querySelectorAll('[role="option"]')).toHaveLength(PHOTOS);
+    expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
   });
   await userEvent.click(screen.getByRole("button", { name: "Select" }));
-  await userEvent.click(
-    screen.getByRole("button", { name: /^Select [A-Z][a-z]+ 20\d\d$/ }),
-  );
+  const month = /^Select [A-Z][a-z]+ 20\d\d$/;
+  if (!screen.queryByRole("button", { name: month })) {
+    // A narrow bar keeps it under "More".
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: month }));
+    return;
+  }
+  await userEvent.click(screen.getByRole("button", { name: month }));
 }
 
 const place = (node: Element): number[] => {
@@ -188,12 +194,15 @@ async function noteMovesNothing(row: string): Promise<void> {
   const container = document.querySelector(row);
   if (!container) throw new Error(`no ${row}`);
   const buttons = () => [...container.querySelectorAll(":scope > button")];
+  // The button is fetched when first shown, and the row is fitted again once it is there.
+  await screen.findByRole("button", { name: "Download" });
+  await waitFor(() => {
+    fits();
+  });
   const before = buttons().map(place);
   expect(before.length).toBeGreaterThan(1);
 
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Download" }),
-  );
+  await userEvent.click(screen.getByRole("button", { name: "Download" }));
   const note = await screen.findByText(/Downloading 12 items/);
 
   expect(buttons().map(place)).toEqual(before);
@@ -236,7 +245,9 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
     await open("/", width);
     await selectMonth();
     const download = await screen.findByRole("button", { name: "Download" });
-    fits();
+    await waitFor(() => {
+      fits();
+    });
 
     await userEvent.click(download);
 

@@ -28,6 +28,7 @@ class MacPackageTest(unittest.TestCase):
         rights = {
             "com.apple.security.app-sandbox": True,
             "com.apple.security.network.client": True,
+            "com.apple.security.files.user-selected.read-write": True,
             "com.apple.developer.team-identifier": "TEAM",
             "com.apple.application-identifier": "TEAM.dev.stube.general",
         }
@@ -37,7 +38,11 @@ class MacPackageTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_metadata({**info, key: ["iPhoneOS"] if isinstance(value, list) else "iphoneos"}, rights, *args)
         for key in rights:
-            with self.subTest(key=key), self.assertRaises(ValueError):
+            missing = rights.copy()
+            del missing[key]
+            with self.subTest(key=key, state="missing"), self.assertRaises(ValueError):
+                verify_metadata(info, missing, *args)
+            with self.subTest(key=key, state="false"), self.assertRaises(ValueError):
                 verify_metadata(info, {**rights, key: False}, *args)
         with self.assertRaises(ValueError):
             verify_metadata(info, {**rights, "com.apple.security.get-task-allow": True}, *args)

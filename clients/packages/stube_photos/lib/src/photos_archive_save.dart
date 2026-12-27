@@ -9,6 +9,16 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
 
+/// A panel that checks the active export again before publishing the file.
+abstract interface class PhotosArchivePanel implements SaveDialog {
+  @override
+  Future<bool> save({required String sourcePath, bool Function()? isCurrent});
+}
+
+/// The iOS document picker opens Files. A desktop panel chooses a file directly.
+String archiveAction(SaveDialog dialog) =>
+    dialog is PhotosArchivePanel ? 'Save ZIP…' : 'Save ZIP to Files';
+
 /// Confirms an album or selection export before requesting any originals.
 class PhotosArchiveSave extends StatefulWidget {
   /// Creates the confirmation for the current album or selection.
@@ -123,8 +133,11 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
         throw const FormatException('Incomplete ZIP');
       }
       if (!_active) return 'Save cancelled';
-      setState(() => _progress = 'Choose a destination in Files.');
-      return await dialog.save(sourcePath: file.path)
+      setState(() => _progress = 'Choose where to save Photos.zip.');
+      final saved = dialog is PhotosArchivePanel
+          ? await dialog.save(sourcePath: file.path, isCurrent: () => _active)
+          : await dialog.save(sourcePath: file.path);
+      return saved
           ? 'ZIP saved. Look for _stube-skipped.txt inside to see if Photos skipped any items.'
           : 'Save cancelled';
     } finally {
@@ -162,7 +175,7 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Save ZIP to Files',
+                archiveAction(widget.dialog),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               Semantics(

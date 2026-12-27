@@ -5,6 +5,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' show NativeModule, SaveDialog;
 import 'package:stube_photos/stube_photos.dart';
 
+import 'mac_photos_panel.dart';
 import 'native_module_mount.dart';
 import 'tasks.dart';
 
@@ -32,9 +33,11 @@ Map<String, NativeModuleFactory> hubModulesFor(
         onSignInAgain: onSignInAgain,
         openSourceFile: openSourceFile,
         discovery: DiscoveryAvailability(registry: registry),
-        archiveDialog: defaultTargetPlatform == TargetPlatform.iOS
-            ? saveDialog
-            : null,
+        archiveDialog: switch (defaultTargetPlatform) {
+          TargetPlatform.iOS => saveDialog,
+          TargetPlatform.macOS => const MacPhotosPanel(),
+          _ => null,
+        },
       ),
 };
 
