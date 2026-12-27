@@ -19,6 +19,12 @@
 - [x] 3.1 One bar while selecting; prove with `tests/browser/selection-bar.browser.test.ts`.
 - [ ] 3.2 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
 
+## 4. Previews still being made (scope `photos`)
+
+- [x] 4.1 Say `state` in the missing-thumbnail problem; prove with `pending_is_derivative_unavailable_problem`.
+- [x] 4.2 Wait for a pending preview; prove with `tests/preview-pending.test.ts`.
+- [ ] 4.3 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
+
 ## 5. The top of an album (scope `photos`)
 
 - [x] 5.1 Cover, title, contents and audience; prove with `tests/album-header.test.ts`.

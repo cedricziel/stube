@@ -72,7 +72,6 @@ it("the_blurred_placeholder_stays_inside_its_tile", async () => {
   document.addEventListener("load", swallow, true);
   const container = tile("data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==");
   await settle(container);
-  document.removeEventListener("load", swallow, true);
 
   const [r, g] = await pixel(container, 100, 60);
   expect(r).toBeGreaterThan(200);
@@ -85,6 +84,8 @@ it("the_blurred_placeholder_stays_inside_its_tile", async () => {
     [100, 112],
   ] as const)
     expect(await pixel(container, x, y), `${String(x)},${String(y)}`).toEqual([255, 255, 255]);
+  // Only now: the load event can come after decode() resolved.
+  document.removeEventListener("load", swallow, true);
 });
 
 it("a_thumbnail_that_arrived_does_not_show_its_blurred_copy_through", async () => {
