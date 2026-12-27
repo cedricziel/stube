@@ -535,6 +535,21 @@ async fn member_revocation_parity() {
     );
     assert_eq!(received(&f, &viewer).as_array().unwrap().len(), 2);
     check_audit_and_narrow_approval(&f, &file, member).await;
+    for (object, key) in [
+        (file.to_string(), "visible"),
+        (format!("stube:files:file:{}", other.uuid()), "absent"),
+    ] {
+        let mut attempt = args.clone();
+        attempt["object"] = json!(object);
+        attempt["idempotency_key"] = json!(key);
+        let reply = confirm_member(&f, &agent, &attempt);
+        assert_eq!(
+            reply.tool_problem()["type"],
+            "urn:stube:problem:forbidden",
+            "{key}: {}",
+            reply.text
+        );
+    }
     assert_eq!(
         f.mcp_call(&agent, tool, &args).tool_problem()["type"],
         "urn:stube:problem:forbidden"

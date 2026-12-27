@@ -443,13 +443,6 @@ pub(crate) async fn revoke_grant(
     // The confirmed object survives deletion in the replay-bound arguments.
     if let Some((grant, replay)) = confirmed {
         let object = ObjectRef::from(&grant.object);
-        if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
-            || !module_enabled(ctx, household, &object).await?
-        {
-            return Err(missing());
-        }
-        guard_object_writes(&mut tx, &object);
-        require_share(&mut tx, api, principal, &object).await?;
         crate::links::require_revoke_grant(
             tx.conn(),
             household,
@@ -458,6 +451,13 @@ pub(crate) async fn revoke_grant(
             "core_unshare",
         )
         .await?;
+        if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
+            || !module_enabled(ctx, household, &object).await?
+        {
+            return Err(missing());
+        }
+        guard_object_writes(&mut tx, &object);
+        require_share(&mut tx, api, principal, &object).await?;
         if let ToolReplay::Stored(value) = replay {
             tx.commit().await?;
             return Ok(value.clone());
