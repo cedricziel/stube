@@ -183,6 +183,80 @@ async fn a_new_version_replaces_the_words() {
     f.stop().await;
 }
 
+/// Sets the household's `read_scans` through the settings route.
+fn switch(f: &Fixture, token: &str, on: bool) {
+    let reply = f.rest(
+        token,
+        "PATCH",
+        "/api/v1/settings/files/household",
+        Some(json!({"read_scans": on})),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text);
+}
+
+/// Has the scan job run now instead of at its next minute. Without the sandbox it reads
+/// nothing here, but it erases.
+async fn run_scan_job(f: &Fixture, home: HouseholdId) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+         VALUES ($1, $2, 'files-scan', 'files.scan-text', 'files', '{}'::jsonb, 'pending')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs', 'files-scan')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn off_and_on_again_removes_and_restores_the_words() {
+    let f = fixture().await;
+    // Changing the setting needs an admin of the household.
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role = 'admin' WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(f.home)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let root = root_of(&f, &owner);
+    let id = upload_pdf(&f, &owner, &root, "Gartenrechnung.pdf");
+    store_scan(&f, f.home, id, SENTENCE).await;
+    wait_for_hit(&f, &owner, "Zaunpfosten", id).await;
+
+    switch(&f, &owner, false);
+    run_scan_job(&f, f.home).await;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while find(&f, &owner, "Zaunpfosten") != none() {
+        assert!(tokio::time::Instant::now() < deadline, "the words stay");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    wait_for_name_document(&f, &owner, "Gartenrechnung.pdf", id).await;
+
+    switch(&f, &owner, true);
+    let mut tx = files_tx(&f, f.home).await;
+    let pending = scan_text::pending(&mut tx, 10, scan_text::READER_VERSION)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(pending.len(), 1, "it counts as never read");
+    // Reading needs the sandbox: the words are stored as the job stores them.
+    store_scan(&f, f.home, id, SENTENCE).await;
+    wait_for_hit(&f, &owner, "Zaunpfosten", id).await;
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_households_copy_is_not_found() {
     let f = fixture().await;

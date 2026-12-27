@@ -27,6 +27,8 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "the server deletes them in the background",
         "Words that were read already stay searchable",
         "`stube_files_scan_text_total{status}`",
+        "the words already read from scans are erased and leave search within minutes",
+        "Backups made earlier still hold the words until they expire.",
         "`{\"read_scans\": false}` to `/api/v1/settings/files/household`",
         "**Protected PDFs.**",
         "found as `Nebenkostenabrechnung` and also by `Nebenkosten` and `abrechnung`",

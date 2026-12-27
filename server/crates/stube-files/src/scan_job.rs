@@ -1,7 +1,8 @@
 //! Finding a scanned PDF by its printed words (files-search-scans). The recurring job
 //! `files.scan-text` takes the PDFs the PDF reader recorded as `no-text`, newest first, reads
 //! them page by page through the sandbox launcher and stores what it found in
-//! [`crate::scan_text`]; the search document of the file then holds those words.
+//! [`crate::scan_text`]; the search document of the file then holds those words. For a
+//! household that turned reading off it erases them instead.
 //!
 //! A scan's words, its name and the programs' messages never reach a log, an event, a trace
 //! or an error: this module logs a count and a status word, nothing else.
@@ -14,10 +15,11 @@ use std::time::{Duration, Instant};
 
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
-use stube_sdk::jobs::{JobCtx, JobKind, JobOutcome, JobPayload, typed_handler};
+use stube_sdk::jobs::{JobCtx, JobKind, JobOutcome, JobPayload, RecurringJob, typed_handler};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    BlobHash, BoxFuture, ByteRange, Contributions, GlobalId, HouseholdId, ModuleCtx, Problem,
+    BlobHash, BoxFuture, ByteRange, Contributions, GlobalId, HouseholdId, HouseholdTx, ModuleCtx,
+    Problem,
 };
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
@@ -51,6 +53,8 @@ pub const TURN_WAIT: Duration = Duration::from_secs(5 * 60);
 const RUN_FILES: i64 = 100;
 /// The unreferenced rows one run removes at most.
 const SWEEP_ROWS: i64 = 200;
+/// The rows one run erases at most after reading was turned off.
+const ERASE_ROWS: i64 = 200;
 
 /// The counter of finished scans by status, `stube_files_scan_text_total{status}`. It has no
 /// household label.
@@ -67,6 +71,8 @@ pub struct Report {
     pub paused: bool,
     /// Rows no live file holds the hash of, removed.
     pub swept: u64,
+    /// Rows erased because the household turned reading off.
+    pub erased: u64,
 }
 
 /// How one run is bounded.
@@ -116,10 +122,11 @@ enum Outcome {
     NoTurn,
 }
 
-/// Removes words nobody holds and, unless the household turned reading off, reads scans that
-/// have none yet. `gate` gives the turn to read one page; the run takes it page by page, so
-/// that a household with nothing to read never holds it and another household's scan goes on
-/// between two pages. A second run of a household that is being read reads nothing.
+/// Removes words nobody holds. Then, for a household that turned reading off, erases the rest;
+/// otherwise reads scans that have no words yet, unless there is no `reader` to do it with.
+/// `gate` gives the turn to read one page; the run takes it page by page, so that a household
+/// with nothing to read never holds it and another household's scan goes on between two
+/// pages. A second run of a household that is being read reads nothing.
 ///
 /// # Errors
 ///
@@ -127,7 +134,7 @@ enum Outcome {
 pub async fn run(
     ctx: &ModuleCtx,
     scope: &TxScope,
-    reader: &dyn ReadPage,
+    reader: Option<&dyn ReadPage>,
     gate: &Semaphore,
     cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
     counts: &Counts,
@@ -138,8 +145,13 @@ pub async fn run(
     report.swept = scan_text::sweep(&mut tx, SWEEP_ROWS).await?;
     tx.commit().await?;
     if !crate::settings::read_scans(ctx, scope).await? {
+        report.erased = erase(ctx, scope, counts).await?;
+        report.more = report.erased == ERASE_ROWS.unsigned_abs();
         return Ok(report);
     }
+    let Some(reader) = reader else {
+        return Ok(report);
+    };
     let Some(_reading) = Reading::start(scope.household()) else {
         report.more = true;
         return Ok(report);
@@ -158,6 +170,11 @@ pub async fn run(
         let outcome = read_one(ctx, scope, reader, gate, cancelled, &file, &budget).await?;
         if !matches!(outcome, Outcome::Busy) {
             forget_busy(&file.blob_hash);
+        }
+        // Reading may have been turned off meanwhile: keep nothing, and leave the rest.
+        if !crate::settings::read_scans(ctx, scope).await? {
+            report.more = true;
+            break;
         }
         let status = match outcome {
             Outcome::Words(status, text) => {
@@ -183,12 +200,51 @@ pub async fn run(
                 break;
             }
         };
-        counts
-            .get_or_create(&vec![("status".to_owned(), status.as_str().to_owned())])
-            .inc();
+        counter(counts, status).inc();
         report.finished.push(status);
     }
     Ok(report)
+}
+
+fn counter(counts: &Counts, status: Status) -> Counter {
+    counts
+        .get_or_create(&vec![("status".to_owned(), status.as_str().to_owned())])
+        .clone()
+}
+
+/// Erases a batch of stored words and has the index job take them out of search, in one
+/// transaction.
+async fn erase(ctx: &ModuleCtx, scope: &TxScope, counts: &Counts) -> Result<u64, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let rows = scan_text::erase(&mut tx, ERASE_ROWS).await?;
+    for (hash, _) in rows.iter().filter(|(_, held)| *held) {
+        ask_for_documents(ctx, &mut tx, hash).await?;
+    }
+    tx.commit().await?;
+    let erased = rows.len() as u64;
+    if erased > 0 {
+        counter(counts, Status::Off).inc_by(erased);
+    }
+    Ok(erased)
+}
+
+/// Has the index job look at the files that hold `hash`.
+async fn ask_for_documents(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    hash: &[u8],
+) -> Result<(), Problem> {
+    let jobs = ctx.jobs().map_err(|error| Problem::internal(&error))?;
+    for (id, node_version) in content_text::holders(tx, hash).await? {
+        let id =
+            GlobalId::from_parts("files", "file", id).map_err(|error| Problem::internal(&error))?;
+        let request = crate::search::words_index_request(&id, node_version)
+            .map_err(|error| Problem::internal(&error))?;
+        jobs.enqueue(tx, request)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    Ok(())
 }
 
 /// Copies one file to scratch and reads its pages.
@@ -357,16 +413,7 @@ async fn store_words(
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
     if scan_text::store(&mut tx, &file.blob_hash, status, text, version).await? {
-        let jobs = ctx.jobs().map_err(|error| Problem::internal(&error))?;
-        for (id, node_version) in content_text::holders(&mut tx, &file.blob_hash).await? {
-            let id = GlobalId::from_parts("files", "file", id)
-                .map_err(|error| Problem::internal(&error))?;
-            let request = crate::search::words_index_request(&id, node_version)
-                .map_err(|error| Problem::internal(&error))?;
-            jobs.enqueue(&mut tx, request)
-                .await
-                .map_err(|error| Problem::internal(&error))?;
-        }
+        ask_for_documents(ctx, &mut tx, &file.blob_hash).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -419,7 +466,28 @@ static PAUSED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Whether the missing reader was already reported.
 static UNAVAILABLE_REPORTED: AtomicBool = AtomicBool::new(false);
 
-/// Adds the job. It has no schedule yet: see the household switch.
+/// The reader, unless the job rests or the programs are not there.
+fn available_reader(ctx: &ModuleCtx) -> Option<SandboxReader> {
+    let paused = PAUSED_UNTIL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|until| Instant::now() < until);
+    if paused {
+        return None;
+    }
+    let reader = ctx
+        .config::<FilesConfig>()
+        .ok()
+        .and_then(|config| SandboxReader::from_config(&config));
+    if reader.is_none() && !UNAVAILABLE_REPORTED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            "Reading scans is unavailable: the sandbox launcher, pdftoppm or tesseract was not found; scans stay found by name"
+        );
+    }
+    reader
+}
+
+/// Adds the job and its schedule: every minute per household.
 pub(crate) fn contribute(contributions: &mut Contributions, slot: &Slot, counts: &Counts) {
     let slot = Arc::clone(slot);
     let counts = counts.clone();
@@ -432,6 +500,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, slot: &Slot, counts:
         .priority(-1)
         .lease(Duration::from_secs(150)),
     );
+    contributions.add(RecurringJob::new(JOB, JOB, "*/1 * * * *").per_household());
 }
 
 /// The job takes no parameters: it works on its household's scans.
@@ -455,37 +524,14 @@ async fn job_run(slot: Slot, job: JobCtx, counts: Counts) -> JobOutcome {
             code: error_code("wrong-scope"),
         };
     };
-    let paused = PAUSED_UNTIL
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_some_and(|until| Instant::now() < until);
-    if paused {
-        return JobOutcome::Done;
-    }
-    let Some(reader) = ctx
-        .config::<FilesConfig>()
-        .ok()
-        .and_then(|config| SandboxReader::from_config(&config))
-    else {
-        if !UNAVAILABLE_REPORTED.swap(true, Ordering::Relaxed) {
-            tracing::warn!(
-                "Reading scans is unavailable: the sandbox launcher, pdftoppm or tesseract was not found; scans stay found by name"
-            );
-        }
-        return JobOutcome::Done;
-    };
+    // Without a reader the run still sweeps and erases.
+    let reader = available_reader(ctx);
+    let reader = reader.as_ref().map(|reader| {
+        let reader: &dyn ReadPage = reader;
+        reader
+    });
     let cancelled = || job.cancelled();
-    match run(
-        ctx,
-        &scope,
-        &reader,
-        &GATE,
-        &cancelled,
-        &counts,
-        Budget::RUN,
-    )
-    .await
-    {
+    match run(ctx, &scope, reader, &GATE, &cancelled, &counts, Budget::RUN).await {
         Ok(report) => {
             if report.paused {
                 *PAUSED_UNTIL.lock().unwrap_or_else(PoisonError::into_inner) =
