@@ -1,6 +1,7 @@
 use crate::chores::{self, Chore, Chores};
 use crate::deletions::{self, Kind};
 use crate::lists::{self, List, Selection};
+use crate::search::{self, Indexed};
 use crate::shopping::{self, Item, Shopping};
 use axum::{
     Extension,
@@ -141,11 +142,13 @@ impl Write {
             Self::Create(input) => {
                 let mut tx = shop.into_transaction();
                 let list = lists::save(&mut tx, &input.name, None).await?;
+                search::sync(ctx, &mut tx, Indexed::List, list.id).await?;
                 return Ok((json!(list), tx));
             }
             Self::Rename(id, input) => {
                 let mut tx = shop.into_transaction();
                 let list = lists::save(&mut tx, &input.name, Some((id, input.revision))).await?;
+                search::sync(ctx, &mut tx, Indexed::List, id).await?;
                 return Ok((json!(list), tx));
             }
             Self::Complete(id, input) => {
@@ -166,11 +169,23 @@ impl Write {
                         input.list_id,
                     )
                     .await?;
-                return Ok((json!(chore), service.into_transaction()));
+                let mut tx = service.into_transaction();
+                search::sync(ctx, &mut tx, Indexed::Chore, chore.id).await?;
+                return Ok((json!(chore), tx));
             }
-            Self::Add(input) => shop.add_to(&input.label, input.list_id).await?,
+            Self::Add(input) => {
+                let item = shop.add_to(&input.label, input.list_id).await?;
+                let mut tx = shop.into_transaction();
+                search::sync(ctx, &mut tx, Indexed::Item, item.id).await?;
+                return Ok((json!(item), tx));
+            }
             Self::Check(id, input) => shop.set_checked(id, input.checked, input.revision).await?,
-            Self::RenameItem(id, input) => shop.rename(id, &input.label, input.revision).await?,
+            Self::RenameItem(id, input) => {
+                let item = shop.rename(id, &input.label, input.revision).await?;
+                let mut tx = shop.into_transaction();
+                search::sync(ctx, &mut tx, Indexed::Item, id).await?;
+                return Ok((json!(item), tx));
+            }
             Self::EditChore(id, input) => {
                 let mut service = Chores::from(shop);
                 let chore = service
@@ -183,32 +198,41 @@ impl Write {
                         input.revision,
                     )
                     .await?;
-                return Ok((json!(chore), service.into_transaction()));
+                let mut tx = service.into_transaction();
+                search::sync(ctx, &mut tx, Indexed::Chore, id).await?;
+                return Ok((json!(chore), tx));
             }
             Self::Delete(Kind::Chore, id, input) => {
                 let mut service = Chores::from(shop);
                 let deleted = service.delete(ctx, id, input.revision).await?;
-                return Ok((json!(deleted), service.into_transaction()));
+                let mut tx = service.into_transaction();
+                search::sync(ctx, &mut tx, Indexed::Chore, id).await?;
+                return Ok((json!(deleted), tx));
             }
-            Self::Delete(kind, id, input) => {
+            Self::Delete(Kind::Item, id, input) => {
                 let mut tx = shop.into_transaction();
-                let deleted = deletions::delete(&mut tx, kind, id, input.revision).await?;
+                let deleted = deletions::delete(&mut tx, Kind::Item, id, input.revision).await?;
+                search::sync(ctx, &mut tx, Indexed::Item, id).await?;
                 return Ok((json!(deleted), tx));
             }
             Self::Clear(input) => {
                 let mut tx = shop.into_transaction();
                 let cleared = deletions::clear_completed(&mut tx, input.list_id).await?;
+                search::sync_deletion(ctx, &mut tx, cleared.deletion_id).await?;
                 return Ok((json!(cleared), tx));
             }
             Self::DeleteList(id, input) => {
                 let mut tx = shop.into_transaction();
                 let deleted = lists::delete(&mut tx, id, input.revision).await?;
+                search::sync(ctx, &mut tx, Indexed::List, id).await?;
                 return Ok((json!(deleted), tx));
             }
             Self::Restore(id) => {
                 let mut service = Chores::from(shop);
                 let restored = service.restore(ctx, id).await?;
-                return Ok((json!(restored), service.into_transaction()));
+                let mut tx = service.into_transaction();
+                search::sync_deletion(ctx, &mut tx, id).await?;
+                return Ok((json!(restored), tx));
             }
         };
         Ok((json!(result), shop.into_transaction()))

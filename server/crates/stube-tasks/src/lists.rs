@@ -1,12 +1,66 @@
+use crate::search::{self, Indexed};
 use crate::shopping::Shopping;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use stube_sdk::{
-    CoreProblem, FieldError, HouseholdTx, ModuleCtx, Page, PageRequest, Principal, Problem,
-    db::sqlx, query_fingerprint,
+    BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
+    ObjectSummary, Page, PageRequest, Principal, Problem, TxScope, authz::AuthzTypeDef, db::sqlx,
+    query_fingerprint, time::OffsetDateTime,
 };
 use uuid::Uuid;
+
+pub(super) fn list_type() -> AuthzTypeDef {
+    AuthzTypeDef::new("list")
+        .permission("view", ["household:edit"])
+        .permission("edit", ["household:edit"])
+        .visibility("view")
+}
+
+/// Renders a list found by search or by its ID.
+pub(super) struct Resolver;
+impl ObjectResolver for Resolver {
+    fn object_type(&self) -> &'static str {
+        "tasks/list"
+    }
+    fn resolve<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            let ids: Vec<_> = ids
+                .iter()
+                .filter(|id| id.module() == "tasks" && id.type_name() == "list")
+                .map(GlobalId::uuid)
+                .collect();
+            let mut tx = ctx.begin(scope).await?;
+            let rows: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(
+                "SELECT id,name,now() FROM lists WHERE id=ANY($1) AND deleted_at IS NULL",
+            )
+            .bind(ids)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            tx.commit().await?;
+            rows.into_iter()
+                .map(|(id, name, read)| {
+                    let global = GlobalId::from_parts("tasks", "list", id)
+                        .map_err(|e| Problem::internal(&e))?;
+                    Ok(ObjectSummary::new(
+                        global,
+                        self.object_type(),
+                        name,
+                        "list",
+                        read,
+                        format!("/tasks/lists/stube:tasks:list:{id}"),
+                    ))
+                })
+                .collect()
+        })
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Selection {
@@ -73,17 +127,20 @@ pub(super) async fn page(
             .map_err(|e| Problem::internal(&e))?,
     };
     if request.cursor.is_none() {
-        sqlx::query(
+        let created: Vec<Uuid> = sqlx::query_scalar(
             "INSERT INTO lists(household_id,id,name,legacy)
             VALUES ($1,$2,'Shopping','shopping'),($1,$3,'Chores','chores')
-            ON CONFLICT (household_id,legacy) DO NOTHING",
+            ON CONFLICT (household_id,legacy) DO NOTHING RETURNING id",
         )
         .bind(tx.household())
         .bind(Uuid::now_v7())
         .bind(Uuid::now_v7())
-        .execute(tx.conn())
+        .fetch_all(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
+        for id in created {
+            search::sync(ctx, &mut tx, Indexed::List, id).await?;
+        }
     }
     let limit = request.limit();
     let mut rows: Vec<Row> = sqlx::query_as(

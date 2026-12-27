@@ -141,6 +141,8 @@ assert any(m["id"] == "files" for m in doc["modules"]), doc
 assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protocols"], doc
 # Photos is compiled in by default (the `photos` feature).
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
+# Tasks documents its lists, items and chores for household search.
+assert {"tasks/chore", "tasks/item", "tasks/list"} <= set(doc["search"]["source_types"]), doc
 # Calendar and Contacts ship in the default build and the image.
 for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
     found = next(m for m in doc["modules"] if m["id"] == module)

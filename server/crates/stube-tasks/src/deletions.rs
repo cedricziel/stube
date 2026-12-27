@@ -21,7 +21,7 @@ const BATCH: u64 = 500;
 /// What a delete or a clear removed.
 #[derive(Debug, Serialize)]
 pub(super) struct Deletion {
-    deletion_id: Uuid,
+    pub(super) deletion_id: Uuid,
     count: u64,
 }
 

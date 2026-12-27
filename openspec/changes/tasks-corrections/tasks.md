@@ -41,7 +41,7 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 ## 8. Search
 
-- [ ] 8.1 `tasks_are_searchable`, `search_follows_delete_and_undo`, `search_hides_tasks_from_guests` and `existing_tasks_are_indexed` in `server/crates/stube/tests/task_search.rs`.
+- [x] 8.1 `tasks_are_searchable`, `search_follows_delete_and_undo`, `search_hides_tasks_from_guests` and `existing_tasks_are_indexed` in `server/crates/stube/tests/task_search.rs`.
 
 ## 9. Search results in Hub
 
