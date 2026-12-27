@@ -59,6 +59,16 @@ struct Row {
     job_id: Option<Uuid>,
 }
 
+/// What became of a pending row.
+enum Queued {
+    /// A job is waiting or running.
+    Waiting,
+    /// No room for another pending preview.
+    Capped,
+    /// Its job ended without a preview; the row is marked failed.
+    GivenUp,
+}
+
 impl ModuleThumbnails {
     /// The handle of module `module`.
     #[must_use]
@@ -105,7 +115,9 @@ impl ModuleThumbnails {
              ON CONFLICT (household_id, owner_module, owner_type, owner_id, source_hash, size) \
              DO UPDATE SET asked_at = now(), \
                state = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN 'pending' \
-                       ELSE t.state END \
+                       ELSE t.state END, \
+               job_id = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN NULL \
+                        ELSE t.job_id END \
              RETURNING id, state, thumb_hash, width, height, job_id",
         )
         .bind(tx.household())
@@ -119,9 +131,16 @@ impl ModuleThumbnails {
         .fetch_one(tx.conn())
         .await
         .map_err(backend)?;
-        if row.state == "pending" && !self.queue(&mut tx, &row, account, full).await? {
-            // Over a cap: the transaction is dropped, so nothing is left behind.
-            return Ok(Thumbnail::Pending);
+        if row.state == "pending" {
+            match self.queue(&mut tx, &row, account, full).await? {
+                Queued::Waiting => {}
+                // Over a cap: the transaction is dropped, so nothing is left behind.
+                Queued::Capped => return Ok(Thumbnail::Pending),
+                Queued::GivenUp => {
+                    tx.commit().await.map_err(problem)?;
+                    return Ok(Thumbnail::Unavailable);
+                }
+            }
         }
         tx.commit().await.map_err(problem)?;
         match row.state.as_str() {
@@ -149,26 +168,41 @@ impl ModuleThumbnails {
         Ok(full)
     }
 
-    /// Queues the render job of `row`, unless one is waiting or running, and says whether
-    /// the request's transaction is to be kept. The upsert holds the row, so two requests
-    /// cannot both queue one.
+    /// Queues the render job of `row`, unless one is waiting or running. The upsert holds
+    /// the row, so two requests cannot both queue one. A job that ended without finishing
+    /// the row, as when the server died on every attempt, is the server's failure.
     async fn queue(
         &self,
         tx: &mut HouseholdTx,
         row: &Row,
         account: Option<Uuid>,
         full: bool,
-    ) -> Result<bool, BlobError> {
-        let live: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM core.jobs \
-             WHERE id = $1 AND state IN ('scheduled', 'pending', 'running'))",
+    ) -> Result<Queued, BlobError> {
+        // `None` for a row never queued, and for a job cleaned up since.
+        let ended: Option<bool> = sqlx::query_scalar(
+            "SELECT state IN ('dead', 'cancelled') FROM core.jobs \
+             WHERE id = $1 AND state IN ('scheduled', 'pending', 'running', 'dead', 'cancelled')",
         )
         .bind(row.job_id)
-        .fetch_one(tx.conn())
+        .fetch_optional(tx.conn())
         .await
         .map_err(backend)?;
-        if live {
-            return Ok(true);
+        match ended {
+            Some(false) => return Ok(Queued::Waiting),
+            Some(true) => {
+                sqlx::query(
+                    "UPDATE core.thumbnails SET state = 'failed', failure = 'job-ended', \
+                       retry_at = now() + interval '24 hours', requested_by = NULL \
+                     WHERE household_id = $1 AND id = $2",
+                )
+                .bind(tx.household())
+                .bind(row.id)
+                .execute(tx.conn())
+                .await
+                .map_err(backend)?;
+                return Ok(Queued::GivenUp);
+            }
+            None => {}
         }
         // Uploads come first: nothing is queued or remembered on a full disk.
         if self.store.backend().staging_available() == 0 {
@@ -177,7 +211,7 @@ impl ModuleThumbnails {
             });
         }
         if full {
-            return Ok(false);
+            return Ok(Queued::Capped);
         }
         let payload = serde_json::to_string(&Payload { thumbnail: row.id }).map_err(backend)?;
         let request = EnqueueRequest::new(RENDER_JOB, payload).dedup_key(row.id.to_string());
@@ -193,7 +227,7 @@ impl ModuleThumbnails {
         .execute(tx.conn())
         .await
         .map_err(backend)?;
-        Ok(true)
+        Ok(Queued::Waiting)
     }
 
     /// The preview of a ready row. One that is gone or cannot be read is made again.

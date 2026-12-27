@@ -460,10 +460,11 @@ async fn a_timeout_is_tried_again_after_a_day() {
         .await;
     assert_eq!(hours, 24);
 
+    // The runner gives the job up after its last attempt.
+    f.set("UPDATE core.jobs SET state = 'dead'").await;
     f.set("UPDATE core.thumbnails SET retry_at = now()").await;
-    f.set("DELETE FROM core.jobs").await;
     assert_eq!(f.ask(&file).await, Thumbnail::Pending);
-    assert_eq!(f.count(JOBS).await, 1);
+    assert_eq!(f.count(JOBS).await, 2);
 }
 
 #[tokio::test]
@@ -589,4 +590,21 @@ async fn a_source_over_the_scratch_quota_is_remembered_as_too_large() {
         )
         .await;
     assert_eq!(remembered, 1);
+}
+
+#[tokio::test]
+async fn a_job_that_died_is_not_queued_again_for_a_day() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    // As after a picture that took the server down on every attempt.
+    f.set("UPDATE core.jobs SET state = 'dead'").await;
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.count(JOBS).await, 1);
+
+    f.set("UPDATE core.thumbnails SET retry_at = now()").await;
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    assert_eq!(f.count(JOBS).await, 2);
 }
