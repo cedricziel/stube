@@ -28,7 +28,7 @@ household. Later edits and the map are excluded. If the controls are
 unavailable, keep Files open, reconnect and choose **Retry device storage**.
 
 To recover, reopen the same folder online in the same browser or app.
-Choose **Upload → Edit offline note**, enter the passphrase and choose
+Choose **Upload → Edit offline note** (**More → Edit offline note** on a phone), enter the passphrase and choose
 **Unlock draft**. Uploading still requires a separate action and permission.
 
 After saving or unlocking, choose **Update locked copy**, enter the passphrase
