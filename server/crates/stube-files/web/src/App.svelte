@@ -14,6 +14,8 @@
     Breadcrumbs,
     Button,
     IconButton,
+    Icon,
+    Tooltip,
     MenuButton,
     ProblemView,
     SharePanel,
@@ -54,6 +56,11 @@
     sortNodes,
   } from "./format.ts";
   import Items from "./Items.svelte";
+  import {
+    NOTHING_SHARED,
+    SharedColumn,
+    type SharedColumnState,
+  } from "./shared-column.ts";
   import SearchHeader from "./SearchHeader.svelte";
   import SearchPane from "./SearchPane.svelte";
   import {
@@ -503,6 +510,24 @@
   const trail = $derived(
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
+  let shared = $state.raw<SharedColumnState>(NOTHING_SHARED);
+  const sharedColumn = untrack(
+    () =>
+      new SharedColumn(ctx, (state) => {
+        shared = state;
+      }),
+  );
+  $effect(() => () => {
+    sharedColumn.close();
+  });
+  // Each listing asks again, as it may hold new items.
+  $effect(() => {
+    const path = trail;
+    const space = spaces.find((s) => s.root === path[0]?.id);
+    untrack(() => {
+      sharedColumn.open(path, space);
+    });
+  });
   const parent = $derived(trail.at(-2));
   /** On one pane the header offers Back, to the parent or out of the details. */
   const canGoBack = $derived(details || parent !== undefined);
@@ -768,6 +793,51 @@
   const canCreate = $derived(
     view.kind === "folder" && uploadTarget.refusal === null,
   );
+
+  let filesWidth = $state(0);
+  /** The pane the toolbar gets: the window less the sidebar and the details. */
+  let paneWidth = $state(0);
+  let paneEl: HTMLElement | undefined = $state();
+  /** A window too narrow for two panes shows one, with phone rows and Back. */
+  const compact = $derived(filesWidth > 0 && filesWidth < 560);
+  /** Details leave no room for the sidebar here, so its places move to More. */
+  const alone = $derived(
+    compact || (details && focus !== null && filesWidth > 0 && filesWidth < 720),
+  );
+  /** No room for named buttons beside the path: "+" and More. */
+  const menus = $derived(compact || (paneWidth > 0 && paneWidth < 600));
+  /** Room for the folder's own buttons, not for the selection's too: those sit in the footer. */
+  const tight = $derived(!menus && paneWidth > 0 && paneWidth < 920);
+  $effect(() => {
+    const files = filesEl;
+    const pane = paneEl;
+    if (!files || !pane) return;
+    const measure = () => {
+      filesWidth = files.clientWidth;
+      paneWidth = pane.clientWidth;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(files);
+    observer.observe(pane);
+    return () => {
+      observer.disconnect();
+    };
+  });
+
+  const summary = $derived.by(() => {
+    const count = `${String(shown.length)} ${shown.length === 1 ? "item" : "items"}`;
+    return selected.length > 0 ? `${count} · ${String(selected.length)} selected` : count;
+  });
+
+  function show(choice: "list" | "grid"): void {
+    chosen = true;
+    mode = choice;
+  }
+
+  function startNaming(): void {
+    naming = true;
+  }
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
@@ -1089,7 +1159,7 @@
     if (!pasting) void pasteHere(clip);
   }
 
-  /** The window's regions in F6 order; a closed one is skipped. */
+  /** The window's regions in F6 order; a closed or hidden one is skipped. */
   const REGIONS = [
     "nav[aria-label=Places]",
     "nav[aria-label=Breadcrumb]",
@@ -1113,7 +1183,10 @@
       // The folder's own regions are hidden while a search is open.
       if (region?.closest("[hidden]")) return [];
       const entry = region && entryOf(region);
-      return region && entry ? [{ region, entry }] : [];
+      // One the layout hides takes no focus, and F6 would stick before it. jsdom has no layout
+      // and no `checkVisibility`.
+      const hidden = entry && "checkVisibility" in entry && !entry.checkVisibility();
+      return region && entry && !hidden ? [{ region, entry }] : [];
     });
     const at = regions.findIndex(
       ({ region }) => from instanceof Node && region.contains(from),
@@ -1300,6 +1373,134 @@
         : []),
     ];
   });
+
+  const newFolderItem = $derived<MenuItem>({
+    id: "new-folder",
+    label: "New folder",
+    icon: "folder",
+    disabled: !canCreate,
+    onselect: startNaming,
+  });
+  const uploadItems = $derived<MenuItem[]>([
+    {
+      id: "files",
+      label: "Upload files",
+      icon: "file",
+      disabled: !canCreate,
+      onselect: () => {
+        pick(filePicker);
+      },
+    },
+    {
+      id: "folder",
+      label: "Upload folder",
+      icon: "folder",
+      disabled: !canCreate,
+      onselect: () => {
+        pick(folderPicker);
+      },
+    },
+  ]);
+  /** What else a folder offers: under Upload in a wide window, under More in a narrow one. */
+  const toolItems = $derived<MenuItem[]>([
+    {
+      id: "nextcloud",
+      label: "Preview Nextcloud folder",
+      icon: "folder",
+      onselect: () => {
+        inspecting = true;
+      },
+    },
+    {
+      id: "note",
+      label: note ? "Resume note" : "Edit offline note",
+      icon: "file-text",
+      disabled: !note && !canCreate,
+      onselect: () => {
+        if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+        editing = true;
+      },
+    },
+    {
+      id: "bills",
+      label: "Private bills",
+      icon: "search",
+      onselect: () => {
+        bills = true;
+      },
+    },
+    {
+      id: "requests",
+      label: "File requests",
+      icon: "upload",
+      onselect: () => {
+        requests = true;
+      },
+    },
+  ]);
+  /** The one file "Open with" acts on. */
+  const opened = $derived(focus?.kind === "file" ? focus : null);
+  /** Each sort, and what the active one says of its direction: ascending, then descending. */
+  const SORTS: readonly [SortKey, string, string, string][] = [
+    ["name", "Sort by name", "A to Z", "Z to A"],
+    ["modified", "Sort by date modified", "oldest first", "newest first"],
+    ["size", "Sort by size", "smallest first", "largest first"],
+  ];
+  const moreItems = $derived<MenuItem[]>([
+    ...(alone ? places : []).map((place) => ({
+      id: `place-${place.key}`,
+      label: place.label,
+      icon: place.key === currentPlace ? ("check" as const) : place.icon,
+      onselect: () => {
+        ctx.navigate(place.path);
+      },
+    })),
+    { id: "search", label: "Search files", icon: "search", onselect: openSearch },
+    {
+      id: "view",
+      label: mode === "list" ? "Show as grid" : "Show as list",
+      icon: mode === "list" ? "grid" : "list",
+      onselect: () => {
+        show(mode === "list" ? "grid" : "list");
+      },
+    },
+    ...(view.kind === "folder"
+      ? SORTS.map(([key, label, up, down]) => ({
+          id: `sort-${key}`,
+          label: key === sort ? `${label} (${descending ? down : up})` : label,
+          ...(key === sort ? { icon: "check" as const } : {}),
+          onselect: () => {
+            onsort(key);
+          },
+        }))
+      : []),
+    ...(view.kind === "place"
+      ? []
+      : [
+          {
+            id: "details",
+            label: "Details",
+            icon: "info" as const,
+            onselect: () => {
+              details = !details;
+            },
+          },
+        ]),
+    // The folder's own tools below hold "Resume note" already.
+    ...(editAction && !toolItems.some((item) => item.label === editAction.label && view.kind === "folder")
+      ? [{ id: "edit", label: editAction.label, icon: "file-text" as const, onselect: editAction.onselect }]
+      : []),
+    ...(opened
+      ? openWith.map((opener) => ({
+          id: `open-${opener.module}`,
+          label: `Open with ${opener.name}`,
+          onselect: () => {
+            openIn(opener, opened);
+          },
+        }))
+      : []),
+    ...(view.kind === "folder" ? toolItems : toolItems.filter((item) => item.id === "note" && note && !editAction)),
+  ]);
 </script>
 
 <div
@@ -1343,7 +1544,43 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details={details && focus !== null} inert={previewing !== null}>
+{#snippet selectionActions(size: "sm" | "md")}
+  {#if view.kind === "folder" && movable.length > 0}
+    <Button
+      variant="quiet"
+      {size}
+      onclick={() => {
+        startMove(movable);
+      }}
+    >
+      Move to…
+    </Button>
+  {/if}
+  {#if editAction}
+    <Button {size} onclick={editAction.onselect}>{editAction.label}</Button>
+  {/if}
+  {#if focus?.kind === "file" && openWith.length > 0}
+    {@const file = focus}
+    <MenuButton
+      label="Open with"
+      {size}
+      items={openWith.map((opener) => ({
+        id: opener.module,
+        label: opener.name,
+        onselect: () => {
+          openIn(opener, file);
+        },
+      }))}
+    />
+  {/if}
+{/snippet}
+
+<div
+  class="layout"
+  class:details={details && focus !== null}
+  class:alone={alone && !compact}
+  inert={previewing !== null}
+>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1353,7 +1590,7 @@
       ctx.navigate(place.path);
     }}
   />
-  <section class="main">
+  <section class="main" bind:this={paneEl}>
     <header class="bar" hidden={searching !== null}>
       <div class="location">
         {#if canGoBack}
@@ -1378,138 +1615,71 @@
             />
           {/if}
         </div>
-        <div class="spaces">
-          <MenuButton
-            label="Places"
-            icon="files"
-            items={places.map((place) => ({
-              id: place.key,
-              label: place.label,
-              icon: place.key === currentPlace ? "check" : place.icon,
-              onselect: () => {
-                ctx.navigate(place.path);
-              },
-            }))}
-          />
-        </div>
       </div>
-      {#if view.kind === "folder"}
-        <IconButton
-          label="New folder"
-          icon="folder"
-          disabled={!canCreate}
-          onclick={() => {
-            naming = true;
-          }}
-        />
-        <MenuButton
-          label="Upload"
-          icon="upload"
-          items={[
-            {
-              id: "files",
-              label: "Upload files",
-              icon: "file",
-              disabled: !canCreate,
-              onselect: () => {
-                pick(filePicker);
-              },
-            },
-            {
-              id: "folder",
-              label: "Upload folder",
-              icon: "folder",
-              disabled: !canCreate,
-              onselect: () => {
-                pick(folderPicker);
-              },
-            },
-            {
-              id: "nextcloud",
-              label: "Preview Nextcloud folder",
-              icon: "folder" as const,
-              onselect: () => { inspecting = true; },
-            },
-            {
-              id: "note",
-              label: note ? "Resume note" : "Edit offline note",
-              icon: "file-text",
-              disabled: !note && !canCreate,
-              onselect: () => {
-                if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
-                editing = true;
-              },
-            },
-            {
-              id: "bills",
-              label: "Private bills",
-              icon: "search",
-              onselect: () => { bills = true; },
-            },
-            {
-              id: "requests",
-              label: "File requests",
-              icon: "upload",
-              onselect: () => { requests = true; },
-            },
-          ]}
-        />
-        {#if movable.length > 0}
+      {#if menus}
+        {#if view.kind === "folder"}
+          <MenuButton label="Add" icon="plus" items={[newFolderItem, ...uploadItems]} />
+        {/if}
+        <MenuButton label="More" icon="more" items={moreItems} />
+      {:else}
+        {#if view.kind === "folder"}
+          <Button disabled={!canCreate} onclick={startNaming}>
+            <Icon name="folder" size="sm" />
+            New folder
+          </Button>
+          <MenuButton label="Upload" variant="primary" items={[...uploadItems, ...toolItems]} />
+        {/if}
+        {#if !tight}
+          {@render selectionActions("md")}
+        {/if}
+        {#if view.kind !== "folder" && note}
           <Button
-            variant="quiet"
             onclick={() => {
-              startMove(movable);
+              editing = true;
             }}
           >
-            Move to…
+            Resume note
           </Button>
         {/if}
+        <Toolbar label="View">
+          <span class="switch">
+            {#each ["list", "grid"] as const as choice (choice)}
+              <IconButton
+                label="Show as {choice}"
+                icon={choice}
+                aria-pressed={mode === choice}
+                onclick={() => {
+                  show(choice);
+                }}
+              />
+            {/each}
+          </span>
+          <Tooltip text="Search files">
+            {#snippet trigger(props)}
+              <IconButton {...props} label="Search files" icon="search" onclick={openSearch} />
+            {/snippet}
+          </Tooltip>
+          {#if view.kind !== "place"}
+            <Tooltip text="Details">
+              {#snippet trigger(props)}
+                <IconButton
+                  {...props}
+                  label="Details"
+                  icon="info"
+                  aria-pressed={details}
+                  onclick={() => {
+                    details = !details;
+                  }}
+                />
+              {/snippet}
+            </Tooltip>
+          {/if}
+        </Toolbar>
+      {/if}
+      {#if view.kind === "folder"}
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
       {/if}
-      {#if editAction}
-        <Button onclick={editAction.onselect}>{editAction.label}</Button>
-      {:else if note && view.kind !== "folder"}
-        <Button onclick={() => { editing = true; }}>Resume note</Button>
-      {/if}
-      {#if focus?.kind === "file" && openWith.length > 0}
-        {@const file = focus}
-        <MenuButton
-          label="Open with"
-          items={openWith.map((opener) => ({
-            id: opener.module,
-            label: opener.name,
-            onselect: () => {
-              openIn(opener, file);
-            },
-          }))}
-        />
-      {/if}
-      <Toolbar label="View">
-        <IconButton
-          label="Search files"
-          icon="search"
-          onclick={openSearch}
-        />
-        <IconButton
-          label={mode === "list" ? "Show as grid" : "Show as list"}
-          icon={mode === "list" ? "grid" : "list"}
-          onclick={() => {
-            chosen = true;
-            mode = mode === "list" ? "grid" : "list";
-          }}
-        />
-        {#if view.kind !== "place"}
-          <IconButton
-            label="Details"
-            icon="info"
-            aria-pressed={details}
-            onclick={() => {
-              details = !details;
-            }}
-          />
-        {/if}
-      </Toolbar>
     </header>
     <div hidden={searching !== null}>
       {#if view.kind === "folder"}
@@ -1553,6 +1723,7 @@
       class="content"
       hidden={searching !== null}
       class:dropping
+      class:lined={view.kind === "folder" && shared.line !== ""}
       {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
     >
       {#if view.kind === "loading"}
@@ -1567,7 +1738,14 @@
         <PlaceList place={view} onopen={openEntry} />
       {:else}
         {@const folder = view.folder.id}
+        {#if shared.line}
+          <p class="shared-line" data-shared-line>{shared.line}</p>
+        {/if}
         <Items
+          sharing={shared.column ? shared.rows : undefined}
+          onvisible={(visible: readonly string[], order: readonly string[]) => {
+            sharedColumn.need(visible, order);
+          }}
           items={shown}
           label={labelOf(view.folder)}
           view={mode}
@@ -1588,10 +1766,30 @@
           tapToOpen={touch.current}
           onlongpress={longPressed}
           {formats}
+          showHidden={settings.show_hidden}
+          sortInMenu
         />
       {/if}
     </div>
-    <UploadPanel queue={uploads} />
+    <div class="status">
+      {#if view.kind === "folder" && searching === null}
+        <p data-summary>{summary}</p>
+        {#if menus && movable.length > 0}
+          <Button
+            variant="quiet"
+            size="sm"
+            onclick={() => {
+              startMove(movable);
+            }}
+          >
+            Move to…
+          </Button>
+        {:else if tight}
+          <span class="actions">{@render selectionActions("sm")}</span>
+        {/if}
+      {/if}
+      <UploadPanel queue={uploads} />
+    </div>
     <NameDialog
       bind:open={naming}
       title="New folder"
@@ -1687,7 +1885,14 @@
       {/snippet}
       {#snippet sharing(object: string)}
         {#key object}
-          <SharePanel {ctx} {object} {formats} />
+          <SharePanel
+            {ctx}
+            {object}
+            {formats}
+            onchange={() => {
+              sharedColumn.refresh(trail);
+            }}
+          />
         {/key}
       {/snippet}
     </Details>
@@ -1815,14 +2020,68 @@
     overflow-x: auto;
   }
 
-  /* The sidebar lists the spaces and breadcrumbs lead up on wide windows. */
-  .spaces,
+  /* Breadcrumbs lead up on wide windows. */
   .back {
     display: none;
   }
 
+  .switch {
+    display: inline-flex;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+  }
+
+  .switch :global([aria-pressed="true"]) {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+  }
+
+  .status :global(.button) {
+    margin-block: var(--space-1);
+    margin-inline-end: var(--space-2);
+  }
+
+  .status p {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+
+  /* On the right of the count, on a line of its own where there is no room beside it. */
+  .status :global(.uploads) {
+    flex: 1 1 18rem;
+    max-inline-size: 28rem;
+    max-block-size: 12rem;
+    margin-inline-start: auto;
+  }
+
   .content {
     min-block-size: 0;
+  }
+
+  .content.lined {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .shared-line {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    color: var(--ink-muted);
+    font: var(--type-meta);
   }
 
   /* A class' display would win over `hidden`; the search stands in for the folder. */
@@ -1852,6 +2111,14 @@
     block-size: 100%;
   }
 
+  .layout.alone {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+  }
+
+  .layout.alone > :global(.sidebar) {
+    display: none;
+  }
+
   /* A narrow window or a phone shows one pane: the folder, or its details. */
   @container files (inline-size < 560px) {
     .layout,
@@ -1864,19 +2131,14 @@
       display: none;
     }
 
-    .bar {
-      flex-wrap: wrap;
-    }
-
     .location {
       display: flex;
-      flex: 1 0 100%;
+      flex: 1;
       min-inline-size: 0;
       align-items: center;
       gap: var(--space-1);
     }
 
-    .spaces,
     .back {
       display: block;
     }

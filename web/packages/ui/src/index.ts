@@ -35,8 +35,10 @@ export {
 export {
   allowed,
   createLink,
+  linksOfObjects,
   listMembers,
   myLinks,
+  sharesOfObjects,
   sharesWithMe,
   unshare,
 } from "./sharing-api.ts";

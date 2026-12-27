@@ -40,7 +40,7 @@
 
 <style>
   .sidebar {
-    padding: var(--space-2);
+    padding: var(--space-3) var(--space-2);
     border-inline-end: 1px solid var(--line);
     background: var(--surface-sunken);
     overflow-y: auto;
@@ -57,24 +57,32 @@
   button {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-3);
     inline-size: 100%;
-    padding: var(--space-2) var(--space-3);
+    min-block-size: var(--control-md);
+    padding: 0 var(--space-3);
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: none;
     color: var(--ink);
     font: var(--type-body);
+    letter-spacing: var(--type-body-tracking);
     text-align: start;
+    cursor: pointer;
   }
 
   button:hover {
     background: var(--surface-hover);
   }
 
+  button:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
   button[aria-current] {
     background: var(--accent-soft);
     color: var(--accent-ink);
-    font-weight: 600;
+    font-weight: bold;
   }
 </style>

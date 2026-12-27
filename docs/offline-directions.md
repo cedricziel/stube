@@ -28,7 +28,7 @@ household. Later edits and the map are excluded. If the controls are
 unavailable, keep Files open, reconnect and choose **Retry device storage**.
 
 To recover, reopen the same folder online in the same browser or app.
-Choose **Upload → Edit offline note**, enter the passphrase and choose
+Choose **Upload → Edit offline note** (**More → Edit offline note** on a phone), enter the passphrase and choose
 **Unlock draft**. Uploading still requires a separate action and permission.
 
 After saving or unlocking, choose **Update locked copy**, enter the passphrase
@@ -45,6 +45,10 @@ In a web browser or Hub, open the shared **Trip** folder while
 online. Open `directions.md` and choose **Download**, then do the same for
 `map.png`. Save both on the device where you can find them without network
 access. Keep the originals together so relative links still work.
+
+The steps below name the buttons of a wide window. On a phone or in a narrow
+window, choose **More** for **Edit offline note**, **Resume note** and
+**Details**, and **Add** (the plus button) for **Upload files**.
 
 1. Leave **Trip** open and turn on airplane mode. Choose **Upload → Edit
    offline note**. Choose the local Markdown file (UTF-8, up to 1 MiB).

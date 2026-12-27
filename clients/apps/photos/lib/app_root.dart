@@ -320,6 +320,7 @@ class AppRoot extends StatefulWidget {
     this.now,
     this.sendCopy,
     this.libraryContentBuilder,
+    this.countNewAlbums = true,
     this.openBackupLedger,
     this.openPillLedger,
     this.backupBuilder,
@@ -406,6 +407,10 @@ class AppRoot extends StatefulWidget {
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
+
+  /// Whether the Albums tab counts albums with something new. Tests that time the token
+  /// requests of something else turn it off.
+  final bool countNewAlbums;
 
   /// Optional Library slot used by an integrating signed-in Photos shell.
   final Widget Function(AccountSession session)? libraryContentBuilder;
@@ -4318,6 +4323,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           busy: _saving,
           libraryContentBuilder:
               widget.libraryContentBuilder ?? _buildLibraryContent,
+          countNewAlbums: widget.countNewAlbums,
           onLibraryReturned: _onLibraryReturned,
           onLibraryWillHide: _beginLibraryRefresh,
           searchOffered: (session) => _searchScopeOf(session)?.offer,

@@ -20,6 +20,7 @@ import 'photos_choice_pills.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
 import 'photos_new_album_action.dart';
+import 'photos_new_albums.dart';
 import 'photos_new_mark.dart';
 import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
@@ -44,6 +45,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.addsVideo = false,
     this.pickerBack,
     this.openAlbumId,
+    this.newAlbums,
     this.reviewSuggestions = false,
     this.findRequests,
     this.copies,
@@ -90,6 +92,10 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
 
+  /// Counts the albums with something new, for the two switches; this section
+  /// tells it when it read the list or saw an album. The host owns it.
+  final PhotosNewAlbums? newAlbums;
+
   /// Enables explicit assistant review in Apple Hub's Albums list.
   final bool reviewSuggestions;
 
@@ -134,6 +140,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Albums marked seen here, with how many list reads had been sent by then.
   /// Their mark stays hidden until a later read lists them again.
   final _seen = <String, int>{};
+
+  /// The detail just read to open a linked album, for its page to use.
+  PhotosAlbum? _opened;
   int _listReads = 0;
 
   /// Whether the list holds what others share instead of the account's own albums.
@@ -567,13 +576,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final generation = ++_generation;
     setState(() => _linkProblem = null);
     try {
-      final album = await OwnerAlbumContentsClient(
+      final detail = await OwnerAlbumContentsClient(
         session: session,
         httpClient: widget.httpClient,
         isCurrent: () => _current(generation, session),
         onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).albumForOpening(id);
-      if (_current(generation, session)) _showAlbumById(album);
+      ).album(id);
+      if (!_current(generation, session)) return;
+      _opened = detail;
+      _showAlbumById(OwnerAlbumContentsClient.openingSummary(detail));
     } on Object catch (error) {
       if (!_current(generation, session)) return;
       final problem = error is StubeProblem ? error : null;
@@ -753,6 +764,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _loadingMore = false;
     });
     if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
+    if (replace && widget.addAssetIds == null) {
+      unawaited(widget.newAlbums?.refresh());
+    }
     if (replace && widget.addAssetIds != null) {
       unawaited(_loadTargets());
     }
@@ -1602,6 +1616,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       : albumNewMark(album);
 
   void _sawAlbum(String id) {
+    widget.newAlbums?.saw(id);
     if (mounted) setState(() => _seen[id] = _listReads);
   }
 
@@ -1684,16 +1699,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         widget.isSessionActive(session);
     if (_names.isEmpty) unawaited(_loadNames());
     try {
+      final client = OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onReauthenticate == null
+            ? widget.onAuthenticationFailure
+            : (_) async {},
+      );
       final audience = await widget.contributions.audience(
-        OwnerAlbumContentsClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: current,
-          onAuthenticationFailure: widget.onReauthenticate == null
-              ? widget.onAuthenticationFailure
-              : (_) async {},
-        ),
-        album,
+        () => client.album(album),
       );
       if (current()) setState(() => _audiences[album] = audience);
     } on Object {
@@ -1873,6 +1888,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
+      // Handed over once: the page keeps it, and any later page reads again.
+      final opened = _opened?.id == openAlbum.id ? _opened : null;
+      _opened = null;
       return OwnerAlbumContentsView(
         key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
         album: openAlbum,
@@ -1896,6 +1914,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
         onSeen: () => _sawAlbum(openAlbum.id),
+        opened: opened,
         contributions: widget.contributions,
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );
@@ -1943,14 +1962,20 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PhotosChoicePills<bool>(
-          key: const PageStorageKey('photos-album-lists'),
-          choices: const [false, true],
-          selected: _shared,
-          label: (shared) => shared ? 'Shared with me' : 'My albums',
-          onSelected: _busy || remaining != null
-              ? null
-              : (shared) => _showList(shared: shared),
+        ListenableBuilder(
+          listenable: widget.newAlbums ?? const AlwaysStoppedAnimation(0),
+          builder: (context, _) => PhotosChoicePills<bool>(
+            key: const PageStorageKey('photos-album-lists'),
+            choices: const [false, true],
+            selected: _shared,
+            label: (shared) => shared ? 'Shared with me' : 'My albums',
+            onSelected: _busy || remaining != null
+                ? null
+                : (shared) => _showList(shared: shared),
+            newCount: widget.addAssetIds != null
+                ? null
+                : (shared) => widget.newAlbums?.count(shared: shared) ?? 0,
+          ),
         ),
         if (widget.reviewSuggestions)
           TextButton(

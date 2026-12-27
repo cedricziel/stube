@@ -1,0 +1,189 @@
+import { waitFor } from "@testing-library/dom";
+import { afterEach, describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import "../../../../../../web/packages/tokens/dist/tokens.css";
+import "../../../../../../web/packages/tokens/dist/typography.css";
+import { mount } from "../../src/index.ts";
+import {
+  HOME,
+  SPACES,
+  fileId,
+  filesContext,
+  folder,
+  folderId,
+  node,
+} from "../../test/fixtures.ts";
+
+const ROOT = node(HOME, "");
+const PARENT = node(folderId(2), "Household paperwork");
+const HERE = node(folderId(3), "Insurance");
+const NOTE = node(fileId(9), "claim.md", { media_type: "text/markdown" });
+const NOTES_MODULE = {
+  id: "notes",
+  version: "0.1.0",
+  surface: {
+    nav: { name: "Notes", icon: "notes" },
+    routes: ["/notes/file/{id}"],
+    open_with: [{ mime: "text/*", route: "/notes/file/{id}" }],
+    share_targets: [],
+  },
+};
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  document.body.replaceChildren();
+});
+
+/** A folder two levels down with a Markdown file selected, the most the toolbar ever holds. */
+async function open(width: number) {
+  await page.viewport(width, 700);
+  const box = document.createElement("div");
+  box.style.cssText =
+    "display: grid; grid-template-rows: minmax(0, 1fr); height: 100vh";
+  const el = document.createElement("div");
+  box.append(el);
+  document.body.replaceChildren(box);
+  document.body.style.margin = "0";
+  const ctx = filesContext({
+    route: `/folder/${HERE.id}`,
+    api: {
+      ...SPACES,
+      ...folder(HERE, [NOTE], [ROOT, PARENT]),
+      "GET /api/v1/household/modules": {
+        items: [{ ...NOTES_MODULE, enabled: true, protocols: [] }],
+      },
+      "GET /api/v1/ui/manifest": {
+        modules: [{ ...NOTES_MODULE, authorized: true, bundle: {} }],
+      },
+    },
+  });
+  const handle = mount(el, ctx);
+  cleanup.push(() => handle.unmount());
+  const row = await waitFor(() => {
+    const found = el.querySelector<HTMLElement>(`[data-node="${NOTE.id}"]`);
+    if (!found) throw new Error("no rows");
+    return found;
+  });
+  await userEvent.click(row);
+  await waitFor(() => {
+    expect(row.closest("[role=option]")?.getAttribute("aria-selected")).toBe(
+      "true",
+    );
+  });
+  return el;
+}
+
+const button = (el: HTMLElement, name: string): HTMLButtonElement | undefined =>
+  [...el.querySelectorAll<HTMLButtonElement>(".bar button")].find(
+    (b) =>
+      (b.getAttribute("aria-label") ?? b.textContent).trim() === name &&
+      b.checkVisibility(),
+  );
+
+/** Everything in the toolbar is inside its pane, and the folder's name is on screen. */
+async function fits(el: HTMLElement): Promise<void> {
+  await waitFor(() => {
+    const bar = el.querySelector<HTMLElement>("header.bar");
+    if (!bar) throw new Error("no toolbar");
+    const pane = bar.getBoundingClientRect();
+    expect(pane.right).toBeLessThanOrEqual(window.innerWidth);
+    const buttons = [...bar.querySelectorAll("button")].filter(
+      (b) => b.checkVisibility() && !b.closest(".trail"),
+    );
+    expect(buttons.length).toBeGreaterThan(1);
+    for (const each of buttons) {
+      const box = each.getBoundingClientRect();
+      const label = each.getAttribute("aria-label") ?? each.textContent;
+      expect(box.left, label).toBeGreaterThanOrEqual(pane.left);
+      expect(box.right, label).toBeLessThanOrEqual(pane.right);
+      expect(box.height, `${label} on one line`).toBeLessThan(48);
+    }
+    const name = bar.querySelector<HTMLElement>('[aria-current="page"]');
+    const trail = bar.querySelector<HTMLElement>(".trail");
+    if (!name || !trail) throw new Error("no breadcrumb");
+    const box = name.getBoundingClientRect();
+    const view = trail.getBoundingClientRect();
+    const shown =
+      Math.min(box.right, view.right) - Math.max(box.left, view.left);
+    expect(shown, "the folder's name").toBeGreaterThanOrEqual(box.width - 1);
+  });
+}
+
+/** The selected note's "Open with" is on screen, or in More. */
+function opensWith(el: HTMLElement): void {
+  const direct = [...el.querySelectorAll<HTMLButtonElement>(".main button")].find(
+    (b) => b.textContent.trim() === "Open with" && b.checkVisibility(),
+  );
+  if (!direct) {
+    expect(el.querySelector('[role=menu][aria-label="More"]')?.textContent).toContain(
+      "Open with Notes",
+    );
+    return;
+  }
+  const box = direct.getBoundingClientRect();
+  expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+  expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+}
+
+async function openDetails(el: HTMLElement): Promise<void> {
+  const direct = button(el, "Details");
+  if (direct) await userEvent.click(direct);
+  else {
+    await userEvent.click(button(el, "More") as HTMLElement);
+    await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
+  }
+  await waitFor(() => {
+    expect(el.querySelector(".layout.details")).not.toBeNull();
+  });
+}
+
+/** Where focus is, as F6 names the regions. */
+function region(): string {
+  const at = document.activeElement;
+  if (at?.closest("aside[aria-label=Details]")) return "details";
+  if (at?.closest("nav[aria-label=Breadcrumb]")) return "path";
+  if (at?.closest("nav[aria-label=Places]")) return "places";
+  return at?.closest(".content") ? "list" : "outside";
+}
+
+describe("F6 where the sidebar is hidden", () => {
+  it.each([
+    [600, true, ["details", "path", "list", "details"]],
+    [390, false, ["path", "list", "path"]],
+  ])("goes_round_the_regions_on_screen_at_%i_px", async (width, details, visited) => {
+    const el = await open(width);
+    if (details) await openDetails(el);
+    expect(el.querySelector(".sidebar")?.checkVisibility() ?? false).toBe(false);
+    el.querySelector<HTMLElement>("[role=listbox]")?.focus();
+    expect(region()).toBe("list");
+
+    for (const [press, next] of visited.entries()) {
+      await userEvent.keyboard("{F6}");
+      expect(region(), `after press ${String(press + 1)}`).toBe(next);
+    }
+  });
+});
+
+describe("The toolbar between a phone and a desktop", () => {
+  it("still_names_new_folder_and_upload_in_the_default_window", async () => {
+    const el = await open(880);
+    await fits(el);
+    expect(button(el, "New folder")).toBeDefined();
+    expect(button(el, "Upload")).toBeDefined();
+  });
+
+  it.each([600, 760, 880, 900, 1100, 1280, 1600])(
+    "fits_%i_px_with_details_closed_and_open",
+    async (width) => {
+      const el = await open(width);
+      await fits(el);
+      await openDetails(el);
+      await fits(el);
+      opensWith(el);
+      // Where Details push the sidebar out, its places are in More.
+      if (!el.querySelector(".sidebar")?.checkVisibility())
+        expect(el.querySelector('[role=menu][aria-label="More"]')?.textContent).toContain("Trash");
+    },
+  );
+});

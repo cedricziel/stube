@@ -14,6 +14,8 @@ import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_visibility.dart';
 import 'photos_linked_photo.dart';
+import 'photos_new_albums.dart';
+import 'photos_new_mark.dart';
 import 'photos_search_albums_host.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
@@ -128,6 +130,13 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     scheduleMicrotask(() {
       if (!mounted || _ended) return;
       setState(() => _armed = true);
+      if (_live && _module._belongsTo(widget.ctx)) {
+        _newAlbums = PhotosNewAlbums(
+          session: _session,
+          httpClient: _module.httpClient,
+          isCurrent: () => _live,
+        )..start();
+      }
       _openRoute(widget.ctx.route);
     });
   }
@@ -262,7 +271,16 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
                   ),
                   TextButton(
                     onPressed: _openAlbums,
-                    child: const Text('Albums'),
+                    child: ListenableBuilder(
+                      listenable: _newAlbums ?? const AlwaysStoppedAnimation(0),
+                      builder: (context, _) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Albums'),
+                          PhotosNewCount(_newAlbums?.value ?? 0),
+                        ],
+                      ),
+                    ),
                   ),
                   PhotosLibraryGoToMonthAction(title: _monthTitle),
                   if (shown)
@@ -292,6 +310,9 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   final _started = StreamController<void>.broadcast(sync: true);
   final _confirmed = StreamController<void>.broadcast();
   PhotosSearchOffer? _offer;
+
+  /// The counts for the Albums button and switches.
+  PhotosNewAlbums? _newAlbums;
   Route<void>? _route;
   late final StreamSubscription<ModuleRoute> _routes;
   late final _identity = DiscoveryIdentity(
@@ -357,6 +378,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
           copies: _albumCopies,
           fillsPage: true,
           openAlbumId: albumId,
+          newAlbums: _newAlbums,
           reviewSuggestions: switch (Theme.of(context).platform) {
             TargetPlatform.iOS || TargetPlatform.macOS => true,
             _ => false,
@@ -457,6 +479,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_routes.cancel());
     _endLibraryRoutes();
+    _newAlbums?.dispose();
     _read.dispose();
     _monthTitle.dispose();
     _gate.dispose();

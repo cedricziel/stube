@@ -25,6 +25,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     this.onSearch,
     this.onFindAlbum,
     this.newAlbum,
+    this.newAlbums,
     this.libraryRequests,
     super.key,
   });
@@ -71,6 +72,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
 
   /// What the Albums list offers for **New album**, drawn in the bar.
   final PhotosNewAlbumAction? newAlbum;
+
+  /// How many albums have something new, on the Albums destination.
+  final ValueListenable<int>? newAlbums;
 
   /// Shows the Library each time it changes, as when the person goes back from the album list.
   final Listenable? libraryRequests;
@@ -221,6 +225,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             label: 'Albums',
             title: 'Albums',
             icon: 'album',
+            newCount: widget.newAlbums,
             page: retainedPages,
           ),
           if (_searchOffered)

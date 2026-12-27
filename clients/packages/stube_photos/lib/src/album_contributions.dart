@@ -7,10 +7,7 @@ typedef AlbumAudience = ({bool everyone, List<String> accounts});
 /// says nothing, which offers no adding.
 abstract interface class AlbumContributions {
   /// Who can see [album], or null when the account may not add to it.
-  Future<AlbumAudience?> audience(
-    OwnerAlbumContentsClient client,
-    String album,
-  );
+  Future<AlbumAudience?> audience(Future<PhotosAlbum> Function() read);
 
   /// The account that added each photo of [page], by photo id.
   Map<String, String> addedBy(PhotosAlbumAssetPage page);
@@ -22,11 +19,8 @@ final class CoreAlbumContributions implements AlbumContributions {
   const CoreAlbumContributions();
 
   @override
-  Future<AlbumAudience?> audience(
-    OwnerAlbumContentsClient client,
-    String album,
-  ) async {
-    final audience = (await client.album(album)).audience;
+  Future<AlbumAudience?> audience(Future<PhotosAlbum> Function() read) async {
+    final audience = (await read()).audience;
     return audience == null
         ? null
         : (everyone: audience.everyone, accounts: audience.accounts);

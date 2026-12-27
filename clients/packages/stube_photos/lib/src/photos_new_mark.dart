@@ -6,8 +6,16 @@ import 'package:stube_ui/stube_ui.dart';
 /// else how many photos others added. Null when nothing is, or for a server
 /// that does not say.
 String? albumNewMark(PhotosAlbumSummary album) {
-  if (album.neverOpened ?? false) return 'New';
-  final count = album.newCount ?? 0;
+  return newWords(
+    neverOpened: album.neverOpened ?? false,
+    count: album.newCount ?? 0,
+  );
+}
+
+/// "New" for an album never opened, else how many photos are new; null when
+/// none is.
+String? newWords({required bool neverOpened, required int count}) {
+  if (neverOpened) return 'New';
   if (count < 1) return null;
   return '${count > 99 ? '99+' : count} new';
 }
@@ -35,6 +43,30 @@ class PhotosNewMark extends StatelessWidget {
         style: theme.textTheme.labelSmall?.copyWith(
           color: theme.colorScheme.onPrimary,
         ),
+      ),
+    );
+  }
+}
+
+/// How many albums have something new, on a switch or a button; nothing when
+/// none has. A screen reader hears "2 new".
+class PhotosNewCount extends StatelessWidget {
+  /// Creates the count.
+  const PhotosNewCount(this.count, {super.key});
+
+  /// How many albums.
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count < 1) return const SizedBox.shrink();
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: tokens.space2),
+      child: Semantics(
+        label: '$count new',
+        excludeSemantics: true,
+        child: PhotosNewMark('$count'),
       ),
     );
   }

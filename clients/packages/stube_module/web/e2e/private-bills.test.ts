@@ -50,7 +50,7 @@ it("reviews a scan on the touch host without sending the image, key or words", a
     });
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
-    await button("Upload").tap();
+    await button("More").tap();
     await page.getByText("Private bills", { exact: true }).tap();
     const requests: string[] = [];
     page.context().on("request", (request) => {
@@ -90,7 +90,11 @@ it("reviews a scan on the touch host without sending the image, key or words", a
     );
     await page.getByLabel("Supplier").fill("Grid Co");
     await button("Back").tap();
-    expect(backend.requests.filter((r) => r.method !== "GET")).toEqual([]);
+    // The list asks whether it may say who sees the folder; those checks name it and nothing else.
+    const sent = backend.requests.filter((r) => r.method !== "GET");
+    expect(sent.filter((r) => r.path !== "/api/v1/authz/check")).toEqual([]);
+    for (const check of sent)
+      expect(Object.keys(JSON.parse(check.body) as object).sort()).toEqual(["object", "permission"]);
     expect(posted.slice(firstPost)).toEqual([]);
     expect(requests).toHaveLength(1);
     const worker = new URL(requests[0]!);

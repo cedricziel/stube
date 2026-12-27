@@ -45,7 +45,7 @@ async function selectPhoto(shared = false) {
   };
   const app = mount(el, { ...ctx, api });
   cleanup.push(() => app.unmount());
-  (await screen.findByRole("button", { name: "Upload" })).click();
+  (await screen.findByRole("button", { name: "More" })).click();
   (await screen.findByText("Private bills")).click();
   await userEvent.upload(
     await screen.findByLabelText("Bill key"),

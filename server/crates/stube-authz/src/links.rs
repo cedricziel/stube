@@ -25,6 +25,7 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::page::query_fingerprint;
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::time::{Duration, OffsetDateTime};
 use stube_sdk::{
@@ -130,6 +131,8 @@ pub struct LinkQuery {
     pub mine: bool,
     /// The object whose live links to list; needs `share` on it.
     pub object: Option<String>,
+    /// Several objects at once, as for `GET /shares`; one without `share` is left out.
+    pub objects: Option<String>,
     /// The `next_cursor` of the previous page.
     #[serde(flatten)]
     pub page: PageRequest,
@@ -307,7 +310,10 @@ fn link_page(
     } else {
         None
     };
-    let fingerprint = if let Some(id) = creator {
+    // The other queries keep the fingerprint their cursors were sealed with.
+    let fingerprint = if let Some(objects) = &query.objects {
+        query_fingerprint(&("objects", objects))?
+    } else if let Some(id) = creator {
         query_fingerprint(&(id, &query.object))?
     } else {
         query_fingerprint(&query.object)?
@@ -333,7 +339,34 @@ fn link_page(
     })
 }
 
-/// `GET /share-links`: live links of an object, the caller's own links with
+/// The types and ids of `query.objects` the caller may share, or `None` without `objects`.
+async fn many_objects(
+    ctx: &ModuleCtx,
+    api: &Api,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    household: HouseholdId,
+    query: &LinkQuery,
+) -> Result<Option<(Vec<String>, Vec<Uuid>)>, Problem> {
+    let Some(raw) = &query.objects else {
+        return Ok(None);
+    };
+    if query.object.is_some() || query.mine {
+        return Err(Problem::validation([FieldError::new(
+            "/objects",
+            "`objects` goes with neither `object` nor `mine`",
+        )]));
+    }
+    let asked = crate::shares::parse_objects(raw)?;
+    let mine = crate::shares::shareable(ctx, api, tx, principal, household, asked).await?;
+    Ok(Some(
+        mine.into_iter()
+            .map(|object| (object.type_name, object.id))
+            .unzip(),
+    ))
+}
+
+/// `GET /share-links`: live links of an object or of several, the caller's own links with
 /// `mine=true`, or all household links for a manager with `core:admin`.
 ///
 /// # Errors
@@ -370,7 +403,10 @@ pub(crate) async fn list_visible(
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let objects = if let Some(object) = &query.object {
+    let many = many_objects(ctx, api, &mut tx, principal, household, query).await?;
+    let objects = if many.is_some() {
+        None
+    } else if let Some(object) = &query.object {
         let object = crate::shares::parse_object(object)?;
         if !crate::shares::module_enabled(ctx, household, &object).await? {
             return Err(Problem::core(CoreProblem::NotFound));
@@ -406,6 +442,8 @@ pub(crate) async fn list_visible(
             AND split_part(object_type, '/', 1) = ANY($4::text[]) \
             AND ($5::uuid IS NULL OR id > $5) \
             AND ($7::uuid IS NULL OR created_by = $7) \
+            AND ($8::text[] IS NULL OR (object_type, object_id) IN \
+                 (SELECT * FROM unnest($8::text[], $9::uuid[]))) \
           ORDER BY id LIMIT $6",
     )
     .bind(household)
@@ -415,6 +453,8 @@ pub(crate) async fn list_visible(
     .bind(after)
     .bind(i64::try_from(limit).unwrap_or(i64::MAX) + 1)
     .bind(creator)
+    .bind(many.as_ref().map(|(types, _)| types))
+    .bind(many.as_ref().map(|(_, ids)| ids))
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -1147,6 +1187,12 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
             Type::String,
         ))
         .parameter(query_parameter(
+            "objects",
+            "Live links of each of these comma-separated objects, at most 100. One the caller \
+             may not share is left out, like one that does not exist",
+            Type::String,
+        ))
+        .parameter(query_parameter(
             "cursor",
             "The previous page's cursor",
             Type::String,
@@ -1631,6 +1677,133 @@ mod tests {
         assert_eq!(page.items.len(), 1, "{page:?}");
         assert!(!json.contains("token"), "{json}");
         assert!(!json.contains("\"url\""), "{json}");
+    }
+
+    fn many(objects: &[&ObjectRef]) -> LinkQuery {
+        LinkQuery {
+            objects: Some(
+                objects
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            ..LinkQuery::default()
+        }
+    }
+
+    fn linked(page: &super::LinksPage) -> Vec<String> {
+        page.items
+            .iter()
+            .map(|item| item.object.id.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn many_objects_list_only_their_live_links() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (live, revoked, expired) = (folder(), folder(), folder());
+        let owner = owner(&fx, h, &live).await;
+        for other in [&revoked, &expired] {
+            grant(&fx, h, &owner, &owner, other, "owner").await;
+        }
+        let ctx = context(&fx, &[]);
+        let handle = handle(catalog(&[&live, &revoked, &expired]));
+        let api = handle.get().unwrap();
+        for object in [&live, &revoked, &expired] {
+            let link = create(&ctx, api, &owner, &link_request(object, "viewer"))
+                .await
+                .unwrap();
+            if object == &revoked {
+                revoke(&ctx, api, &owner, &link.id).await.unwrap();
+            }
+        }
+        let mut tx = fx.test_db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "UPDATE core.share_links SET created_at = now() - interval '2 days', \
+             expires_at = now() - interval '1 day' WHERE object_id = $1",
+        )
+        .bind(expired.id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let page = list(&ctx, api, &owner, &many(&[&live, &revoked, &expired]))
+            .await
+            .unwrap();
+
+        assert_eq!(linked(&page), [global(&live).to_string()]);
+        let json = serde_json::to_string(&page).unwrap();
+        assert!(
+            !json.contains("token") && !json.contains("\"url\""),
+            "{json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn many_objects_leave_out_links_the_caller_may_not_list() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (mine, seen, nowhere) = (folder(), folder(), folder());
+        let alice = owner(&fx, h, &seen).await;
+        let bob = fx.member(h, "member").await;
+        grant(&fx, h, &alice, &bob, &mine, "owner").await;
+        grant(&fx, h, &alice, &bob, &seen, "viewer").await;
+        let ctx = context(&fx, &[]);
+        let handle = handle(catalog(&[&mine, &seen]));
+        let api = handle.get().unwrap();
+        create(&ctx, api, &bob, &link_request(&mine, "viewer"))
+            .await
+            .unwrap();
+        create(&ctx, api, &alice, &link_request(&seen, "viewer"))
+            .await
+            .unwrap();
+        let ask = async |query: LinkQuery| linked(&list(&ctx, api, &bob, &query).await.unwrap());
+
+        assert_eq!(
+            ask(many(&[&mine, &seen])).await,
+            [global(&mine).to_string()]
+        );
+        assert_eq!(
+            ask(many(&[&mine, &nowhere])).await,
+            [global(&mine).to_string()]
+        );
+        assert_eq!(ask(many(&[&seen])).await, ask(many(&[&nowhere])).await);
+        assert_eq!(ask(many(&[&seen])).await, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn many_objects_of_links_are_capped_and_alone() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let admin = fx.member(h, "admin").await;
+        let ctx = context(&fx, &[]);
+        let handle = handle(catalog(&[]));
+        let api = handle.get().unwrap();
+        let folders: Vec<ObjectRef> = (0..101).map(|_| folder()).collect();
+        let all: Vec<&ObjectRef> = folders.iter().collect();
+
+        assert!(list(&ctx, api, &admin, &many(&all[..100])).await.is_ok());
+        for refused in [
+            many(&all),
+            LinkQuery {
+                object: Some(folders[0].to_string()),
+                ..many(&all[..1])
+            },
+            LinkQuery {
+                mine: true,
+                ..many(&all[..1])
+            },
+            LinkQuery {
+                objects: Some("not-an-id".to_owned()),
+                ..LinkQuery::default()
+            },
+        ] {
+            let problem = list(&ctx, api, &admin, &refused).await.unwrap_err();
+            assert_eq!(problem.type_uri(), CoreProblem::Validation.type_uri());
+        }
     }
 
     #[tokio::test]

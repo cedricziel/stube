@@ -45,6 +45,7 @@ import 'package:stube_core/stube_core.dart';
 import 'import/composition_support.dart' show CompositionWire, Req;
 import 'import/other_engine_support.dart';
 import 'import/share_intake_support.dart' show FakeBridge, isRoot, lock, unlock;
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
@@ -60,6 +61,7 @@ final class _Net extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (countsNewAlbums(request)) return Future.value(noNewAlbums());
     if (request.url.path.startsWith('/api/')) return wire.send(request);
     return Future.value(http.StreamedResponse(const Stream.empty(), 404));
   }
@@ -126,6 +128,7 @@ void main() {
 
   late Phone phone;
   late AccountSession alex;
+  var countNewAlbums = true;
   late AccountSession bea;
   late FakeBridge bridge;
   late CompositionWire wire;
@@ -210,6 +213,7 @@ void main() {
   );
 
   Widget app({ShareImportSetup? shareImport}) => StubeApp(
+    countNewAlbums: countNewAlbums,
     httpClient: _Net(wire),
     openStorage: phone.open,
     secrets: phone.secrets,
@@ -262,6 +266,9 @@ void main() {
     http.Client? tokenClient,
     bool expired = false,
   }) async {
+    // A count of new albums asks for a token too; where a test times the token
+    // requests of the share, it is the only other asker.
+    countNewAlbums = tokenClient == null;
     platform(TargetPlatform.android);
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);

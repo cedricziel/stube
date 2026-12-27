@@ -81,14 +81,15 @@ it("copies a local ZIP inside the verified Files host", async () => {
     });
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     async function select() {
-      await button("Upload").tap();
+      await button("More").tap();
       await page.getByText("Preview Nextcloud folder", { exact: true }).tap();
       const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button("Choose ZIP").tap()]);
       await chooser.setFiles({ name: "Holiday.zip", mimeType: "application/zip", buffer: archive });
       await page.getByText("Holiday", { exact: true }).waitFor();
     }
     await select();
-    expect(server.requests.some((r) => r.method === "POST")).toBe(false);
+    // The list's permission check is a POST that sends nothing from the archive.
+    expect(server.requests.some((r) => r.method === "POST" && r.path !== "/api/v1/authz/check")).toBe(false);
     await button("Copy to private Home").tap();
     await button("Retry copy").waitFor();
     await page.reload();

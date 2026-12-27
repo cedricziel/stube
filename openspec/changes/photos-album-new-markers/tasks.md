@@ -18,4 +18,5 @@ Requires: photos-album-new-markers group 1
 
 Requires: photos-album-new-markers group 1
 
-- [ ] 3.1 The same in the Photos app and Hub; prove with widget tests in `clients/apps/photos`.
+- [x] 3.1 The same in the Photos app and Hub; prove with widget tests in `clients/apps/photos` (`album_new_marks_test.dart`) and `stube_photos` (`photos_native_module_test.dart`).
+- [x] 3.2 Mark new photos inside an album in both apps and read its detail once; prove with `album_new_marks_test.dart`.

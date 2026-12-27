@@ -132,9 +132,27 @@ On the web an album's tile and its sidebar row, for the member's own albums as f
 - **WHEN** the member saw the album's photos
 - **THEN** its row and the counts no longer include it
 
-### Requirement: The apps say what is new on an album
+### Requirement: The apps say what is new wherever albums are reached
 
-In the Photos app and Hub an album's tile, for the member's own albums as for shared ones, SHALL say "New" or how many photos are new, as part of its accessible name. Choosing an album to add to SHALL show no mark. The app SHALL mark an album seen, with the time it read the album before its photos, only once the photos are shown, and SHALL keep the mark when loading them or marking fails. With a server that does not say what is new, it SHALL show no mark and send nothing.
+In the Photos app and Hub an album's tile, for the member's own albums as for shared ones, SHALL say "New" or how many photos are new, as part of its accessible name. Choosing an album to add to SHALL show no mark. With a server that does not say what is new, it SHALL show no mark.
+
+#### Scenario: A tile
+
+- **WHEN** another person added three photos to an album the member sees
+- **THEN** its tile says "3 new"
+
+### Requirement: The apps count the albums with something new
+
+The "My albums" and "Shared with me" switches SHALL say how many of their albums have something new, and the Photos app's Albums destination and Hub's Albums button how many albums have, counting every page of both lists. The counts SHALL be read when the app opens, when it comes back and when an album list is read, and a failed read SHALL keep the last counts.
+
+#### Scenario: On the Library
+
+- **WHEN** one own and one shared album have something new and the member is on the Library
+- **THEN** the Albums entry says 2 new
+
+### Requirement: The apps mark an album seen
+
+The app SHALL mark an album seen, with the time it read the album before its photos, only once the photos are shown, and SHALL keep the mark when loading them or marking fails. With a server that does not say what is new, it SHALL send nothing.
 
 #### Scenario: Seen in the app
 
@@ -145,3 +163,27 @@ In the Photos app and Hub an album's tile, for the member's own albums as for sh
 
 - **WHEN** the member opens a marked album and its photos fail to load
 - **THEN** it is not marked seen and its tile keeps the mark
+
+### Requirement: The apps show what is new inside an album
+
+The Photos app and Hub SHALL mark new tiles, name them "new", and say "3 new" or "99+ new" after the header's counts for as long as the album stays open, sending back the first read's `totals.new_since` on each reread. For an album never opened they SHALL say "New" there and mark no tile. If `new_since` is refused they SHALL read without it and show no error.
+
+#### Scenario: A reread during the visit
+
+- **WHEN** the album was marked seen and its photos are read again while it is open
+- **THEN** the same photos stay marked
+
+#### Scenario: Opened for the first time
+
+- **WHEN** a member opens a shared album they never saw
+- **THEN** the header says "New" and no tile is marked
+
+### Requirement: Opening an album in the apps reads its detail once
+
+The apps SHALL read an album's detail once when they open it, for the page, for who sees it and for the seen time, and SHALL NOT wait for it before asking for photos. The seen time SHALL be no later than the read of the first photos.
+
+#### Scenario: A slow album read
+
+- **WHEN** the album's detail is slow to answer
+- **THEN** the photos show without it, and the album is marked seen once it answers
+

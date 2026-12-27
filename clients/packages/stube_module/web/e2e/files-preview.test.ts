@@ -10,7 +10,7 @@ import {
   SHELL_DIST,
   startBackend,
 } from "./backend.ts";
-import { filesHostPage, openFilesHost } from "./files-host.ts";
+import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 
 const WIDE = { width: 1024, height: 600 };
 
@@ -192,10 +192,24 @@ const state = () =>
     };
   });
 
-/** Moves down with the keyboard, which selects as it goes and scrolls the list. */
+/**
+ * Moves down with the keyboard, which selects as it goes and scrolls the list. One row a press,
+ * each waited for: the list drops the rows it has scrolled past, so a press too many cannot be
+ * seen and would never be undone.
+ */
 async function walkTo(name: string): Promise<void> {
+  const target = NOTES.findIndex((note) => note.name === name);
+  if (target < 0) throw new Error(`walkTo only walks the notes, not ${name}`);
   await option(NOTES[0]!.name).click();
-  while (!(await option(name).count())) await page.keyboard.press("PageDown");
+  for (const next of NOTES.slice(1, target + 1)) {
+    await page.keyboard.press("ArrowDown");
+    await expect
+      .poll(async () => (await state()).active, {
+        message: `ArrowDown should have reached ${next.name}`,
+        timeout: 10_000,
+      })
+      .toContain(next.name);
+  }
   await option(name).click();
 }
 
@@ -396,7 +410,7 @@ it("hub_downloads_folder_by_id", async () => {
   );
   page = host.page;
   await enterReports();
-  await page.getByRole("button", { name: "Details" }).tap();
+  await toolbar(page, "Details");
   await page.getByRole("button", { name: "Download ZIP" }).tap();
   await expect
     .poll(() =>
@@ -481,7 +495,7 @@ it.each(["member", "guest"])(
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
     if (member) {
-      await button("Details").tap();
+      await toolbar(page, "Details");
       await page.getByRole("combobox", { name: "Access" }).tap();
       await page.getByRole("option", { name: "Can edit" }).tap();
       await button("Share").tap();
@@ -489,8 +503,7 @@ it.each(["member", "guest"])(
       await button("Remove access").waitFor({ state: "detached" });
     } else {
       const requests = async () => {
-        await button("Upload").tap();
-        await page.getByRole("menuitem", { name: "File requests" }).tap();
+        await toolbar(page, "File requests");
       };
       await requests();
       await button("Create upload link").tap();
@@ -520,30 +533,35 @@ it.each(["member", "guest"])(
   },
 );
 
-it("Hub hides the folder audience when sharing is denied", async () => {
-  const api = world.api;
-  const calls: string[] = [];
-  world.api = (req) => {
-    const path = req.path.split("?")[0]!;
-    if (path === "/api/v1/authz/check")
-      return { body: { allowed: !askingToShareReports(req.body) } };
-    if (
-      path === "/api/v1/shares" ||
-      path === "/api/v1/share-links" ||
-      path === "/api/v1/household/members"
-    )
-      calls.push(path);
-    return api(req);
-  };
-  ({ page, errors } = await openFilesHost(browser, backend, PHONE));
-  await enterReports();
-  await page.getByRole("button", { name: "Details" }).tap();
-  await page
-    .getByText("Only people who can share this item see who has access.")
-    .waitFor();
-  expect(
-    await page.getByRole("button", { name: "Share", exact: true }).count(),
-  ).toBe(0);
-  expect(calls).toEqual([]);
-  expect(errors).toEqual([]);
-});
+it.each(["on the folder", "on the space too"])(
+  "Hub hides the folder audience when sharing is denied %s",
+  async (where) => {
+    const everywhere = where === "on the space too";
+    const api = world.api;
+    const calls: string[] = [];
+    world.api = (req) => {
+      const path = req.path.split("?")[0]!;
+      if (path === "/api/v1/authz/check")
+        return { body: { allowed: !(everywhere || askingToShareReports(req.body)) } };
+      // The list asks with `objects=` for who may share the space; Details asks about one `object=`.
+      if (
+        ((path === "/api/v1/shares" || path === "/api/v1/share-links") &&
+          (everywhere || req.path.includes("?object="))) ||
+        path === "/api/v1/household/members"
+      )
+        calls.push(req.path);
+      return api(req);
+    };
+    ({ page, errors } = await openFilesHost(browser, backend, PHONE));
+    await enterReports();
+    await toolbar(page, "Details");
+    await page
+      .getByText("Only people who can share this item see who has access.")
+      .waitFor();
+    expect(
+      await page.getByRole("button", { name: "Share", exact: true }).count(),
+    ).toBe(0);
+    expect(calls).toEqual([]);
+    expect(errors).toEqual([]);
+  },
+);

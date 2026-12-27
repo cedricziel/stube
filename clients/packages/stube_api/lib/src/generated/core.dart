@@ -405,6 +405,7 @@ class CoreApi {
   Future<LinksPage> listShareLinks({
     bool? mine,
     String? object,
+    String? objects,
     String? cursor,
     int? limit,
   }) => _client.get<LinksPage>(
@@ -412,6 +413,7 @@ class CoreApi {
     query: {
       'mine': mine?.toString(),
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -422,6 +424,7 @@ class CoreApi {
   Stream<LinkItem> listShareLinksAll({
     bool? mine,
     String? object,
+    String? objects,
     String? cursor,
     int? limit,
   }) => _client.pages(
@@ -429,6 +432,7 @@ class CoreApi {
     query: {
       'mine': mine?.toString(),
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -438,6 +442,7 @@ class CoreApi {
   /// listShares
   Future<SharesPage> listShares({
     String? object,
+    String? objects,
     String? subject,
     String? cursor,
     int? limit,
@@ -445,6 +450,7 @@ class CoreApi {
     '/api/v1/shares',
     query: {
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'subject': subject?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
@@ -455,6 +461,7 @@ class CoreApi {
   /// listShares, all pages.
   Stream<ShareItem> listSharesAll({
     String? object,
+    String? objects,
     String? subject,
     String? cursor,
     int? limit,
@@ -462,6 +469,7 @@ class CoreApi {
     '/api/v1/shares',
     query: {
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'subject': subject?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),

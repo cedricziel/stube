@@ -9,6 +9,9 @@ export class Formats {
   readonly #units: Intl.NumberFormat[];
   readonly #date: Intl.DateTimeFormat;
   readonly #list: Intl.ListFormat;
+  readonly #thisYear: Intl.DateTimeFormat;
+  readonly #anyYear: Intl.DateTimeFormat;
+  readonly #year: Intl.DateTimeFormat;
   readonly collator: Intl.Collator;
 
   constructor(locale: string, timeZone: string) {
@@ -27,6 +30,9 @@ export class Formats {
       timeZone,
     });
     this.#list = new Intl.ListFormat(locale);
+    this.#thisYear = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone });
+    this.#anyYear = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone });
+    this.#year = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone });
     this.collator = new Intl.Collator(locale, {
       numeric: true,
       sensitivity: "base",
@@ -54,9 +60,16 @@ export class Formats {
   date(iso: string): string {
     return this.#date.format(new Date(iso));
   }
+
+  /** The day alone, without the year while it is this one. */
+  day(iso: string, now = new Date()): string {
+    const at = new Date(iso);
+    const format = this.#year.format(at) === this.#year.format(now) ? this.#thisYear : this.#anyYear;
+    return format.format(at);
+  }
 }
 
-/** A short kind for the list's Kind column. */
+/** A short kind, as Details and a screen reader say it. */
 export function kindOf(node: FileNode): string {
   if (node.kind === "folder") return "Folder";
   const type = node.media_type ?? "";
@@ -78,7 +91,7 @@ export function iconOf(node: FileNode): IconName {
   return "file";
 }
 
-export type SortKey = "name" | "modified" | "size" | "kind";
+export type SortKey = "name" | "modified" | "size";
 
 /** Folders first, then by `key`; names break ties. */
 export function sortNodes(
@@ -87,13 +100,10 @@ export function sortNodes(
   descending: boolean,
   collator: Intl.Collator,
 ): FileNode[] {
-  // Each item's kind is worked out once, not in every comparison.
-  const kinds = key === "kind" ? new Map(nodes.map((n) => [n, kindOf(n)])) : null;
   const by = (a: FileNode, b: FileNode): number => {
     if (key === "modified")
       return Date.parse(a.modified_at) - Date.parse(b.modified_at);
     if (key === "size") return (a.size ?? 0) - (b.size ?? 0);
-    if (kinds) return collator.compare(kinds.get(a) ?? "", kinds.get(b) ?? "");
     return 0;
   };
   return [...nodes].sort((a, b) => {
@@ -123,3 +133,13 @@ export const crumbsOf = (
       ? { label: label(node) }
       : { label: label(node), href: href(node) },
   );
+
+/** What a folder holds, as a row says it; empty when the server gives no count. */
+export function holds(node: FileNode, showHidden: boolean): string {
+  if (!node.child_count) return "";
+  const { shown, hidden } = node.child_count;
+  const count = shown + (showHidden ? (hidden ?? 0) : 0);
+  if (count >= 1000) return "999+ items";
+  if (count === 0) return "Empty";
+  return count === 1 ? "1 item" : `${String(count)} items`;
+}
