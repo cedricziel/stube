@@ -50,7 +50,7 @@ it("reviews a scan on the touch host without sending the image, key or words", a
     });
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
-    await button("Upload").tap();
+    await button("More").tap();
     await page.getByText("Private bills", { exact: true }).tap();
     const requests: string[] = [];
     page.context().on("request", (request) => {

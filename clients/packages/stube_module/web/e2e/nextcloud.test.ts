@@ -81,7 +81,7 @@ it("copies a local ZIP inside the verified Files host", async () => {
     });
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     async function select() {
-      await button("Upload").tap();
+      await button("More").tap();
       await page.getByText("Preview Nextcloud folder", { exact: true }).tap();
       const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button("Choose ZIP").tap()]);
       await chooser.setFiles({ name: "Holiday.zip", mimeType: "application/zip", buffer: archive });

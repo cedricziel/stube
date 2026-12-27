@@ -34,7 +34,7 @@ it("inspects a real directory and leaves its contents intact", async () => {
   try {
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
-    await button("Upload").click();
+    await button("More").click();
     await page.getByText("Preview Nextcloud folder").click();
     await button("Choose folder").click();
     await expect

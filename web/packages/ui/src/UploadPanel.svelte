@@ -18,6 +18,8 @@
      * opens it.
      */
     collapsible?: boolean;
+    /** While files are on their way, the one line says how many and how far. */
+    progress?: boolean;
   }
 
   let {
@@ -28,6 +30,7 @@
     onpause,
     onclear,
     collapsible = false,
+    progress = false,
   }: Props = $props();
 
   const id = $props.id();
@@ -67,6 +70,8 @@
       0,
     ) / Math.max(1, counted),
   );
+  const active = $derived(rows.filter((row) => row.state === "active").length);
+  const sending = $derived(progress && active > 0);
   /** A short list shows what failed without scrolling to it. */
   const listed = $derived(
     collapsible
@@ -96,13 +101,23 @@
             }}
           >
             <span class="chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
-            Uploads <span class="count">{summary}</span>
+            {#if sending}
+              <span>Uploading {active} {active === 1 ? "file" : "files"}</span>
+              <span class="count">
+                {failed > 0 ? `${String(failed)} failed` : ""}
+              </span>
+            {:else}
+              Uploads <span class="count">{summary}</span>
+            {/if}
           </button>
         </h2>
         {#if rows.some((row) => row.state === "active")}
           <span class="overall">
             <ProgressBar label="All uploads" value={overall} />
           </span>
+          {#if progress}<span class="percent">
+              {Math.floor(overall * 100)}%
+            </span>{/if}
         {/if}
       {:else}
         <h2>Uploads</h2>
@@ -240,6 +255,11 @@
   .overall {
     flex: 0 1 12rem;
     display: grid;
+  }
+
+  .percent {
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
   }
 
   .visually-hidden {

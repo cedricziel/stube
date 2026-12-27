@@ -42,6 +42,8 @@
 
 <UploadPanel
   {rows}
+  collapsible
+  progress
   {paused}
   onpause={(pause) => {
     if (pause) queue.pause();

@@ -54,7 +54,6 @@
     ["name", "Name"],
     ["modified", "Modified"],
     ["size", "Size"],
-    ["kind", "Kind"],
   ];
 
   function ontap(event: MouseEvent): void {
@@ -181,20 +180,29 @@
         {...common}
         bind:selected
         bind:scrollTop
-        rowHeight={44}
+        rowHeight={48}
         {empty}
       >
         {#snippet row(item: FileNode)}
           <div class="row" data-node={item.id}>
             <span class="title">
-              <Icon name={iconOf(item)} />
-              <span class="name">{item.name}</span>
+              <span class="badge" data-tile={item.kind} aria-hidden="true">
+                <Icon name={iconOf(item)} />
+              </span>
+              <span class="names">
+                <span class="name">{item.name}</span>
+                <span class="under">
+                  {[formats.day(item.modified_at), formats.size(item.size)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </span>
             </span>
             <span class="meta modified">
               {formats.date(item.modified_at)}
             </span>
             <span class="meta size">{formats.size(item.size)}</span>
-            <span class="meta kind">{kindOf(item)}</span>
+            <span class="spoken">{kindOf(item)}</span>
           </div>
         {/snippet}
       </ListView>
@@ -241,7 +249,7 @@
   .header,
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 11rem 6rem 5rem;
+    grid-template-columns: minmax(0, 1fr) 11rem 6rem;
     gap: var(--space-3);
     align-items: center;
     padding-inline: var(--space-3);
@@ -281,8 +289,51 @@
   .title {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-3);
     min-inline-size: 0;
+  }
+
+  .badge {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: var(--space-8);
+    block-size: var(--space-8);
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+  }
+
+  .badge[data-tile="folder"] {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  /* On a selected row the soft accent is the row's: the tile stands out from it. */
+  :global([aria-selected="true"]) .badge {
+    background: var(--surface-raised);
+  }
+
+  .names {
+    display: grid;
+    min-inline-size: 0;
+  }
+
+  .under {
+    display: none;
+    overflow: hidden;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    white-space: nowrap;
+  }
+
+  .spoken {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .name {
@@ -334,16 +385,20 @@
     color: var(--accent-ink);
   }
 
-  /* Narrow lists keep the name and the size. */
+  /* A narrow list is one column, the date and size under the name. */
   @container items (inline-size < 480px) {
     .header,
     .row {
-      grid-template-columns: minmax(0, 1fr) 5rem;
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .modified,
-    .kind {
+    .size {
       display: none;
+    }
+
+    .under {
+      display: block;
     }
   }
 </style>

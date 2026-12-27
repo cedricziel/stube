@@ -22,7 +22,7 @@ Files SHALL ship one web UI bundle, embedded in the crate and served under `/ui/
 
 ### Requirement: Views
 
-The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Trash, and Mounts for household admins), a breadcrumb bar, folder contents as a sortable list (name, modified, size, kind) or a grid, a details panel (metadata, sharing, recent activity) and an upload queue, and SHALL render empty, loading, error and populated states. Errors SHALL be shown from the problem's `title` and `detail`, keyed by its `type`.
+The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Trash, and Mounts for household admins), a breadcrumb bar, folder contents as a sortable list (name, modified, size) or a grid, a details panel (metadata, sharing, recent activity) and an upload queue, and SHALL render empty, loading, error and populated states. Errors SHALL be shown from the problem's `title` and `detail`, keyed by its `type`.
 
 #### Scenario: Shared with me
 
