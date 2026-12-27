@@ -78,7 +78,7 @@ To stop seeing an album, open it, choose **More actions** (⋮), then **Leave al
 
 ### Add to a shared album
 
-If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
+If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library (on a narrow screen it is under **More**) and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
 
 Each added photo and video says who added it. You can remove what you added: open it, then **More actions** (⋮) and **Remove from album**. The owner can remove anything. The photo stays in the library of the person who added it. If you change to **Can view**, what you added stays and you can still remove it.
 
