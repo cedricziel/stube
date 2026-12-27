@@ -21,4 +21,4 @@ Requires: files-web-frame group 1
 
 Requires: files-web-frame group 1, files-web-frame group 3
 
-- [ ] 4.1 Amend this change with what the list says about access, only to people who may share, then build it; prove with the failing tests that amendment names.
+- [ ] 4.1 The Shared column, the line above the list and their refresh after changes in Details; prove with `shared-column.test.ts`.
