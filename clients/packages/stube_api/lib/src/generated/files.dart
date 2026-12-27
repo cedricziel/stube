@@ -240,6 +240,15 @@ class FilesApi {
   Future<void> statNode({required String id}) =>
       _client.get<void>('/api/files/v1/nodes/${id}');
 
+  /// stopSyncPairing
+  Future<SyncPairingStop> stopSyncPairing({
+    required String id,
+    required String pairing,
+  }) => _client.post<SyncPairingStop>(
+    '/api/files/v1/folders/${id}/sync-pairings/${pairing}/stop',
+    decode: (json) => SyncPairingStop.fromJson(json as Map<String, dynamic>),
+  );
+
   /// trashNode
   Future<void> trashNode({required String id}) =>
       _client.delete<void>('/api/files/v1/nodes/${id}');

@@ -4696,6 +4696,16 @@ final class SyncPairingContactStopped extends SyncPairingContact {
   Map<String, dynamic> toJson() => {'kind': 'stopped'};
 }
 
+class SyncPairingStop {
+  const SyncPairingStop({required this.state});
+
+  factory SyncPairingStop.fromJson(Map<String, dynamic> json) =>
+      SyncPairingStop(state: json['state'] as String);
+
+  final String state;
+  Map<String, dynamic> toJson() => {'state': state};
+}
+
 class SyncPairings {
   const SyncPairings({required this.items});
 

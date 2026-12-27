@@ -321,3 +321,6 @@ async fn pairings_hidden_from_shared_editor_and_other_home() {
     }
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[path = "sync_pairings/stop.rs"]
+mod stop;

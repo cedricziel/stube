@@ -48,7 +48,7 @@ fn missing() -> Problem {
 
 pub(crate) enum Access {
     View,
-    Transfer,
+    Edit,
     Observe,
 }
 

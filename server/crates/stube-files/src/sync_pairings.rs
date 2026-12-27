@@ -1,5 +1,7 @@
 //! `ParityExemption` for POST contact. Only a user client can report its own
 //! pairing or acknowledge detach. Agents must never attest to either event.
+pub(crate) mod stop;
+
 use crate::sync_report::{Access, authorize};
 use axum::{
     Extension, Json,
@@ -184,7 +186,7 @@ async fn read(
 ) -> Result<SyncPairings, Problem> {
     let mut tx = ctx.begin(&TxScope::from_principal(p)?).await?;
     let access = if pairing.is_some() {
-        Access::Transfer
+        Access::Edit
     } else {
         Access::View
     };
@@ -306,15 +308,16 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         .build()
 }
 
+fn target(value: &Value, kind: &str) -> Result<Uuid, Problem> {
+    value
+        .as_str()
+        .and_then(|id| id.parse::<GlobalId>().ok())
+        .filter(|id| id.module() == "files" && id.type_name() == kind)
+        .map(|id| id.uuid())
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+}
+
 pub(crate) async fn call(ctx: &ModuleCtx, p: &Principal, args: Value) -> Result<Value, Problem> {
-    let target = |value: &Value, kind: &str| {
-        value
-            .as_str()
-            .and_then(|id| id.parse::<GlobalId>().ok())
-            .filter(|id| id.module() == "files" && id.type_name() == kind)
-            .map(|id| id.uuid())
-            .ok_or_else(|| Problem::core(CoreProblem::NotFound))
-    };
     let folder = target(&args["id"], "folder")?;
     let pairing = args
         .get("pairing")
