@@ -1,4 +1,4 @@
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -284,8 +284,8 @@ async fn extract(
         // A HEIF container says the size it displays (its own rotation included, which
         // libvips applies while decoding); any other raster says its stored size, which an
         // EXIF orientation of 5 to 8 turns.
-        crate::meta::heif::display_size(&original).or_else(|| {
-            raster_dimensions(&original).map(|(width, height)| {
+        stube_image_size::heif::display_size(&original).or_else(|| {
+            stube_image_size::raster_size(&original).map(|(width, height)| {
                 if resolved
                     .orientation
                     .is_some_and(|orientation| (5..=8).contains(&orientation))
@@ -477,14 +477,6 @@ async fn extract(
         .map_err(|_| retry("lease-lost"))?;
     tx.commit().await.map_err(|_| retry("database"))?;
     Ok(())
-}
-
-fn raster_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()
 }
 
 pub(crate) async fn collect(
