@@ -118,3 +118,26 @@ Where Download is offered, it SHALL stay in the selection bar rather than move t
 
 - **WHEN** Download is chosen for selected photos on a phone
 - **THEN** its message appears below the bar and the grid has not moved
+
+### Requirement: The top of an album
+
+The web album page SHALL open with a wide cover carrying the album's title, and one line with the date range and the number of photos and videos once all of the album is loaded. The cover is about 256 px high; at 480 px and below it is 200 px high and the people stand under it. Text on the cover SHALL keep a contrast of at least 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
+
+#### Scenario: A shared album
+
+- **WHEN** its owner opens an album of 2 photos and 1 video, all loaded, that other people can view
+- **THEN** the cover shows the title, the dates, "2 photos, 1 video" and their initials
+
+#### Scenario: More to come
+
+- **WHEN** the album has further pages that are not loaded
+- **THEN** no count and no date range is said
+
+### Requirement: Who an album is shared with
+
+The cover SHALL name the other people who can view the album, with up to four initials and a count of the rest, only to a person the server tells who they are.
+
+#### Scenario: A person who is not told the audience
+
+- **WHEN** someone who may only view the album opens it
+- **THEN** no one else is named on the cover

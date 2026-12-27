@@ -109,7 +109,7 @@
     /** The photos are on screen: after the first page, and when others added more to them. */
     onshown?: () => void;
     /** How many photos are listed, once the first page is in and whenever that changes. */
-    oncount?: (count: number) => void;
+    oncount?: (items: readonly TimelineAsset[], whole: boolean) => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
     oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
@@ -121,7 +121,7 @@
   let more: "idle" | "loading" | "error" = $state("idle");
   let moreProblem: ProblemError | null = $state(null);
   $effect(() => {
-    if (status === "ready") oncount?.(items.length);
+    if (status === "ready") oncount?.(items, nextCursor === null);
   });
   let moreArea: HTMLElement | undefined = $state();
   let box: HTMLElement | undefined = $state();
