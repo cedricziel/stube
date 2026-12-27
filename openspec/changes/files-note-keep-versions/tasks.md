@@ -1,0 +1,23 @@
+# Tasks
+
+## 1. Keep a blob on the household's account
+
+- [ ] 1.1 Start with `keep_charges_the_household_and_grants_no_claim`. Add `Blobs::keep` with a denying default and its WIT mapping.
+
+## 2. Keep every save of a note
+
+- [ ] 2.1 Start with `every_note_save_is_kept`. Add the migration and append instead of replacing for notes, over REST and WebDAV.
+- [ ] 2.2 Start with `note_versions_survive_moves_and_go_with_the_file`, `a_full_quota_refuses_the_note_save` and `a_note_keeps_the_save_it_had_before_the_update`. Cover trash, move, copy, purge and member departure.
+
+## 3. List and restore
+
+- [ ] 3.1 Start with `note_versions_page_and_restore`, `shared_note_versions_deny_viewers_and_outsiders` and `home_versions_stay_private_in_a_shared_folder`. Page the REST route, apply the audience rule, keep restore working for every editor. Run `make api-client`.
+- [ ] 3.2 Start with `note_versions_rest_mcp_parity`. Page `files_versions` with denied variants.
+
+## 4. Saving by rename
+
+- [ ] 4.1 Start with `an_overwriting_move_keeps_the_notes_versions`.
+
+## 5. Details
+
+- [ ] 5.1 Start with the web tests `lists_every_version_of_a_note` and `restores_a_chosen_version`. Extend the history section, load it lazily, measure the bundle, update the guides.

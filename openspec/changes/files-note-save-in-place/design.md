@@ -28,6 +28,5 @@ No schema change, so no migration. No new CloudEvents:
 
 ## Risks
 
-Version history keeps one previous save, only for files in a Home, readable by
-that Home's owner. Notes in other spaces have no earlier version after a save.
-This change does not widen history.
+A save replaces the text, so this change ships together with
+`files-note-keep-versions`, which keeps every earlier save of a note.

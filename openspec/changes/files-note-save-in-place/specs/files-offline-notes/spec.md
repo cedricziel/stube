@@ -12,7 +12,7 @@ draft through offline editing, **Resume note** and the locked device copy.
 - **WHEN** a member edits `Trip.md`, chooses Save note, edits again and saves again
 - **THEN** both saves replace `Trip.md`, no other file appears and the editor stays on it
 - **AND** unchanged text cannot be saved, and replacing content with identical bytes and no new metadata creates no new version
-- **AND** in a Home the owner can restore the previous version
+- **AND** the earlier text stays restorable (`files-note-versions`)
 
 #### Scenario: Someone else changed the note
 

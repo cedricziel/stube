@@ -10,6 +10,8 @@ Someone saves a blank document over yesterday's budget. Trash cannot help becaus
 - Let the Home owner restore it in place after a warning about current recipients. Restoring again reverses that decision.
 - Defer longer history, external storage, shared spaces, previous-version downloads and bulk recovery. Server backups remain essential.
 
+Markdown notes keep every version instead: see `files-note-keep-versions`.
+
 ## Capabilities
 
 ### New Capabilities
