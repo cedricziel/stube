@@ -36,12 +36,14 @@
 
   const useZip = $derived(!!ctx.objects.save || !picker.showDirectoryPicker);
   let input: HTMLInputElement | undefined = $state();
+  let fromZip = $state(false);
   async function choose(archive?: File) {
     if (busy || ctx.signal.aborted) return;
     const run = AbortSignal.any([ctx.signal, controller.signal]);
     busy = true;
     failed = false;
     result = null;
+    fromZip = !!archive;
     try {
       const root = archive
         ? await (
@@ -132,6 +134,17 @@
   {onclose}
 >
   <div class="summary">
+    <input
+      bind:this={input}
+      hidden
+      type="file"
+      accept="application/zip"
+      onchange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) void choose(file);
+      }}
+    />
     {#if busy}
       <ProgressBar label="Reading local folder" />
       <p role="status">Reading local folder…</p>
@@ -155,7 +168,7 @@
             Copy stopped. {reason}
           </p>
           <p>
-            Closing keeps earlier copies. Reselect the same {useZip
+            Closing keeps earlier copies. Reselect the same {fromZip
               ? "ZIP"
               : "folder"} and destination to resume.
           </p>
@@ -195,6 +208,10 @@
         <p>
           Includes the selected folder. Available space in Stube is unknown.
         </p>
+        {#if !fromZip}<p>
+            The browser leaves some names out without listing them, such as
+            desktop.ini or names with : or ?. Compare the counts with Nextcloud.
+          </p>{/if}
         {#if result.gaps.length}<strong>
             Excluded ({result.gaps.length})
           </strong>{/if}
@@ -238,25 +255,15 @@
           The ZIP and its contents must each fit in 64 MiB with at most 1,000
           entries.
         </p>
-        <input
-          bind:this={input}
-          hidden
-          type="file"
-          accept="application/zip"
-          onchange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void choose(file);
-          }}
-        />
       {:else}
         <p>
           Choose one folder synced by Nextcloud on this device. Make it
-          available offline first.
+          available offline first. A ZIP downloaded from Nextcloud, up to 64 MiB,
+          keeps names that a browser can’t read from a folder.
         </p>
       {/if}
       {#if failed}<p role="alert">
-          {useZip
+          {fromZip
             ? "Couldn’t read this ZIP. Check access and choose a smaller, unencrypted archive with one folder and no links."
             : "Couldn’t read this folder. Check folder access and try again."}
         </p>{/if}
@@ -287,6 +294,11 @@
         {resume ? "Resume copy" : "Retry copy"}
       </Button>
     {:else if !busy && !trial}
+      {#if !useZip}
+        <Button variant="secondary" onclick={() => input?.click()}>
+          Choose ZIP
+        </Button>
+      {/if}
       {#if !result}
         <Button
           variant="primary"

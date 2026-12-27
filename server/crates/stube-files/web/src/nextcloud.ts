@@ -37,6 +37,10 @@ export function supported(name: string) {
   );
 }
 
+// The desktop client's own records, which it never uploads.
+const clientFile =
+  /^\.(?:(?:_?sync_[0-9a-f]+|csync_journal)\.db(?:-wal|-shm)?|(?:next|own)cloudsync\.log)$/i;
+
 export async function inspect(
   root: Directory,
   signal: AbortSignal,
@@ -80,6 +84,8 @@ export async function inspect(
         result.gaps.push(`${child} — unsupported name or depth`);
       } else if (counts.get(key(entry.name)) !== 1) {
         result.gaps.push(`${child} — name conflict`);
+      } else if (entry.kind === "file" && clientFile.test(entry.name)) {
+        result.gaps.push(`${child} — Nextcloud client file`);
       } else if (entry.kind === "directory") {
         pending.push({ dir: entry, path: child, depth: depth + 1 });
       } else {

@@ -97,6 +97,28 @@ it("previews a synced folder locally", async () => {
   unchanged();
 });
 
+it("leaves the Nextcloud client's own files behind", async () => {
+  // The desktop client keeps these beside a synced folder and never uploads
+  // them. A running client keeps rewriting the journal.
+  const client = [
+    ".sync_f7f3e208455c.db",
+    ".sync_f7f3e208455c.db-wal",
+    ".sync_f7f3e208455c.db-shm",
+    "._sync_f7f3e208455c.db",
+    ".csync_journal.db",
+    ".nextcloudsync.log",
+    ".owncloudsync.log",
+  ].map(file);
+  await preview(() =>
+    Promise.resolve(
+      directory("Holiday", ...client, file(".sync_notes.txt"), file("Photo")),
+    ),
+  );
+  await ui.findByText("2 files · 1 folder · 6 bytes");
+  expect(ui.getAllByText(/Nextcloud client file/)).toHaveLength(client.length);
+  for (const entry of client) expect(entry.getFile).not.toHaveBeenCalled();
+});
+
 it("refuses partial root listings", async () => {
   const unchanged = await preview(() => Promise.resolve(denied("Private")));
   await ui.findByText(/Check folder access/);
