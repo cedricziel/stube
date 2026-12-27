@@ -16,8 +16,7 @@ const _readAt = '2026-03-04T05:06:07.000Z';
 const _png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
 
-String _id(int n) =>
-    'stube:photos:album:00000000-0000-7000-8000-00000000000$n';
+String _id(int n) => 'stube:photos:album:00000000-0000-7000-8000-00000000000$n';
 
 /// The server with albums of Bea's own, as [albums] describes them.
 class _Home {
