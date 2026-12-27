@@ -146,6 +146,11 @@ A confirmed import SHALL land in the person's own home space and join no album u
 - **WHEN** an album shared with the person lists them as `contributor`
 - **THEN** it is offered and marked "Shared with you", and the warning names who sees it when the album tells them and says its owner can share it with more people later
 
+#### Scenario: The warning is where the album was chosen
+
+- **WHEN** the person chooses an album in a list longer than the screen
+- **THEN** its warning and the "I understand" box appear directly under that album and are scrolled into view, and a screen reader reads them next
+
 #### Scenario: Only viewing is not offered
 
 - **WHEN** an album shared with the person lists them as `viewer`, at selection or at execution

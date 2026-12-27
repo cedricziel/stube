@@ -129,3 +129,4 @@ Requires: photos-share-import groups 4, 5
 Requires: photos-share-import group 4
 
 - [x] 9.1 The share sheet also offers albums shared with the person where they may add, marks them "Shared with you" and names who sees them; phone-album backup keeps to own albums; tests `a shared album the person may add to is writable`, `of an album shared with the person come from the album`, `names_who_sees_an_album_shared_with_the_person`, `an album shared with the person is not one of theirs`.
+- [x] 9.2 The warning of a chosen album and its box sit directly under that album and are scrolled into view, on the sheet and when choosing another album; test `album_warning_place_test.dart`.

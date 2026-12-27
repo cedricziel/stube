@@ -39,7 +39,6 @@ final class _Albums implements AlbumList, AlbumAudiences {
   @override
   Future<List<AlbumListing>> list() async => [
     const AlbumListing(id: 'a-1', role: 'owner', name: 'Sample trip'),
-    const AlbumListing(id: 'a-2', role: 'owner', name: 'Sample garden'),
     if (withShared)
       const AlbumListing(
         id: 'a-3',
@@ -47,6 +46,7 @@ final class _Albums implements AlbumList, AlbumAudiences {
         shared: true,
         name: 'Sample picnic',
       ),
+    const AlbumListing(id: 'a-2', role: 'owner', name: 'Sample garden'),
   ];
 
   @override
