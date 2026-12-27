@@ -18,6 +18,55 @@ http.Response _grant(String? path) => http.Response(
 );
 
 void main() {
+  for (final upload in [false, true]) {
+    testWidgets(
+      'abort delayed headers during ${upload ? "upload" : "redemption"}',
+      (tester) async {
+        final headers = Completer<http.StreamedResponse>();
+        var aborted = false;
+        var cancelled = false;
+        final body = StreamController<List<int>>(
+          onCancel: () => cancelled = true,
+        );
+        final client = MockClient.streaming((request, _) async {
+          if (upload && request.url.path != _path) {
+            return http.StreamedResponse(
+              Stream.value(_grant(_path).bodyBytes),
+              200,
+            );
+          }
+          if (request case http.Abortable(:final abortTrigger?)) {
+            unawaited(
+              abortTrigger.then((_) {
+                aborted = true;
+              }),
+            );
+          }
+          return headers.future;
+        });
+        Object? failure;
+        Future<void> run() async {
+          try {
+            final grant = await GuestRequest.parse(_link)!.open(client);
+            if (upload) await grant.prepare('form.pdf', [1])();
+          } on GuestFailure catch (error) {
+            failure = error;
+          }
+        }
+
+        unawaited(run());
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 30));
+        expect(failure, upload ? GuestFailure.uncertain : GuestFailure.closed);
+        expect(aborted, isTrue);
+        headers.complete(http.StreamedResponse(body.stream, 200));
+        await tester.pump();
+        expect(cancelled, isTrue);
+        unawaited(body.close());
+      },
+    );
+  }
+
   for (final scenario in ['rejected', 'idle', 'oversized', 'trickling']) {
     testWidgets('release redemption response ($scenario)', (tester) async {
       var cancelled = false;

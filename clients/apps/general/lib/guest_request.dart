@@ -37,12 +37,15 @@ final class GuestRequest {
 
   /// Redeem through a dedicated anonymous client after origin confirmation.
   Future<GuestGrant> open(http.Client client) async {
-    final request =
-        http.Request('POST', Uri.parse('$origin/api/v1/share-links/redeem'))
-          ..headers['content-type'] = 'application/json'
-          ..body = jsonEncode({'token': _token});
     try {
-      final response = await _post(client, request);
+      final response = await _post(
+        client,
+        Uri.parse('$origin/api/v1/share-links/redeem'),
+        (request) {
+          request.headers['content-type'] = 'application/json';
+          request.body = jsonEncode({'token': _token});
+        },
+      );
       if (response.statusCode != 200) {
         response.stream.listen(null).cancel().ignore();
         throw GuestFailure.closed;
@@ -86,10 +89,28 @@ Future<List<int>> _readGrant(Stream<List<int>> body) async {
   }
 }
 
-Future<http.StreamedResponse> _post(http.Client client, http.Request request) =>
-    client
-        .send(request..followRedirects = false)
-        .timeout(const Duration(seconds: 30));
+Future<http.StreamedResponse> _post(
+  http.Client client,
+  Uri url,
+  void Function(http.Request) configure,
+) {
+  final abort = Completer<void>();
+  final request = http.AbortableRequest('POST', url, abortTrigger: abort.future)
+    ..followRedirects = false;
+  configure(request);
+  final pending = client.send(request);
+  return pending.timeout(
+    const Duration(seconds: 30),
+    onTimeout: () {
+      abort.complete();
+      // A transport can still deliver headers after cancellation.
+      pending
+          .then((response) => response.stream.listen(null).cancel())
+          .ignore();
+      throw TimeoutException('No response');
+    },
+  );
+}
 
 /// One upload-only authorization, with no access to the member session.
 final class GuestGrant {
@@ -110,16 +131,16 @@ final class GuestGrant {
     final snapshot = List<int>.unmodifiable(bytes);
     final url = _target.replace(queryParameters: {'name': name});
     return () async {
-      final request = http.Request('POST', url)
-        ..headers.addAll({
-          'authorization': 'Bearer $_bearer',
-          'content-type': 'application/octet-stream',
-          'idempotency-key': key,
-        })
-        ..bodyBytes = snapshot;
       final int status;
       try {
-        final response = await _post(_client, request);
+        final response = await _post(_client, url, (request) {
+          request.headers.addAll({
+            'authorization': 'Bearer $_bearer',
+            'content-type': 'application/octet-stream',
+            'idempotency-key': key,
+          });
+          request.bodyBytes = snapshot;
+        });
         status = response.statusCode;
         await response.stream.listen(null).cancel();
       } catch (_) {
