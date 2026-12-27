@@ -1,0 +1,24 @@
+# Tasks
+
+One group per PR in order. Start with the named failing tests. Run focused checks, verify and required CI on each PR.
+
+## 1. Distinguish two reported Macs
+
+- [ ] 1.1 Fail `pairings_two_macs_one_home`, `contact_replay_preserves_time`, `contact_rejects_local_details_and_agents` and `pairings_hidden_from_shared_editor_and_other_home`. Add isolated storage, contact and list through Files, document the observation exemption and prove GET and files_sync_pairings parity including stale and missing rows. Update stube-module and regenerate with make api-client. This lets the owner identify separate observations.
+
+## 2. Record a stop for exactly one pairing
+
+- [ ] 2.1 Fail `stop_rest_mcp_same_target`, `unapproved_stop_denied`, `stop_replay_rechecks_membership_and_edit` and `late_register_cannot_undo_stop`. Add keyed stop and approved tool replay. Race contact against stop and prove another pairing and session survive. Regenerate with make api-client, update affected consumers and run make api-check. This unblocks a durable request while a Mac is away.
+
+## 3. Preserve Mac work through interruption
+
+- [ ] 3.1 Fail `binding_code_survives_restart`, `stop_recovery_without_space_blocks_resume`, `offline_stop_retries_ack_after_restart` and `old_ack_cannot_stop_new_pairing`. Bind registration and pending recovery to the local account, household and binding. Reuse local Stop and keep unsent drafts. This unblocks safe disconnect before enabling registration.
+
+## 4. Honor the request in Mac Hub
+
+- [ ] 4.1 Fail `mac_reconnect_stop_before_download`, `check_now_missing_registration`, `stop_between_chunks_blocks_publish`, `lost_contact_reply_needs_fresh_read` and `revoked_grant_never_resumes`. Gate manual, foreground, reconnect and reviewed transfers, including existing bindings. Show the code and recovery state in Offline folder. Run native and Dart regressions including disabled or older servers.
+
+## 5. Finish from web and Apple Hub
+
+- [ ] 5.1 Fail `two_mac_codes_age_independently`, `cancel_or_stop_only_selected_mac`, `lost_stop_reply_reloads_without_resend` and `denied_or_switched_home_clears_rows` in Files web. Reuse folder details in embedded Files. Fail `hub_files_stop_without_handoff` at compact and wide sizes with denied access and large text. Update stube-ui and member guidance.
+- [ ] 5.2 Fail `closed_mac_stop_then_reconnect_keeps_both_drafts` against a disposable gateway. Record synthetic REST, MCP, web and Hub results and remaining physical Mac, iPhone and iPad proof on #1824. Check Finder copies, offline restart, revoked access and the unaffected second Mac. Run focused Rust, web, Dart and native tests, make check-dart-visuals, make spec-check, make check, the verify skill and every applicable required CI check.
