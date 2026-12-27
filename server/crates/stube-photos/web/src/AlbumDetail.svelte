@@ -28,6 +28,7 @@
     withNews,
     type AlbumDetail as AlbumDetailData,
     type AlbumTotals,
+    canUseAlbums,
   } from "./albums.ts";
 
   /**
@@ -389,7 +390,13 @@
     {/if}
     <!-- Last, so that it moves none of the buttons when the photos arrive. -->
     {#if status === "ready" && album && listed.length > 0 && offersDownload(ctx)}
-      <Download {api} {signal} target={{ album: album.id }} locale={ctx.session.locale} />
+      <Download
+        {api}
+        {signal}
+        target={{ album: album.id }}
+        label="Download album"
+        locale={ctx.session.locale}
+      />
     {/if}
   </div>
   {#if status === "loading"}
@@ -490,6 +497,9 @@
           void reread();
         }}
         canSetCover={album.role === "owner"}
+        canAdd={canUseAlbums(ctx.session)}
+        canDownload={offersDownload(ctx)}
+        locale={ctx.session.locale}
         albumRevision={album.revision}
         onrefresh={reread}
         oncovered={covered}

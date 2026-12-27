@@ -109,13 +109,13 @@ it("web_review_opens_only_confirmed_album", async () => {
   }
   expect(app.ctx.calls.navigate).toEqual([]);
   await press("Open album");
-  await action("Download");
+  await action("Download album");
   expect(app.reads()).toBe(2);
   expect(app.ctx.calls.navigate).toEqual([{ path: albumPath(target.id), replace: false }]);
   expect(app.detailRequests()).toEqual(Array(2).fill("/api/photos/v1/albums/" + target.id.slice(-36)));
   expect(app.plans).toEqual([]);
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
-  await press("Download");
+  await press("Download album");
   await screen.findByText("That is no longer available.");
   expect(app.plans).toEqual([{ album: target.id }]);
   expect(click).not.toHaveBeenCalled();
@@ -129,10 +129,10 @@ it("web_confirmed_album_zip_matches_selection", async () => {
   });
   await press(review);
   await press("Open album");
-  await action("Download");
+  await action("Download album");
   expect(app.plans).toEqual([]);
   expect(handedOff).toEqual([]);
-  await press("Download");
+  await press("Download album");
   await press("Didn't start? Try again");
   await screen.findByText("That is no longer available.");
   expect(app.plans).toEqual([{ album: target.id }, { album: target.id }]);

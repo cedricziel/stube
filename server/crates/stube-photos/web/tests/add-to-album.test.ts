@@ -78,7 +78,7 @@ describe("Adding to an album", () => {
     await waitFor(() => {
       expect(ondone).toHaveBeenCalledTimes(1);
     });
-    expect(ondone).toHaveBeenCalledWith("Added 3 photos.");
+    expect(ondone).toHaveBeenCalledWith("Added 3 photos.", []);
     expect(screen.queryByRole("dialog", { name: "Add to album" })).toBeNull();
     expect(sent).toHaveLength(1);
     expect(sent[0]?.path).toBe(`/api/photos/v1/albums/${albumId(2)}/assets`);
@@ -223,8 +223,7 @@ describe("Adding to an album", () => {
 
     await waitFor(() => {
       expect(ondone).toHaveBeenCalledWith(
-        "Added 1 photo. 1 photo was already in the album. 2 photos couldn't be added.",
-      );
+        "Added 1 photo. 1 photo was already in the album. 2 photos couldn't be added.", [asset(2), asset(3)]);
     });
   });
 
@@ -272,7 +271,7 @@ describe("Adding to an album", () => {
     await press("Retry");
 
     await waitFor(() => {
-      expect(ondone).toHaveBeenCalledWith("Added 3 photos.");
+      expect(ondone).toHaveBeenCalledWith("Added 3 photos.", []);
     });
     expect(creates).toHaveLength(1);
     expect(sent).toHaveLength(2);

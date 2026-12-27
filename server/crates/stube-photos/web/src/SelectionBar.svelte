@@ -8,6 +8,8 @@
     readonly onselect: () => void;
     readonly loading?: boolean;
     readonly disabled?: boolean;
+    /** The id of the words that say why it is disabled. */
+    readonly describedby?: string | undefined;
     /** A main action: it stays in the bar until all others are in "More". */
     readonly keep?: boolean;
     /** Set for an action that is a state, such as a month that is all chosen. */
@@ -141,6 +143,7 @@
     loading={action.loading ?? false}
     disabled={action.disabled}
     aria-pressed={action.pressed}
+    aria-describedby={action.describedby}
     onclick={action.onselect}>{action.label}</Button
   >
 {/snippet}
