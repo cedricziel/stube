@@ -16,9 +16,11 @@ import 'upload.dart';
 String digest(List<int> bytes) => (Blake3Hasher()..update(bytes)).finalizeHex();
 
 /// Exclude hidden editor state, path separators and confusing display names.
-bool safeName(String name) =>
+bool safeName(String name, {bool allowHidden = false}) =>
     name.isNotEmpty &&
-    !name.startsWith('.') &&
+    name != '.' &&
+    name != '..' &&
+    (allowHidden || !name.startsWith('.')) &&
     name.trim() == name &&
     !RegExp(r'[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufffd]')
         .hasMatch(name);
@@ -157,6 +159,33 @@ final class DesktopFolder {
     final result = await choices(_client, guard: _check);
     _check();
     return result.where((node) => safeName(node.name)).toList();
+  }
+
+  /// Read every page of a folder for a one-time recursive copy.
+  Future<List<FilesNode>> contents(String folder) async {
+    _check();
+    final items = await children(
+      FilesBackupClient(_client),
+      folder,
+      guard: _check,
+    );
+    _check();
+    return items;
+  }
+
+  /// Stream a managed original without the offline editor's size limit.
+  Stream<List<int>> original(FilesNode node) async* {
+    _check();
+    if (!node.managed || node.kind != 'file') {
+      throw ArgumentError('Expected managed file');
+    }
+    final stream = await _client.getStream(
+      '/api/files/v1/files/${node.id.split(':').last}/content',
+    );
+    await for (final chunk in stream) {
+      _check();
+      yield chunk;
+    }
   }
 
   /// Bind a single Send to the displayed copy and a fresh Home listing.
