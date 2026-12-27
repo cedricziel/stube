@@ -474,9 +474,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return;
     }
     final origin = widget.session.server.origin;
-    final url = origin.replace(
-      pathSegments: ['app', ...Uri.parse(path).pathSegments],
-    );
+    // The whole link, with any query or fragment a module puts in it.
+    final url = origin.resolve('/app$path');
     if (path.startsWith('/$_filesId/') && widget.loadHostPage != null) {
       final error = await _filesLinkOpener(
         isCurrent: current,
@@ -1668,6 +1667,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           return outcome;
         }
     }
+    // A switch that did not happen leaves this household, and no load follows to bring its
+    // notices back.
+    if (outcome != HouseholdSwitch.switched) _startNotices();
     _resumePendingCheck();
     // Resume any missed foreground refresh against the household that is active now.
     if (outcome == HouseholdSwitch.switched || _refreshPending.value) {

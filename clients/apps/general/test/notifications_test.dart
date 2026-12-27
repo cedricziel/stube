@@ -26,6 +26,7 @@ void main() {
   late AccountSession session;
   late AccountSessions sessions;
   late FakeNotices notices;
+  final launched = <Uri>[];
   var now = DateTime(2026, 3, 20);
 
   setUp(() async {
@@ -52,6 +53,7 @@ void main() {
     session = signedIn.session;
     sessions = signedIn.sessions;
     notices = FakeNotices();
+    launched.clear();
     now = DateTime(2026, 3, 20);
   });
 
@@ -79,6 +81,10 @@ void main() {
           }) => notices,
           now: () => now,
           loadHostPage: assets == null ? null : () async => assets!,
+          openInBrowser: (url) async {
+            launched.add(url);
+            return true;
+          },
           onSignInAgain: () {},
           onSignedOut: (_, _) {},
         ),
@@ -319,5 +325,55 @@ void main() {
     await openList(tester, 'Notifications');
     expect(find.text('1 new photos'), findsNothing);
     expect(find.text('No notifications'), findsOneWidget);
+  });
+
+  testWidgets('a_failed_household_switch_keeps_the_bell', (tester) async {
+    households.exchangeRefusal = (
+      status: 503,
+      error: 'temporarily_unavailable',
+    );
+    notices.unread = 1;
+    await open(tester);
+    await waitFor(tester, bell('Notifications, 1 unread'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Settings'),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Household'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StubeSheet),
+        matching: find.text('Cabin'),
+      ),
+    );
+    await settle(tester, done: () => households.exchanges.isNotEmpty);
+    await settle(tester);
+    expect(households.exchanges, [cabinId]);
+    expect(bell('Notifications, 1 unread'), findsOneWidget);
+  });
+
+  testWidgets('the_browser_keeps_the_whole_link', (tester) async {
+    const event = 'stube:calendar:event:$albumUuid';
+    households.objects[homeId]![event] = objectSummary(
+      event,
+      type: 'calendar/event',
+      deepLink: '/calendar/event/$event?at=2026-03-01#notes',
+    );
+    notices
+      ..items = [notice(1, subject: event)]
+      ..unread = 1;
+    await open(tester);
+    await openList(tester, 'Notifications, 1 unread');
+    await tester.tap(find.text('1 new photos'));
+    await settle(tester, done: () => launched.isNotEmpty);
+    expect(launched.single.path, endsWith('/$event'));
+    expect(launched.single.query, 'at=2026-03-01');
+    expect(launched.single.fragment, 'notes');
+    expect(launched.single.path, startsWith('/app/calendar/event/'));
+    expect(launched.single.host, 'home.example.org');
   });
 }

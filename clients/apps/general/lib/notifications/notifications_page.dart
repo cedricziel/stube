@@ -115,13 +115,19 @@ class _NotificationsPageState extends State<NotificationsPage> {
       }
       return StubeProblemView(
         problem: problem,
-        onRetry: () => unawaited(controller.load()),
+        onRetry: () => unawaited(controller.retry()),
       );
     }
     return Column(
       children: [
         if (problem != null)
-          StubeOfflineBanner(onRetry: () => unawaited(controller.load())),
+          _Stale(
+            // True whether the phone is offline or the server said no.
+            message: controller.failedOnMore
+                ? "Couldn't load more notifications."
+                : "Couldn't refresh. This list may be out of date.",
+            onRetry: () => unawaited(controller.retry()),
+          ),
         Expanded(
           child: items.isEmpty
               ? const StubeEmptyState(icon: 'bell', title: 'No notifications')
@@ -146,6 +152,32 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// Why the list on screen is not all there is, with a way to try again.
+class _Stale extends StatelessWidget {
+  const _Stale({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.error(message: message),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
     );
   }
 }
