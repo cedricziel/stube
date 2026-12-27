@@ -343,6 +343,8 @@ fn core_migration_sources() -> Vec<migrate::MigrationSource> {
         stube_blobs::migrations(),
         stube_thumbnails::migrations(),
         stube_mcp::migrations(),
+        // After identity: `send` reads `core.memberships`.
+        stube_notify::migrations(),
     ]
 }
 
