@@ -14,6 +14,8 @@ Offer removal by the viewer's role in the roster, not the one the page opened wi
 
 Leaving uses the same route with the own id. The server ends every sign-in for that household, Hub's included, so Hub signs out after the confirmed reply and cannot switch households in place as the web app does. The only owner is told why instead of being offered the action.
 
+Signing out uses the rule and words of web Admin, including the unticked choice about app passwords and access tokens. It is not offered for service accounts, which never sign in. The confirmation comes first. The first request uses the current session, so a recent sign-in opens no browser. Only `step-up-required` starts one, and only once per confirmation. The roster is read again before every request. After a lost reply the roster cannot show whether the person was signed out, so Hub says they may still be signed in, also when the retry is then cancelled.
+
 ### A fresh sign-in serves one action and replaces nothing
 
 The fresh tokens do not become the app's session. Replacing it would revoke the old grant, and with it the module pages handed over from it, so uploads running there would stop. It would also leave the app with recent authentication for longer than the one action. So the step-up keeps its access token in memory for that action, then revokes its grant. The stored refresh token, the account record and the token lock are never touched.
