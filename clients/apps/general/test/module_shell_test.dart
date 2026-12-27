@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
@@ -281,6 +284,67 @@ void main() {
       expect(inBar('Music'), findsNothing);
     },
   );
+
+  testWidgets('quick_resume_rechecks_after_cancelled_lookup', (tester) async {
+    final lookup = Completer<void>();
+    var calls = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('dev.stube.general/offline'),
+      (call) async {
+        calls++;
+        await lookup.future;
+        return null;
+      },
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await open(tester);
+    expect(calls, 1);
+    await backgroundAndBack(tester);
+    expect(calls, 1);
+    lookup.complete();
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('foreground_checks_paired_folder_outside_settings', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.stube.general/offline'),
+      (call) async {
+        calls.add(call.method);
+        return null;
+      },
+    );
+    Future<void> online() async {
+      await messenger.handlePlatformMessage(
+        'dev.stube.general/reconnect',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('online'),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open(tester);
+    final initial = calls.length;
+    await backgroundAndBack(tester);
+    expect(calls.length, initial + 1);
+    await online();
+    expect(calls.length, initial + 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await online();
+    expect(calls.length, initial + 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await online();
+    expect(calls.length, initial + 3);
+    expect(calls, everyElement('current'));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('mac_offline_folder_opens_from_settings', (tester) async {
     await open(tester);

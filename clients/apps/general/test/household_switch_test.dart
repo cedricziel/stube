@@ -499,6 +499,59 @@ void main() {
     expect(find.text('Files'), findsNothing);
   });
 
+  for (final scenario in ['switched', 'refused', 'queued_resume']) {
+    testWidgets('resume_during_switch_checks_settled_home_$scenario', (
+      tester,
+    ) async {
+      final refused = scenario != 'switched';
+      final lookup = scenario == 'queued_resume' ? Completer<void>() : null;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final homes = <String?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('dev.stube.general/offline'),
+        (call) async {
+          homes.add(session.tokens.household);
+          await lookup?.future;
+          return null;
+        },
+      );
+      await open(tester);
+      await openSettings(tester);
+      final gate = server.holdExchange = Completer<void>();
+      await openChooser(tester);
+      homes.clear();
+      void resume() {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      }
+
+      if (lookup != null) resume();
+      if (refused) server.members.remove(cabinId);
+      await choose(tester, 'Cabin');
+      await settleOrFail(
+        tester,
+        done: () => find.text('Switching to Cabin…').evaluate().isNotEmpty,
+        what: 'switch',
+      );
+      if (lookup == null) resume();
+      await tester.pump();
+      expect(homes, isEmpty);
+      gate.complete();
+      await settleOrFail(
+        tester,
+        done: () => find.text('Switching to Cabin…').evaluate().isEmpty,
+        what: 'settled switch',
+      );
+      lookup?.complete();
+      await tester.pumpAndSettle();
+      expect(homes, [refused ? homeId : cabinId]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
   testWidgets('the_old_household_is_hidden_while_the_switch_runs', (
     tester,
   ) async {
