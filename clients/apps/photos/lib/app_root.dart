@@ -2711,6 +2711,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
   /// the save runs.
+  ///
+  /// After a new sign-in of an account that is not on screen the order is the other way round:
+  /// it is saved as the chosen one before it is shown, so closing the app once it shows does not
+  /// lose the choice.
   Future<void> _openAccount(
     AccountSession session, {
     int? turn,
@@ -2724,7 +2728,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (_saving && turn == null) {
       return;
     }
-    _saving = true;
+    // Signing in again for the account on screen changes nothing about which one opens next.
+    final onScreen = switch (_page) {
+      _SignedIn(session: final shown) => shown.record.accountKey == key,
+      _ => false,
+    };
+    final saveFirst = reauthenticated && !onScreen;
     if (reauthenticated) {
       _authenticatedThisRun.add(key);
       _suppressedAccounts = {..._suppressedAccounts}..remove(key);
@@ -2739,9 +2748,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       for (final account in _signedOutAccounts)
         if (account.accountKey != session.record.accountKey) account,
     ];
-    setState(() => _page = _signedIn(session));
-    _publishShareSnapshot();
-    _hideSignInNotice();
+    if (saveFirst) {
+      // The sign-in step stays on screen while the choice is saved, with its button held.
+      _setSaving(true);
+    } else {
+      _saving = true;
+      setState(() => _page = _signedIn(session));
+      _publishShareSnapshot();
+      _hideSignInNotice();
+    }
     final store = _services!.selection;
     var saved = true;
     try {
@@ -2756,17 +2771,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     } finally {
       _setSaving(false);
     }
-    if (!saved) {
+    if (saveFirst || !saved) {
       _show(
         turn,
         _signedIn(
           session,
-          notice:
-              "Signed in. This phone couldn't save which account to open next "
-              'time.',
+          notice: saved
+              ? null
+              : "Signed in. This phone couldn't save which account to open next "
+                    'time.',
         ),
       );
-    } else if (reauthenticated) {
+    }
+    if (saved && reauthenticated) {
       // A genuine new sign-in may have released an authentication failure that kept this
       // account's import work waiting: the gate is asked again, and the work resumes only if it
       // is clean and every ordinary condition of a resume holds.

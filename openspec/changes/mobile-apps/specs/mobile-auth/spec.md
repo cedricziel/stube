@@ -438,7 +438,12 @@ A pending server that no saved server names, and a selected account that restore
 
 ### Requirement: The last explicit action wins
 
-Every explicit action (Try again, Open, a different address, Don't follow) SHALL end what an earlier action started: a restore or save that finishes late SHALL show nothing. Opening an account SHALL show it at once and save the choice after that; when the save fails the account stays open and a quiet notice says the phone could not remember the choice.
+Every explicit action (Try again, Open, a different address, Don't follow) SHALL end what an earlier action started: a restore or save that finishes late SHALL show nothing. Opening an account SHALL show it at once and save the choice after that. After a new sign-in of an account that is not on screen, Photos SHALL save it as the chosen one before showing it. When a save fails the account opens or stays open and a quiet notice says the phone could not remember the choice.
+
+#### Scenario: The app is closed right after signing in
+
+- **WHEN** a sign-in succeeded and the signed-in screen shows
+- **THEN** the selection file already names that account
 
 #### Scenario: Late result after a newer choice
 

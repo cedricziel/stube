@@ -260,50 +260,50 @@ void main() {
       });
     }
 
-    testWidgets(
-      'the_screen_shows_the_account_before_the_selection_is_written',
-      (tester) async {
-        final writeStarted = Completer<void>();
-        final allowWrite = Completer<void>();
-        await c.followHomeWithDan(tester);
-        await signCarlOut(tester);
-        await c.pumpApp(
-          tester,
-          write: (file, contents) async {
-            final selection = jsonDecode(contents) as Map<String, Object?>;
-            if (selection['account'] == c.alexKey.toString()) {
-              if (!writeStarted.isCompleted) writeStarted.complete();
-              await allowWrite.future;
-            }
-            await writeSelectionFile(file, contents);
-          },
-        );
-        final gate = await c.keeping(tester);
+    testWidgets('the_account_is_saved_as_chosen_before_it_shows', (
+      tester,
+    ) async {
+      final writeStarted = Completer<void>();
+      final allowWrite = Completer<void>();
+      await c.followHomeWithDan(tester);
+      await signCarlOut(tester);
+      await c.pumpApp(
+        tester,
+        write: (file, contents) async {
+          final selection = jsonDecode(contents) as Map<String, Object?>;
+          if (selection['account'] == c.alexKey.toString()) {
+            if (!writeStarted.isCompleted) writeStarted.complete();
+            await allowWrite.future;
+          }
+          await writeSelectionFile(file, contents);
+        },
+      );
+      final gate = await c.keeping(tester);
 
-        // A failure before the end must not leave the held sign-in or write waiting.
-        try {
-          gate.complete();
-          await settleOrFail(
-            tester,
-            done: () => signedInAs('Alex') && writeStarted.isCompleted,
-            what: 'Alex on screen and the selection write started',
-          );
-          // The write replaces the file atomically and is held before it starts, so the file
-          // still holds what it did.
-          expect(c.selection['account'], c.carlKey.toString(), reason: 'held');
-        } finally {
-          if (!gate.isCompleted) gate.complete();
-          if (!allowWrite.isCompleted) allowWrite.complete();
-        }
-
+      // A failure before the end must not leave the held sign-in or write waiting.
+      try {
+        gate.complete();
         await settleOrFail(
           tester,
-          done: () => c.selection['account'] == c.alexKey.toString(),
-          what: 'the selection file to name Alex',
+          done: () => writeStarted.isCompleted,
+          what: 'the selection write to start',
         );
-        expect(c.selection['account'], c.alexKey.toString());
-      },
-    );
+        expect(signedInAs('Alex'), isFalse, reason: 'not saved yet');
+        // The write replaces the file atomically and is held before it starts, so the file
+        // still holds what it did.
+        expect(c.selection['account'], c.carlKey.toString(), reason: 'held');
+      } finally {
+        if (!gate.isCompleted) gate.complete();
+        if (!allowWrite.isCompleted) allowWrite.complete();
+      }
+
+      await settleOrFail(
+        tester,
+        done: () => signedInAs('Alex'),
+        what: 'Alex on screen',
+      );
+      expect(c.selection['account'], c.alexKey.toString());
+    });
 
     testWidgets('works_again_once_the_sign_in_is_over', (tester) async {
       await c.followHomeWithDan(tester);
@@ -360,17 +360,10 @@ void main() {
       expect(c.sessions.adopted, ['$home $subject']);
 
       gate.complete();
-      await settle(tester, done: () => signedInAs('Alex'));
-      await tester.pump();
-      for (var i = 0; i < 80 && !writeStarted.isCompleted; i++) {
-        await real(
-          tester,
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-        await tester.pump();
-      }
+      await settle(tester, done: () => writeStarted.isCompleted);
       expect(writeStarted.isCompleted, isTrue);
-      expect(signedInAs('Alex'), isTrue);
+      expect(signedInAs('Alex'), isFalse, reason: 'not saved yet');
+      expect(await pressBack(tester), isEmpty, reason: 'held while it saves');
       expect(c.selectionFile.existsSync(), selectionExisted);
       if (selectionBefore != null) {
         expect(c.selectionFile.readAsStringSync(), selectionBefore);
@@ -386,6 +379,8 @@ void main() {
       }
       expect(writeFinished.isCompleted, isTrue);
       expect(c.selection['account'], c.alexKey.toString());
+      await settle(tester, done: () => signedInAs('Alex'));
+      expect(signedInAs('Alex'), isTrue);
     });
 
     testWidgets('first_run_system_back_is_held_while_a_server_is_added', (
