@@ -16,7 +16,7 @@ A wide Files window SHALL show the path with its last part bold and, in a folder
 
 ### Requirement: Rows that can be told apart
 
-A list row SHALL be 48 px with a 32 px tile: a folder on the accent colour, else an icon for the file's type. A wide list SHALL show Name, Modified and Size; a folder's size is left empty. A screen reader SHALL still hear name, kind, size and date.
+A list row SHALL be 48 px with a 32 px tile: a folder on the accent colour, else an icon for the file's type. A wide list SHALL show Name, Modified and Size; a folder shows what it holds there. A screen reader SHALL still hear name, kind, size and date.
 
 #### Scenario: Selecting
 
@@ -59,3 +59,31 @@ A list narrower than 560 px, and so every list in a window below that width, SHA
 
 - **WHEN** a person presses "+"
 - **THEN** they can make a folder or upload files or a folder
+
+### Requirement: The listing counts what a folder holds
+
+A folder listing SHALL give each folder in it `child_count`: `shown` and `hidden`, its live entries without and with a leading dot, the trash left out, each stopping at 1000 for 1000 or more. No count SHALL cover anything the caller cannot open. An empty folder of an external mount SHALL have none.
+
+#### Scenario: A shared subfolder
+
+- **WHEN** a person may view only a subfolder
+- **THEN** they get counts for the folders in it and none for its parent
+
+#### Scenario: A mount not read yet
+
+- **WHEN** an external folder has no entries
+- **THEN** it has no `child_count`
+
+### Requirement: A row says what a folder holds
+
+A folder's row SHALL say "Empty", "1 item", "128 items" or, from 1000, "999+ items", in the Size column and after the date under the name. Hidden entries SHALL count only for a person who shows them.
+
+#### Scenario: A folder with files
+
+- **WHEN** a person lists a folder holding a folder with 128 entries
+- **THEN** its row says "128 items"
+
+#### Scenario: Back up
+
+- **WHEN** a person adds to a folder and goes back up
+- **THEN** the row gives the new number

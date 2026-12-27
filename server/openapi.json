@@ -5839,6 +5839,7 @@
     },
     "/api/files/v1/folders/{id}/children": {
       "get": {
+        "description": "The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`.",
         "operationId": "listFolderChildren",
         "parameters": [
           {

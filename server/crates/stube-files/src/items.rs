@@ -41,6 +41,23 @@ pub struct NodeItem {
     pub blake3: Option<String>,
     /// Whether the bytes are readable now (an unavailable mount is not).
     pub available: bool,
+    /// What a folder holds; only a folder listing sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_count: Option<ChildCount>,
+}
+
+/// The live entries of a folder, each number stopping at [`ChildCount::CAP`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ChildCount {
+    /// Entries whose name does not start with a dot.
+    pub shown: u32,
+    /// Entries whose name starts with a dot.
+    pub hidden: u32,
+}
+
+impl ChildCount {
+    /// A number this high means "this many or more".
+    pub const CAP: u32 = 1000;
 }
 
 /// The columns of one node row, in the order every query selects them.
@@ -119,6 +136,7 @@ impl NodeItem {
             origin,
             blake3: blob_hash.as_deref().map(hex),
             available: true,
+            child_count: None,
         })
     }
 
