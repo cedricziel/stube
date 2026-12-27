@@ -405,6 +405,7 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 
 - **WHEN** the person has opened a folder or a file inside Files on a device without a system Back
 - **THEN** Hub's top bar shows Back, which returns to the previous view and is gone at the first one
+- **AND** Files' own step from a folder to its parent reads Up a folder, so it does not pose as a second Back
 
 ### Requirement: Send a photo copy from Hub
 

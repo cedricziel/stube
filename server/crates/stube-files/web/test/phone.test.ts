@@ -116,6 +116,32 @@ describe("Phone layout", () => {
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
   });
 
+  // The app's bar has its own Back, so Files' control to the parent must not look like it.
+  it("in_the_app_the_way_to_the_parent_is_up_not_back", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      route: `/folder/${DOCS.id}`,
+      save: vi.fn(),
+      api: {
+        ...SPACES,
+        ...folder(ROOT, [DOCS]),
+        ...folder(DOCS, [node(fileId(9), "tax.pdf")], [ROOT]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+
+    await listOf(el, fileId(9));
+    expect(el.querySelector('button[aria-label="Back"]')).toBeNull();
+    const up = el.querySelector<HTMLButtonElement>(
+      'button[aria-label="Up a folder"]',
+    );
+    if (!up) throw new Error("no Up a folder");
+    fireEvent.click(up);
+    expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
+  });
+
   it("overlapping_presses_cannot_reopen_old_note_actions", async () => {
     const el = document.createElement("div");
     document.body.append(el);

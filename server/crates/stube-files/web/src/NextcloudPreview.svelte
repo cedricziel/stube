@@ -160,22 +160,26 @@
               : "folder"} and destination to resume.
           </p>
         {/if}
-        <ul>
-          {#each trial.rows as row, index (row.path)}
-            <li>
-              <bdi>{row.path || trial.name}</bdi> — {index < count
-                ? "Verified"
-                : index === count
-                  ? copying
-                    ? "Checking"
-                    : "Unverified"
-                  : "Remaining"}
-            </li>
-          {/each}
-          {#each result?.gaps ?? [] as gap, index (index)}<li>
-              <bdi>{gap}</bdi>
-            </li>{/each}
-        </ul>
+        <!-- Folded, or a large folder's rows push Stop and Retry out of view. -->
+        <details>
+          <summary>Progress by item</summary>
+          <ul>
+            {#each trial.rows as row, index (row.path)}
+              <li>
+                <bdi>{row.path || trial.name}</bdi> — {index < count
+                  ? "Verified"
+                  : index === count
+                    ? copying
+                      ? "Checking"
+                      : "Unverified"
+                    : "Remaining"}
+              </li>
+            {/each}
+            {#each result?.gaps ?? [] as gap, index (index)}<li>
+                <bdi>{gap}</bdi>
+              </li>{/each}
+          </ul>
+        </details>
       {/if}
       {#if !complete && !copying && trial.progress}
         <Button variant="quiet" onclick={() => void discard()}>

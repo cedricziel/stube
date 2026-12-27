@@ -92,6 +92,11 @@ it("copies a local ZIP inside the verified Files host", async () => {
     expect(server.requests.some((r) => r.method === "POST" && r.path !== "/api/v1/authz/check")).toBe(false);
     await button("Copy to private Home").tap();
     await button("Retry copy").waitFor();
+    // A large folder has hundreds of rows: folded, they leave Stop and Retry in view.
+    const row = page.getByRole("listitem").filter({ hasText: "One.txt" });
+    expect(await row.isVisible()).toBe(false);
+    await page.getByText("Progress by item").tap();
+    await row.waitFor();
     await page.reload();
     await select();
     await button("Copy to private Home").tap();

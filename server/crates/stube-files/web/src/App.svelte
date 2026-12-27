@@ -1619,8 +1619,14 @@
     <header class="bar" hidden={searching !== null}>
       <div class="location">
         {#if canGoBack}
+          <!-- The app's bar has its own Back, so here the way to the parent says where it goes. -->
+          {@const up = !details && typeof ctx.objects.save === "function"}
           <span class="back">
-            <IconButton label="Back" icon="chevron-left" onclick={back} />
+            <IconButton
+              label={up ? "Up a folder" : "Back"}
+              icon={up ? "chevron-up" : "chevron-left"}
+              onclick={back}
+            />
           </span>
         {/if}
         <div class="trail">

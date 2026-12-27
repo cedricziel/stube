@@ -172,6 +172,11 @@ General’s verified Files window SHALL accept a single Nextcloud folder ZIP via
 - **WHEN** a signed-in member chooses a ZIP containing one directory with a file and an empty child
 - **THEN** the app shows the folder, known size, exclusions and children before consent, and can verify the same private copy from the Files listing available to REST and files_list
 
+#### Scenario: A folder with many items
+
+- **WHEN** a folder of hundreds of items is being copied or verified
+- **THEN** the counts, Stop and Retry copy stay in view, and the progress of each item is closed until the member opens it
+
 #### Scenario: Invalid archive or denied picker
 
 - **WHEN** selection is cancelled, local access is denied or the ZIP contains an unsafe path, multiple roots, unsupported entries, corrupt bytes or exceeds a limit
