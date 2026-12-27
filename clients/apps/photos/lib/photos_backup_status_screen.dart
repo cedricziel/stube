@@ -387,8 +387,7 @@ class _Headline extends StatelessWidget {
       if (start is BackupStartUnknown) return nothing;
       return what == null
           ? 'Everything was backed up at the last backup'
-          : '$what ${what == 'Your selected albums' ? 'were' : 'was'} backed up '
-                'at the last backup';
+          : '$what were backed up at the last backup';
     }
     if (selection != null && start is! BackupStartUnknown) {
       return _selectionHeadline(selection!, start);
