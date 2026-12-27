@@ -1410,6 +1410,19 @@ void main() {
       expect(library.opened, ['p3/photo', 'p1/photo']);
       expect(linkedNames(), unorderedEquals(['IMG_3.jpg', 'IMG_1.jpg']));
     });
+
+    test('videos_turned_on_later_pick_up_the_older_ones', () async {
+      policy = const BackupPolicy(includeVideos: false);
+      library.assetList = [photo(3), video(2)];
+      await runOnce();
+
+      policy = const BackupPolicy();
+      final later = await runOnce();
+
+      expect((later.uploaded, later.stopReason), (1, null));
+      expect(linkedNames(), hasLength(2));
+      expect(await status('v2', 'video'), 'done');
+    });
   });
 
   group('the folder', () {

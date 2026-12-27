@@ -38,9 +38,13 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.now = DateTime.now,
     this.restore,
     this.destination,
+    this.rules,
     this.range = const PhotosBackupRange(),
     super.key,
   });
+
+  /// Where the backup saves to and when it runs, below the lists; none by default.
+  final Widget? rules;
 
   /// What the backup takes of the library; null when that cannot be told, which claims
   /// nothing.
@@ -105,6 +109,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 notRecorded: notRecorded,
                 counting: counting,
                 restore: restore,
+                rules: rules,
                 destination: destination,
                 range: range,
                 // What only the person can end, the next automatic backup does not either.
@@ -129,7 +134,10 @@ class _Body extends StatelessWidget {
     required this.restore,
     required this.destination,
     required this.range,
+    required this.rules,
   });
+
+  final Widget? rules;
 
   final RestoreNotice? restore;
   final String? destination;
@@ -313,6 +321,7 @@ class _Body extends StatelessWidget {
                   ),
                 ),
             ],
+            if (rules case final rules?) SliverToBoxAdapter(child: rules),
             SliverPadding(padding: EdgeInsets.only(bottom: tokens.space6)),
           ],
         ),
@@ -378,8 +387,7 @@ class _Headline extends StatelessWidget {
       if (start is BackupStartUnknown) return nothing;
       return what == null
           ? 'Everything was backed up at the last backup'
-          : '$what ${what == 'Your selected albums' ? 'were' : 'was'} backed up '
-                'at the last backup';
+          : '$what were backed up at the last backup';
     }
     if (selection != null && start is! BackupStartUnknown) {
       return _selectionHeadline(selection!, start);

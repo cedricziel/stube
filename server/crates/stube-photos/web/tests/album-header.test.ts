@@ -46,7 +46,7 @@ describe("The album's header", () => {
     show({ title: "Summer" }, items);
 
     await waitFor(() => {
-      expect(header()?.textContent).toMatch(/Jul 12\s–\s14, 2026 · 2 photos, 1 video/);
+      expect(header()?.textContent).toMatch(/Jul\s12\s–\u2060\s14,\s2026\s·\s2\sphotos, 1\svideo/);
     });
     expect(within(theHeader()).getByRole("heading", { level: 1, name: "Summer" })).not.toBeNull();
     expect(header()?.querySelector("img")?.getAttribute("src")).toContain(`0001/thumbnail/preview`);
@@ -62,7 +62,7 @@ describe("The album's header", () => {
 
     await waitFor(() => {
       expect(header()?.textContent).toMatch(
-        /Dec 30, 2025\s–\sJul 14, 2026 · 4,200 photos, 3 videos/,
+        /Dec\s30,\s2025\s–\u2060\sJul\s14,\s2026\s·\s4,200\sphotos, 3\svideos/,
       );
     });
   });
@@ -71,7 +71,7 @@ describe("The album's header", () => {
     show({}, items, "next");
 
     await screen.findByRole("button", { name: "Show more photos" });
-    expect(header()?.textContent).not.toMatch(/\d+ (photo|video|item)/);
+    expect(header()?.textContent).not.toMatch(/\d+\s(photo|video|item)/);
     expect(header()?.querySelector("[data-album-contents]")).not.toBeNull();
   });
 
@@ -116,6 +116,6 @@ describe("The dates of a very large album", () => {
   it("are_found_without_passing_every_day_as_an_argument", () => {
     const many = Array.from({ length: 200_000 }, () => ({ kind: "photo" as const, taken_local: "2026-07-12 10:00:00.0" }));
 
-    expect(contentsLine(many, "en-US")).toBe("Jul 12, 2026 · 200,000 photos");
+    expect(contentsLine(many, "en-US")).toBe("Jul\u00a012,\u00a02026\u00a0· 200,000\u00a0photos");
   });
 });

@@ -14,7 +14,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
-import 'package:photos/backup/backup_policy.dart' show NetworkLink;
+import 'package:photos/backup/backup_policy.dart' show CellularUse, NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/current_household.dart';
@@ -447,6 +447,63 @@ void main() {
     });
   });
 
+  pageTest(
+    'videos turned on are not called backed up before they are counted',
+    (tester) async {
+      w.source.items = [
+        ...w.source.items,
+        LibraryAsset(
+          localId: 'v',
+          kind: LibraryKind.video,
+          originalName: 'v.mp4',
+          modifiedAt: DateTime(2027, 1, 1),
+          takenAt: DateTime(2027, 1, 1),
+        ),
+      ];
+      final backup = w.makeBackup();
+      await tester.runAsync(() async {
+        await w.register(backup);
+        await writeBackupRules(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+          cellular: CellularUse.never,
+          onlyWhileCharging: false,
+          includeVideos: false,
+        );
+      });
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      final include = find.widgetWithText(SwitchListTile, 'Include videos');
+      await untilShown(
+        tester,
+        find.textContaining('Videos are not backed up'),
+        'the finished run',
+      );
+      await tester.ensureVisible(include);
+      await tester.pumpAndSettle();
+
+      await tester.tap(include);
+      // Every frame until the video is sent or counted as open: none may claim everything.
+      for (var turn = 0; turn < 400 && !w.filed().contains('v.mp4'); turn++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+        if (w.filed().contains('v.mp4')) {
+          break;
+        }
+        expect(find.text('All backed up'), findsNothing, reason: 'turn $turn');
+        // Nor that the last backup, which left videos out, took everything.
+        expect(
+          find.textContaining('Everything was'),
+          findsNothing,
+          reason: 'turn $turn',
+        );
+      }
+    },
+  );
+
   group('what the last run did not see', () {
     LibraryAsset newPhoto(String id) => LibraryAsset(
       localId: id,
@@ -703,7 +760,10 @@ void main() {
         'New photos are backed up by themselves',
       );
       final stops = find.textContaining('stops when you leave Photos');
-      final automatic = find.byType(SwitchListTile);
+      final automatic = find.descendant(
+        of: find.byType(AutomaticBackupSwitchTile),
+        matching: find.byType(SwitchListTile),
+      );
 
       Future<PhotosBackup> open(
         WidgetTester tester,
@@ -890,22 +950,15 @@ void main() {
       await tester.tap(_backUpNow);
       await until(tester, () => w.source.reached!.isCompleted, 'the run');
 
-      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
-      await untilShown(
-        tester,
-        find.text('Only while charging'),
-        'the settings',
-      );
-      await tester.tap(find.text('Only while charging'));
+      await untilShown(tester, find.text('Only while charging'), 'the rules');
+      await tester.ensureVisible(find.text('Only while charging'));
       await tester.pump();
       // Nothing can start once the run has ended.
       w.household = 'stube:core:household:01a26f42-0000-7000-8000-000000000000';
-      await tester.tap(
-        find.byKey(const ValueKey('photos-backup-settings-save')),
-      );
+      await tester.tap(find.text('Only while charging'));
+      await tester.pump();
       read.complete();
       await until(tester, () => !backup.busy, 'the run to end');
-      await tester.pageBack();
 
       await untilShown(
         tester,

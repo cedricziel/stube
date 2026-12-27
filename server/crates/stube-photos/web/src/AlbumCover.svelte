@@ -189,4 +189,8 @@
   .narrow .cover {
     min-height: calc(var(--space-10) * 5);
   }
+  /* The line takes two here; kept from the start, the title does not move when it arrives. */
+  .narrow p {
+    min-height: 2lh;
+  }
 </style>

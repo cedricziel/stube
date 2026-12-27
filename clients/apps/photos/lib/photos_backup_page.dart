@@ -21,6 +21,7 @@ import 'phone_reports.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
+import 'photos_backup_rules.dart';
 import 'photos_backup_settings_page.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
@@ -84,6 +85,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   BackupStart _start = const BackupStartUnknown();
   PhotosBackupSelection? _selection;
   int? _notRecorded;
+
+  // The choice was changed and nothing is counted under it yet: what the card would say of the
+  // last backup was true of the old one.
+  var _ruleChanged = false;
   var _counting = false;
   var _countRead = 0;
   String? _deviceId;
@@ -97,6 +102,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   DeviceConditions? _conditions;
   var _readingConditions = false;
   PhotosBackupRange? _range;
+  String? _folder;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
@@ -256,6 +262,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final range = await widget.backup?.range();
     if (!mounted || read != _setupRead || generation != _generation) return;
     setState(() {
+      // With the new choice on screen, the count taken under the old one is not.
+      _forgetCount();
       _range = range;
       _pending = pending;
       _start = start;
@@ -356,15 +364,28 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   }
 
   /// Counts what no run has looked at. Nothing is claimed while it does.
+  bool get _canCount =>
+      _ledger != null && _deviceId != null && widget.backup != null;
+
+  /// Drops the count, and any still being taken, to be taken again. Inside a `setState`.
+  void _forgetCount() {
+    _countRead++;
+    _notRecorded = null;
+    _counting = _canCount;
+  }
+
+  /// The choice is being changed, or was.
+  void _choiceChanged() => setState(() {
+    _forgetCount();
+    _ruleChanged = true;
+  });
+
   Future<void> _count() async {
-    final read = ++_countRead;
+    setState(_forgetCount);
+    final read = _countRead;
     final ledger = _ledger;
     final deviceId = _deviceId;
     final can = ledger != null && deviceId != null && widget.backup != null;
-    setState(() {
-      _notRecorded = null;
-      _counting = can;
-    });
     if (!can) return;
     bool over() => !mounted || read != _countRead;
     final count = await widget.backup?.notRecorded(
@@ -376,6 +397,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     setState(() {
       _notRecorded = count;
       _counting = false;
+      if (count != null) _ruleChanged = false;
     });
     await _noteResentDone();
   }
@@ -430,6 +452,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _restore = null;
     _heldUp = const [];
     _checkingRestore = false;
+    final folder = found is BackupEnrolled
+        ? await _folderName(found.ledger, found.deviceId)
+        : null;
     // Read before anything is shown, so that a pending check is never missed.
     await _readRestore();
     if (!mounted || generation != _generation) {
@@ -439,6 +464,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     setState(() {
       _found = found;
       _range = range;
+      _folder = folder;
       _pending = pending;
       _start = start;
       _selection = selection;
@@ -460,6 +486,18 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         PendingContinueFound(:final setup) => setup,
         _ => null,
       };
+    } on Object {
+      return null;
+    }
+  }
+
+  static Future<String?> _folderName(
+    BackupLedger ledger,
+    String deviceId,
+  ) async {
+    try {
+      final devices = await ledger.devices();
+      return devices.where((d) => d.id == deviceId).firstOrNull?.name;
     } on Object {
       return null;
     }
@@ -675,8 +713,25 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
         destination: _destination,
+        // Not before the setup is finished, and not while backup is off.
+        rules: _settings == null || _pending != null || _off
+            ? null
+            : PhotosBackupRules(
+                key: ObjectKey(_settings),
+                settings: _settings!,
+                folder: _folder,
+                onChanging: _choiceChanged,
+                onChanged: () {
+                  _choiceChanged();
+                  unawaited(_readSetup());
+                },
+              ),
         // Without a backup to ask, the screen only shows what the record holds.
-        range: backup == null ? const PhotosBackupRange() : _range,
+        range: backup == null
+            ? const PhotosBackupRange()
+            : _ruleChanged
+            ? null
+            : _range,
         start: _start,
         selection: _selection,
         notRecorded: _notRecorded,

@@ -8,7 +8,6 @@ import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_automatic_tile.dart';
-import 'photos_backup_network_choice.dart';
 
 /// What a set-up phone backs up, and when.
 @immutable
@@ -19,6 +18,7 @@ final class PhotosBackupChoices {
     this.sharedAlbums = const {},
     this.cellular = CellularUse.never,
     this.onlyWhileCharging = false,
+    this.includeVideos = true,
     this.off = false,
     this.phoneAlbums,
   });
@@ -34,6 +34,9 @@ final class PhotosBackupChoices {
 
   /// Back up only while the phone charges.
   final bool onlyWhileCharging;
+
+  /// Whether videos are backed up.
+  final bool includeVideos;
 
   /// Whether backup is turned off.
   final bool off;
@@ -51,6 +54,7 @@ final class PhotosBackupChoices {
     Set<String>? sharedAlbums,
     CellularUse? cellular,
     bool? onlyWhileCharging,
+    bool? includeVideos,
     bool? off,
     bool? phoneAlbums,
   }) => PhotosBackupChoices(
@@ -58,6 +62,7 @@ final class PhotosBackupChoices {
     sharedAlbums: sharedAlbums ?? this.sharedAlbums,
     cellular: cellular ?? this.cellular,
     onlyWhileCharging: onlyWhileCharging ?? this.onlyWhileCharging,
+    includeVideos: includeVideos ?? this.includeVideos,
     off: off ?? this.off,
     phoneAlbums: phoneAlbums ?? this.phoneAlbums,
   );
@@ -70,6 +75,7 @@ final class PhotosBackupChoices {
       setEquals(sharedAlbums, other.sharedAlbums) &&
       cellular == other.cellular &&
       onlyWhileCharging == other.onlyWhileCharging &&
+      includeVideos == other.includeVideos &&
       off == other.off &&
       phoneAlbumsOn == other.phoneAlbumsOn;
 
@@ -79,6 +85,7 @@ final class PhotosBackupChoices {
     sharedAlbums.length,
     cellular,
     onlyWhileCharging,
+    includeVideos,
     off,
     phoneAlbumsOn,
   );
@@ -94,6 +101,7 @@ final class PhotosBackupSettings {
     required this.albums,
     required this.read,
     required this.save,
+    required this.saveRules,
     required this.turnOff,
     required this.turnOn,
     this.scheduleFailure,
@@ -110,6 +118,15 @@ final class PhotosBackupSettings {
   /// still finish; a throw means they could not be saved.
   final Future<bool> Function(PhotosBackupChoices choices) save;
 
+  /// Saves when backup runs and whether it takes videos, and nothing else. False and a throw
+  /// as for [save].
+  final Future<bool> Function({
+    required CellularUse cellular,
+    required bool onlyWhileCharging,
+    required bool includeVideos,
+  })
+  saveRules;
+
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;
 
@@ -125,9 +142,10 @@ final class PhotosBackupSettings {
 
 enum _Outcome { none, busy, saved, late, failed }
 
-/// The settings of this phone's backup (mobile-apps A36): what is backed up, over which network,
-/// whether only while charging, and turning backup off. The rules are saved when the person
-/// presses "Save"; turning off and on applies at once. Nothing is deleted by any of it.
+/// The settings of this phone's backup (mobile-apps A36): which albums are backed up, phone
+/// albums in Stube, and turning backup off. The choices are saved when the person presses
+/// "Save"; turning off and on applies at once. Nothing is deleted by any of it. When it runs is
+/// on the Backup screen itself.
 ///
 /// It is a page body: put it under a `Scaffold`.
 class PhotosBackupSettingsPage extends StatefulWidget {
@@ -345,24 +363,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
                     : (on) => _change(_choices.copyWith(phoneAlbums: on)),
               ),
               if (_choices.phoneAlbumsOn) ?_sharedNotice(tokens),
-            ],
-          ),
-          PhotosBackupNetworkChoice(
-            value: _choices.cellular,
-            onChanged: busy
-                ? null
-                : (value) => _change(_choices.copyWith(cellular: value)),
-          ),
-          StubeSettingsGroup(
-            title: 'Power',
-            children: <Widget>[
-              StubeSwitchTile(
-                title: 'Only while charging',
-                value: _choices.onlyWhileCharging,
-                onChanged: busy
-                    ? null
-                    : (on) => _change(_choices.copyWith(onlyWhileCharging: on)),
-              ),
             ],
           ),
           SizedBox(height: tokens.space4),

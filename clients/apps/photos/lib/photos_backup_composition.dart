@@ -608,6 +608,18 @@ base class PhotosBackup {
       return running;
     }
 
+    // Ends a run, writes with [write], and lets schedule and run follow what was written.
+    Future<bool> changed(Future<bool> Function() write) async {
+      requireCurrent();
+      launcher.stopLooking();
+      final running = await endRun();
+      final tidied = await write();
+      final applied = await _control.apply(wanted: wanted);
+      // The run that was going goes on, under the new choice.
+      if (running) await _resume();
+      return tidied && applied.uploadsSettled;
+    }
+
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
       sharedWith: () => _sharedPhoneAlbums(durable),
@@ -627,13 +639,11 @@ base class PhotosBackup {
           sharedAlbums: saved.sharedAlbums ?? const {},
           cellular: saved.policy.cellular,
           onlyWhileCharging: saved.policy.onlyWhileCharging,
+          includeVideos: saved.policy.includeVideos,
           off: saved.off,
         );
       },
-      save: (choices) async {
-        requireCurrent();
-        launcher.stopLooking();
-        final running = await endRun();
+      save: (choices) => changed(() async {
         final before = await setup();
         var tidied = true;
         if (!setEquals(before.albums, choices.albums) ||
@@ -669,6 +679,7 @@ base class PhotosBackup {
           scope,
           cellular: choices.cellular,
           onlyWhileCharging: choices.onlyWhileCharging,
+          includeVideos: choices.includeVideos,
         );
         // Kept only where it is not what the album choice says by itself.
         final phoneAlbums = choices.phoneAlbums;
@@ -684,12 +695,23 @@ base class PhotosBackup {
             await record.setEnabled(on: phoneAlbums);
           }
         }
-        // The schedule and what the system holds follow the new choice now.
-        final applied = await _control.apply(wanted: wanted);
-        // The run that was going goes on, under the new choice.
-        if (running) await _resume();
-        return tidied && applied.uploadsSettled;
-      },
+        return tidied;
+      }),
+      saveRules:
+          ({
+            required cellular,
+            required onlyWhileCharging,
+            required includeVideos,
+          }) => changed(() async {
+            await writeBackupRules(
+              durable,
+              scope,
+              cellular: cellular,
+              onlyWhileCharging: onlyWhileCharging,
+              includeVideos: includeVideos,
+            );
+            return true;
+          }),
       turnOff: () async {
         requireCurrent();
         launcher.stopLooking();
