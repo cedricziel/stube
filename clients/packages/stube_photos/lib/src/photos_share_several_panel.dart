@@ -146,7 +146,7 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
         'Shared ${_total - failed} of $_total. The other $failed could not '
             'be fetched and stay selected.',
       PhotosSendCopyStatus.tooLarge =>
-        'Too large to share at once. Choose fewer items or share previews.',
+        _preview ? 'Too large to share at once. Choose fewer videos.' : 'Too large to share at once. Choose fewer items or share previews.',
       PhotosSendCopyStatus.metadataNotRemoved =>
         '$failed of $_total could not be cleaned of metadata. Nothing was '
             'shared.',

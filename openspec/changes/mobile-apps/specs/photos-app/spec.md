@@ -1182,6 +1182,7 @@ The app SHALL offer up to 50 chosen photos and videos, of at most 500 MB togethe
 
 - **WHEN** more than 50 are chosen, or their bytes pass 500 MB while downloading
 - **THEN** no share sheet opens, nothing is left behind, and more than 50 request nothing
+- **AND** past 500 MB the app suggests choosing fewer items or sharing previews, and with previews already chosen, choosing fewer videos
 
 #### Scenario: Preview
 

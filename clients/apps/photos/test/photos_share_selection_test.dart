@@ -55,6 +55,7 @@ void main() {
     List<String?>? addedBy,
     Size size = const Size(390, 844),
     double textScale = 1,
+    int maxTotalBytes = 1 << 20,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -129,6 +130,7 @@ void main() {
               sharer: sharer,
               tempRoot: () async => Directory('${work.path}/tmp'),
               sweepsShareCache: false,
+              maxTotalBytes: maxTotalBytes,
             ),
             session: session,
             httpClient: client,
@@ -258,6 +260,27 @@ void main() {
       serverPreview(),
     ]);
   });
+
+  for (final (choice, message) in [
+    (
+      'Original',
+      'Too large to share at once. Choose fewer items or share previews.',
+    ),
+    ('Preview', 'Too large to share at once. Choose fewer videos.'),
+  ]) {
+    testWidgets('too large with $choice says what helps', (tester) async {
+      await open(tester, [jpegBaseline420, _png], maxTotalBytes: 100);
+      await select(tester, [1, 2]);
+      await tap(tester, find.text('Share'));
+      await tap(tester, find.text(choice));
+
+      await tap(tester, find.text('Choose where to send'));
+      await waitFor(tester, find.textContaining('Too large'));
+
+      expect(find.text(message), findsOneWidget);
+      expect(sharer.sheets, isEmpty);
+    });
+  }
 
   testWidgets('another’s photo cannot be shared', (tester) async {
     await open(
