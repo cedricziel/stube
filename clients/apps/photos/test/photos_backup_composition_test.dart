@@ -418,9 +418,21 @@ void main() {
       _ => null,
     };
 
-    expect(await settings.sharedWith!(), [
-      (title: 'Camera', people: 1, household: true),
+    const camera1 = (title: 'Camera', people: 1, household: true);
+    expect(await settings.sharedWith!(), [camera1]);
+    // All photos fills it already, so nothing is new.
+    expect(await settings.newlyShared!({'camera'}, const {}), isEmpty);
+
+    await settings.saveAlbums({'trips'}, const {});
+
+    expect(await settings.newlyShared!({'trips', 'camera'}, const {}), [
+      camera1,
     ]);
+    expect(await settings.newlyShared!(null, const {}), [camera1]);
+    w.routes = (url) => throw StateError('offline');
+    // Nothing shared can be newly filled, so nothing needs asking.
+    expect(await settings.newlyShared!({'trips'}, const {}), isEmpty);
+    await expectLater(settings.newlyShared!(null, const {}), throwsA(anything));
   });
 
   Future<void> automaticOn() =>

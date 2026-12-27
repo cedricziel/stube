@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/library_source.dart' show LibraryAlbum;
 import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_rules.dart';
 import 'package:photos/photos_backup_settings_page.dart';
@@ -19,9 +21,18 @@ void main() {
     changes = 0;
   });
 
+  const camera = LibraryAlbum(id: 'camera', name: 'Camera', count: 12);
+  const trips = LibraryAlbum(id: 'trips', name: 'Trips', count: 0);
+
   Future<void> show(
     WidgetTester tester, {
     String? folder = 'Phone',
+    List<LibraryAlbum> albums = const [camera, trips],
+    bool knowsEmpty = true,
+    List<LibraryAlbum>? shared,
+    Future<List<SharedPhoneAlbum>> Function()? sharedWith,
+    Future<List<SharedPhoneAlbum>> Function(Set<String>?, Set<String>)?
+    newlyShared,
     Future<PhotosBackupChoices> Function()? read,
     Future<bool> Function(PhotosBackupChoices)? save,
   }) async {
@@ -36,9 +47,15 @@ void main() {
 
     final settings = PhotosBackupSettings(
       albums: BackupSetupAlbums(
-        knowsEmpty: true,
-        list: () async => const [],
+        knowsEmpty: knowsEmpty,
+        list: () async => albums,
         cover: (_) async => null,
+        shared: shared == null ? null : () async => shared,
+      ),
+      sharedWith: sharedWith,
+      newlyShared: newlyShared,
+      saveAlbums: (albums, sharedAlbums) => (save ?? keep)(
+        stored.copyWith(albums: () => albums, sharedAlbums: sharedAlbums),
       ),
       read: read ?? () async => stored,
       // The whole choice is not for this screen to write.
@@ -216,6 +233,262 @@ void main() {
     fail = false;
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    expect(find.byType(SwitchListTile), findsNWidgets(2));
+    expect(find.byType(SwitchListTile), findsNWidgets(3));
+  });
+
+  group('folders', () {
+    testWidgets('each_has_its_count_and_a_switch', (tester) async {
+      await show(tester);
+
+      expect(find.text('Folders on this phone'), findsOneWidget);
+      expect(toggle(tester, 'Camera').value, isTrue);
+      expect(find.text('12 items'), findsOneWidget);
+      // Empty and not picked: not offered.
+      expect(find.text('Trips'), findsNothing);
+      expect(find.byType(CheckboxListTile), findsNothing);
+    });
+
+    testWidgets('an_iphone_calls_them_albums', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await show(tester);
+      expect(find.text('Albums on this iPhone'), findsOneWidget);
+      expect(find.text('Selected albums'), findsOneWidget);
+      await tester.tap(find.text('Camera'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('until you switch on another album,'),
+        findsOneWidget,
+      );
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a_pick_is_saved_at_once', (tester) async {
+      stored = const PhotosBackupChoices();
+      await show(tester);
+
+      await tester.tap(find.text('Selected folders'));
+      await tester.pumpAndSettle();
+      expect(saved, isEmpty, reason: 'nothing picked yet');
+      expect(
+        find.text(
+          'Switch on at least one folder. Until then, backup stays as it was.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Camera'));
+      await tester.pumpAndSettle();
+      expect(saved.single.albums, {'camera'});
+      expect(find.textContaining('Switch on at least one'), findsNothing);
+
+      await tester.tap(find.text('All photos'));
+      await tester.pumpAndSettle();
+      expect(saved.last.albums, isNull);
+    });
+
+    testWidgets('the_last_one_switched_off_saves_nothing', (tester) async {
+      await show(tester);
+
+      await tester.tap(find.text('Camera'));
+      await tester.pumpAndSettle();
+
+      expect(saved, isEmpty);
+      expect(toggle(tester, 'Camera').value, isFalse);
+      // What still goes up is said, not only that nothing was changed.
+      expect(
+        find.text(
+          'Backup still uses “Camera” until you switch on another folder, or '
+          'turn backup off in Backup settings.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('what_cannot_be_named_is_the_last_selection', (tester) async {
+      stored = const PhotosBackupChoices(albums: {'gone'});
+      await show(tester);
+
+      await tester.tap(find.byType(SwitchListTile).last);
+      await tester.pumpAndSettle();
+
+      expect(saved, isEmpty);
+      expect(
+        find.textContaining('Backup still uses your last selection until'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an_item_count_is_written_as_the_locale_writes_numbers', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        albums: const [LibraryAlbum(id: 'camera', name: 'Camera', count: 1240)],
+      );
+
+      expect(find.text('1,240 items'), findsOneWidget);
+    });
+
+    testWidgets('a_shared_album_is_saved_beside_all_photos', (tester) async {
+      stored = const PhotosBackupChoices();
+      await show(
+        tester,
+        shared: const [LibraryAlbum(id: 'party', name: 'Party', count: 2)],
+      );
+
+      await tester.tap(find.text('Party'));
+      await tester.pumpAndSettle();
+
+      expect(saved.single.albums, isNull);
+      expect(saved.single.sharedAlbums, {'party'});
+    });
+
+    testWidgets('a_gone_album_is_named_and_can_be_taken_out', (tester) async {
+      stored = const PhotosBackupChoices(albums: {'camera', 'trips', 'old'});
+      await show(tester);
+
+      expect(find.text('Trips'), findsOneWidget);
+      await tester.tap(find.text('An album no longer on this phone'));
+      await tester.pumpAndSettle();
+
+      expect(saved.single.albums, {'camera', 'trips'});
+    });
+
+    testWidgets('an_absent_Android_folder_is_not_called_gone', (tester) async {
+      stored = const PhotosBackupChoices(albums: {'old'});
+      await show(tester, albums: const [], knowsEmpty: false);
+
+      expect(find.text('A folder with no photos now'), findsOneWidget);
+      expect(find.textContaining('no longer'), findsNothing);
+    });
+
+    testWidgets('automatic_groups_have_a_segment_of_their_own', (tester) async {
+      await show(
+        tester,
+        albums: const [
+          LibraryAlbum(id: 'videos', name: 'Videos', count: 3, automatic: true),
+          camera,
+        ],
+      );
+      expect(find.text('Videos'), findsNothing);
+
+      await tester.tap(find.text('Automatic'));
+      await tester.pumpAndSettle();
+
+      expect(toggle(tester, 'Videos').value, isFalse);
+      expect(find.text('Camera'), findsNothing);
+    });
+
+    testWidgets('a_shared_Stube_album_is_said_where_albums_are_picked', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        sharedWith: () async => const [
+          (title: 'Camera', people: 2, household: false),
+        ],
+      );
+
+      expect(
+        find.textContaining('“Camera” is shared with 2 people.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('before a shared album is filled', () {
+    const holiday = (title: 'Holiday', people: 2, household: false);
+    const question =
+        'Photos in “Holiday” will be shared with 2 people.\n'
+        'New photos are shared automatically, with the location they carry.';
+
+    Future<List<SharedPhoneAlbum>> fillsHoliday(
+      Set<String>? albums,
+      Set<String> _,
+    ) async => albums == null || albums.contains('trips') ? [holiday] : [];
+
+    const own = [
+      LibraryAlbum(id: 'camera', name: 'Camera', count: 12),
+      LibraryAlbum(id: 'trips', name: 'Trips', count: 3),
+    ];
+
+    testWidgets('a_folder_that_fills_one_asks_before_anything_is_saved', (
+      tester,
+    ) async {
+      await show(tester, albums: own, newlyShared: fillsHoliday);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(question), findsOneWidget);
+      expect(saved, isEmpty);
+
+      await tester.tap(find.text('Turn on'));
+      await tester.pumpAndSettle();
+
+      expect(saved.single.albums, {'camera', 'trips'});
+      expect(toggle(tester, 'Trips').value, isTrue);
+    });
+
+    testWidgets('cancel_saves_nothing', (tester) async {
+      await show(tester, albums: own, newlyShared: fillsHoliday);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(saved, isEmpty);
+      expect(changes, 0);
+      expect(toggle(tester, 'Trips').value, isFalse);
+      expect(toggle(tester, 'Trips').onChanged, isNotNull);
+    });
+
+    testWidgets('all_photos_asks_too', (tester) async {
+      await show(tester, albums: own, newlyShared: fillsHoliday);
+
+      await tester.tap(find.text('All photos'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(question), findsOneWidget);
+      expect(saved, isEmpty);
+    });
+
+    testWidgets('a_folder_that_fills_none_is_switched_on_without_a_question', (
+      tester,
+    ) async {
+      await show(tester, albums: own, newlyShared: (_, _) async => []);
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(saved.single.albums, {'camera', 'trips'});
+    });
+
+    testWidgets('what_cannot_be_found_out_is_said_and_asked', (tester) async {
+      await show(
+        tester,
+        albums: own,
+        newlyShared: (_, _) async => throw StateError('offline'),
+      );
+
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Stube couldn’t check whether this fills a shared album. Photos '
+          'may be shared with others.\n'
+          'New photos in a shared album are shared automatically, with the '
+          'location they carry.',
+        ),
+        findsOneWidget,
+      );
+      expect(saved, isEmpty);
+      await tester.tap(find.text('Turn on'));
+      await tester.pumpAndSettle();
+      expect(saved.single.albums, {'camera', 'trips'});
+    });
   });
 }

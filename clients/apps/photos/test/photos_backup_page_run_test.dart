@@ -349,18 +349,21 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
 
-      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
-      await untilShown(tester, find.text('Selected albums'), 'the settings');
-      await tester.tap(find.text('Selected albums'));
+      await untilShown(tester, find.text('Selected folders'), 'the folders');
+      await tester.ensureVisible(find.text('Selected folders'));
+      await tester.tap(find.text('Selected folders'));
       await untilShown(tester, find.text('camera'), 'the albums');
+      await tester.ensureVisible(find.text('camera'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('camera'));
       await tester.pump();
-      await tester.tap(
-        find.byKey(const ValueKey('photos-backup-settings-save')),
-      );
-      await untilShown(
+      // The switches are off while the choice is being saved.
+      await until(
         tester,
-        find.text('Saved. Nothing was deleted.'),
+        () => find
+            .byType(SwitchListTile)
+            .evaluate()
+            .every((e) => (e.widget as SwitchListTile).onChanged != null),
         'the save',
       );
 
@@ -578,7 +581,7 @@ void main() {
       await show(tester, backup);
       await untilShown(
         tester,
-        find.text('Everything was backed up at the last backup'),
+        find.text('Checking for photos that aren’t backed up yet…'),
         'the words that stand while counting',
       );
       await until(
@@ -586,9 +589,53 @@ void main() {
         () => w.source.enumerationGate == null,
         'the count to read the library',
       );
-      expect(find.text('Checking for new photos…'), findsOneWidget);
+      expect(find.textContaining('at the last backup'), findsNothing);
       return gate;
     }
+
+    pageTest('the first open after a restart claims nothing until counted', (
+      tester,
+    ) async {
+      // The last backup left videos out; they were turned on before the app ended.
+      final first = w.makeBackup();
+      final folder = w.directories.durableFor(
+        backupWorldOrigin,
+        backupWorldAccount,
+      );
+      Future<void> videos({required bool included}) => writeBackupRules(
+        folder,
+        w.scope,
+        cellular: CellularUse.never,
+        onlyWhileCharging: false,
+        includeVideos: included,
+      );
+      await tester.runAsync(() async {
+        await w.register(first);
+        await videos(included: false);
+      });
+      await show(tester, first);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('Videos are not backed up'),
+        'the finished run',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() => videos(included: true));
+      final gate = w.source.enumerationGate = Completer<void>();
+
+      await show(tester, w.makeBackup());
+      await untilShown(
+        tester,
+        find.text('Checking for photos that aren’t backed up yet…'),
+        'the count',
+      );
+
+      expect(find.textContaining('at the last backup'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
+      gate.complete();
+    });
 
     pageTest('leaving the screen ends the count', (tester) async {
       final gate = await reopenWhileCounting(tester, w.makeBackup());
@@ -629,16 +676,11 @@ void main() {
         w.source.enumerationFails = true;
       });
 
+      await untilShown(tester, _backUpNow, 'the page');
       await untilShown(
         tester,
-        find.text('Everything was backed up at the last backup'),
-        'the careful words',
-      );
-      await untilShown(tester, _backUpNow, 'the page');
-      await until(
-        tester,
-        () => find.text('Checking for new photos…').evaluate().isEmpty,
-        'the count to give up',
+        find.text('Nothing waiting to back up'),
+        'the careful words once the count gave up',
       );
     });
   });
@@ -662,10 +704,13 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         lose(w);
         await show(tester, backup);
-        await untilShown(tester, _backUpNow, 'the status again');
+        await untilShown(
+          tester,
+          find.text('Nothing waiting to back up'),
+          'the words once the count gave up',
+        );
 
         expect(find.text('All backed up'), findsNothing);
-        expect(find.text('Nothing waiting to back up'), findsOneWidget);
       });
     }
   });

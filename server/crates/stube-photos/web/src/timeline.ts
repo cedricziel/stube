@@ -23,6 +23,8 @@ export interface TimelineAsset {
   readonly thumb_v: string;
   /** In an album's list, the account that added it; absent from a server that does not say. */
   readonly added_by?: string | null;
+  /** In an album's list, new to the caller since their last look. */
+  readonly new?: boolean;
 }
 
 export interface TimelineResponse<T> {

@@ -90,16 +90,29 @@ Future<Set<String>> albumsFedByBackup(
 }) async {
   final setup = await readBackupSetup(durable, scope);
   if (setup == null || setup.off) return const {};
-  final chosen = setup.albums;
+  return albumsFilledWith(
+    durable,
+    source: source,
+    chosen: setup.albums,
+    shared: setup.sharedAlbums ?? const {},
+  );
+}
+
+/// The albums in Stube a set-up backup fills when [chosen] (null for all photos) and the
+/// iCloud Shared Albums [shared] are what it backs up.
+Future<Set<String>> albumsFilledWith(
+  Directory durable, {
+  required LibrarySource source,
+  required Set<String>? chosen,
+  required Set<String> shared,
+}) async {
   final record = PhoneAlbumRecord.of(durable);
   if (!await record.enabled(selected: chosen != null)) return const {};
   final made = await record.made();
   final filled = chosen ?? await _ordinaryAlbums(source);
   return {
     for (final MapEntry(key: phone, value: album) in made.entries)
-      if ((filled?.contains(phone) ?? true) ||
-          (setup.sharedAlbums?.contains(phone) ?? false))
-        album,
+      if ((filled?.contains(phone) ?? true) || shared.contains(phone)) album,
   };
 }
 

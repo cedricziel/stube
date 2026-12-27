@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 /** The album page, whose first page of photos waits for `arrive`. */
-async function open(width: number): Promise<() => void> {
+async function open(width: number, news: number): Promise<() => void> {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -50,6 +50,8 @@ async function open(width: number): Promise<() => void> {
           videos: 87,
           first_taken: "2025-12-30 9:00:00.0",
           last_taken: "2026-07-12 10:00:00.0",
+          new: news,
+          never_opened: false,
         },
       });
     }
@@ -89,10 +91,15 @@ function unbroken(node: HTMLElement, part: RegExp): boolean {
 }
 
 describe("The album's header on a phone", () => {
-  it.each([320, 390])(
-    "keeps_the_title_still_and_each_count_whole_at_%i",
-    async (width) => {
-      const arrive = await open(width);
+  it.each([
+    [320, 3, "3"],
+    [390, 3, "3"],
+    [320, 100, "99\\+"],
+    [390, 100, "99\\+"],
+  ])(
+    "keeps_the_title_still_and_each_count_whole_at_%i_with_%i_new",
+    async (width, news, said) => {
+      const arrive = await open(width, news);
       const title = await find("[data-album-heading]");
       // The buttons above the cover are fetched first; they are not what is measured.
       await new Promise((done) => setTimeout(done, 500));
@@ -114,6 +121,7 @@ describe("The album's header on a phone", () => {
         line.style.width = `${String(room)}px`;
         expect(unbroken(line, /4,213\sphotos/), `photos at ${String(room)}`).toBe(true);
         expect(unbroken(line, /87\svideos/), `videos at ${String(room)}`).toBe(true);
+        expect(unbroken(line, new RegExp(`${said}\\snew`)), `new at ${String(room)}`).toBe(true);
         expect(unbroken(line, /Dec\s30,\s2025.*Jul\s12,\s2026/), `dates at ${String(room)}`).toBe(true);
       }
     },
