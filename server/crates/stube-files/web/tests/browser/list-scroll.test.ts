@@ -124,7 +124,13 @@ describe("A long folder", () => {
 
   it.each(SIZES)("draws_every_tile_in_the_grid_of_%s", async (_, width, height) => {
     const { el, list } = await open(width, height);
-    el.querySelector<HTMLButtonElement>('button[aria-label="Show as grid"]')?.click();
+    // A narrow pane keeps the view switch in More.
+    const direct = el.querySelector<HTMLButtonElement>('button[aria-label="Show as grid"]');
+    if (direct) direct.click();
+    else {
+      await userEvent.click(page.getByRole("button", { name: "More" }));
+      await userEvent.click(page.getByRole("menuitem", { name: "Show as grid" }));
+    }
     await waitFor(() => {
       expect(list().querySelector(".tile")).not.toBeNull();
       filled(list());
