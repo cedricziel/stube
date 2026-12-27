@@ -5,3 +5,7 @@
 ## 2. Partly failed adds
 
 - [x] 2.1 Keep the photos a Library add could not take picked (`web/tests/library-add-keeps-failed.test.ts`)
+
+## 3. Visible results
+
+- [x] 3.1 Show the result of removing, favouriting and archiving (`web/tests/visible-results.test.ts`)

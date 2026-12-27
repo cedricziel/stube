@@ -14,12 +14,13 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/jpeg_metadata_fixture.dart';
 import 'support/send_copy_fixture.dart';
+import 'support/server_preview.dart';
 
 const _assetUuid = '018f0f3e-8b2a-7c11-9a4d-000000000001';
 const _thumbnailPath = '/api/photos/v1/assets/$_assetUuid/thumbnail/preview';
 const _originalPath = '/api/photos/v1/assets/$_assetUuid/original';
 
-// A 1x1 WebP, the form the server stores previews in.
+// A 1x1 WebP, the form the server stores thumbnails in.
 final _pixel = Uint8List.fromList(
   base64.decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='),
 );
@@ -80,7 +81,7 @@ void main() {
     requests.add(request);
     if (request.url.path == _originalPath) return original(request);
     if (denyPreview) return http.StreamedResponse(const Stream.empty(), 403);
-    return http.StreamedResponse(Stream.value(_pixel), 200);
+    return http.StreamedResponse(Stream.value(serverPreview()), 200);
   });
 
   Future<void> open(
@@ -187,7 +188,9 @@ void main() {
           !File(sharer.shared.single.file.path).existsSync(),
       what: 'preview cleanup',
     );
-    expect(sharer.shared.single.bytes, _pixel);
+    expect(sharer.shared.single.bytes, serverPreview());
+    expect(sharer.shared.single.file.name, 'Photo.jpg');
+    expect(sharer.shared.single.file.mimeType, 'image/jpeg');
     expect(requests.last.url.path, _thumbnailPath);
     expect(requests.last.headers['authorization'], 'Bearer $accessToken');
     expect(requests.where((r) => r.url.path == _thumbnailPath), hasLength(2));

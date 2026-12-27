@@ -9,6 +9,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 
 import 'support/send_copy_fixture.dart';
+import 'support/server_preview.dart';
 import 'support/webp_fixture.dart';
 
 const _assetId = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001';
@@ -83,9 +84,77 @@ void main() {
     expect(sharer.shared.single.bytes, plain);
   });
 
+  for (final name in ['plain', 'rotated', 'grey', 'p3']) {
+    test('a server preview is shared as it is: $name', () async {
+      final result = await sendPreview(serverPreview(name));
+
+      expect(result.status, PhotosSendCopyStatus.shared);
+      final shared = sharer.shared.single;
+      expect(shared.bytes, serverPreview(name));
+      expect(shared.file.name, 'Photo.jpg');
+      expect(shared.file.mimeType, 'image/jpeg');
+    });
+  }
+
+  test('a JPEG preview is shared without its metadata', () async {
+    final note = ascii.encode(
+      'Exif\u0000\u0000MM\u0000*\u0000\u0000\u0000\u0008'
+      '\u0000\u0000\u0000\u0000\u0000\u0000',
+    );
+    final comment = ascii.encode('where it was taken');
+    final plain = serverPreview();
+
+    final result = await sendPreview([
+      ...plain.sublist(0, 2),
+      0xFF,
+      0xE1,
+      0,
+      note.length + 2,
+      ...note,
+      0xFF,
+      0xFE,
+      0,
+      comment.length + 2,
+      ...comment,
+      ...plain.sublist(2),
+    ]);
+
+    expect(result.status, PhotosSendCopyStatus.shared);
+    expect(sharer.shared.single.bytes, plain);
+  });
+
+  test('several server previews are shared together', () async {
+    final result = await service.sendSeveral(
+      client: OwnerAlbumContentsClient(
+        session: session,
+        httpClient: MockClient(
+          (_) async => http.Response.bytes(serverPreview(), 200),
+        ),
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+        endSessionOnAuthenticationFailure: false,
+      ),
+      items: const [
+        PhotosSendItem(assetId: _assetId, video: false),
+        PhotosSendItem(assetId: _assetId, video: false),
+      ],
+      transfer: ThumbnailTransfer(),
+      isCurrent: () => true,
+      preview: true,
+    );
+
+    expect(result.status, PhotosSendCopyStatus.shared);
+    final files = sharer.sheets.single;
+    expect(files.map((f) => f.file.name), ['Photo 1.jpg', 'Photo 2.jpg']);
+    expect(files.map((f) => f.file.mimeType), ['image/jpeg', 'image/jpeg']);
+    expect(files.map((f) => f.bytes), [serverPreview(), serverPreview()]);
+  });
+
   final whole = webp([('VP8 ', ascii.encode('picture!'))]);
   for (final (name, bytes) in [
-    ('a JPEG', [0xFF, 0xD8, 0xFF, 0xE1, 1, 2, 3, 0xFF, 0xD9]),
+    ('a broken JPEG', [0xFF, 0xD8, 0xFF, 0xE1, 1, 2, 3, 0xFF, 0xD9]),
+    ('a cut JPEG', serverPreview().sublist(0, 600)),
+    ('a JPEG with bytes after it', [...serverPreview(), 1, 2, 3]),
     ('an AVIF', [0, 0, 0, 24, ...ascii.encode('ftypavif'), 0, 0, 0, 0]),
     ('a cut WebP', whole.sublist(0, whole.length - 1)),
     ('a chunk past the end', Uint8List.fromList(whole)..[16] = 200),

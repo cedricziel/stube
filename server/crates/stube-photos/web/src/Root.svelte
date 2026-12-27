@@ -343,7 +343,7 @@
     if (onAlbums) page?.querySelector<HTMLElement>("[data-albums-heading]")?.focus();
     else viewport?.focus();
   }
-  /** A partly failed add, shown while the choice is still the one it left. */
+  /** Why an action on the choice did not work, shown while the choice is still the one it left. */
   let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
   /**
    * The picker has closed on an add that worked: what the album did not take stays picked, else
@@ -461,9 +461,12 @@
   async function bulk(
     flag: StateFlag,
     value: boolean,
-    ids: readonly string[] = [...selection.ids],
+    one?: string,
   ): Promise<void> {
+    // The selection's write shows its result in words; one photo's shows on its tile.
+    const ids = one === undefined ? [...selection.ids] : [one];
     if (bulkBusy || ids.length === 0) return;
+    unfinished = null;
     const started = generation;
     // A newer write takes the run: what an older one still has to do after its answer is not done.
     const run = ++bulkRun;
@@ -481,7 +484,12 @@
     if ("failed" in counts) {
       if (!current()) return;
       bulkBusy = false;
-      void announce(counts.failed);
+      // Without select mode there is no bar to say it under.
+      if (one !== undefined || !selecting) ctx.toast(counts.failed, { kind: "error" });
+      else {
+        unfinished = { of: selection, message: counts.failed };
+        void announce(counts.failed);
+      }
       return;
     }
     if (!current()) return;
@@ -498,7 +506,9 @@
       }
       own = intent - before;
     }
-    void announce(bulkSummary(flag, value, counts.updated, counts.missing));
+    const summary = bulkSummary(flag, value, counts.updated, counts.missing);
+    if (one === undefined) ctx.toast(summary);
+    else void announce(summary);
     await revalidate();
     if (!leaving) return;
     const still = (): boolean => {
@@ -1257,7 +1267,7 @@
     return true;
   }
   const favouriteOne = (asset: TimelineAsset): void => {
-    void bulk("favourite", !asset.favourite, [asset.id]);
+    void bulk("favourite", !asset.favourite, asset.id);
   };
   const menuItems = $derived.by(() => {
     if (!menu) return [];
