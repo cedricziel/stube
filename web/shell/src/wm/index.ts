@@ -394,6 +394,22 @@ export function resize(
 
 /** Applies a new desktop area: snapped windows refill their zone, the others shrink and move back in. */
 export function setArea(desktop: Desktop, area: Size): Desktop {
+  return applyArea(desktop, area, fit);
+}
+
+/**
+ * Like `setArea`, but every window ends up fully inside the area, for a restored layout or a
+ * browser that became smaller.
+ */
+export function contain(desktop: Desktop, area: Size): Desktop {
+  return applyArea(desktop, area, inside);
+}
+
+function applyArea(
+  desktop: Desktop,
+  area: Size,
+  place: (rect: Rect, minSize: Size, area: Size) => Rect,
+): Desktop {
   return {
     ...desktop,
     area,
@@ -404,10 +420,10 @@ export function setArea(desktop: Desktop, area: Size): Desktop {
             rect: zoneRect(w.snapped.zone, area),
             snapped: {
               zone: w.snapped.zone,
-              restore: fit(w.snapped.restore, w.minSize, area),
+              restore: place(w.snapped.restore, w.minSize, area),
             },
           }
-        : { ...w, rect: fit(w.rect, w.minSize, area) },
+        : { ...w, rect: place(w.rect, w.minSize, area) },
     ),
   };
 }
@@ -474,4 +490,13 @@ function fitSize(size: Size, minSize: Size, area: Size): Size {
 
 function fit(rect: Rect, minSize: Size, area: Size): Rect {
   return reachable({ ...rect, ...fitSize(rect, minSize, area) }, area);
+}
+
+function inside(rect: Rect, minSize: Size, area: Size): Rect {
+  const size = fitSize(rect, minSize, area);
+  return {
+    x: clamp(rect.x, 0, Math.max(0, area.width - size.width)),
+    y: clamp(rect.y, 0, Math.max(0, area.height - size.height)),
+    ...size,
+  };
 }

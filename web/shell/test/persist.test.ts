@@ -424,6 +424,50 @@ describe("desktop persistence", () => {
     ).toBe(1200);
   });
 
+  it("a_window_saved_on_a_wider_screen_is_restored_inside_and_keeps_its_place", () => {
+    const windows = windowsFixture();
+    windows.resizeArea({ width: 900, height: 700 });
+    const wide = { ...stored("/files"), x: 800, y: 40, w: 1000, h: 500 };
+    restoreDesktop(
+      windows,
+      { ...base, windows: [wide], order: ["w_stored"] },
+      manifestFixture.modules,
+    );
+    expect(windows.desktop.windows[0]?.rect).toEqual({
+      x: 0,
+      y: 40,
+      width: 900,
+      height: 500,
+    });
+
+    // Using the narrow window does not give up where it belongs.
+    windows.focus("w_stored");
+    windows.minimise("w_stored");
+    expect(snapshot(windows, base).windows[0]).toMatchObject({
+      x: 800,
+      w: 1000,
+    });
+    windows.resizeArea({ width: 1920, height: 900 });
+    expect(windows.desktop.windows[0]?.rect).toMatchObject({
+      x: 800,
+      width: 1000,
+    });
+  });
+
+  it("a_narrower_browser_moves_a_window_fully_inside_until_it_widens", () => {
+    const windows = windowsFixture();
+    const id = windows.open(filesFixture()) ?? "";
+    windows.update((d) => wm.move(d, id, { x: 1000, y: 40 }, { x: 0, y: 0 }));
+    const before = windows.desktop.windows[0]?.rect;
+
+    windows.resizeArea({ width: 900, height: 900 });
+    const narrow = windows.desktop.windows[0]?.rect;
+    expect((narrow?.x ?? 900) + (narrow?.width ?? 0)).toBeLessThanOrEqual(900);
+    windows.focus(id);
+    windows.resizeArea({ width: 1440, height: 900 });
+    expect(windows.desktop.windows[0]?.rect).toEqual(before);
+  });
+
   it("a_resize_after_a_failed_save_does_not_drop_the_change", async () => {
     const windows = windowsFixture();
     let status = 503;
