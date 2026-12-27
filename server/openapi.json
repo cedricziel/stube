@@ -19217,6 +19217,16 @@
             },
             "description": "The caller's preferences"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The patch is not valid"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -19305,6 +19315,16 @@
               }
             },
             "description": "How many were marked"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not exactly one selector, or not an id"
           },
           "401": {
             "content": {

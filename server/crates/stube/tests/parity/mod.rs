@@ -464,6 +464,20 @@ impl Fixture {
         (jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap(), sid)
     }
 
+    /// Makes storing any answer under an `Idempotency-Key` fail.
+    pub async fn refuse_replay_records(&self) {
+        let admin = sqlx::PgPool::connect(self.db.admin_url()).await.unwrap();
+        for statement in [
+            "CREATE FUNCTION core.refuse_replay() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'no replay records'; END $$",
+            "CREATE TRIGGER refuse_replay BEFORE UPDATE ON core.idempotency_keys \
+             FOR EACH ROW WHEN (NEW.state = 'completed') \
+             EXECUTE FUNCTION core.refuse_replay()",
+        ] {
+            sqlx::query(statement).execute(&admin).await.unwrap();
+        }
+    }
+
     /// Makes the account an owner of its household.
     pub async fn own_home(&self) {
         let mut tx = self.db.db().instance_tx().await.unwrap();
