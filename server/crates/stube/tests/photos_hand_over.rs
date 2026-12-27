@@ -304,3 +304,24 @@ async fn a_missing_thumb_blob_is_skipped() {
     assert_eq!(library.strings(PREVIEWS).await, Vec::<String>::new());
     library.stop().await;
 }
+
+#[tokio::test]
+async fn a_stored_webp_preview_carries_no_exif_or_xmp() {
+    let mut library = processed_library().await;
+    let decoded = include_bytes!("data/photos-hand-over/thumb.webp");
+    let clean = stube_image_size::webp::without_metadata(decoded).unwrap();
+    assert!(clean.len() < decoded.len());
+
+    let stored = library
+        .strings(
+            "SELECT blob_hash || ' ' || bytes FROM m_photos.derivatives \
+             WHERE variant = 'thumb' AND format = 'webp'",
+        )
+        .await;
+
+    assert_eq!(
+        stored,
+        [format!("{} {}", blake3::hash(&clean).to_hex(), clean.len())]
+    );
+    library.stop().await;
+}
