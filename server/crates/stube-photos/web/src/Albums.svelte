@@ -659,14 +659,16 @@
   {:else}
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
-    {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
-    {#if offersDownload(ctx)}
-      <Lazy load={() => import("./AlbumReview.svelte")}>
-        {#snippet children({ default: AlbumReview })}
-          <AlbumReview {ctx} signal={controller.signal} {onnavigate} />
-        {/snippet}
-      </Lazy>
-    {/if}
+    <div class="actions">
+      {#if offersDownload(ctx)}
+        <Lazy load={() => import("./AlbumReview.svelte")}>
+          {#snippet children({ default: AlbumReview })}
+            <AlbumReview {ctx} signal={controller.signal} {onnavigate} />
+          {/snippet}
+        </Lazy>
+      {/if}
+      {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
+    </div>
   </div>
   <div class="switch" role="group" aria-label="Albums to show">
     <Button
@@ -784,11 +786,18 @@
     overflow-y: auto;
   }
   .head {
-    flex-wrap: wrap;
+    container: head / inline-size;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
+  }
+  .actions {
+    display: flex;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+    white-space: nowrap;
   }
   /* Flush with the album titles. */
   .phones :global(.line) {

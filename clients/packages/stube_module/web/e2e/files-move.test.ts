@@ -244,7 +244,7 @@ describe("Move to… in the real Files bundle in the host page", () => {
         return label.left >= trail.left && label.right <= trail.right;
       })).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      for (const button of [moveButton(), page.getByRole("button", { name: "Details" })]) {
+      for (const button of [moveButton(), page.getByRole("button", { name: "More", exact: true })]) {
         const box = (await button.boundingBox())!;
         expect(box.x + box.width).toBeLessThanOrEqual(width);
       }

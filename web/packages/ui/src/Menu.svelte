@@ -180,6 +180,9 @@
     left: anchor(left);
     position-try-fallbacks: flip-block, flip-inline;
     min-width: 10rem;
+    /* A long menu scrolls instead of leaving the window. */
+    max-height: min(24rem, 70vh);
+    overflow-y: auto;
     margin: var(--space-1) 0;
     padding: var(--space-1);
     border: 1px solid var(--edge);

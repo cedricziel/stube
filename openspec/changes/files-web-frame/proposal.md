@@ -1,0 +1,23 @@
+# Files web: the new look
+
+## Why
+
+The Files toolbar is five bare icons, two of them folders on a phone, and every row looks alike: a small glyph, then a Kind column that repeats it. Who can see a folder or how much it holds needs the details panel.
+
+**Who benefits:** everyone who uses Files in a browser or a Hub window. **Smallest usable outcome:** the two ways to add something are named, a row can be told apart at a glance, and the list says how much is selected. **Proof:** at 1440 px "New folder" and "Upload" are words; at 390 px one "+" button offers both.
+
+## What Changes
+
+- A toolbar with the path, "New folder", "Upload" and a list and grid switch.
+- Rows of 48 px with a 32 px tile; the columns Name, Modified and Size. Kind stays in Details.
+- A footer with how many items are shown and selected, and the upload progress.
+- On a phone, the date and size under the name, one "+" button, and the rest under "More".
+- Later groups: previews and folder item counts, then a Shared column.
+
+## Impact
+
+Files module UI, and two icons in the shared registry. Group 1 adds no route, migration or setting; groups 2 and 3 amend this change with what they need from the server before code.
+
+## Non-goals
+
+"Recent", household storage, "Matched by meaning" and music results: the server does not offer them.
