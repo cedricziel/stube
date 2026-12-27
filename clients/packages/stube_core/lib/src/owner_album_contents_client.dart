@@ -496,8 +496,11 @@ class OwnerAlbumContentsClient {
   }
 
   /// Opens a destination by ID. The list reloads its count on return.
-  Future<PhotosAlbumSummary> albumForOpening(String id) async {
-    final detail = await album(id);
+  Future<PhotosAlbumSummary> albumForOpening(String id) async =>
+      openingSummary(await album(id));
+
+  /// What the list would say of [detail], for an album opened without it.
+  static PhotosAlbumSummary openingSummary(PhotosAlbum detail) {
     return PhotosAlbumSummary(
       id: detail.id,
       title: detail.title,
@@ -663,11 +666,13 @@ class OwnerAlbumContentsClient {
   /// Reads one page of owner-only assets for [albumId].
   ///
   /// A null [cursor] always makes a fresh first-page request. The API does not
-  /// currently support conditional page validators.
+  /// currently support conditional page validators. [newSince], from an earlier
+  /// first page's totals, keeps what is new counted from the same look.
   Future<PhotosAlbumAssetPage> listAlbumAssets({
     required String albumId,
     String? cursor,
     int? limit,
+    String? newSince,
   }) async {
     final localId = _localId(albumId, 'album');
     await _prepareRequest();
@@ -676,6 +681,7 @@ class OwnerAlbumContentsClient {
       id: localId,
       cursor: cursor,
       limit: limit,
+      newSince: newSince,
     );
     _checkCurrent();
     return page;

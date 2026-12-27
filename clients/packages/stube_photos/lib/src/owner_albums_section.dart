@@ -140,6 +140,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Albums marked seen here, with how many list reads had been sent by then.
   /// Their mark stays hidden until a later read lists them again.
   final _seen = <String, int>{};
+
+  /// The detail just read to open a linked album, for its page to use.
+  PhotosAlbum? _opened;
   int _listReads = 0;
 
   /// Whether the list holds what others share instead of the account's own albums.
@@ -573,13 +576,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final generation = ++_generation;
     setState(() => _linkProblem = null);
     try {
-      final album = await OwnerAlbumContentsClient(
+      final detail = await OwnerAlbumContentsClient(
         session: session,
         httpClient: widget.httpClient,
         isCurrent: () => _current(generation, session),
         onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).albumForOpening(id);
-      if (_current(generation, session)) _showAlbumById(album);
+      ).album(id);
+      if (!_current(generation, session)) return;
+      _opened = detail;
+      _showAlbumById(OwnerAlbumContentsClient.openingSummary(detail));
     } on Object catch (error) {
       if (!_current(generation, session)) return;
       final problem = error is StubeProblem ? error : null;
@@ -1694,16 +1699,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         widget.isSessionActive(session);
     if (_names.isEmpty) unawaited(_loadNames());
     try {
+      final client = OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onReauthenticate == null
+            ? widget.onAuthenticationFailure
+            : (_) async {},
+      );
       final audience = await widget.contributions.audience(
-        OwnerAlbumContentsClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: current,
-          onAuthenticationFailure: widget.onReauthenticate == null
-              ? widget.onAuthenticationFailure
-              : (_) async {},
-        ),
-        album,
+        () => client.album(album),
       );
       if (current()) setState(() => _audiences[album] = audience);
     } on Object {
@@ -1883,6 +1888,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
+      // Handed over once: the page keeps it, and any later page reads again.
+      final opened = _opened?.id == openAlbum.id ? _opened : null;
+      _opened = null;
       return OwnerAlbumContentsView(
         key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
         album: openAlbum,
@@ -1906,6 +1914,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
         onSeen: () => _sawAlbum(openAlbum.id),
+        opened: opened,
         contributions: widget.contributions,
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );

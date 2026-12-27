@@ -16,6 +16,7 @@ import 'photo_capture_time.dart';
 import 'photos_archive_save.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_new_mark.dart';
 import 'photos_people_initials.dart';
 import 'photos_search_albums_controller.dart' show albumCoverAssetId;
 import 'photos_send_copy.dart';
@@ -45,6 +46,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     required this.onRetryAfter,
     required this.onBack,
     this.onSeen,
+    this.opened,
     this.onEdit,
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
@@ -86,6 +88,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// The server took it that the album was seen, so nothing in it is new.
   final VoidCallback? onSeen;
+
+  /// The album's detail where the caller just read it to open this page.
+  final PhotosAlbum? opened;
 
   /// Opens the owner list's revision-checked editor.
   final VoidCallback? onEdit;
@@ -227,6 +232,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         : deadline.difference(_now);
   }
 
+  /// [OwnerAlbumContentsView.opened], until the first page used it.
+  late PhotosAlbum? _opened = widget.opened;
+
+  /// The loaded photos that are new to the person.
+  final _new = <String>{};
+
+  /// The look [_new] counts from, sent back so that the visit keeps it.
+  String? _newSince;
+  bool? _neverOpened;
+  int _newCount = 0;
+
   @override
   void initState() {
     super.initState();
@@ -318,33 +334,97 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  /// The time to mark the album seen with; null from a server without marks,
-  /// or when the album cannot be read, which the photos then say.
-  Future<DateTime?> _readAt(OwnerAlbumContentsClient client) async {
-    try {
-      return (await client.album(widget.album.id)).readAt;
-    } on Object {
-      return null;
-    }
+  /// The album's detail, read once for a first page: who sees it and the time
+  /// to mark it seen with. The photos do not wait for it.
+  ({Future<PhotosAlbum> album, Future<DateTime?> seenThrough}) _readDetail() {
+    final session = widget.session;
+    final isSessionActive = widget.isSessionActive;
+    final opened = _opened;
+    _opened = null;
+    final watch = Stopwatch()..start();
+    final album = opened != null
+        ? Future.value(opened)
+        : OwnerAlbumContentsClient(
+            session: session,
+            httpClient: widget.httpClient,
+            isCurrent: () => isSessionActive(session),
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+          ).album(widget.album.id);
+    return (
+      album: album,
+      // Read alongside the photos, it may be answered after them: taking off
+      // the time it took leaves what arrived meanwhile new. A server without
+      // marks sends no time, and a failure is told by the photos.
+      seenThrough: album.then(
+        (detail) => detail.readAt?.subtract(
+          opened == null ? watch.elapsed : Duration.zero,
+        ),
+        onError: (Object _) => null,
+      ),
+    );
   }
 
   /// Sent even when the person has already gone back: they saw the photos.
-  Future<void> _markSeen(DateTime through) async {
+  Future<void> _markSeen(Future<DateTime?> seenThrough) async {
     final session = widget.session;
     final isSessionActive = widget.isSessionActive;
     final onSeen = widget.onSeen;
+    final httpClient = widget.httpClient;
+    final onAuthenticationFailure = widget.onAuthenticationFailure;
+    final albumId = widget.album.id;
     try {
+      final through = await seenThrough;
+      if (through == null) return;
       await OwnerAlbumContentsClient(
         session: session,
-        httpClient: widget.httpClient,
+        httpClient: httpClient,
         isCurrent: () => isSessionActive(session),
-        onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).markAlbumSeen(widget.album.id, through);
+        onAuthenticationFailure: onAuthenticationFailure,
+      ).markAlbumSeen(albumId, through);
       onSeen?.call();
     } on Object {
       // The mark stays until the album is opened again.
     }
   }
+
+  /// A page of photos. The visit's later first pages count what is new from
+  /// the same look, or from now on where the server no longer takes it.
+  Future<PhotosAlbumAssetPage> _listAssets(
+    OwnerAlbumContentsClient client,
+    String? cursor,
+  ) async {
+    Future<PhotosAlbumAssetPage> read(String? newSince) =>
+        client.listAlbumAssets(
+          albumId: widget.album.id,
+          cursor: cursor,
+          limit: _pageSize,
+          newSince: newSince,
+        );
+    final since = cursor == null ? _newSince : null;
+    try {
+      return await read(since);
+    } on StubeProblem catch (problem) {
+      final errors = problem.extensions['errors'];
+      final refused =
+          since != null &&
+          errors is List &&
+          errors.any((e) => e is Map && e['pointer'] == '/new_since');
+      if (!refused) rethrow;
+      _newSince = null;
+      return read(null);
+    }
+  }
+
+  void _countNew(PhotosAlbumTotals? totals) {
+    _neverOpened ??= totals?.neverOpened;
+    _newSince ??= totals?.newSince;
+    _newCount = totals?.new_ ?? 0;
+  }
+
+  /// What the header says is new, for the length of the visit.
+  String? get _newLabel => _accessLost
+      ? null
+      : newWords(neverOpened: _neverOpened ?? false, count: _newCount);
 
   Future<void> _loadPage({String? cursor, bool replace = true}) async {
     if (_remaining != null) {
@@ -356,9 +436,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       return;
     }
     if (_loading && (_assets.isNotEmpty || _hasLoadedContents)) return;
-    if (cursor == null) {
-      unawaited(_readAudience());
-    }
+    final detail = cursor == null ? _readDetail() : null;
+    if (detail != null) unawaited(_readAudience(detail.album));
     final generation = _generation;
     final pageRequestId = ++_pageRequestId;
     setState(() {
@@ -374,14 +453,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         isCurrent: () => _current(generation),
         onAuthenticationFailure: widget.onAuthenticationFailure,
       );
-      // Read before the photos, so that what arrives meanwhile stays new.
-      final readAt = cursor == null ? await _readAt(client) : null;
-      if (!_current(generation)) return;
-      final page = await client.listAlbumAssets(
-        albumId: widget.album.id,
-        cursor: cursor,
-        limit: _pageSize,
-      );
+      final page = await _listAssets(client, cursor);
       if (!_current(generation)) return;
       final pageCandidates = page.items.where((item) {
         final previewDeniedAt = _previewDeniedAssets[item.id];
@@ -426,6 +498,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _awaitingThumbnailAuthorization.addAll(awaitingThumbnails);
         }
         _addedBy.addAll(widget.contributions.addedBy(page));
+        if (replace) _new.clear();
+        _new.addAll([
+          for (final item in page.items)
+            if (item.new_ ?? false) item.id,
+        ]);
+        if (cursor == null) _countNew(page.totals);
         _hasLoadedContents = true;
         _error = null;
         _accessLost = false;
@@ -446,7 +524,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       }
       if (_addedBy.isNotEmpty) unawaited(_loadNames());
       _pageArrived(repeated: page.nextCursor == cursor);
-      if (readAt != null) unawaited(_markSeen(readAt));
+      if (detail != null) unawaited(_markSeen(detail.seenThrough));
     } on Object catch (error) {
       if (!_current(generation)) return;
       final problem = error is StubeProblem
@@ -555,7 +633,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     });
   }
 
-  Future<void> _readAudience() async {
+  /// Who sees the album, from [detail] where it is being read already.
+  Future<void> _readAudience([Future<PhotosAlbum>? detail]) async {
     final session = widget.session;
     final read = ++_audienceReads;
     bool current() =>
@@ -565,14 +644,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         widget.isSessionActive(session);
     AlbumAudience? audience;
     try {
+      final client = OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      );
       audience = await widget.contributions.audience(
-        OwnerAlbumContentsClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: current,
-          onAuthenticationFailure: widget.onAuthenticationFailure,
-        ),
-        widget.album.id,
+        () => detail ?? client.album(widget.album.id),
       );
     } on Object {
       // Nothing is claimed about who sees it; what the person may do stays.
@@ -1679,6 +1758,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                           ? null
                           : asset.thumbhash,
                       video: asset.kind == 'video',
+                      isNew: _new.contains(asset.id),
                     ),
                 ],
               ),
@@ -1726,6 +1806,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final parts = [
       if (widget.ownerName case final name? when !_owned) 'Shared by $name',
       ?_countLabel,
+      ?_newLabel,
     ];
     return parts.isEmpty ? null : parts.join(' · ');
   }
@@ -1800,7 +1881,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// The line under the title on the cover.
   String? get _coverLine {
-    final parts = [?_dates, ?_countLabel];
+    final parts = [?_dates, ?_countLabel, ?_newLabel];
     return parts.isEmpty ? null : parts.join(' · ');
   }
 

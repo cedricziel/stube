@@ -163,3 +163,27 @@ The app SHALL mark an album seen, with the time it read the album before its pho
 
 - **WHEN** the member opens a marked album and its photos fail to load
 - **THEN** it is not marked seen and its tile keeps the mark
+
+### Requirement: The apps show what is new inside an album
+
+The Photos app and Hub SHALL mark new tiles, name them "new", and say "3 new" or "99+ new" after the header's counts for as long as the album stays open, sending back the first read's `totals.new_since` on each reread. For an album never opened they SHALL say "New" there and mark no tile. If `new_since` is refused they SHALL read without it and show no error.
+
+#### Scenario: A reread during the visit
+
+- **WHEN** the album was marked seen and its photos are read again while it is open
+- **THEN** the same photos stay marked
+
+#### Scenario: Opened for the first time
+
+- **WHEN** a member opens a shared album they never saw
+- **THEN** the header says "New" and no tile is marked
+
+### Requirement: Opening an album in the apps reads its detail once
+
+The apps SHALL read an album's detail once when they open it, for the page, for who sees it and for the seen time, and SHALL NOT wait for it before asking for photos. The seen time SHALL be no later than the read of the first photos.
+
+#### Scenario: A slow album read
+
+- **WHEN** the album's detail is slow to answer
+- **THEN** the photos show without it, and the album is marked seen once it answers
+
