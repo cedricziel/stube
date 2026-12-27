@@ -4,7 +4,7 @@ Hub names the active household but a person cannot see who else belongs before s
 
 ## What Changes
 
-Show a native roster with names, usernames and household roles in Settings. Let an owner or admin remove a member there, after a confirmation that says what happens.
+Show a native roster with names, usernames and household roles in Settings. Let an owner or admin remove a member there, after a confirmation that says what happens. Let any member leave the household there too.
 
 ## Capabilities
 

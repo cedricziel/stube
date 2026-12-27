@@ -14,12 +14,16 @@ void main() {
   late HouseholdServer server;
   late AccountSession session;
   var current = true;
+  var left = 0;
+  var sessionEnded = 0;
 
   setUp(() async {
     phone = await Phone.create();
     server = HouseholdServer();
     session = (await signInTo(phone, server.client)).session;
     current = true;
+    left = 0;
+    sessionEnded = 0;
     server.roster
       ..add(rosterMember(sam, 'sam', 'Sam Reed', 'member'))
       ..add(rosterMember('stube:core:account:kim', 'kim', 'Kim Ash', 'owner'));
@@ -50,8 +54,9 @@ void main() {
             session: session,
             httpClient: server.client,
             isCurrent: () => current,
-            onAuthenticationFailure: (_) async {},
+            onAuthenticationFailure: (_) async => sessionEnded++,
           ),
+          onLeft: () async => left++,
         ),
       ),
     );
@@ -159,6 +164,84 @@ void main() {
     await confirm(tester);
     expect(server.removals, isEmpty);
     expect(find.textContaining('was removed'), findsNothing);
+  });
+
+  Finder leave() => find.widgetWithText(TextButton, 'Leave household');
+
+  Future<void> confirmLeave(WidgetTester tester) =>
+      tap(tester, find.widgetWithText(FilledButton, 'Leave household'));
+
+  testWidgets('leave_after_confirmation_says_the_household_was_left', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, leave());
+    expect(find.text('Leave Flat?'), findsOneWidget);
+    expect(find.textContaining('signs you out'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(server.removals, isEmpty);
+    await tap(tester, leave());
+    await confirmLeave(tester);
+    expect(server.removals, [subject]);
+    expect(left, 1);
+    expect(
+      find.text('You left Flat. Sign in again to continue.'),
+      findsOneWidget,
+    );
+    expect(find.text('Reload'), findsNothing);
+    expect(find.text('Sam Reed'), findsNothing);
+  });
+
+  testWidgets('only_owner_is_told_why_they_cannot_leave', (tester) async {
+    server.roster.first['role'] = 'owner';
+    server.roster.removeWhere((member) => member['username'] == 'kim');
+    await open(tester);
+    expect(leave(), findsNothing);
+    expect(find.textContaining('only owner of Flat'), findsOneWidget);
+  });
+
+  testWidgets('last_owner_refusal_is_explained', (tester) async {
+    server.roster.first['role'] = 'owner';
+    server.removeStatus = 409;
+    await open(tester);
+    await tap(tester, leave());
+    await confirmLeave(tester);
+    expect(find.textContaining('only owner of Flat'), findsOneWidget);
+    expect(left, 0);
+    expect(find.text('Sam Reed'), findsOneWidget);
+  });
+
+  testWidgets('leave_stops_when_the_other_owner_left_meanwhile', (
+    tester,
+  ) async {
+    server.roster.first['role'] = 'owner';
+    await open(tester);
+    await tap(tester, leave());
+    server.roster.removeWhere((member) => member['username'] == 'kim');
+    await confirmLeave(tester);
+    expect(server.removals, isEmpty);
+    expect(find.textContaining('only owner of Flat'), findsWidgets);
+  });
+
+  testWidgets('lost_reply_when_leaving_never_claims_it_left', (tester) async {
+    server.lostRemoves = 1;
+    await open(tester);
+    await tap(tester, leave());
+    // The retried request finds the sign-in ended; the token refresh needs real time.
+    await tester.tap(find.widgetWithText(FilledButton, 'Leave household'));
+    await settle(tester, done: () => sessionEnded > 0);
+    expect(sessionEnded, 1);
+    expect(left, 0);
+    expect(find.textContaining('You left'), findsNothing);
+  });
+
+  testWidgets('household_change_stops_leaving', (tester) async {
+    await open(tester);
+    await tap(tester, leave());
+    current = false;
+    await confirmLeave(tester);
+    expect(server.removals, isEmpty);
+    expect(left, 0);
   });
 
   testWidgets('remove_member_works_with_large_text_and_a_screen_reader', (

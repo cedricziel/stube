@@ -119,6 +119,10 @@ class HouseholdServer {
   /// Number of removals applied whose reply is lost.
   int lostRemoves = 0;
 
+  /// The server ended every sign-in for the household, as when the account left it: requests
+  /// and token refreshes are refused.
+  bool left = false;
+
   /// Response to invitation creation.
   int? inviteStatus;
 
@@ -263,6 +267,13 @@ class HouseholdServer {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
+    if (left) {
+      return switch (request.url.path) {
+        '/oauth/token' => http.Response('{"error":"invalid_grant"}', 400),
+        '/oauth/revoke' => http.Response('', 200),
+        _ => _problem(401),
+      };
+    }
     final content = RegExp(
       r'^/api/files/v1/(?:files/([^/]+)/content|folders/([^/]+)/archive)$',
     ).firstMatch(request.url.path);
@@ -390,6 +401,7 @@ class HouseholdServer {
         removals.add(id);
         if (removeStatus case final status?) return _problem(status);
         roster.removeWhere((member) => member['id'] == id);
+        left = id == subject;
         if (lostRemoves > 0) {
           lostRemoves--;
           throw http.ClientException('Lost reply');
@@ -492,6 +504,7 @@ class HouseholdServer {
     jsonEncode({
       'type': switch (status) {
         403 => 'urn:stube:problem:forbidden',
+        401 => 'urn:stube:problem:unauthenticated',
         409 => 'urn:stube:problem:conflict',
         _ => 'urn:stube:problem:unavailable',
       },

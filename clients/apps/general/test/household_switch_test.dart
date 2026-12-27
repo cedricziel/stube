@@ -137,6 +137,21 @@ void main() {
     expect(find.textContaining('Access denied'), findsOneWidget);
   });
 
+  testWidgets('leaving_the_open_household_signs_out_and_says_why', (
+    tester,
+  ) async {
+    await openRoster(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Leave household'));
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(FilledButton, 'Leave household');
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await settle(tester, done: () => signedOut.isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(server.removals, [subject]);
+    expect(signedOut, ['You left Flat. Sign in again to continue.']);
+  });
+
   Future<void> createInvite(WidgetTester tester) async {
     await tester.tap(find.text('Invite a member'));
     await tester.pumpAndSettle();

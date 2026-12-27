@@ -35,3 +35,23 @@ Hub SHALL offer an owner removal of every other member, and an admin removal of 
 #### Scenario: Reply lost
 - **WHEN** the reply is lost and the person chooses to retry
 - **THEN** Hub reads the list first, sends nothing if the member is gone, and says only that the person is no longer a member
+
+### Requirement: Leave the household in Hub
+
+Hub SHALL let a member leave the open household behind a confirmation that says what happens to their access, files and sign-in. Hub SHALL sign out and say the household was left only after the server confirms it.
+
+#### Scenario: Leave
+- **WHEN** a member confirms leaving and the server answers 204
+- **THEN** Hub signs out and says which household was left
+
+#### Scenario: Only owner
+- **WHEN** the viewer is the only owner who is a person
+- **THEN** Hub offers no leaving and says to make someone else an owner first
+
+#### Scenario: Last owner refused
+- **WHEN** the server answers 409 with problem type `urn:stube:problem:conflict`
+- **THEN** the member stays signed in and Hub gives the same explanation
+
+#### Scenario: Reply lost
+- **WHEN** the reply is lost
+- **THEN** Hub does not claim the household was left

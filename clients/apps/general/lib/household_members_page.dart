@@ -12,6 +12,7 @@ class HouseholdMembersPage extends StatefulWidget {
   const HouseholdMembersPage({
     required this.household,
     required this.client,
+    required this.onLeft,
     super.key,
   });
 
@@ -20,6 +21,9 @@ class HouseholdMembersPage extends StatefulWidget {
 
   /// Bound to that household's session.
   final HouseholdMembersClient client;
+
+  /// Runs once the server confirms this account left; its sign-in here is over by then.
+  final Future<void> Function() onLeft;
 
   @override
   State<HouseholdMembersPage> createState() => _HouseholdMembersPageState();
@@ -48,6 +52,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   bool _removeBusy = false;
   String? _memberNotice;
   String? _removeFailure;
+  bool _left = false;
 
   static const _denied = 'Access denied. Check your household role.';
 
@@ -87,6 +92,20 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     };
   }
 
+  // A household keeps one person who owns it.
+  bool _mayLeave(List<HouseholdMember> members) {
+    final role = members.where((m) => m.id == _me).firstOrNull?.role;
+    return role != null &&
+        (role != 'owner' ||
+            members.any(
+              (m) => m.id != _me && m.role == 'owner' && m.kind != 'service',
+            ));
+  }
+
+  String get _onlyOwner =>
+      'You are the only owner of ${widget.household.name}, so you cannot leave '
+      'it. To leave, first make someone else an owner in web Admin.';
+
   void _selectMember(HouseholdMember? member) => setState(() {
     _removing = member;
     _revoking = null;
@@ -102,8 +121,12 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     });
     final name = member.displayName;
     final house = widget.household.name;
-    final gone = '$name is no longer a member of $house.';
+    final self = member.id == _me;
+    final gone = self
+        ? 'You are no longer a member of $house.'
+        : '$name is no longer a member of $house.';
     String notice;
+    var left = false;
     try {
       // The confirmation names what was true when it opened, so look again.
       final members = await widget.client.listMembers();
@@ -111,17 +134,24 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       if (current == null) {
         notice = gone;
       } else if (current.role != member.role) {
-        notice =
-            "$name's role changed, so nothing was removed. Check it and "
-            'try again.';
-      } else if (!_mayRemove(members, current)) {
+        notice = self
+            ? 'Your role changed, so you are still a member. Check it and try '
+                  'again.'
+            : "$name's role changed, so nothing was removed. Check it and try "
+                  'again.';
+      } else if (self && !_mayLeave(members)) {
+        notice = _onlyOwner;
+      } else if (!self && !_mayRemove(members, current)) {
         notice = _denied;
       } else {
         await widget.client.removeMember(
           member.id,
           household: widget.household.id,
         );
-        notice = '$name was removed from $house.';
+        left = self;
+        notice = self
+            ? 'You left $house. Sign in again to continue.'
+            : '$name was removed from $house.';
       }
     } on Object catch (error) {
       if (!mounted) return;
@@ -130,10 +160,14 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
           notice = gone;
         case StubeProblem(status: 403):
           notice = _denied;
+        case StubeProblem(status: 409) when self:
+          notice = _onlyOwner;
         default:
           setState(() {
             _removeBusy = false;
-            _removeFailure = 'No confirmation received. Retry to check $name.';
+            _removeFailure = self
+                ? 'No confirmation received. Retry to check your membership.'
+                : 'No confirmation received. Retry to check $name.';
           });
           return;
       }
@@ -143,8 +177,9 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       _removeBusy = false;
       _removing = null;
       _memberNotice = notice;
+      _left = left;
     });
-    await _load();
+    await (left ? widget.onLeft() : _load());
   }
 
   /// The step between choosing a destructive action and doing it.
@@ -178,31 +213,55 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   List<Widget> _member(List<HouseholdMember> members, HouseholdMember member) {
     final name = member.displayName;
     final house = widget.household.name;
-    final you = member.id == _me ? ' (you)' : '';
+    final self = member.id == _me;
+    final you = self ? ' (you)' : '';
+    final VoidCallback? choose = _confirming || _removeBusy || _revokeBusy
+        ? null
+        : () => _selectMember(member);
     return [
       StubeValueTile(
         title: name,
         value: '@${member.username} · ${_role(member)}$you',
       ),
       if (_removing?.id == member.id) ...[
-        Semantics(header: true, child: Text('Remove $name from $house?')),
+        Semantics(
+          header: true,
+          child: Text(self ? 'Leave $house?' : 'Remove $name from $house?'),
+        ),
         ..._confirmation(
-          question:
-              '$name loses access to $house at once. Nothing is deleted: their '
-              'own files and photos stay on the server, where other members '
-              'cannot open them. What they shared with others stays shared.',
+          question: self
+              ? 'You lose access to $house at once. Nothing is deleted: your '
+                    'own files and photos stay on the server, where other '
+                    'members cannot open them. What you shared with others '
+                    'stays shared. Stube Hub signs you out; sign in again to '
+                    'use another household.'
+              : '$name loses access to $house at once. Nothing is deleted: '
+                    'their own files and photos stay on the server, where '
+                    'other members cannot open them. What they shared with '
+                    'others stays shared.',
           failure: _removeFailure,
           busy: _removeBusy,
-          busyLabel: 'Removing member',
-          action: _removeFailure == null ? 'Remove member' : 'Retry removal',
+          busyLabel: self ? 'Leaving household' : 'Removing member',
+          action: switch ((self, _removeFailure != null)) {
+            (true, false) => 'Leave household',
+            (true, true) => 'Retry leaving',
+            (false, false) => 'Remove member',
+            (false, true) => 'Retry removal',
+          },
           onCancel: () => _selectMember(null),
           onConfirm: () => unawaited(_remove(_removing!)),
         ),
-      ] else if (_mayRemove(members, member))
+      ] else if (self && _mayLeave(members))
         TextButton(
-          onPressed: _confirming || _removeBusy || _revokeBusy
-              ? null
-              : () => _selectMember(member),
+          onPressed: choose,
+          style: touchTarget(),
+          child: const Text('Leave household'),
+        )
+      else if (self)
+        Text(_onlyOwner)
+      else if (_mayRemove(members, member))
+        TextButton(
+          onPressed: choose,
           style: touchTarget(),
           child: Text('Remove', semanticsLabel: 'Remove $name'),
         ),
@@ -364,6 +423,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   }
 
   List<Widget> _actions() {
+    if (_left) return const [];
     if (_creating) return [const StubeLoading(label: 'Creating invitation')];
     if (_link case final link?) {
       return [
@@ -491,7 +551,9 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                 children: [
                   if (_memberNotice case final notice?)
                     Semantics(liveRegion: true, child: Text(notice)),
-                  if (members == null)
+                  if (_left)
+                    const SizedBox.shrink()
+                  else if (members == null)
                     StubeMessageBlock.error(message: _error!)
                   else ...[
                     Text(
