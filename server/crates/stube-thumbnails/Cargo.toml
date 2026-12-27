@@ -18,7 +18,6 @@ sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
 stube-blobs.workspace = true
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-tracing = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
