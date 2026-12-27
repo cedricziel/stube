@@ -10,6 +10,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'album_add.dart';
 import 'album_contributions.dart';
 import 'album_cover_header.dart';
+import 'album_cover_sheet.dart';
 import 'album_page.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
@@ -50,6 +51,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.onEdit,
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
+    this.onCoverChanged,
     this.ownerName,
     this.onLeft,
     this.copies,
@@ -100,6 +102,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Requests fresh counts and permissions when the member returns.
   final VoidCallback? onMembershipChanged;
+
+  /// The server took a new cover, the global id of which is given; the album list shows it.
+  final void Function(String? cover)? onCoverChanged;
 
   /// The name of the person who shared the album, when it is known.
   final String? ownerName;
@@ -203,6 +208,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// The video open on its page.
   String? _videoId;
   Route<String>? _addRoute;
+  Route<void>? _coverRoute;
+
+  /// The cover as this page changed it, until the caller's [OwnerAlbumContentsView.album]
+  /// says something else.
+  ({String? id})? _coverNow;
+  String? get _coverId =>
+      _coverNow == null ? widget.album.cover : _coverNow!.id;
   String? _removalNotice;
 
   /// Who can see the album, when the account may add to it.
@@ -264,7 +276,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
-    for (final page in <Route<Object?>>[?_videoRoute, ?_addRoute]) {
+    for (final page in <Route<Object?>>[
+      ?_coverRoute,
+      ?_videoRoute,
+      ?_addRoute,
+    ]) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (page.isActive) page.navigator?.removeRoute(page);
@@ -570,29 +586,31 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  /// The cover as far as it is read: the preview, else the thumbnail of the
-  /// same picture among the loaded ones.
+  /// The header's cover: the preview, else the thumbnail of the same picture among the
+  /// loaded ones.
   ImageProvider? _coverPicture() {
-    final id = albumCoverAssetId(widget.album.cover);
+    final id = albumCoverAssetId(_coverId);
     if (id == null || _accessLost || _previewDeniedAssets.containsKey(id)) {
       return null;
     }
-    final item = PhotosTimelineBucketItem(
-      archived: false,
-      favourite: false,
-      hasMotion: false,
-      id: id,
-      kind: 'image',
-      takenLocal: '',
-      thumbV: '',
-    );
+    final item = _coverItem(id);
     final loader = _cover ??= _coverLoader();
     if (_remaining == null) loader.demand(item);
     final preview = loader.failureFor(item) == null
         ? loader.imageFor(item)
         : null;
-    return preview ?? _thumbnails[widget.album.cover];
+    return preview ?? _thumbnails[_coverId];
   }
+
+  PhotosTimelineBucketItem _coverItem(String id) => PhotosTimelineBucketItem(
+    archived: false,
+    favourite: false,
+    hasMotion: false,
+    id: id,
+    kind: 'image',
+    takenLocal: '',
+    thumbV: '',
+  );
 
   PhotosLibraryThumbnailLoader _coverLoader() {
     final session = widget.session;
@@ -953,6 +971,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void didUpdateWidget(OwnerAlbumContentsView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.album.cover != oldWidget.album.cover) _coverNow = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _viewerChanges.value++;
     });
@@ -1132,6 +1151,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       removal: _owned || _mine(asset.id)
           ? (question: _removalQuestion(asset), run: () => _remove(asset))
           : null,
+      onSetCover: _owned ? () => _setCover(asset) : null,
       attribution: _attribution(asset.id),
       // Loading ahead stays quiet: nobody asked for those photos yet.
       notice: !_advance
@@ -1184,6 +1204,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         removal: _owned || _mine(asset.id)
             ? (question: _removalQuestion(asset), run: () => _remove(asset))
             : null,
+        onSetCover: _owned ? () => _setCover(asset) : null,
       ),
     );
     _videoRoute = route;
@@ -1196,7 +1217,106 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
+  /// The sheet that shows the cover before and after [asset], and saves it.
+  void _setCover(PhotosTimelineBucketItem asset) {
+    final session = widget.session;
+    final isSessionActive = widget.isSessionActive;
+    if (!mounted || !isSessionActive(session) || _coverRoute != null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final albumId = widget.album.id;
+    // Kept apart from this page: Undo may be chosen after it closed.
+    final client = OwnerAlbumContentsClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: () => isSessionActive(session),
+      onAuthenticationFailure: widget.onAuthenticationFailure,
+    );
+    final onCoverChanged = widget.onCoverChanged;
+    void changed(PhotosAlbum album) {
+      onCoverChanged?.call(album.cover);
+      if (mounted) setState(() => _coverNow = (id: album.cover));
+    }
+
+    Future<void> undo(int revision, String? previous) async {
+      try {
+        changed(await client.setAlbumCover(albumId, revision, previous));
+      } on Object {
+        if (!messenger.mounted || !isSessionActive(session)) return;
+        showStubeToast(
+          messenger,
+          'Couldn’t change the cover back',
+          kind: StubeToastKind.error,
+        );
+      }
+    }
+
+    final route = ModalBottomSheetRoute<void>(
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      builder: (_) => AlbumCoverSheet(
+        title: widget.album.title,
+        assetId: asset.id,
+        shared:
+            widget.album.shared ||
+            (_audience?.everyone ?? false) ||
+            (_audience?.accounts.isNotEmpty ?? false),
+        read: () => client.album(albumId),
+        save: (revision, cover) =>
+            client.setAlbumCover(albumId, revision, cover),
+        pictureOf: _pictureOf,
+        pictures: _viewerChanges,
+        onRetryAfter: _retryAfter,
+        onSaved: (before, after) {
+          changed(after);
+          if (!messenger.mounted || !isSessionActive(session)) return;
+          showStubeToast(
+            messenger,
+            'Cover changed',
+            kind: StubeToastKind.success,
+            // Without knowing whether the cover before was chosen there is nothing to
+            // go back to.
+            action: before.coverChosen == null
+                ? null
+                : (
+                    label: 'Undo',
+                    onPressed: () => unawaited(
+                      undo(
+                        after.revision,
+                        before.coverChosen! ? before.cover : null,
+                      ),
+                    ),
+                  ),
+          );
+        },
+      ),
+    );
+    _coverRoute = route;
+    unawaited(
+      Navigator.of(context).push(route).whenComplete(() => _coverRoute = null),
+    );
+  }
+
+  void _closeCoverSheet() {
+    final route = _coverRoute;
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  /// The loaded tile of [assetId], else the larger rendition once it is read.
+  ImageProvider? _pictureOf(String? assetId) {
+    final id = albumCoverAssetId(assetId);
+    if (id == null || _accessLost || _previewDeniedAssets.containsKey(id)) {
+      return null;
+    }
+    if (_thumbnails[assetId] case final loaded?) return loaded;
+    final item = _coverItem(id);
+    final loader = _cover ??= _coverLoader();
+    if (_remaining == null) loader.demand(item);
+    return loader.failureFor(item) == null ? loader.imageFor(item) : null;
+  }
+
   void _clearContents() {
+    _closeCoverSheet();
     ++_generation;
     _cover?.dispose();
     _cover = null;

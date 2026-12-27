@@ -53,4 +53,13 @@ void main() {
       expect(theme.navigationRailTheme.indicatorColor, soft);
     }
   });
+
+  test('a_toast_action_reads_as_clearly_as_its_message', () {
+    for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {
+      expect(
+        theme.snackBarTheme.actionTextColor,
+        theme.colorScheme.onInverseSurface,
+      );
+    }
+  });
 }

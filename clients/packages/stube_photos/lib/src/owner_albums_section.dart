@@ -1615,6 +1615,32 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       ? null
       : albumNewMark(album);
 
+  /// Shows the cover the server took, before the list is read again.
+  void _coverChanged(String id, String? cover) {
+    if (!mounted) return;
+    PhotosAlbumSummary changed(PhotosAlbumSummary album) => album.id != id
+        ? album
+        : PhotosAlbumSummary(
+            count: album.count,
+            cover: cover,
+            description: album.description,
+            id: album.id,
+            neverOpened: album.neverOpened,
+            newCount: album.newCount,
+            owner: album.owner,
+            role: album.role,
+            shared: album.shared,
+            title: album.title,
+            updatedAt: album.updatedAt,
+          );
+    setState(() {
+      for (var i = 0; i < _albums.length; i++) {
+        _albums[i] = changed(_albums[i]);
+      }
+      if (_openAlbum case final open?) _openAlbum = changed(open);
+    });
+  }
+
   void _sawAlbum(String id) {
     widget.newAlbums?.saw(id);
     if (mounted) setState(() => _seen[id] = _listReads);
@@ -1914,6 +1940,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
         onSeen: () => _sawAlbum(openAlbum.id),
+        onCoverChanged: (cover) => _coverChanged(openAlbum.id, cover),
         opened: opened,
         contributions: widget.contributions,
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),

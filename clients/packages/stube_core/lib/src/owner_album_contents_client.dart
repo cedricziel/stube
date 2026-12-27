@@ -654,6 +654,29 @@ class OwnerAlbumContentsClient {
     _checkCurrent();
   }
 
+  /// Chooses the photo [assetId] as the cover of an owned album, or with null returns the album
+  /// to its newest photo, conditional on the revision the owner saw.
+  Future<PhotosAlbum> setAlbumCover(
+    String albumId,
+    int revision,
+    String? assetId,
+  ) async {
+    final id = _localId(albumId, 'album');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final album = await api.updateAlbum(
+      id: id,
+      ifMatch: '"$revision"',
+      body: PhotosUpdateAlbum(
+        cover: assetId == null
+            ? const Patch<String>.clear()
+            : Patch<String>.set(assetId),
+      ),
+    );
+    _checkCurrent();
+    return album;
+  }
+
   /// Deletes an owned album. Its photos stay in the library.
   Future<void> deleteAlbum(String albumId) async {
     final id = _localId(albumId, 'album');
