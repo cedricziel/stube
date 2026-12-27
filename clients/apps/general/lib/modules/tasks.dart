@@ -18,17 +18,24 @@ class TasksModule implements host.NativeModule {
   String get contract => '^1';
   @override
   Widget build(BuildContext context, host.NativeModuleContext ctx) =>
-      _Tasks(key: ObjectKey(ctx), api: ctx.api);
+      _Tasks(key: ObjectKey(ctx), ctx: ctx);
 }
 
 class _Tasks extends StatefulWidget {
-  const _Tasks({required this.api, super.key});
-  final host.StubeClient api;
+  const _Tasks({required this.ctx, super.key});
+  final host.NativeModuleContext ctx;
+  host.StubeClient get api => ctx.api;
   @override
   State<_Tasks> createState() => _TasksState();
 }
 
-typedef _ListInfo = ({String id, String name, int revision, bool? deletable});
+typedef _ListInfo = ({
+  String id,
+  String name,
+  String? legacy,
+  int revision,
+  bool? deletable,
+});
 
 /// A change that was removed and can be brought back.
 typedef _Undo = ({String text, String label, String deletion, String? list});
@@ -65,6 +72,10 @@ class _TasksState extends State<_Tasks> {
   bool refreshAgain = false;
   late final AppLifecycleListener lifecycle;
 
+  /// A path the app asked to show, until the lists have been read.
+  String? wanted;
+  late final StreamSubscription<host.ModuleRoute> routes;
+
   @override
   void initState() {
     super.initState();
@@ -73,6 +84,14 @@ class _TasksState extends State<_Tasks> {
         if (visible) unawaited(refresh());
       },
     );
+    // The mount starts at "/" unless a search result opened the module.
+    final path = widget.ctx.route.path;
+    if (path != '/') wanted = path;
+    routes = widget.ctx.routeChanges.listen((route) {
+      wanted = route.path;
+      // A hidden tab reads when it is shown; a second read would clear its notice.
+      if (visible) unawaited(refresh());
+    });
   }
 
   @override
@@ -86,6 +105,7 @@ class _TasksState extends State<_Tasks> {
   @override
   void dispose() {
     lifecycle.dispose();
+    unawaited(routes.cancel());
     listName.dispose();
     taskName.dispose();
     label.dispose();
@@ -111,6 +131,7 @@ class _TasksState extends State<_Tasks> {
               return (
                 id: row['id'] as String,
                 name: row['name'] as String,
+                legacy: row['legacy'] as String?,
                 revision: row['revision'] as int,
                 deletable: row['deletable'] as bool?,
               );
@@ -129,6 +150,7 @@ class _TasksState extends State<_Tasks> {
       return;
     }
     if (!mounted) return;
+    openWanted(available);
     var current = available
         .where((row) => row.id == (selected ?? available.first.id))
         .firstOrNull;
@@ -147,6 +169,36 @@ class _TasksState extends State<_Tasks> {
       endEdit();
       retry = null;
       notice = 'The list changed. Check it again.';
+    }
+  }
+
+  /// Selects the list a route names, dropping what was typed for another one.
+  void openWanted(List<_ListInfo> available) {
+    final path = wanted;
+    if (path == null) return;
+    wanted = null;
+    if (retry != null) {
+      notice = 'Retry the unconfirmed change first.';
+      return;
+    }
+    final target = available
+        .where(
+          (row) =>
+              path == '/lists/stube:tasks:list:${row.id}' ||
+              path == '/${row.legacy}',
+        )
+        .firstOrNull;
+    if (target == null) {
+      notice = 'That list was removed.';
+    } else if (target.id != selected) {
+      selected = target.id;
+      clearDraft();
+      endEdit();
+      endTask();
+      shopping = null;
+      chores = [];
+      loaded = null;
+      stale = false;
     }
   }
 
