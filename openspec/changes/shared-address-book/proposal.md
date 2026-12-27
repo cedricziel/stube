@@ -29,7 +29,8 @@ None.
 The Contacts module ships in the default server build and image. It uses SDK
 protocol routes, gateway app passwords, household authorization and PostgreSQL. Follow RFC 6352, RFC 6764, RFC 4918,
 RFC 2426 and RFC 9110. The protocol sync exemption covers native discovery,
-synchronization and vCard transfer. Keep private books outside Stube.
+synchronization and vCard transfer. This change has no private books;
+[`member-address-books`](../member-address-books/proposal.md) adds one for each member.
 
 For #1828, members without a configured phone client need to find and correct
 a shared number. Add GET /api/contacts/v1/cards and contacts_list_cards, then
