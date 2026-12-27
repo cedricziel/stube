@@ -178,9 +178,7 @@ describe("Mac pairings in folder details", () => {
     );
 
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(said(ui, "Home Mac")).toContain(
-      "Last contact 1 minute ago.",
-    );
+    expect(said(ui, "Home Mac")).toContain("Last contact 1 minute ago.");
     expect(said(ui, "Home Mac")).not.toContain("No recent contact");
     expect(said(ui, "Work Mac")).toContain("4 minutes ago");
 
@@ -293,8 +291,8 @@ describe("Mac pairings in folder details", () => {
         expect(reads).toBe(readsBefore + 1);
       });
       await waitFor(() => {
-expect(button.hasAttribute("disabled")).toBe(false);
-});
+        expect(button.hasAttribute("disabled")).toBe(false);
+      });
     };
 
     await stop();
@@ -328,8 +326,8 @@ expect(button.hasAttribute("disabled")).toBe(false);
         within(confirm).getByRole("button", { name: "Stop syncing" }),
       );
       await waitFor(() => {
-expect(keys.length).toBe(before + 1);
-});
+        expect(keys.length).toBe(before + 1);
+      });
     };
     await stop();
     fireEvent.click(ui.getByRole("button", { name: "Close details" }));
@@ -397,11 +395,100 @@ expect(keys.length).toBe(before + 1);
     fireEvent.click(button);
     ctx.window.close();
     await waitFor(() => {
-expect(ctx.signal.aborted).toBe(true);
-});
+      expect(ctx.signal.aborted).toBe(true);
+    });
     release(list(WORK_MAC));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(macs(ui)).toBeNull();
+  });
+
+  it("denied_or_switched_home_clears_rows: the session ends with a confirmation open", async () => {
+    const { el, ui, ctx } = await check({ [LIST]: () => list(WORK_MAC) });
+    fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
+    await asked(el);
+    ctx.window.close();
+    await waitFor(() => {
+      expect(macs(ui)).toBeNull();
+      expect(dialog(el)).toBeNull();
+    });
+  });
+
+  it("keeps a key per Mac, and through a conflict", async () => {
+    const home: (string | null)[] = [];
+    const work: (string | null)[] = [];
+    const conflict = (keys: (string | null)[]) => (request: Request) => {
+      keys.push(request.headers.get("Idempotency-Key"));
+      return problem(409, "about:blank");
+    };
+    const { el, ui } = await check({
+      [LIST]: () => list(HOME_MAC, WORK_MAC),
+      [stopOf(HOME_MAC.pairing_id)]: conflict(home),
+      [stopOf(WORK_MAC.pairing_id)]: conflict(work),
+    });
+    for (const name of ["Work Mac · DEF456", "Home Mac · ABC123"]) {
+      for (let round = 0; round < 2; round += 1) {
+        const button = await waitFor(() => {
+          const found = ui.getByRole("button", {
+            name: `Stop syncing ${name}`,
+          });
+          expect(found.hasAttribute("disabled")).toBe(false);
+          return found;
+        });
+        fireEvent.click(button);
+        const confirm = await asked(el);
+        fireEvent.click(
+          within(confirm).getByRole("button", { name: "Stop syncing" }),
+        );
+        await ui.findByText(`Could not confirm the stop for ${name}.`, {
+          exact: false,
+        });
+      }
+    }
+    expect(work).toHaveLength(2);
+    expect(home).toHaveLength(2);
+    expect(work[1]).toBe(work[0]);
+    expect(home[1]).toBe(home[0]);
+    expect(home[0]).not.toBe(work[0]);
+  });
+
+  it("says a stop is being sent, and leaves focus that moved elsewhere", async () => {
+    let release: (answer: Response) => void = () => undefined;
+    const { el, ui } = await check({
+      [LIST]: () => list(WORK_MAC),
+      [stopOf(WORK_MAC.pairing_id)]: () =>
+        new Promise<Response>((resolve) => (release = resolve)),
+    });
+    // The shell hosts a module in a shadow root; other windows are outside it.
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.attachShadow({ mode: "open" }).append(el);
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+
+    fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
+    const confirm = await asked(el);
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Stop syncing" }),
+    );
+    await ui.findByText("Asking Work Mac · DEF456 to stop…");
+    elsewhere.focus();
+    release(Response.json({ state: "stop_requested" }));
+    await ui.findByText("Stop requested for Work Mac · DEF456.");
+    await stopButton(ui, "Work Mac · DEF456");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("ages a report by the time the device slept", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const { ui } = await check({ [LIST]: list(HOME_MAC) });
+    await stopButton(ui, "Home Mac · ABC123");
+    // The monotonic clock stands still in sleep; the wall clock does not.
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(said(ui, "Home Mac")).toContain(
+      "No recent contact. Last contact 1 hour ago.",
+    );
   });
 
   // A server from before the stop route lists Macs but cannot stop one.
@@ -419,7 +506,7 @@ expect(ctx.signal.aborted).toBe(true);
       within(confirm).getByRole("button", { name: "Stop syncing" }),
     );
     const failure = await ui.findByText(
-      "Work Mac · DEF456 was not asked to stop. The server refused the request.",
+      "The server refused the request to stop Work Mac · DEF456. Check its state before you try again.",
     );
     expect(failure.classList.contains("hidden")).toBe(false);
     await stopButton(ui, "Work Mac · DEF456");

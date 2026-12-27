@@ -81,7 +81,7 @@ A Mac is listed only after you allow this on that Mac: in Hub, go to **Settings 
 
 **Stop requested** means the Mac hasn't confirmed yet. It may keep syncing until it receives the request, and a closed or offline Mac receives it at its next check. **Stopped** means the Mac reported that it disconnected. Either way, its copies stay on that Mac. A stop can't be undone. To sync the folder again, set it up again on the Mac.
 
-**Last contact** says when the server last heard from that Mac. It doesn't show that the files are in sync, or that a silent Mac is turned off. If Files can't confirm that your stop arrived, it reloads the list and sends nothing again by itself. If the server refuses it, for example because it is too old to stop a Mac, you see that the Mac was not asked to stop.
+**Last contact** says when the server last heard from that Mac. It doesn't show that the files are in sync, or that a silent Mac is turned off. If Files can't confirm that your stop arrived, it reloads the list and asks no Mac again until you confirm again. A dropped connection may repeat the same request, which has no further effect. If the server refuses the request, for example because it is too old to stop a Mac, Files says so. Check the Mac's state before you try again.
 
 Stopping a folder doesn't sign the Mac out. To end its sign-in, use **Settings → Sessions and devices**.
 

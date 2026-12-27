@@ -68,7 +68,7 @@
   let outcome = $state<Outcome | null>(null);
   let sending = $state(false);
   let asked = $state.raw<{ mac: SyncPairing; name: string } | null>(null);
-  let readAt = 0;
+  let readAt = { steady: 0, wall: 0 };
   let elapsed = $state(0);
   let announcement = $state<HTMLElement>();
   let list = $state<HTMLElement>();
@@ -96,7 +96,11 @@
   $effect(() => {
     if (!rows?.length) return;
     const tickOver = setInterval(() => {
-      elapsed = performance.now() - readAt;
+      // The steady clock can stand still while a device sleeps.
+      elapsed = Math.max(
+        performance.now() - readAt.steady,
+        Date.now() - readAt.wall,
+      );
     }, 1000);
     return () => {
       clearInterval(tickOver);
@@ -125,7 +129,7 @@
     try {
       const next = await syncPairings(ctx.api, id, signal);
       if (dropped()) return;
-      readAt = performance.now();
+      readAt = { steady: performance.now(), wall: Date.now() };
       elapsed = 0;
       rows = next;
     } catch {
@@ -150,7 +154,7 @@
 
   async function stop(mac: SyncPairing, name: string): Promise<void> {
     asked = null;
-    outcome = null;
+    outcome = { text: `Asking ${name} to stop…`, hidden: false };
     sending = true;
     const keys = attempts.get(ctx) ?? {};
     attempts.set(ctx, keys);
@@ -181,7 +185,8 @@
       if (refused) keys[attempt] = undefined;
       said = {
         text: refused
-          ? `${name} was not asked to stop. The server refused the request.`
+          ? // An earlier try, or a resend after a lost reply, may have arrived.
+            `The server refused the request to stop ${name}. Check its state before you try again.`
           : `Could not confirm the stop for ${name}. Check its state before you try again.`,
         hidden: false,
       };
@@ -195,8 +200,10 @@
     // The button that opened the confirmation is gone with the old rows.
     if (gone() || !announcement) return;
     const root = announcement.getRootNode() as Document | ShadowRoot;
-    const focused = root.activeElement;
-    if (focused && focused !== document.body) return;
+    // Outside a shadow root, its activeElement is null: ask the page too.
+    const focused = root.activeElement ?? document.activeElement;
+    const host = root instanceof ShadowRoot ? root.host : null;
+    if (focused && focused !== document.body && focused !== host) return;
     const row = list?.querySelector<HTMLElement>(
       `[data-pairing="${mac.pairing_id}"]`,
     );
