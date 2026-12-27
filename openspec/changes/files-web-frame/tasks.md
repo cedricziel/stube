@@ -21,3 +21,9 @@
 Requires: files-web-frame group 1, files-web-frame group 3
 
 - [ ] 4.1 The Shared column, the line above the list and their refresh after changes in Details; prove with `shared-column.test.ts`.
+
+## 5. Who a shared space is for (scope `files`)
+
+Requires: files-web-frame group 4
+
+- [ ] 5.1 `audience` in the space listing and the line worded by it; no row requests without a column; prove with `tests/spaces.rs` and `shared-column.test.ts`.

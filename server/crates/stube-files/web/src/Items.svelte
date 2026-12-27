@@ -69,10 +69,18 @@
   const ROW = 48;
   /** Rows asked about beyond those in view, so a short scroll finds them known. */
   const AHEAD = 10;
+  /** The list's own width under which it has one column, as the container query below. */
+  const NARROW = 560;
   let height = $state(0);
+  let width = $state(0);
   $effect(() => {
-    if (view !== "list" || !onvisible) return;
+    if (!onvisible) return;
     const order = items.map((item) => item.id);
+    // Where no Shared column shows, no row is asked about.
+    if (view !== "list" || width < NARROW) {
+      onvisible([], order);
+      return;
+    }
     const first = Math.max(0, Math.floor(scrollTop / ROW) - AHEAD);
     const last = Math.ceil((scrollTop + height) / ROW) + AHEAD;
     onvisible(order.slice(first, last), order);
@@ -176,6 +184,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="items {view}"
+  bind:clientWidth={width}
   class:headed={view === "list" && items.length > 0}
   class:sharing={view === "list" && sharing !== undefined}
   onclick={ontap}

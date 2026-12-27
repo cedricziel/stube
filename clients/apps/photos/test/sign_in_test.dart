@@ -146,6 +146,125 @@ void main() {
     });
 
     testWidgets(
+      'closing_the_app_as_the_signed_in_screen_appears_keeps_the_new_account',
+      (tester) async {
+        await real(tester, () async {
+          await phone.seed(signIn: false);
+          await phone.sessions().adopt(
+            serverAt(home),
+            signedIn(
+              account: 'stube:identity:account:dan',
+              name: 'Dan',
+              sid: 'sid-dan',
+              refresh: 'refresh-dan',
+            ),
+          );
+        });
+        selectionFile().writeAsStringSync(
+          jsonEncode({'account': null, 'pendingServer': home}),
+        );
+        final writing = Completer<void>();
+        final release = Completer<void>();
+        var closed = false;
+        await pumpApp(
+          tester,
+          // A closed app writes nothing more: what is still waiting is lost.
+          write: (file, contents) async {
+            if (contents.contains('"account":"$alexKey"')) {
+              writing.complete();
+              await release.future;
+            }
+            if (!closed) await file.writeAsString(contents);
+          },
+        );
+
+        await tapSignIn(tester, () => writing.isCompleted);
+        expect(writing.isCompleted, isTrue);
+        expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
+        expect(
+          tester.widget<FilledButton>(button('Sign in')).onPressed,
+          isNull,
+          reason: 'no second sign-in while the choice is saved',
+        );
+        release.complete();
+        await settle(tester, done: signedInAsAlex);
+        expect(signedInAsAlex(), isTrue);
+        closed = true;
+        await tester.pumpWidget(const SizedBox());
+
+        await pumpApp(tester);
+        await settle(tester, done: signedInAsAlex);
+        await elapse(tester);
+        expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
+        expect(browser.opened, hasLength(1), reason: 'no second sign-in');
+      },
+    );
+
+    for (final fails in [false, true]) {
+      testWidgets(
+        'a_save_that_hangs_holds_the_sign_in_step_for_five_seconds_only'
+        '${fails ? '_and_says_when_it_failed' : ''}',
+        (tester) async {
+          await followHome(tester);
+          final writing = Completer<void>();
+          final release = Completer<void>();
+          await pumpApp(
+            tester,
+            write: (file, contents) async {
+              if (contents.contains('"account":"$alexKey"')) {
+                writing.complete();
+                await release.future;
+              }
+              await file.writeAsString(contents);
+            },
+          );
+          await tapSignIn(tester, () => writing.isCompleted);
+          await tester.pump(const Duration(seconds: 3));
+          expect(signedInAsAlex(), isFalse, reason: 'still waiting');
+
+          await tester.pump(const Duration(seconds: 3));
+          await elapse(tester);
+          expect(signedInAsAlex(), isTrue, reason: 'not kept for ever');
+          expect(find.textContaining("couldn't save"), findsNothing);
+
+          if (fails) {
+            release.completeError(const FileSystemException('full'));
+          } else {
+            release.complete();
+          }
+          await settle(
+            tester,
+            done: () => !fails && stored()['account'] == alexKey.toString(),
+          );
+          await elapse(tester);
+          expect(signedInAsAlex(), isTrue);
+          expect(
+            find.textContaining("Signed in. This phone couldn't save"),
+            fails ? findsOneWidget : findsNothing,
+          );
+        },
+      );
+    }
+
+    testWidgets('a_choice_that_cannot_be_saved_still_signs_in', (tester) async {
+      await followHome(tester);
+      await pumpApp(
+        tester,
+        write: (file, contents) async =>
+            throw const FileSystemException('full'),
+      );
+
+      await tapSignIn(tester, signedInAsAlex);
+
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
+      expect(
+        find.textContaining("Signed in. This phone couldn't save"),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Sign in failed'), findsNothing);
+    });
+
+    testWidgets(
       'the_new_account_beats_an_older_live_one_now_and_after_a_restart',
       (tester) async {
         await real(tester, () async {

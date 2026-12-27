@@ -36,6 +36,9 @@ pub struct Space {
     pub root: String,
     /// The space's change collection state, to pass to `GET /spaces/{id}/changes` (D11).
     pub state: String,
+    /// Who a shared space is for; `None` for a home.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audience: Option<Audience>,
 }
 
 /// What a space is.
@@ -50,8 +53,8 @@ pub enum SpaceKind {
     Orphaned,
 }
 
-/// Who gets access to a new shared space.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// Who a shared space gives access to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     /// Owners, admins and members; guests are excluded.
@@ -170,12 +173,17 @@ pub async fn list_in(
                 return Err(Problem::internal(&UnknownKind(other.to_owned())));
             }
         };
+        let audience = match kind {
+            SpaceKind::Shared => audience_of(ctx, tx, root).await?,
+            SpaceKind::Home | SpaceKind::Orphaned => None,
+        };
         spaces.push(Space {
             id,
             kind,
             name,
             root: folder_id(root),
             state: state_of(ctx, tx, principal, root).await?,
+            audience,
         });
     }
     Ok(spaces)
@@ -201,6 +209,25 @@ async fn visible_roots(
         visible.extend(authz.check_batch(tx, principal, "view", page).await?);
     }
     Ok(visible)
+}
+
+/// Who the shared space at `root` was made for, read from the grant on its root; the wider
+/// one where both stand.
+async fn audience_of(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    root: Uuid,
+) -> Result<Option<Audience>, Problem> {
+    let authz = ctx.authz()?;
+    let household = tx.household().uuid();
+    for audience in [Audience::Everyone, Audience::Members] {
+        let subject =
+            SubjectRef::new("core/household", household).with_relation(audience.userset());
+        if authz.has_subject(tx, &folder(root), &subject).await? {
+            return Ok(Some(audience));
+        }
+    }
+    Ok(None)
 }
 
 /// The space's change collection state for `principal` (D11).
@@ -325,6 +352,7 @@ pub async fn create_in(
         name: Some(name.as_str().to_owned()),
         root: folder_id(root),
         state,
+        audience: Some(request.audience),
     })
 }
 
@@ -373,6 +401,7 @@ pub async fn rename(
     .await
     .map_err(|e| Problem::internal(&e))?;
     let state = state_of(ctx, &mut tx, principal, root).await?;
+    let audience = audience_of(ctx, &mut tx, root).await?;
     tx.commit().await?;
     Ok(Space {
         id,
@@ -380,6 +409,7 @@ pub async fn rename(
         name: Some(name.as_str().to_owned()),
         root: folder_id(root),
         state,
+        audience,
     })
 }
 
