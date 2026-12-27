@@ -312,11 +312,13 @@ pub(crate) async fn issue_recovery_link_in(
 ) -> Result<String, BootstrapError> {
     revoke_recovery_link_in(tx, account).await?;
     let token = OpaqueToken::generate(OpaqueKind::Bare)?;
+    // The audit entry shares the link's ID, so using the link finds it.
+    let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO core.one_time_links (id, kind, token_hash, account_id, issued_by, expires_at) \
          VALUES ($1, 'recovery', $2, $3, $4, $5)",
     )
-    .bind(Uuid::now_v7())
+    .bind(id)
     .bind(token.hash().as_bytes().as_slice())
     .bind(account)
     .bind(issued_by)
@@ -327,7 +329,7 @@ pub(crate) async fn issue_recovery_link_in(
         "INSERT INTO core.recovery_audit (id, account_id, issued_by, issued_at) \
          VALUES ($1, $2, $3, $4)",
     )
-    .bind(Uuid::now_v7())
+    .bind(id)
     .bind(account)
     .bind(issued_by)
     .bind(now)
@@ -412,9 +414,9 @@ impl Bootstrap {
         Ok(valid)
     }
 
-    /// Uses up the recovery link `token`, ends every sign-in of its account and returns
-    /// the account; `None` when the link no longer works. Passkeys, the password and app
-    /// passwords stay.
+    /// Uses up the recovery link `token`, ends the browser sessions and refresh families of
+    /// its account and returns the account; `None` when the link no longer works. Every
+    /// credential stays.
     ///
     /// # Errors
     ///
@@ -428,31 +430,35 @@ impl Bootstrap {
             return Ok(None);
         };
         let mut tx = self.db.instance_tx().await?;
-        let account: Option<AccountId> = sqlx::query_scalar(concat!(
+        let used: Option<(AccountId, Uuid, OffsetDateTime)> = sqlx::query_as(concat!(
             "UPDATE core.one_time_links l SET used_at = $1 FROM core.accounts a \
              WHERE l.token_hash = $2 AND a.id = l.account_id AND ",
             live_link!(),
-            " RETURNING a.id"
+            " RETURNING a.id, l.id, l.expires_at"
         ))
         .bind(now)
         .bind(token.hash().as_bytes().as_slice())
         .fetch_optional(tx.conn())
         .await?;
-        if let Some(account) = account {
+        if let Some((account, link, expires_at)) = used {
+            // An entry from an older version has an ID of its own; its time finds it.
             sqlx::query(
                 "UPDATE core.recovery_audit SET used_at = $2 \
                  WHERE id = (SELECT id FROM core.recovery_audit \
                              WHERE account_id = $1 AND used_at IS NULL \
-                             ORDER BY issued_at DESC, id DESC LIMIT 1)",
+                               AND (id = $3 OR issued_at = $4) \
+                             ORDER BY id = $3 DESC, id DESC LIMIT 1)",
             )
             .bind(account)
             .bind(now)
+            .bind(link)
+            .bind(expires_at - RECOVERY_LINK_LIFE)
             .execute(tx.conn())
             .await?;
             end_sign_ins(&mut tx, account, None).await?;
         }
         tx.commit().await?;
-        Ok(account)
+        Ok(used.map(|(account, ..)| account))
     }
 }
 
