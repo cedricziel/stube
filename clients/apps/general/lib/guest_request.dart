@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -42,14 +43,11 @@ final class GuestRequest {
           ..body = jsonEncode({'token': _token});
     try {
       final response = await _post(client, request);
-      if (response.statusCode != 200) throw GuestFailure.closed;
-      final bytes = <int>[];
-      await for (final chunk in response.stream.timeout(
-        const Duration(seconds: 15),
-      )) {
-        if (bytes.length + chunk.length > 16384) throw GuestFailure.closed;
-        bytes.addAll(chunk);
+      if (response.statusCode != 200) {
+        response.stream.listen(null).cancel().ignore();
+        throw GuestFailure.closed;
       }
+      final bytes = await _readGrant(response.stream);
       if (jsonDecode(utf8.decode(bytes)) case {
         'access_token': final String bearer,
         'submission_url': final String path,
@@ -65,6 +63,26 @@ final class GuestRequest {
       throw GuestFailure.closed;
     }
     throw GuestFailure.closed;
+  }
+}
+
+Future<List<int>> _readGrant(Stream<List<int>> body) async {
+  final chunks = StreamIterator(body);
+  Future<List<int>> read() async {
+    final bytes = <int>[];
+    while (await chunks.moveNext().timeout(const Duration(seconds: 15))) {
+      if (bytes.length + chunks.current.length > 16384) {
+        throw GuestFailure.closed;
+      }
+      bytes.addAll(chunks.current);
+    }
+    return bytes;
+  }
+
+  try {
+    return await read().timeout(const Duration(seconds: 30));
+  } finally {
+    chunks.cancel().ignore();
   }
 }
 

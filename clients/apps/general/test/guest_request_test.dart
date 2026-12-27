@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,48 @@ http.Response _grant(String? path) => http.Response(
 );
 
 void main() {
+  for (final scenario in ['rejected', 'idle', 'oversized', 'trickling']) {
+    testWidgets('release redemption response ($scenario)', (tester) async {
+      var cancelled = false;
+      final body = StreamController<List<int>>(
+        onCancel: () => cancelled = true,
+      );
+      final client = MockClient.streaming(
+        (_, _) async => http.StreamedResponse(
+          body.stream,
+          scenario == 'rejected' ? 403 : 200,
+        ),
+      );
+      Object? failure;
+      unawaited(
+        GuestRequest.parse(_link)!
+            .open(client)
+            .then<void>(
+              (_) => fail('Unexpected grant'),
+              onError: (Object error) {
+                failure = error;
+              },
+            ),
+      );
+      await tester.pump();
+      if (scenario == 'idle') {
+        await tester.pump(const Duration(seconds: 15));
+      } else if (scenario == 'oversized') {
+        body.add(List.filled(16385, 32));
+        await tester.pump();
+      } else if (scenario == 'trickling') {
+        expect(body.hasListener, isTrue);
+        for (var i = 0; i < 3; i++) {
+          body.add([32]);
+          await tester.pump(const Duration(seconds: 10));
+        }
+      }
+      expect(cancelled, isTrue);
+      expect(failure, GuestFailure.closed);
+      unawaited(body.close());
+    });
+  }
+
   test('only canonical HTTPS fragment links are reviewable', () {
     for (final origin in [
       'http://home.test',
