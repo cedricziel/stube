@@ -16,7 +16,7 @@ A wide Files window SHALL show the path with its last part bold and, in a folder
 
 ### Requirement: Rows that can be told apart
 
-A list row SHALL be 48 px with a 32 px tile: a folder on the accent colour, else an icon for the file's type. A wide list SHALL show Name, Modified and Size; a folder's size is left empty. A screen reader SHALL still hear name, kind, size and date.
+A list row SHALL be 48 px with a 32 px tile: a folder on the accent colour, else an icon for the file's type. A wide list SHALL show Name, Modified and Size; a folder shows what it holds there. A screen reader SHALL still hear name, kind, size and date.
 
 #### Scenario: Selecting
 
@@ -53,12 +53,63 @@ The toolbar SHALL be laid out by the room its own pane has, not the window's. Ev
 
 ### Requirement: The phone layout
 
-A list narrower than 560 px, and so every list in a window below that width, SHALL show the date and size under the name; its header SHALL name the active sort, and a window with a "More" menu SHALL offer sorting by name, date modified and size there, a second choice reversing the order. Below 560 px the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.
+A list narrower than 560 px, and so every list in a window below that width, SHALL show the date and size under the name; its header SHALL name the active sort. Below 560 px the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.
 
 #### Scenario: Adding on a phone
 
 - **WHEN** a person presses "+"
 - **THEN** they can make a folder or upload files or a folder
+
+### Requirement: The listing counts what a folder holds
+
+A folder listing SHALL give each folder in it `child_count`: `shown` and `hidden`, its live entries without and with a leading dot, the trash left out, each stopping at 1000 for 1000 or more. When `shown` is 1000, `hidden` SHALL be left out and not counted. No count SHALL cover anything the caller cannot open. An empty folder of an external mount SHALL have none.
+
+#### Scenario: A shared subfolder
+
+- **WHEN** a person may view only a subfolder
+- **THEN** they get counts for the folders in it and none for its parent
+
+#### Scenario: A very full folder
+
+- **WHEN** a folder holds 1000 or more entries without a leading dot
+- **THEN** its count has `shown` 1000 and no `hidden`
+
+#### Scenario: A mount not read yet
+
+- **WHEN** an external folder has no entries
+- **THEN** it has no `child_count`
+
+### Requirement: A row says what a folder holds
+
+A folder's row SHALL say "Empty", "1 item", "128 items" or, from 1000, "999+ items", in the Size column and after the date under the name. Hidden entries SHALL count only for a person who shows them.
+
+#### Scenario: A folder with files
+
+- **WHEN** a person lists a folder holding a folder with 128 entries
+- **THEN** its row says "128 items"
+
+#### Scenario: Back up
+
+- **WHEN** a person adds to a folder and goes back up
+- **THEN** the row gives the new number
+
+### Requirement: Sorting from More
+
+A window with a "More" menu SHALL offer sorting by name, date modified and size there, a second choice reversing the order. The active sort's label SHALL name its direction in words.
+
+#### Scenario: Reversing
+
+- **WHEN** a person chooses "Sort by size (smallest first)" again
+- **THEN** it reads "Sort by size (largest first)"
+
+### Requirement: F6 goes round what is on screen
+
+F6 and Shift+F6 SHALL move between the parts of the window that are shown, and SHALL skip one the layout hides.
+
+#### Scenario: Details leave no room for the sidebar
+
+- **WHEN** a person presses F6 in a 600 px window with Details open
+- **THEN** focus goes from the list to Details, the path and the list again
 
 ### Requirement: The list says who else can see an item
 
