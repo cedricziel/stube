@@ -96,6 +96,19 @@ class AdminApi {
             IdentityProvider.fromJson(json as Map<String, dynamic>),
       );
 
+  /// listAccounts
+  Future<AdminAccounts> listAccounts() => _client.get<AdminAccounts>(
+    '/api/v1/admin/accounts',
+    decode: (json) => AdminAccounts.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listAccounts, all pages.
+  Stream<AdminAccount> listAccountsAll() => _client.pages(
+    '/api/v1/admin/accounts',
+
+    item: (json) => AdminAccount.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listAdminMounts
   Future<AdminMounts> listAdminMounts() => _client.get<AdminMounts>(
     '/api/v1/admin/files/mounts',

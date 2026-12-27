@@ -207,7 +207,8 @@ curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/u
 curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
 grep -qi '^location: /login' "$work/h"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/identity-providers" | grep -q '^401$'
-# Making or revoking a recovery link needs an instance administrator.
+# Listing accounts, and making or revoking a recovery link, needs an instance administrator.
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/accounts" | grep -q '^401$'
 for method in POST DELETE; do
   curl -s -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$port/api/v1/admin/accounts/019f0000-0000-7000-8000-000000000001/recovery-link" | grep -q '^401$'
 done

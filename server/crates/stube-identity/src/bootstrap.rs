@@ -300,6 +300,7 @@ macro_rules! live_link {
                        AND i.instance_admin AND i.status = 'active')))"
     };
 }
+pub(crate) use live_link;
 
 /// A new recovery link. Its URL is a secret, so it has no `Debug`.
 pub(crate) struct RecoveryLink {
