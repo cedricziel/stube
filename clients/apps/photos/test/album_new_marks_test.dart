@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -39,6 +40,20 @@ class _Home {
   /// One album to a page, to prove that every page counts.
   bool paged = false;
 
+  /// The photos by number, and which of them are new to Bea.
+  List<int> photos = [1];
+  Set<int> newPhotos = {};
+
+  /// What the first page's totals say; null for a server without them.
+  Map<String, Object?>? totals;
+  bool refusesSince = false;
+
+  /// Holds back every album detail.
+  Completer<void>? holdDetail;
+
+  /// The `new_since` of every read of an album's photos.
+  final since = <String?>[];
+
   late final http.Client client = MockClient((request) async {
     final path = request.url.path;
     requests.add('${request.method} $path');
@@ -66,23 +81,52 @@ class _Home {
               as String;
       return http.Response('', 204);
     }
+    if (path.endsWith('/assets/remove')) {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      photos.removeAt(0);
+      return _json({'removed': body['assets'], 'skipped': <Object>[]});
+    }
     if (path.endsWith('/assets')) {
+      since.add(request.url.queryParameters['new_since']);
       if (assetsFail) return _problem(503);
-      return _page([
-        if (!empty)
-          {
-            'archived': false,
-            'favourite': false,
-            'has_motion': false,
-            'id': 'stube:photos:asset:00000000-0000-7000-8000-000000000001',
-            'kind': 'photo',
-            'taken_local': '2026-01-01T00:00:00',
-            'thumb_v': 'v1',
-          },
-      ]);
+      if (refusesSince && since.last != null) {
+        return http.Response(
+          jsonEncode({
+            'type': 'urn:stube:problem:validation',
+            'title': 'Invalid',
+            'status': 400,
+            'errors': [
+              {'pointer': '/new_since', 'detail': 'not a past time'},
+            ],
+          }),
+          400,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
+      return _json({
+        'items': [
+          if (!empty)
+            for (final n in photos)
+              {
+                'archived': false,
+                'favourite': false,
+                'has_motion': false,
+                'id':
+                    'stube:photos:asset:00000000-0000-7000-8000-00000000000$n',
+                'kind': 'photo',
+                if (newPhotos.contains(n)) 'new': true,
+                'taken_local': '2026-01-01T00:00:0$n',
+                'thumb_v': 'v1',
+              },
+        ],
+        'next_cursor': null,
+        if (totals case final counted?)
+          'totals': {'photos': photos.length, 'videos': 0, ...counted},
+      });
     }
     for (final (i, title) in albums.keys.indexed) {
       if (path.endsWith(_id(i).split(':').last)) {
+        await holdDetail?.future;
         return _json({
           ..._summary(i, title),
           'revision': 1,
@@ -157,6 +201,7 @@ void main() {
     WidgetTester tester,
     _Home home, {
     List<String>? add,
+    String? link,
     PhotosNewAlbums? newAlbums,
   }) async {
     final session = await albumSession(tester, accountId: _me, locks: locks);
@@ -167,6 +212,7 @@ void main() {
           body: SingleChildScrollView(
             child: OwnerAlbumsSection(
               addAssetIds: add,
+              openAlbumId: link,
               newAlbums: newAlbums,
               session: session,
               httpClient: NoHouseholdOwner(home.client),
@@ -224,7 +270,14 @@ void main() {
 
     await openAndReturn(tester, 'Lake');
 
-    expect(home.seen.values, [_readAt]);
+    // No later than the detail was read, less the time its read took, so
+    // that nothing the page did not show counts as seen.
+    final through = DateTime.parse(home.seen.values.single);
+    expect(through.isAfter(DateTime.parse(_readAt)), isFalse);
+    expect(
+      DateTime.parse(_readAt).difference(through),
+      lessThan(const Duration(seconds: 30)),
+    );
     expect(find.text('3 new'), findsNothing);
     expect(find.text('1 new'), findsOneWidget);
     // Read before the photos, so what arrives meanwhile stays new.
@@ -410,5 +463,122 @@ void main() {
       count.value = 0;
     }
     semantics.dispose();
+  });
+
+  String album(int i) => '/api/photos/v1/albums/${_id(i).split(':').last}';
+
+  /// What a screen reader hears for the photo tiles that are new.
+  Finder newTiles() => find.bySemanticsLabel(RegExp(r'^Photo \d.*, new$'));
+
+  Map<String, Object?> counted(int count, {bool never = false}) => {
+    'new': count,
+    'never_opened': never,
+    if (!never) 'new_since': 'the-last-look',
+  };
+
+  testWidgets('new_photos_are_marked_and_counted_inside_the_album', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final home =
+        _Home({
+            'Lake': {'new_count': 2},
+          })
+          ..photos = [1, 2, 3]
+          ..newPhotos = {1, 2}
+          ..totals = counted(2);
+    await show(tester, home);
+
+    await tap(tester, find.text('Lake'));
+
+    expect(find.textContaining('2 new'), findsOneWidget);
+    expect(newTiles(), findsNWidgets(2));
+    expect(find.text('New'), findsNWidgets(2));
+    semantics.dispose();
+  });
+
+  testWidgets('an_album_opened_for_the_first_time_marks_no_single_photo', (
+    tester,
+  ) async {
+    final home = _Home({
+      'Theirs hills': {'never_opened': true},
+    })..totals = counted(0, never: true);
+    await show(tester, home);
+    await tap(tester, find.text('Shared with me'));
+
+    await tap(tester, find.text('Theirs hills'));
+
+    expect(find.textContaining(RegExp(r'(^|· )New$')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r', new$')), findsNothing);
+  });
+
+  testWidgets('a_reread_counts_from_the_same_look', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final home =
+        _Home({
+            'Lake': {'new_count': 1},
+          })
+          ..photos = [1, 2]
+          ..newPhotos = {2}
+          ..totals = counted(1);
+    await show(tester, home);
+    await tap(tester, find.text('Lake'));
+
+    await tap(tester, find.bySemanticsLabel(RegExp('^Photo 1')).first);
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Remove from album'));
+    await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+    await settle(tester);
+
+    expect(home.since, [null, 'the-last-look']);
+    expect(newTiles(), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('a_refused_look_is_forgotten_without_an_error', (tester) async {
+    final home =
+        _Home({
+            'Lake': {'new_count': 1},
+          })
+          ..photos = [1, 2]
+          ..totals = counted(1);
+    await show(tester, home);
+    await tap(tester, find.text('Lake'));
+    home.refusesSince = true;
+
+    await tap(tester, find.bySemanticsLabel(RegExp('^Photo 1')).first);
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Remove from album'));
+    await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+    await settle(tester);
+
+    expect(home.since, [null, 'the-last-look', null]);
+    expect(find.text('Invalid'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('^Photo 1')), findsOneWidget);
+  });
+
+  testWidgets('one_album_read_that_the_photos_do_not_wait_for', (tester) async {
+    final held = Completer<void>();
+    final home = _Home({
+      'Lake': {'new_count': 1},
+    })..holdDetail = held;
+    await show(tester, home);
+
+    await tap(tester, find.text('Lake'));
+
+    expect(find.byType(StubeMediaGrid), findsOneWidget);
+    expect(home.seen, isEmpty);
+    held.complete();
+    await settle(tester);
+    expect(home.seen, hasLength(1));
+    expect(home.requests.where((r) => r == 'GET ${album(0)}'), hasLength(1));
+  });
+
+  testWidgets('a_link_reads_the_album_once', (tester) async {
+    final home = _Home({'Lake': {}});
+    await show(tester, home, link: _id(0));
+
+    expect(home.seen.values, [_readAt]);
+    expect(home.requests.where((r) => r == 'GET ${album(0)}'), hasLength(1));
   });
 }

@@ -6,8 +6,16 @@ import 'package:stube_ui/stube_ui.dart';
 /// else how many photos others added. Null when nothing is, or for a server
 /// that does not say.
 String? albumNewMark(PhotosAlbumSummary album) {
-  if (album.neverOpened ?? false) return 'New';
-  final count = album.newCount ?? 0;
+  return newWords(
+    neverOpened: album.neverOpened ?? false,
+    count: album.newCount ?? 0,
+  );
+}
+
+/// "New" for an album never opened, else how many photos are new; null when
+/// none is.
+String? newWords({required bool neverOpened, required int count}) {
+  if (neverOpened) return 'New';
   if (count < 1) return null;
   return '${count > 99 ? '99+' : count} new';
 }

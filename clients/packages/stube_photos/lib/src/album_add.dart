@@ -131,16 +131,14 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
   Future<void> _read() async {
     setState(() => _problem = null);
     try {
+      final client = OwnerAlbumContentsClient(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: () => _current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      );
       final (audience, members) = await (
-        widget.contributions.audience(
-          OwnerAlbumContentsClient(
-            session: widget.session,
-            httpClient: widget.httpClient,
-            isCurrent: () => _current,
-            onAuthenticationFailure: widget.onAuthenticationFailure,
-          ),
-          widget.album.id,
-        ),
+        widget.contributions.audience(() => client.album(widget.album.id)),
         HouseholdMembersClient(
           session: widget.session,
           httpClient: widget.httpClient,

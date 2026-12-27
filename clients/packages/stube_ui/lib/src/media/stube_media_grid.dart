@@ -23,6 +23,7 @@ class StubeMediaItem {
     this.video = false,
     this.hasMotion = false,
     this.favourite = false,
+    this.isNew = false,
     this.duration,
     this.failed = false,
   });
@@ -48,6 +49,9 @@ class StubeMediaItem {
   /// Whether the person marked the item as a favourite; the tile then shows a heart.
   final bool favourite;
 
+  /// Whether the person has not seen the item yet; the tile then says "New".
+  final bool isNew;
+
   /// A video's length. The tile shows it, and a screen reader says it, only for a video and only
   /// when it is positive; see [formatMediaDuration].
   final Duration? duration;
@@ -63,6 +67,7 @@ class StubeMediaItem {
     if (video) 'video' else if (hasMotion) 'motion photo',
     if (video) ?speakMediaDuration(duration),
     if (favourite) 'favourite',
+    if (isNew) 'new',
   ].join(', ');
 }
 
@@ -507,6 +512,15 @@ class StubeMediaTile extends StatelessWidget {
                   ),
                 ),
               ),
+            // The check mark of a selection takes the same corner.
+            if (item.isNew && !selected)
+              Align(
+                alignment: Alignment.topLeft,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: const ExcludeSemantics(child: _NewPill()),
+                ),
+              ),
             if (item.hasMotion && !item.video)
               Align(
                 alignment: Alignment.bottomLeft,
@@ -621,6 +635,39 @@ List<Shadow> _ring(Color colour) => <Shadow>[
       offset: Offset.fromDirection(i * math.pi / 8, StubeIcon.outlineWidth),
     ),
 ];
+
+/// The word on a tile the person has not seen, on the accent colour.
+class _NewPill extends StatelessWidget {
+  const _NewPill();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>();
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.topLeft,
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: theme.colorScheme.primary,
+            shape: const StadiumBorder(),
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens?.space2 ?? 0),
+            child: Text(
+              'New',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onPrimary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The play glyph and a video's length on one small dark pill, which carries their contrast.
 class _VideoPill extends StatelessWidget {

@@ -34,10 +34,8 @@ class _Adding implements AlbumContributions {
   final adders = <String, String>{};
 
   @override
-  Future<AlbumAudience?> audience(
-    OwnerAlbumContentsClient client,
-    String album,
-  ) async => names;
+  Future<AlbumAudience?> audience(Future<PhotosAlbum> Function() read) async =>
+      names;
 
   @override
   Map<String, String> addedBy(PhotosAlbumAssetPage page) => {
