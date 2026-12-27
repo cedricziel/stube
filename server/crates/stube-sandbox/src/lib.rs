@@ -6,6 +6,8 @@
 //! Modules use this crate to start a decoder; none of them parses an untrusted file in its
 //! own process.
 
+pub mod output;
+
 use std::collections::VecDeque;
 use std::future::Future;
 #[cfg(test)]

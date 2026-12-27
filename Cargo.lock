@@ -5698,7 +5698,6 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "image",
- "nix 0.32.0",
  "nom-exif",
  "serde",
  "serde_json",
