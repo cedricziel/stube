@@ -343,9 +343,24 @@
     if (onAlbums) page?.querySelector<HTMLElement>("[data-albums-heading]")?.focus();
     else viewport?.focus();
   }
-  /** The photos are in the album and the picker has closed: select mode ends with the news. */
-  function addDone(message: string): void {
-    leaveSelecting(false);
+  /** A partly failed add, shown while the choice is still the one it left. */
+  let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
+  /**
+   * The picker has closed on an add that worked: what the album did not take stays picked, else
+   * select mode ends and the host shows the news.
+   */
+  function addDone(message: string, failed: readonly string[]): void {
+    const kept = new Set(failed.filter((id) => selection.ids.has(id)));
+    if (kept.size === 0) {
+      leaveSelecting(false);
+      ctx.toast(message);
+      return;
+    }
+    overtake();
+    // The summary is the news: the count that follows from it is not said over it.
+    announcedCount = kept.size;
+    selection = { ids: kept, anchor: null, base: kept };
+    unfinished = { of: selection, message };
     void announce(message);
   }
 
@@ -1678,6 +1693,7 @@
           actions={selectionActions}
           extra={buckets.length > 0 && !compact ? barJump : undefined}
           download={selection.ids.size > 0 && offersDownload(ctx) ? barDownload : undefined}
+          note={unfinished?.of === selection ? unfinished.message : undefined}
           onleave={() => {
             leaveSelecting(true, true);
           }}

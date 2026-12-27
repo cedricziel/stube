@@ -34,3 +34,17 @@ Inside an album, Photos web SHALL let a signed-in member pick any photo and SHAL
 
 - **WHEN** someone opens an album through a link
 - **THEN** there is nothing to pick and no Add to album
+
+### Requirement: Keep what could not be added picked
+
+When an album takes only some of the picked photos, Photos web SHALL say how many were added and how many could not be, and SHALL keep the latter picked, in the Library as inside an album. A photo the album already held is not a failure. The sentence SHALL be visible as well as spoken, once: after a full add in the host's notice, after a partial one under the selection bar until the choice changes.
+
+#### Scenario: A partly failed add from the Library
+
+- **WHEN** B adds three photos from the Library and the album refuses two
+- **THEN** the page says 1 was added and 2 could not be, and the two stay picked
+
+#### Scenario: Already there
+
+- **WHEN** the only photos skipped were already in the album
+- **THEN** select mode ends and the page shows what happened

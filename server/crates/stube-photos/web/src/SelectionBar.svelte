@@ -26,6 +26,7 @@
     onleave,
     download,
     extra,
+    note,
   }: {
     count: number;
     actions: readonly SelectionAction[];
@@ -34,6 +35,8 @@
     download?: Snippet<[boolean]> | undefined;
     /** What keeps its own keys, so it stands beside the toolbar rather than in it. */
     extra?: Snippet | undefined;
+    /** What the last action did, for the eye: the page's status region has said it. */
+    note?: string | undefined;
   } = $props();
 
   let row: HTMLElement | undefined = $state();
@@ -180,6 +183,7 @@
     </span>
   </Toolbar>
   {@render extra?.()}
+  {#if note}<p class="note" aria-hidden="true" data-selection-note>{note}</p>{/if}
 </div>
 
 <style>
@@ -209,6 +213,21 @@
     background: var(--surface);
     border-block-end: 1px solid var(--line);
     white-space: normal;
+  }
+  /* Hangs below the bar like Download's words, over the pictures, so that nothing moves. */
+  .note {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 100%;
+    /* Under what Download says, which lies in the same place. */
+    z-index: calc(var(--layer-menu) - 1);
+    margin: 0;
+    padding: var(--space-1) var(--over-inset);
+    background: var(--surface);
+    border-block-end: 1px solid var(--line);
+    color: var(--ink);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
   }
   .spoken {
     position: absolute;

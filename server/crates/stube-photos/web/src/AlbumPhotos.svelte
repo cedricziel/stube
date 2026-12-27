@@ -58,6 +58,7 @@
     id,
     openFile,
     onannounce,
+    ontoast,
     ontitle,
     onstale,
     empty,
@@ -84,6 +85,8 @@
     /** Opens a Files file by its global id in the app that shows it. */
     openFile: (fileId: string) => Promise<void>;
     onannounce: (message: string) => void;
+    /** Shows a short notice the host draws and reads out. */
+    ontoast: (message: string) => void;
     /** Takes focus to the album's title: its photo or its button is gone. */
     ontitle: () => void;
     /**
@@ -624,14 +627,20 @@
   let adding = $state(false);
   let addIds: readonly string[] = $state.raw([]);
 
+  /** A partly failed add, shown while the choice is still the one it left. */
+  let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
+
   /** What could not be added stays picked. */
   function added(message: string, failed: readonly string[]): void {
     const kept = new Set(failed.filter((asset) => selection.ids.has(asset)));
-    if (kept.size === 0) leaveSelecting(false);
-    else {
-      selection = { ids: kept, anchor: null, base: kept };
-      announcedCount = kept.size;
+    if (kept.size === 0) {
+      leaveSelecting(false);
+      ontoast(message);
+      return;
     }
+    selection = { ids: kept, anchor: null, base: kept };
+    announcedCount = kept.size;
+    unfinished = { of: selection, message };
     say(message);
   }
 
@@ -877,6 +886,7 @@
         count={selection.ids.size}
         {actions}
         download={canDownload ? download : undefined}
+        note={unfinished?.of === selection ? unfinished.message : undefined}
         onleave={() => {
           leaveSelecting();
         }}
