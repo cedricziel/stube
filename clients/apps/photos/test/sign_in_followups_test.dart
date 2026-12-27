@@ -253,8 +253,8 @@ void main() {
         gate.complete();
         await settleOrFail(
           tester,
-          done: () => c.selection['account'] == c.alexKey.toString(),
-          what: 'the selection file to name Alex',
+          done: () => signedInAs('Alex'),
+          what: 'Alex on screen',
         );
         expect(c.selection['account'], c.alexKey.toString());
       });

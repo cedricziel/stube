@@ -2712,6 +2712,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     ];
   }
 
+  static const _saveWait = Duration(seconds: 5);
+
   /// Opens an account the person chose from a page, straight away. The choice is saved after
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
@@ -2719,7 +2721,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   ///
   /// After a new sign-in of an account that is not on screen the order is the other way round:
   /// it is saved as the chosen one before it is shown, so closing the app once it shows does not
-  /// lose the choice.
+  /// lose the choice. A save that takes longer than [_saveWait] goes on behind the account.
   Future<void> _openAccount(
     AccountSession session, {
     int? turn,
@@ -2763,20 +2765,32 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _hideSignInNotice();
     }
     final store = _services!.selection;
-    var saved = true;
-    try {
-      if (reauthenticated) {
-        await store.selectAfterSignIn(key);
-      } else {
-        await store.select(key);
+    final save = () async {
+      try {
+        if (reauthenticated) {
+          await store.selectAfterSignIn(key);
+        } else {
+          await store.select(key);
+        }
+        return true;
+      } on Object {
+        store.noteUnusable('selection_write_failed');
+        return false;
       }
-    } on Object {
-      store.noteUnusable('selection_write_failed');
-      saved = false;
-    } finally {
-      _setSaving(false);
+    }();
+    var shown = !saveFirst;
+    if (saveFirst) {
+      final inTime = await save
+          .then((_) => true)
+          .timeout(_saveWait, onTimeout: () => false);
+      if (!inTime) {
+        _show(turn, _signedIn(session));
+        shown = true;
+      }
     }
-    if (saveFirst || !saved) {
+    final saved = await save;
+    _setSaving(false);
+    if (!shown || !saved) {
       _show(
         turn,
         _signedIn(

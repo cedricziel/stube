@@ -200,6 +200,52 @@ void main() {
       },
     );
 
+    for (final fails in [false, true]) {
+      testWidgets(
+        'a_save_that_hangs_holds_the_sign_in_step_for_five_seconds_only'
+        '${fails ? '_and_says_when_it_failed' : ''}',
+        (tester) async {
+          await followHome(tester);
+          final writing = Completer<void>();
+          final release = Completer<void>();
+          await pumpApp(
+            tester,
+            write: (file, contents) async {
+              if (contents.contains('"account":"$alexKey"')) {
+                writing.complete();
+                await release.future;
+              }
+              await file.writeAsString(contents);
+            },
+          );
+          await tapSignIn(tester, () => writing.isCompleted);
+          await tester.pump(const Duration(seconds: 3));
+          expect(signedInAsAlex(), isFalse, reason: 'still waiting');
+
+          await tester.pump(const Duration(seconds: 3));
+          await elapse(tester);
+          expect(signedInAsAlex(), isTrue, reason: 'not kept for ever');
+          expect(find.textContaining("couldn't save"), findsNothing);
+
+          if (fails) {
+            release.completeError(const FileSystemException('full'));
+          } else {
+            release.complete();
+          }
+          await settle(
+            tester,
+            done: () => !fails && stored()['account'] == alexKey.toString(),
+          );
+          await elapse(tester);
+          expect(signedInAsAlex(), isTrue);
+          expect(
+            find.textContaining("Signed in. This phone couldn't save"),
+            fails ? findsOneWidget : findsNothing,
+          );
+        },
+      );
+    }
+
     testWidgets('a_choice_that_cannot_be_saved_still_signs_in', (tester) async {
       await followHome(tester);
       await pumpApp(
