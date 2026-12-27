@@ -922,6 +922,28 @@ void main() {
         expect(mark, findsNothing);
       });
 
+      for (final (range, words) in const [
+        (
+          PhotosBackupRange(selectedAlbums: true),
+          'Your selected albums were backed up at the last backup',
+        ),
+        (
+          PhotosBackupRange(videosLeftOut: true),
+          'All photos were backed up at the last backup',
+        ),
+        (
+          PhotosBackupRange(selectedAlbums: true, videosLeftOut: true),
+          'Photos in your selected albums were backed up at the last backup',
+        ),
+      ]) {
+        testWidgets('counting: $words', (tester) async {
+          await idle(tester, counting: true, range: range);
+
+          expect(find.text(words), findsOneWidget);
+          expect(mark, findsNothing);
+        });
+      }
+
       testWidgets('an_unknown_range_claims_nothing', (tester) async {
         await idle(tester, range: null);
 
