@@ -1557,6 +1557,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     setState(() => _selection = _Selection());
   }
 
+  void _selectFrom(PhotosTimelineBucketItem item) {
+    if (_monthOf[item] == null) return;
+    setState(() => _selection = _Selection());
+    _toggleSelected(item);
+  }
+
   void _toggleSelected(PhotosTimelineBucketItem item) {
     final selection = _selection;
     if (selection == null) return;
@@ -1754,6 +1760,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onHandleMoving: _holdReads,
       selectedIds: selection?.photos.keys.toSet(),
       onSelect: !canOpen || selection != null ? null : _startSelection,
+      onLongPress: !canOpen || selection != null ? null : _selectFrom,
       onOpen: selection != null
           ? _toggleSelected
           : !canOpen

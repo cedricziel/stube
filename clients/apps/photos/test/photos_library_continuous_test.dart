@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -229,6 +230,32 @@ void main() {
           .addAssetIds,
       [rig._id('2026-07', 0), rig._id('2026-06', 0)],
     );
+  });
+
+  testWidgets('a_long_press_starts_choosing', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final rig = await open(tester, months: {'2026-07': 3});
+    expect(
+      tester
+          .getSemantics(find.byKey(rig.tile('2026-07', 1)))
+          .getSemanticsData()
+          .customSemanticsActionIds,
+      contains(
+        CustomSemanticsAction.getIdentifier(
+          const CustomSemanticsAction(label: 'Select'),
+        ),
+      ),
+    );
+
+    await tester.longPress(find.byKey(rig.tile('2026-07', 1)));
+    await rig.settle();
+
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    await tester.longPress(find.byKey(rig.tile('2026-07', 0)));
+    await rig.settle();
+    expect(find.text('2 selected'), findsOneWidget);
+    semantics.dispose();
   });
 
   testWidgets('selects_videos_too', (tester) async {

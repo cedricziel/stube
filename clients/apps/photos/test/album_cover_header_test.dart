@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChrome;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -55,6 +55,7 @@ void main() {
     bool everyone = false,
     bool shared = false,
     bool Function()? audienceFails,
+    Brightness brightness = Brightness.light,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -148,7 +149,9 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: StubeTheme.light(),
+        theme: brightness == Brightness.light
+            ? StubeTheme.light()
+            : StubeTheme.dark(),
         home: Scaffold(
           body: OwnerAlbumContentsView(
             fillsPage: true,
@@ -349,6 +352,48 @@ void main() {
     );
     expect(find.byTooltip('Back to Albums').hitTestable(), findsOneWidget);
     expect(find.byTooltip('More actions').hitTestable(), findsOneWidget);
+  });
+
+  for (final brightness in Brightness.values) {
+    final onSurface = brightness == Brightness.light
+        ? Brightness.dark
+        : Brightness.light;
+    testWidgets('the_status_bar_stays_readable_in_the_${brightness.name}', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        brightness: brightness,
+        days: [for (var i = 1; i <= 28; i++) '2026-07-${10 + i % 9}'],
+      );
+      // Android reads the icon brightness, iOS the brightness behind them.
+      void expectIcons(Brightness icons) {
+        final style = SystemChrome.latestStyle!;
+        expect(style.statusBarIconBrightness, icons);
+        expect(
+          style.statusBarBrightness,
+          icons == Brightness.light ? Brightness.dark : Brightness.light,
+        );
+      }
+
+      expectIcons(Brightness.light);
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+      await settle(tester);
+      expectIcons(onSurface);
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 800));
+      await settle(tester);
+      expectIcons(Brightness.light);
+    });
+  }
+
+  testWidgets('a_band_without_a_cover_has_readable_status_icons', (
+    tester,
+  ) async {
+    await open(tester, cover: false);
+
+    expect(SystemChrome.latestStyle!.statusBarIconBrightness, Brightness.dark);
   });
 
   testWidgets('an_album_without_a_cover_uses_the_accent_surface', (

@@ -32,7 +32,7 @@ An open album has one bar: a back arrow to **Albums**, the album’s name with i
 
 **Current main, unreleased:** not part of Photos 0.1.0, Build 3.
 
-1. In an open album, open **More actions** (⋮) and choose **Select photos**.
+1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**.
 2. Tap the photos.
 3. Below the photos, choose **Share**, **Add to album**, **Remove from album**, or, on iPhone and iPad and in Hub on a Mac, **Save ZIP**. A ZIP needs two or more photos.
 
