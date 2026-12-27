@@ -98,6 +98,9 @@ final class MacEnrollment {
   static String _hash(String data) => digest(utf8.encode(data));
   static StateError _blocked() => StateError('Mac enrollment needs recovery');
 
+  /// Whether this account and household ever enrolled a folder here.
+  bool get exists => _directory.existsSync();
+
   // The destination is newly allocated by native create. A changed folder or
   // directory inode at the same destination must hit the old record and fail.
   File _file(String name) => File('${_directory.path}/${_hash(name)}.json');
@@ -155,10 +158,24 @@ final class MacEnrollment {
   }
 
   /// Preserve the original registration before local recovery or offline detach.
-  void beginStop(Map<String, String> native) {
-    final saved = read(native) ?? (throw _blocked());
+  MacPairing beginStop(Map<String, String> native) =>
+      _begin(read(native) ?? (throw _blocked()));
+
+  MacPairing _begin(MacPairing saved) {
     if (!saved.stopRequested) _save(saved, stage: StopStage.requested);
+    return reload(saved);
   }
+
+  /// An intact record can outlive its folder when Stop could not use it.
+  /// That folder is already disconnected, so the server still has to hear.
+  void beginOrphans(Map<String, String>? native) {
+    for (final saved in _records().valid) {
+      if (saved.binding['name'] != native?['name']) _begin(saved);
+    }
+  }
+
+  /// False once the server has confirmed the stop.
+  bool holds(MacPairing saved) => _file(saved.binding['name']!).existsSync();
 
   /// Record a step after verifying it. A stage never moves back.
   void advance(MacPairing saved, StopStage stage) {
@@ -191,21 +208,33 @@ final class MacEnrollment {
   /// Count damaged records separately so unrelated stops can still drain.
   /// A pending stop alone never proves detach.
   ({List<MacPairing> pending, int needsRecovery}) stopping() {
-    final pending = <MacPairing>[];
+    final (:valid, :needsRecovery) = _records();
+    return (
+      pending: [
+        for (final saved in valid)
+          if (saved.stopRequested) saved,
+      ],
+      needsRecovery: needsRecovery,
+    );
+  }
+
+  ({List<MacPairing> valid, int needsRecovery}) _records() {
+    final valid = <MacPairing>[];
     var needsRecovery = 0;
     if (_directory.existsSync()) {
       for (final file
           in _directory.listSync(followLinks: false).whereType<File>()) {
         if (!file.path.endsWith('.json')) continue;
         try {
-          final saved = _load(file);
-          if (saved.stopRequested) pending.add(saved);
+          valid.add(_load(file));
         } on StateError {
+          needsRecovery++;
+        } on FileSystemException {
           needsRecovery++;
         }
       }
     }
-    return (pending: pending, needsRecovery: needsRecovery);
+    return (valid: valid, needsRecovery: needsRecovery);
   }
 
   /// Resolve uncertain delivery before acknowledgement. A successful response
@@ -296,7 +325,7 @@ final class MacEnrollment {
           );
         }
       }
-    } on FileSystemException {
+    } on PathNotFoundException {
       throw _blocked();
     } on FormatException {
       throw _blocked();

@@ -138,14 +138,12 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     ValueChanged<int> progress,
   ) async {
     final run = _generation;
-    if (!_active(run) || _consent != approved || !_stops.permits(_binding!)) {
-      return EditOutcome.retained;
-    }
+    if (!_active(run) || _consent != approved) return EditOutcome.retained;
     final doc = approved.review.document;
     final base = _base(doc.id);
     final attempt = _attempt = _source(run).reviewedEdit(
       approved: approved,
-      current: () => _active(run) ? _live : null,
+      current: () => _active(run) && _stops.permits(_binding!) ? _live : null,
       base: base,
       store: DraftUploadStore(base),
       read: () async {
@@ -226,21 +224,20 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _stopping = false;
     unawaited(
       _run('Looking for your offline folder…', (source, run) async {
-        await _drain(source, run);
+        await _stops.resume(active: () => _active(run));
         if (!_active(run)) return '';
-        final saved = await _channel.invokeMapMethod<String, String>(
-          'current',
-          _args,
-        );
+        final saved = await _stops.current();
         if (!_active(run)) return '';
-        _binding = saved;
+        setState(() => _binding = saved);
         if (saved != null) {
           await _inspect(_journal(), run);
+          await _stops.report(source, active: () => _active(run));
           return _stops.permits(saved)
               ? 'Check now for new and updated documents.'
               : _paused;
         }
-        return _list(source);
+        await _stops.report(source, active: () => _active(run));
+        return _active(run) ? _list(source) : '';
       }),
     );
   }
@@ -299,7 +296,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   Future<void> _resume() => _binding != null
       ? _receive()
       : _run('Reporting the last stop…', (source, run) async {
-          await _drain(source, run);
+          await _stops.resume(active: () => _active(run));
+          await _stops.report(source, active: () => _active(run));
           return _choice == null && _active(run) ? _list(source) : '';
         });
 
@@ -313,16 +311,12 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   });
 
   Future<void> _receive() => _run('Checking access…', (source, run) async {
-    if (await _drain(source, run) && _active(run) && _binding != null) {
-      final saved = await _channel.invokeMapMethod<String, String>(
-        'current',
-        _args,
-      );
+    if (await _stops.resume(active: () => _active(run))) {
+      final gone = _binding != null && await _stops.current() == null;
       if (!_active(run)) return '';
-      if (saved == null) {
-        _forget();
-        return _message;
-      }
+      if (gone) _forget();
+      await _stops.report(source, active: () => _active(run));
+      if (gone) return _message;
     }
     if (!_active(run)) return '';
     if (_binding != null && !_stops.permits(_binding!)) return _paused;
@@ -370,7 +364,14 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     }
     unawaited(
       _run('Stopping…', (source, run) async {
-        if (!recorded) return unsaved;
+        if (!recorded) {
+          return 'Could not save the stop. The folder is still paired. Free space and try again.';
+        }
+        if (pairing != null && !_stops.enrollment.holds(pairing)) {
+          // The running check finished and reported this stop first.
+          _forget();
+          return _message;
+        }
         try {
           await _sending;
           await _stops.preserve(binding, pairing, active: () => _active(run));
@@ -383,7 +384,10 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         _forget();
         try {
           if (pairing != null) await _stops.acknowledge(pairing, source);
-          if (await source.disconnected(binding['folder']!)) return _message;
+          final reported = await source.disconnected(binding['folder']!);
+          // A damaged pairing record leaves nothing to acknowledge.
+          final lost = pairing == null && binding.containsKey('pairing');
+          if (reported && !lost) return _message;
         } on Object {
           // Local stop also works without access to the server.
         }
@@ -554,8 +558,6 @@ mixin _MacReceive {
     scope: _scope,
     documents: _documents,
   );
-  Future<bool> _drain(DesktopFolder source, int run) =>
-      _stops.drain(source, active: () => _active(run));
   void _describe(DateTime? checked, DraftCounts counts) {}
 
   late final _journalKey = '${_storage.absolute.path}/$_scope';
@@ -587,9 +589,7 @@ mixin _MacReceive {
     household: _household,
     binding: _binding!['identity']!,
   );
-  Directory _base(String id) => Directory(
-    '${MacStop.drafts(_storage, _scope, _binding!).path}/${digest(utf8.encode(id))}',
-  );
+  Directory _base(String id) => MacStop.draft(_storage, _scope, _binding!, id);
 
   Future<LocalEdit?> _read(VerifiedDocument doc) => readMacSnapshot(
     scope: _scope,
@@ -841,11 +841,10 @@ final class MacReconnect with _MacReceive {
         isCurrent: () => _active(0),
         onAuthenticationFailure: _failure,
       );
-      await _drain(source, 0);
+      await _stops.resume(active: () => _active(0));
       if (!_active(0)) return;
-      final saved = await _channel.invokeMapMethod<String, String>('current', {
-        'scope': _scope,
-      });
+      final saved = await _stops.current();
+      await _stops.report(source, active: () => _active(0));
       if (!_active(0) || saved == null) return;
       _binding = saved;
       await _checkFolder(source, 0, saved['folder']!, progress: (_, _) {});

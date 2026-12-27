@@ -39,6 +39,7 @@ void main() {
   late Map<String, String>? binding;
   late List<String> reports, contacts;
   late bool full;
+  Completer<void>? contact;
   late String local;
   late FakeUploadServer uploads;
   late http.Client transport;
@@ -62,11 +63,15 @@ void main() {
     binding = null;
     reports = [];
     contacts = [];
+    contact = null;
     full = false;
     local = '';
   });
   tearDown(() => phone.dispose());
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool waitForInspection = true,
+  }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('dev.stube.general/offline'),
       (call) async {
@@ -177,6 +182,7 @@ void main() {
         return http.Response('{}', 200);
       }
       if (path.endsWith('/contact')) {
+        await contact?.future;
         contacts.add((jsonDecode(request.body) as Map)['kind'] as String);
         return http.Response('', 204);
       }
@@ -242,6 +248,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    if (!waitForInspection) return;
     await settleOrFail(
       tester,
       done: () =>
@@ -378,6 +385,55 @@ void main() {
       phone.support.listSync().where((d) => d.path.contains('/Unsent-')),
       isNotEmpty,
     );
+  });
+
+  testWidgets('stop_during_check_survives_restart', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    // Another owner holds the lock, so nothing after the tap can run.
+    final previous = binding;
+    final blocked = Completer<void>();
+    final messenger = t.binding.defaultBinaryMessenger;
+    const channel = MethodChannel('dev.stube.general/offline');
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      await blocked.future;
+      throw PlatformException(code: 'exit');
+    });
+    await t.tap(find.text('Stop and keep files'));
+    expect(enrollment().stopping().pending, hasLength(1));
+    expect(binding, previous);
+    blocked.complete();
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('stalled_ack_keeps_stop_available', (t) async {
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    final old = enrollment().beginStop(binding!);
+    enrollment()
+      ..advance(old, StopStage.preserved)
+      ..advance(old, StopStage.detached);
+    binding = {'folder': folder, 'identity': '1:2', 'name': 'Stube-New'};
+    contact = Completer<void>();
+    await t.pumpWidget(const SizedBox());
+    await open(t, waitForInspection: false);
+    await settleOrFail(
+      t,
+      done: () => find.text('Stop and keep files').evaluate().isNotEmpty,
+      what: 'local Stop while the server hangs',
+    );
+    expect(contacts, isEmpty);
+    await t.tap(find.text('Stop and keep files'));
+    await settleOrFail(t, done: () => binding == null, what: 'local stop');
+    contact!.complete();
+    await t.pumpAndSettle();
+    expect(enrollment().stopping().pending.single.id, old.id);
   });
 
   testWidgets('damaged_pairing_record_still_stops_locally', (t) async {

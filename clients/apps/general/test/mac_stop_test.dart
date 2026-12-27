@@ -39,7 +39,7 @@ void main() {
   late List<String> other;
   // Fail before or after the step takes effect.
   late String? before, after;
-  late bool offline, full, loseAck;
+  late bool offline, full, loseAck, sticky;
 
   Directory storage() => phone.sessions().durableFor(session);
   Directory documents() => Directory('${phone.support.path}/Documents');
@@ -99,7 +99,7 @@ void main() {
     contacts = [];
     other = [];
     before = after = null;
-    offline = full = loseAck = false;
+    offline = full = loseAck = sticky = false;
     server = MockClient((request) async {
       if (offline) throw http.ClientException('offline');
       final path = request.url.pathSegments;
@@ -143,7 +143,7 @@ void main() {
           }
           calls.add('stop');
           if (before == 'stop') throw PlatformException(code: 'exit');
-          native = null;
+          if (!sticky) native = null;
           if (after == 'stop') throw PlatformException(code: 'exit');
           return true;
         default:
@@ -320,6 +320,111 @@ void main() {
     final kept = enrollment().read(native!)!;
     expect(kept.stopRequested, isFalse);
     expect(kept.registration, next.registration);
+  });
+
+  test('a native stop that keeps the binding is not acknowledged', () async {
+    await enroll();
+    stops().begin(native!);
+    sticky = true;
+    await restart();
+    expect(native, isNotNull);
+    expect(contacts, isEmpty);
+    expect(enrollment().stopping().pending.single.stage, StopStage.preserved);
+    sticky = false;
+    await restart();
+    expect(contacts.last.body, {'kind': 'stopped'});
+  });
+
+  test('one damaged draft never holds back another stop', () async {
+    final names = ['Stube-a', 'Stube-b'];
+    final stopped = <String, String>{};
+    for (final name in names) {
+      native = {'folder': folder, 'name': name, 'identity': '1:2'};
+      stopped[name] = (await enroll()).id;
+      stops().begin(native!);
+    }
+    for (final damaged in names) {
+      final intent = File(
+        '${MacStop.draft(storage(), scope(), {'folder': folder, 'name': damaged, 'identity': '1:2'}, document.id).path}/pending/intent',
+      )..createSync(recursive: true);
+      native = null;
+      await restart();
+      if (damaged == names.first) {
+        expect(contacts.map((c) => c.pairing).toSet(), {stopped['Stube-b']});
+        expect(
+          enrollment().stopping().pending.single.binding['name'],
+          'Stube-a',
+        );
+        intent.parent.deleteSync(recursive: true);
+      }
+    }
+    expect(enrollment().stopping().pending, isEmpty);
+  });
+
+  test('a household change during recovery keeps the folder paired', () async {
+    await enroll();
+    await stage('Unsent');
+    final stopping = stops().begin(native!)!;
+    var active = true;
+    final leaving = MacStop(
+      storage: storage(),
+      scope: scope(),
+      documents: () async {
+        active = false;
+        return documents();
+      },
+    );
+    await expectLater(
+      leaving.preserve(stopping.binding, stopping, active: () => active),
+      throwsStateError,
+    );
+    expect(recovered(), isEmpty);
+    active = true;
+    expect(await leaving.resume(active: () => active), isTrue);
+    expect(native, isNotNull);
+    expect(enrollment().stopping().pending.single.stage, StopStage.requested);
+  });
+
+  test(
+    'a readable record of a disconnected folder is still reported',
+    () async {
+      final pairing = await enroll();
+      native = null;
+      await restart();
+      expect(contacts.map((c) => c.pairing).toSet(), {pairing.id});
+      expect(contacts.last.body, {'kind': 'stopped'});
+    },
+  );
+
+  test(
+    'an unreadable record refuses Stop instead of losing the report',
+    () async {
+      await enroll();
+      final file = storage()
+          .listSync(recursive: true)
+          .whereType<File>()
+          .singleWhere((f) => f.path.contains('/pairings-'));
+      Process.runSync('chmod', ['000', file.path]);
+      expect(stops().permits(native!), isFalse);
+      expect(() => stops().begin(native!), throwsA(isA<FileSystemException>()));
+      Process.runSync('chmod', ['600', file.path]);
+      expect(stops().begin(native!), isNotNull);
+    },
+  );
+
+  test('acknowledgement needs a finished, registered disconnect', () async {
+    await enroll();
+    final stopping = stops().begin(native!)!;
+    Future<void> refused() => expectLater(
+      enrollment().acknowledge(stopping, (_) async => fail('sent')),
+      throwsStateError,
+    );
+    await refused();
+    await stops().preserve(stopping.binding, stopping, active: () => true);
+    await stops().detach(stopping.binding, stopping);
+    await refused();
+    enrollment().advance(stopping, StopStage.requested);
+    expect(enrollment().reload(stopping).stage, StopStage.detached);
   });
 
   test('a native binding that returns is detached again before ack', () async {

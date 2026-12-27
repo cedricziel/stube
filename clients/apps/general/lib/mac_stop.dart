@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/mac_journal.dart';
 import 'package:stube_core/offline_draft.dart';
+import 'package:stube_core/stube_core.dart' show StubeProblem;
 
 import 'mac_enrollment.dart';
 
@@ -48,6 +49,16 @@ final class MacStop {
     return Directory('${storage.path}/edit-$key');
   }
 
+  /// Private staging of one document's unsent draft.
+  static Directory draft(
+    Directory storage,
+    String scope,
+    Map<String, String> binding,
+    String document,
+  ) => Directory(
+    '${drafts(storage, scope, binding).path}/${digest(utf8.encode(document))}',
+  );
+
   /// Whether files may move for [binding]. Enrolled bindings stay blocked
   /// until each transfer has its own live check.
   bool permits(Map<String, String> binding) {
@@ -55,19 +66,21 @@ final class MacStop {
       return enrollment.read(binding) == null;
     } on StateError {
       return false;
+    } on FileSystemException {
+      return false;
     }
   }
 
-  /// Save the intent to stop [binding]. Null when it has no usable pairing
-  /// record, so there is nothing to acknowledge after a local disconnect.
+  /// Save the intent to stop [binding]. Null when it was never enrolled or its
+  /// record is damaged, so there is nothing to acknowledge. A record that
+  /// cannot be read right now throws, because a retry can still report it.
   MacPairing? begin(Map<String, String> binding) {
     try {
       if (enrollment.read(binding) == null) return null;
     } on StateError {
       return null;
     }
-    enrollment.beginStop(binding);
-    return enrollment.read(binding);
+    return enrollment.beginStop(binding);
   }
 
   /// Export every unsent draft of [binding], or throw and leave it paired.
@@ -83,9 +96,13 @@ final class MacStop {
         if (!active()) throw StateError('Stopped');
         final draft = await OfflineDraft.restore(base);
         if (draft == null) continue;
-        if (draft.folder != binding['folder'] ||
-            base.path !=
-                '${directory.path}/${digest(utf8.encode(draft.document.id))}') {
+        final expected = MacStop.draft(
+          _storage,
+          _scope,
+          binding,
+          draft.document.id,
+        );
+        if (draft.folder != binding['folder'] || base.path != expected.path) {
           throw const FormatException('Unexpected draft');
         }
         final documents = await _documents();
@@ -98,19 +115,18 @@ final class MacStop {
 
   /// Remove exactly [binding], never its replacement, and forget its history.
   Future<void> detach(Map<String, String> binding, MacPairing? pairing) async {
-    if (pairing != null &&
-        !const [
-          StopStage.preserved,
-          StopStage.detached,
-        ].contains(enrollment.reload(pairing).stage)) {
-      throw StateError('Drafts are not preserved');
+    if (pairing != null) {
+      final stage = enrollment.reload(pairing).stage;
+      if (stage == null || stage == StopStage.requested) {
+        throw StateError('Drafts are not preserved');
+      }
     }
-    final current = await _native();
-    if (current != null && current['name'] == binding['name']) {
+    final native = await current();
+    if (native != null && native['name'] == binding['name']) {
       final id = pairing?.id ?? binding['pairing'];
-      if (current['folder'] != binding['folder'] ||
-          current['identity'] != binding['identity'] ||
-          current['pairing'] != id) {
+      if (native['folder'] != binding['folder'] ||
+          native['identity'] != binding['identity'] ||
+          native['pairing'] != id) {
         throw StateError('Another binding');
       }
       await _channel.invokeMethod<bool>('stop', {
@@ -120,7 +136,7 @@ final class MacStop {
         'identity': binding['identity'],
         'pairing': id,
       });
-      if ((await _native())?['name'] == binding['name']) {
+      if ((await current())?['name'] == binding['name']) {
         throw StateError('Still paired');
       }
     }
@@ -139,7 +155,11 @@ final class MacStop {
   }
 
   /// Settle an uncertain registration, then report the finished disconnect.
+  /// The exact folder must still be gone: preferences can return after a crash.
   Future<void> acknowledge(MacPairing pairing, DesktopFolder source) async {
+    if ((await current())?['name'] == pairing.binding['name']) {
+      throw StateError('Still paired');
+    }
     const wait = Duration(seconds: 15);
     final folder = pairing.binding['folder']!;
     await enrollment.settle(
@@ -163,13 +183,12 @@ final class MacStop {
   /// Whether a recorded stop still needs work.
   bool get waiting => enrollment.stopping().pending.isNotEmpty;
 
-  /// Resume every recorded stop, whether or not a binding remains. One that
-  /// cannot finish keeps its record and never holds back another. Returns
-  /// whether there was any, so the caller reads the native binding again.
-  Future<bool> drain(
-    DesktopFolder source, {
-    required bool Function() active,
-  }) async {
+  /// Finish the local part of every recorded stop, whether or not a binding
+  /// remains. One that cannot finish never holds back another. Returns whether
+  /// there was any, so the caller reads the native binding again.
+  Future<bool> resume({required bool Function() active}) async {
+    if (!enrollment.exists) return false;
+    enrollment.beginOrphans(await current());
     final pending = enrollment.stopping().pending;
     for (final pairing in pending) {
       if (!active()) break;
@@ -177,7 +196,6 @@ final class MacStop {
         await preserve(pairing.binding, pairing, active: active);
         if (!active()) break;
         await detach(pairing.binding, pairing);
-        await acknowledge(pairing, source);
       } on Object {
         // Retried from its last proven step on the next signal.
       }
@@ -185,6 +203,29 @@ final class MacStop {
     return pending.isNotEmpty;
   }
 
-  Future<Map<String, String>?> _native() =>
+  /// Report every finished disconnect. Call after showing what is still
+  /// paired: a stalled server must not hide the local Stop.
+  Future<void> report(
+    DesktopFolder source, {
+    required bool Function() active,
+  }) async {
+    for (final pairing in enrollment.stopping().pending) {
+      if (!active()) return;
+      if (pairing.stage != StopStage.detached) continue;
+      try {
+        await acknowledge(pairing, source);
+      } on StubeProblem {
+        // Refused for this pairing alone. Keep its record for the next signal.
+      } on StateError {
+        // Not disconnected after all, or a changed record.
+      } on Exception {
+        // Unreachable. The others would only wait for the same server.
+        return;
+      }
+    }
+  }
+
+  /// The paired folder on this Mac, if any.
+  Future<Map<String, String>?> current() =>
       _channel.invokeMapMethod<String, String>('current', {'scope': _scope});
 }
