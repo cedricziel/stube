@@ -521,7 +521,6 @@ mod tests {
 #[cfg(all(test, unix))]
 #[expect(clippy::unwrap_used, reason = "test setup errors fail the test")]
 mod run_tests {
-    use std::os::unix::fs::PermissionsExt as _;
     use std::time::Duration;
 
     use super::{Failure, Limits, Request, run};
@@ -535,10 +534,8 @@ mod run_tests {
 
     /// A launcher that ignores its request and runs `script`.
     fn runner(dir: &std::path::Path, script: &str) -> std::path::PathBuf {
-        let path = dir.join("runner");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        std::fs::write(dir.join("script"), script).unwrap();
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/runner.sh")
     }
 
     async fn try_run(
