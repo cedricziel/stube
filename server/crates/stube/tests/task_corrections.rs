@@ -226,3 +226,163 @@ async fn edit_denied_and_retried() {
     }
     f.stop().await;
 }
+
+const RESTORE: &str = "/api/tasks/v1/deletions";
+
+fn undo(f: &Fixture, user: &str, deletion: &Value) -> parity::Reply {
+    let path = format!(
+        "{RESTORE}/{}/restore",
+        deletion["deletion_id"].as_str().unwrap()
+    );
+    f.rest(user, "POST", &path, None)
+}
+
+fn labels(f: &Fixture, user: &str, path: &str) -> Vec<String> {
+    let field = if path.starts_with(CHORES) {
+        "title"
+    } else {
+        "label"
+    };
+    rows(f, user, path)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[field].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_and_undo_parity() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let milk = item(&f, &user, "Milk");
+    item(&f, &user, "Bread");
+    let bins = chore(&f, &user, "Bins");
+    let path = format!("{SHOPPING}/{}", id(&milk));
+    let stale = f.rest(&user, "DELETE", &format!("{path}?revision=9"), None);
+    assert_eq!(stale.status, 409, "{}", stale.text);
+    assert_eq!(stale.problem(), "urn:stube:problem:conflict");
+    let gone = f.rest(&user, "DELETE", &format!("{path}?revision=0"), None);
+    assert_eq!(gone.status, 200, "{}", gone.text);
+    assert_eq!(gone.body["count"], 1);
+    assert_eq!(labels(&f, &user, SHOPPING), ["Bread"]);
+    for (method, target, body) in [
+        ("DELETE", format!("{path}?revision=1"), None),
+        (
+            "PUT",
+            path.clone(),
+            Some(json!({"label":"Oats","revision":1})),
+        ),
+        (
+            "PUT",
+            format!("{path}/checked"),
+            Some(json!({"checked":true,"revision":1})),
+        ),
+    ] {
+        let missing = f.rest(&user, method, &target, body);
+        assert_eq!(missing.status, 404, "{method} {target}: {}", missing.text);
+    }
+    let back = undo(&f, &user, &gone.body);
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(back.body, json!({"restored": 1}));
+    assert_eq!(labels(&f, &user, SHOPPING), ["Milk", "Bread"]);
+    assert_eq!(undo(&f, &user, &gone.body).body, json!({"restored": 0}));
+
+    let deleted = f.mcp_call(
+        &agent,
+        "tasks_delete_chore",
+        &json!({"id": id(&bins), "revision": 0, "idempotency_key": "bins"}),
+    );
+    assert_eq!(deleted.structured()["count"], 1, "{}", deleted.text);
+    assert_eq!(labels(&f, &user, CHORES), Vec::<String>::new());
+    let complete = f.rest(
+        &user,
+        "POST",
+        &format!("{CHORES}/{}/complete", id(&bins)),
+        Some(json!({"due_on": "2026-12-29", "take_over": false})),
+    );
+    assert_eq!(complete.status, 404);
+    let restored = f.mcp_call(
+        &agent,
+        "tasks_undo_delete",
+        &json!({"id": deleted.structured()["deletion_id"]}),
+    );
+    assert_eq!(restored.structured()["restored"], 1, "{}", restored.text);
+    assert_eq!(labels(&f, &user, CHORES), ["Bins"]);
+    let item_gone = f.mcp_call(
+        &agent,
+        "tasks_delete_item",
+        &json!({"id": id(&milk), "idempotency_key": "milk",
+            "revision": rows(&f, &user, SHOPPING)[0]["revision"]}),
+    );
+    assert_eq!(item_gone.structured()["count"], 1, "{}", item_gone.text);
+    assert_eq!(labels(&f, &user, SHOPPING), ["Bread"]);
+    let unknown = f.rest(
+        &user,
+        "POST",
+        &format!("{RESTORE}/{}/restore", Uuid::now_v7()),
+        None,
+    );
+    assert_eq!(unknown.status, 404);
+    assert_eq!(unknown.problem(), "urn:stube:problem:not-found");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deletion_denied_and_retried() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let milk = item(&f, &user, "Milk");
+    let bins = chore(&f, &user, "Bins");
+    let item_path = format!("{SHOPPING}/{}?revision=0", id(&milk));
+    let chore_path = format!("{CHORES}/{}?revision=0", id(&bins));
+    f.join_other().await;
+    let foreign = f.token("user", SCOPES, "/api", f.other);
+    assert_eq!(f.rest(&foreign, "DELETE", &item_path, None).status, 404);
+    assert_eq!(f.rest(&foreign, "DELETE", &chore_path, None).status, 404);
+    let remove = || f.rest_with_idempotency(&user, "DELETE", &item_path, None, "remove-milk");
+    let first = remove();
+    assert_eq!(first.status, 200, "{}", first.text);
+    let again = remove();
+    assert!(again.idempotency_replayed());
+    assert_eq!(again.body, first.body);
+    assert_eq!(undo(&f, &foreign, &first.body).status, 404);
+    assert_eq!(labels(&f, &user, SHOPPING).len(), 0);
+    let path = format!(
+        "{RESTORE}/{}/restore",
+        first.body["deletion_id"].as_str().unwrap()
+    );
+    let back = || f.rest_with_idempotency(&user, "POST", &path, None, "undo-milk");
+    assert_eq!(back().body, json!({"restored": 1}));
+    assert_eq!(back().body, json!({"restored": 1}));
+    let args = json!({"id": id(&bins), "revision": 0, "idempotency_key": "remove-bins"});
+    let tool = || f.mcp_call(&agent, "tasks_delete_chore", &args);
+    let deleted = tool();
+    assert_eq!(
+        tool().structured(),
+        deleted.structured(),
+        "{}",
+        deleted.text
+    );
+    let restore = json!({"id": deleted.structured()["deletion_id"], "idempotency_key": "undo"});
+    demote(&f).await;
+    for reply in [remove(), back(), f.rest(&user, "DELETE", &chore_path, None)] {
+        assert_eq!(reply.status, 403, "{}", reply.text);
+        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+        assert!(!reply.idempotency_replayed());
+    }
+    for reply in [
+        tool(),
+        f.mcp_call(&agent, "tasks_undo_delete", &restore),
+        f.mcp_call(
+            &agent,
+            "tasks_delete_item",
+            &json!({"id": id(&milk), "revision": 2, "idempotency_key": "denied"}),
+        ),
+    ] {
+        assert_eq!(reply.tool_problem()["status"], 403, "{}", reply.text);
+    }
+    f.stop().await;
+}

@@ -14,30 +14,34 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 - [x] 2.1 `edit_chore_parity` covers the new values, invalid input, stale revisions and missing IDs, and proves completion moves the chore revision. Extend `edit_denied_and_retried`. Regenerate clients.
 - [x] 2.2 `demoted_caller_cannot_edit_after_open` in `server/crates/stube-tasks/src/tests/chores.rs` proves an editor demoted mid-request changes nothing.
 
-## 3. Delete, undo and clear over REST and MCP
+## 3. Delete and undo over REST and MCP
 
-- [ ] 3.1 `delete_and_undo_parity` and `clear_completed_and_undo` cover items, chores, position, stale revisions and repeated undo.
-- [ ] 3.2 `deletion_denied_and_retried` covers revoked access, another household and replays.
-- [ ] 3.3 `purge_removes_expired_deletions` covers the daily job and the 30-day limit on undo. Regenerate clients.
+- [x] 3.1 `delete_and_undo_parity` covers items, chores, position, stale revisions and repeated undo.
+- [x] 3.2 `deletion_denied_and_retried` covers revoked access, another household and replays. `deleted_tasks_leave_export_and_resolution` in `stube-tasks` covers export and object resolution. Regenerate clients.
 
-## 4. Delete an empty list
+## 4. Clear completed and purge expired deletions
 
-- [ ] 4.1 `delete_empty_list_parity`, `delete_list_refusals` and `undo_revives_list` cover every refusal, denial, retry and the revived list. Regenerate clients. Update the stube-module skill.
+- [ ] 4.1 `clear_completed_and_undo` covers one list only and undo; extend `deletion_denied_and_retried`.
+- [ ] 4.2 `purge_removes_expired_deletions` covers the daily job and the 30-day limit on undo. Regenerate clients.
 
-## 5. Web
+## 5. Delete an empty list
 
-- [ ] 5.1 `correct a task`, `delete and undo`, `clear completed` and `delete a list` in `web/test/corrections.test.ts` cover lost replies, conflicts, denial and axe. Update `docs/household-tasks.md`.
+- [ ] 5.1 `delete_empty_list_parity`, `delete_list_refusals` and `undo_revives_list` cover every refusal, denial, retry and the revived list. Regenerate clients. Update the stube-module skill.
 
-## 6. Stube Hub
+## 6. Web
 
-- [ ] 6.1 `correct an item and a chore` and `delete, undo and clear` in `test/tasks_corrections_test.dart` cover lost replies, conflicts and denial.
-- [ ] 6.2 `delete a list` and `older server hides corrections` cover the refusal text and the hidden actions. Update `docs/household-tasks.md`.
+- [ ] 6.1 `correct a task`, `delete and undo`, `clear completed` and `delete a list` in `web/test/corrections.test.ts` cover lost replies, conflicts, denial and axe. Update `docs/household-tasks.md`.
 
-## 7. Search
+## 7. Stube Hub
 
-- [ ] 7.1 `tasks_are_searchable`, `search_follows_delete_and_undo`, `search_hides_tasks_from_guests` and `existing_tasks_are_indexed` in `server/crates/stube/tests/task_search.rs`.
+- [ ] 7.1 `correct an item and a chore` and `delete, undo and clear` in `test/tasks_corrections_test.dart` cover lost replies, conflicts and denial.
+- [ ] 7.2 `delete a list` and `older server hides corrections` cover the refusal text and the hidden actions. Update `docs/household-tasks.md`.
 
-## 8. Search results in Hub
+## 8. Search
 
-- [ ] 8.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
-- [ ] 8.2 Run the focused checks, the verify skill and every applicable required CI check.
+- [ ] 8.1 `tasks_are_searchable`, `search_follows_delete_and_undo`, `search_hides_tasks_from_guests` and `existing_tasks_are_indexed` in `server/crates/stube/tests/task_search.rs`.
+
+## 9. Search results in Hub
+
+- [ ] 9.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
+- [ ] 9.2 Run the focused checks, the verify skill and every applicable required CI check.

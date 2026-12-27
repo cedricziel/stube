@@ -45,6 +45,26 @@ class TasksApi {
         decode: (json) => TaskList.fromJson(json as Map<String, dynamic>),
       );
 
+  /// deleteChore
+  Future<TaskDeletion> deleteChore({
+    required String id,
+    required int revision,
+  }) => _client.delete<TaskDeletion>(
+    '/api/tasks/v1/chores/${id}',
+    query: {'revision': revision?.toString()},
+    decode: (json) => TaskDeletion.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// deleteShoppingItem
+  Future<TaskDeletion> deleteShoppingItem({
+    required String id,
+    required int revision,
+  }) => _client.delete<TaskDeletion>(
+    '/api/tasks/v1/shopping/${id}',
+    query: {'revision': revision?.toString()},
+    decode: (json) => TaskDeletion.fromJson(json as Map<String, dynamic>),
+  );
+
   /// editChore
   Future<WeeklyChore> editChore({
     required String id,
@@ -157,4 +177,11 @@ class TasksApi {
     body: body.toJson(),
     decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
   );
+
+  /// undoTaskDeletion
+  Future<RestoredTasks> undoTaskDeletion({required String id}) =>
+      _client.post<RestoredTasks>(
+        '/api/tasks/v1/deletions/${id}/restore',
+        decode: (json) => RestoredTasks.fromJson(json as Map<String, dynamic>),
+      );
 }

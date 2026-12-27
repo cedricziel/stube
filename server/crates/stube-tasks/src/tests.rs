@@ -274,6 +274,34 @@ async fn shopping_json_preserves_state() {
     );
 }
 
+#[tokio::test]
+async fn deleted_tasks_leave_export_and_resolution() {
+    use super::deletions::{Kind, delete};
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let milk = insert(&ctx, &a).await;
+    let bins = chores::bins(&ctx, &a, Uuid::now_v7()).await;
+    let mut tx = ctx.begin(&a).await.unwrap();
+    delete(&mut tx, Kind::Item, milk.uuid(), 1).await.unwrap();
+    delete(&mut tx, Kind::Chore, bins.uuid(), 0).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut archive = Archive::default();
+    Tasks::default()
+        .export(&ctx, &a, ExportTarget::Household, &mut archive)
+        .await
+        .unwrap();
+    assert_eq!(
+        (archive.0.as_slice(), archive.1.as_slice()),
+        (b"[]".as_slice(), b"[]".as_slice())
+    );
+    let items = Tasks::default().resolve(&ctx, &a, &[milk]).await.unwrap();
+    let chores = super::chores::Resolver
+        .resolve(&ctx, &a, &[bins])
+        .await
+        .unwrap();
+    assert_eq!((items.len(), chores.len()), (0, 0));
+}
+
 fn shopper(scope: &TxScope, role: Role) -> Principal {
     Principal::mint(
         PrincipalKind::User,

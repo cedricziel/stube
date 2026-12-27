@@ -17,6 +17,7 @@ use uuid::Uuid;
 mod api;
 pub mod chores;
 mod corrections;
+mod deletions;
 mod lists;
 pub mod shopping;
 
@@ -86,6 +87,11 @@ impl Module for Tasks {
                 name: "chore_revision",
                 sql: include_str!("../migrations/0004_chore_revision.sql"),
             },
+            Migration {
+                version: 5,
+                name: "deletions",
+                sql: include_str!("../migrations/0005_deletions.sql"),
+            },
         ]
     }
 
@@ -130,7 +136,8 @@ impl ObjectResolver for Tasks {
                 .collect();
             let mut tx = ctx.begin(scope).await?;
             let rows: Vec<(Uuid, String, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
-                "SELECT id,label,updated_at,list_id FROM shopping_items WHERE id = ANY($1)",
+                "SELECT id,label,updated_at,list_id FROM shopping_items
+                 WHERE id = ANY($1) AND deleted_at IS NULL",
             )
             .bind(wanted)
             .fetch_all(tx.conn())
@@ -185,7 +192,7 @@ impl Exporter for Tasks {
                     "tasks/shopping.json",
                     "SELECT json_build_object('id', id, 'label', label,
                          'checked', checked, 'revision', revision, 'list_id', list_id)::text
-                 FROM shopping_items ORDER BY id",
+                 FROM shopping_items WHERE deleted_at IS NULL ORDER BY id",
                 ),
                 (
                     "tasks/lists.json",
