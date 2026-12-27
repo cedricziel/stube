@@ -18485,6 +18485,15 @@
             }
           },
           {
+            "description": "Shares of each of these comma-separated objects, at most 100. One the caller may not share is left out, like one that does not exist",
+            "in": "query",
+            "name": "objects",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "`me`: shares naming the caller",
             "in": "query",
             "name": "subject",

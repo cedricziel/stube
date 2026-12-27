@@ -16,7 +16,7 @@ The Files toolbar is five bare icons, two of them folders on a phone, and every 
 
 ## Impact
 
-Files module UI, and two icons in the shared registry. Group 1 adds no route, migration or setting; groups 2 and 3 amend this change with what they need from the server before code.
+Files module UI, and two icons in the shared registry. Group 1 adds no route, migration or setting; group 2 amends this change with what it needs from the server before code. Group 3 lets `GET /shares` name several objects, with no new route, migration or setting, for Files and, later, Photos album lists.
 
 ## Non-goals
 

@@ -12,8 +12,12 @@ Requires: files-web-frame group 1
 
 - [ ] 2.1 Amend this change with what previews and counts cost the server and who may learn a count, then build them; prove with the failing tests that amendment names.
 
-## 3. The Shared column (scope `files`)
+## 3. Shares of a page of items (scope `core`)
 
-Requires: files-web-frame group 1
+- [ ] 3.1 `GET /shares?objects=`; prove with the `many_objects_*` tests in `stube-authz`.
 
-- [ ] 3.1 Amend this change with the rule for who may see who can see an item, then build the column; prove with the failing tests that amendment names.
+## 4. Who can see what (scope `files`)
+
+Requires: files-web-frame group 1, files-web-frame group 3
+
+- [ ] 4.1 Amend this change with what the list says about access, only to people who may share, then build it; prove with the failing tests that amendment names.

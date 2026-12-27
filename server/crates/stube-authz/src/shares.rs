@@ -44,6 +44,9 @@ pub use update::{Expiry, ShareUpdate, update};
 /// The operation share cursors are sealed for (R30).
 const SHARES_OP: &str = "authz.shares";
 
+/// The most objects one listing asks for: a page of rows.
+const MAX_OBJECTS: usize = 100;
+
 /// Resolves the objects a share names, through the module that owns them. The core
 /// fills this with its resolver service; without it the share routes answer
 /// `not-ready`.
@@ -154,6 +157,9 @@ pub struct SharesPage {
 pub struct ShareQuery {
     /// The object whose shares to list; needs `share` on it.
     pub object: Option<String>,
+    /// Several objects at once, as comma-separated global IDs, at most [`MAX_OBJECTS`]. One
+    /// without `share` is left out, like one that does not exist.
+    pub objects: Option<String>,
     /// `me`: the shares naming the caller.
     pub subject: Option<String>,
     /// The `next_cursor` of the previous page.
@@ -289,14 +295,14 @@ pub async fn create(
     Ok(dto)
 }
 
-/// `GET /shares`: the shares of `object`, or with `subject=me` the shares naming the
-/// caller.
+/// `GET /shares`: the shares of `object`, of each of `objects` the caller may share, or
+/// with `subject=me` the shares naming the caller.
 ///
 /// # Errors
 ///
 /// `forbidden` for a share-link principal or without `share` on the object;
 /// `not-found` for an object the caller cannot see; `validation` for a malformed
-/// object or cursor; and `internal` when the database fails.
+/// object or cursor, or more than [`MAX_OBJECTS`] objects; and `internal` when the database fails.
 pub async fn list(
     ctx: &ModuleCtx,
     api: &Api,
@@ -307,7 +313,7 @@ pub async fn list(
     let household = principal
         .household_id()
         .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
-    let fingerprint = query_fingerprint(&(&query.object, &query.subject))?;
+    let fingerprint = query_fingerprint(&(&query.object, &query.objects, &query.subject))?;
     let after = query
         .page
         .cursor
@@ -325,8 +331,8 @@ pub async fn list(
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let rows = match (&query.object, query.subject.as_deref()) {
-        (Some(object), None) => {
+    let rows = match (&query.object, &query.objects, query.subject.as_deref()) {
+        (Some(object), None, None) => {
             let object = parse_object(object)?;
             if !module_enabled(ctx, household, &object).await? {
                 return Err(Problem::core(CoreProblem::NotFound));
@@ -338,7 +344,12 @@ pub async fn list(
             let roles = share_relations(api.engine(), &object);
             shares_of_object(&mut tx, household, &object, &roles, after, limit).await?
         }
-        (None, Some("me")) => {
+        (None, Some(raw), None) => {
+            let asked = parse_objects(raw)?;
+            let mine = shareable(ctx, api, &mut tx, principal, household, asked).await?;
+            shares_of_objects(&mut tx, api.engine(), household, &mine, after, limit).await?
+        }
+        (None, None, Some("me")) => {
             let subjects = crate::engine::expand(&mut tx, principal).await?;
             let enabled = enabled_modules(ctx, household).await?;
             let pairs = share_pairs(api.engine());
@@ -350,12 +361,18 @@ pub async fn list(
         _ => {
             return Err(Problem::validation([FieldError::new(
                 "",
-                "name `object`, or `subject=me`",
+                "name `object`, `objects` or `subject=me`",
             )]));
         }
     };
     tx.commit().await?;
     let (rows, more) = rows;
+    // Of many objects, a whole page may resolve to nothing; the cursor comes from the rows.
+    let last_row = query
+        .objects
+        .is_some()
+        .then(|| rows.last().map(|row| row.id))
+        .flatten();
     let summaries = resolve_objects(api, principal, &rows).await?;
     let mut items = Vec::new();
     for row in rows {
@@ -364,7 +381,10 @@ pub async fn list(
         }
     }
     let next_cursor = if more {
-        items_cursor(ctx, principal, fingerprint, items.last())?
+        match last_row {
+            Some(id) => Some(cursor_after(ctx, principal, fingerprint, id)?),
+            None => items_cursor(ctx, principal, fingerprint, items.last())?,
+        }
     } else {
         None
     };
@@ -450,6 +470,97 @@ async fn shares_of_object(
     .bind(&object.type_name)
     .bind(object.id)
     .bind(roles)
+    .bind(after)
+    .bind(i64::try_from(limit).unwrap_or(i64::MAX) + 1)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    Ok((rows, more))
+}
+
+/// The `objects` parameter: comma-separated global IDs.
+fn parse_objects(raw: &str) -> Result<Vec<ObjectRef>, Problem> {
+    let invalid = |message: String| Problem::validation([FieldError::new("/objects", message)]);
+    if raw.split(',').count() > MAX_OBJECTS {
+        return Err(invalid(format!("name at most {MAX_OBJECTS} objects")));
+    }
+    raw.split(',')
+        .map(|one| {
+            one.parse().map_err(|_| {
+                invalid(
+                    "each object must be a global ID such as `stube:files:folder:<uuid>`".into(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Of `asked`, the objects whose shares the caller may list, as for one object. The rest
+/// are dropped without a word, so that nothing tells them from objects that do not exist.
+async fn shareable(
+    ctx: &ModuleCtx,
+    api: &Api,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    household: HouseholdId,
+    asked: Vec<ObjectRef>,
+) -> Result<Vec<ObjectRef>, Problem> {
+    let enabled = enabled_modules(ctx, household).await?;
+    let candidates: Vec<ObjectRef> = asked
+        .into_iter()
+        .filter(|object| {
+            object
+                .type_name
+                .split_once('/')
+                .is_some_and(|(module, _)| enabled.iter().any(|one| one == module))
+                && !share_relations(api.engine(), object).is_empty()
+        })
+        .collect();
+    let granted = api
+        .engine()
+        .check_batch(tx, principal, "share", &candidates)
+        .await?;
+    Ok(candidates
+        .into_iter()
+        .zip(granted)
+        .filter_map(|(object, granted)| granted.then_some(object))
+        .collect())
+}
+
+/// [`shares_of_object`] for many, in one query.
+async fn shares_of_objects(
+    tx: &mut HouseholdTx,
+    engine: &Engine,
+    household: HouseholdId,
+    objects: &[ObjectRef],
+    after: Option<Uuid>,
+    limit: usize,
+) -> Result<(Vec<ShareRow>, bool), Problem> {
+    let (mut types, mut ids, mut relations) = (Vec::new(), Vec::new(), Vec::new());
+    for object in objects {
+        for relation in share_relations(engine, object) {
+            types.push(object.type_name.clone());
+            ids.push(object.id);
+            relations.push(relation);
+        }
+    }
+    let mut rows: Vec<ShareRow> = sqlx::query_as(
+        "SELECT id, object_type, object_id, relation, subject_type, subject_id, \
+                subject_relation, expires_at, created_by, created_at \
+           FROM core.authz_tuples \
+          WHERE household_id = $1 \
+            AND (object_type, object_id, relation) IN \
+                (SELECT * FROM unnest($2::text[], $3::uuid[], $4::text[])) \
+            AND subject_type <> 'core/link' \
+            AND ($5::uuid IS NULL OR id > $5) \
+          ORDER BY id LIMIT $6",
+    )
+    .bind(household)
+    .bind(types)
+    .bind(ids)
+    .bind(relations)
     .bind(after)
     .bind(i64::try_from(limit).unwrap_or(i64::MAX) + 1)
     .fetch_all(tx.conn())
@@ -606,14 +717,22 @@ fn items_cursor(
         .next()
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_cursor)?;
-    ctx.cursors()
-        .seal(
-            principal,
-            SHARES_OP,
-            fingerprint,
-            &serde_json::json!({ "after": id.hyphenated().to_string() }),
-        )
-        .map(Some)
+    cursor_after(ctx, principal, fingerprint, id).map(Some)
+}
+
+/// The sealed cursor that starts after the share row `id`.
+fn cursor_after(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    fingerprint: [u8; 32],
+    id: Uuid,
+) -> Result<String, Problem> {
+    ctx.cursors().seal(
+        principal,
+        SHARES_OP,
+        fingerprint,
+        &serde_json::json!({ "after": id.hyphenated().to_string() }),
+    )
 }
 
 /// The share-role relations of the object's type.
@@ -934,6 +1053,12 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
         .parameter(query_parameter(
             "object",
             "Only shares of this object",
+            Type::String,
+        ))
+        .parameter(query_parameter(
+            "objects",
+            "Shares of each of these comma-separated objects, at most 100. One the caller may \
+             not share is left out, like one that does not exist",
             Type::String,
         ))
         .parameter(query_parameter(
@@ -1584,6 +1709,125 @@ pub(crate) mod tests {
         .unwrap();
 
         assert_eq!(page.items.len(), 2, "{page:?}");
+    }
+
+    fn many(objects: &[&ObjectRef]) -> ShareQuery {
+        ShareQuery {
+            objects: Some(
+                objects
+                    .iter()
+                    .map(|object| object.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            ..ShareQuery::default()
+        }
+    }
+
+    /// The objects the listing names, one entry per share, in any order.
+    fn named(page: &super::SharesPage) -> Vec<String> {
+        let mut ids: Vec<String> = page
+            .items
+            .iter()
+            .map(|item| item.object.id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[tokio::test]
+    async fn many_objects_leave_out_what_may_not_be_shared_like_what_does_not_exist() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (mine, seen, nowhere) = (folder(), folder(), folder());
+        let admin = fx.member(h, "admin").await;
+        let bob = fx.member(h, "member").await;
+        let carol = fx.member(h, "member").await;
+        grant(&fx, h, &admin, &bob, &mine, "owner").await;
+        grant(&fx, h, &admin, &bob, &seen, "viewer").await;
+        grant(&fx, h, &admin, &carol, &mine, "viewer").await;
+        grant(&fx, h, &admin, &carol, &seen, "viewer").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(engine(), Catalog::knowing(&[&mine, &seen]));
+        let ask =
+            async |query: ShareQuery| list(&ctx, api.get().unwrap(), &bob, &query).await.unwrap();
+
+        let with_seen = ask(many(&[&mine, &seen])).await;
+        let with_nowhere = ask(many(&[&mine, &nowhere])).await;
+        let only_seen = ask(many(&[&seen])).await;
+        let only_nowhere = ask(many(&[&nowhere])).await;
+
+        assert_eq!(named(&with_seen), [global(&mine).to_string()]);
+        assert_eq!(named(&with_seen), named(&with_nowhere));
+        assert_eq!(named(&only_seen), named(&only_nowhere));
+        assert!(only_seen.items.is_empty(), "{only_seen:?}");
+        assert!(only_seen.next_cursor.is_none() && only_nowhere.next_cursor.is_none());
+    }
+
+    #[tokio::test]
+    async fn many_objects_page_past_one_that_resolves_to_nothing() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (hidden, shown) = (folder(), folder());
+        let admin = fx.member(h, "admin").await;
+        let bob = fx.member(h, "member").await;
+        // Oldest first, so the unresolvable object's share is the whole first page.
+        grant(&fx, h, &admin, &bob, &hidden, "viewer").await;
+        grant(&fx, h, &admin, &bob, &shown, "viewer").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(engine(), Catalog::knowing(&[&shown]));
+
+        let mut query = many(&[&hidden, &shown]);
+        query.page.limit = Some(1);
+        let mut found = Vec::new();
+        loop {
+            let page = list(&ctx, api.get().unwrap(), &admin, &query)
+                .await
+                .unwrap();
+            found.extend(named(&page));
+            let Some(cursor) = page.next_cursor else {
+                break;
+            };
+            query.page.cursor = Some(cursor);
+        }
+
+        assert_eq!(found, [global(&shown).to_string()]);
+    }
+
+    #[tokio::test]
+    async fn many_objects_are_capped_and_not_mixed_with_one() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let admin = fx.member(h, "admin").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(engine(), Catalog::knowing(&[]));
+        let folders: Vec<ObjectRef> = (0..101).map(|_| folder()).collect();
+        let all: Vec<&ObjectRef> = folders.iter().collect();
+        let ask = async |query: ShareQuery| list(&ctx, api.get().unwrap(), &admin, &query).await;
+
+        assert!(ask(many(&all[..100])).await.is_ok());
+        for refused in [
+            many(&all),
+            ShareQuery {
+                object: Some(folders[0].to_string()),
+                ..many(&all[..1])
+            },
+            ShareQuery {
+                subject: Some("me".to_owned()),
+                ..many(&all[..1])
+            },
+            ShareQuery {
+                objects: Some("not-an-id".to_owned()),
+                ..ShareQuery::default()
+            },
+            ShareQuery {
+                objects: Some(String::new()),
+                ..ShareQuery::default()
+            },
+        ] {
+            let problem = ask(refused).await.unwrap_err();
+            assert_eq!(problem.type_uri(), CoreProblem::Validation.type_uri());
+        }
     }
 
     #[tokio::test]
