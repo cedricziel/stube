@@ -296,6 +296,49 @@ void main() {
     expect(enrollment().stopping().pending, isEmpty);
   });
 
+  for (final refused in ['register', 'stopped']) {
+    test('a stored refusal of $refused is retried under a new key', () async {
+      final pairing = await enroll();
+      final stopping = stops().begin(native!)!;
+      await stops().preserve(stopping.binding, stopping, active: () => true);
+      await stops().detach(stopping.binding, stopping);
+      // The gateway replays a definitive refusal for a day.
+      final answers = <String, int>{};
+      final keys = <String>[];
+      var denied = true;
+      server = MockClient((request) async {
+        final key = request.headers['idempotency-key']!;
+        final kind = (jsonDecode(request.body) as Map)['kind'] as String;
+        if (kind == refused) keys.add(key);
+        final status = answers[key] ??= denied && kind == refused ? 404 : 204;
+        return http.Response(status == 204 ? '' : '{}', status);
+      });
+      await restart();
+      final pending = enrollment().stopping().pending.single;
+      expect(pending.id, pairing.id);
+      expect(pending.stage, StopStage.detached);
+      denied = false;
+      await restart();
+      expect(keys, hasLength(2));
+      expect(keys.toSet(), hasLength(2));
+      expect(enrollment().stopping().pending, isEmpty);
+    });
+  }
+
+  for (final status in [409, 503]) {
+    test('an uncertain $status keeps the original keys', () async {
+      final pairing = await enroll();
+      final stopping = stops().begin(native!)!;
+      await stops().preserve(stopping.binding, stopping, active: () => true);
+      await stops().detach(stopping.binding, stopping);
+      server = MockClient((_) async => http.Response('{}', status));
+      await restart();
+      final pending = enrollment().stopping().pending.single;
+      expect(pending.registration, pairing.registration);
+      expect(pending.acknowledgementKey, stopping.acknowledgementKey);
+    });
+  }
+
   test('old_ack_cannot_stop_new_pairing', () async {
     final old = await enroll();
     final stopping = stops().begin(native!)!;

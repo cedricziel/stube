@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:stube_core/desktop_folder.dart';
+import 'package:stube_core/stube_core.dart' show StubeProblem;
 
 /// The only descriptions that can leave the Mac.
 enum MacLabel {
@@ -194,14 +195,19 @@ final class MacEnrollment {
     if (value.stage != StopStage.detached || value.registration != null) {
       throw _blocked();
     }
-    await send(value.acknowledgementKey!);
+    try {
+      await send(value.acknowledgementKey!);
+    } on StubeProblem catch (problem) {
+      if (_refused(problem)) _save(reload(saved), renew: true);
+      rethrow;
+    }
     _file(reload(saved).binding['name']!).deleteSync();
   }
 
   /// The durable state of this exact pairing.
   MacPairing reload(MacPairing saved) {
     final value = _load(_file(saved.binding['name']!));
-    if (value.id != saved.id || value._key != saved._key) throw _blocked();
+    if (value.id != saved.id) throw _blocked();
     return value;
   }
 
@@ -260,19 +266,38 @@ final class MacEnrollment {
     }
     final request = value.registration;
     if (request == null) return;
-    await send(request);
+    try {
+      await send(request);
+    } on StubeProblem catch (problem) {
+      if (_refused(problem)) _save(reload(saved), renew: true);
+      rethrow;
+    }
     _save(reload(saved), registered: true);
   }
 
-  void _save(MacPairing value, {bool registered = false, StopStage? stage}) {
+  // The server replays a definitive refusal under the same key for a day, even
+  // after access returns. It changed nothing, so a new request is safe. A lost
+  // reply, a server error or a request still running keeps the key.
+  static bool _refused(StubeProblem problem) =>
+      problem.status >= 400 && problem.status < 500 && problem.status != 409;
+
+  /// [renew] replaces the key of the one request that is due.
+  void _save(
+    MacPairing value, {
+    bool registered = false,
+    StopStage? stage,
+    bool renew = false,
+  }) {
     final data = jsonEncode([
       scope,
       value.binding,
       value.id,
       value.label.name,
-      value._key,
+      renew && !value._registered ? _uuid() : value._key,
       registered || value._registered,
-      value.acknowledgementKey ?? (stage == null ? null : _uuid()),
+      renew && value._registered
+          ? _uuid()
+          : value.acknowledgementKey ?? (stage == null ? null : _uuid()),
       (stage ?? value.stage)?.name,
     ]);
     final file = _file(value.binding['name']!);
