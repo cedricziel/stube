@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:stube_core/desktop_folder.dart';
+import 'package:stube_core/stube_core.dart' show StubeProblem;
 
 /// The only descriptions that can leave the Mac.
 enum MacLabel {
@@ -23,6 +24,22 @@ enum MacLabel {
   other,
 }
 
+/// The last proven step of a stop. A restart resumes at the next one.
+enum StopStage {
+  /// Transfers are blocked. Unsent drafts can still be private to Hub.
+  requested,
+
+  /// Every unsent draft is in Documents.
+  preserved,
+
+  /// The native binding is gone, so the acknowledgement is due.
+  detached,
+
+  /// The server confirmed the stop. The record stays, so preferences that
+  /// return after a crash cannot make this folder look like an ordinary one.
+  acknowledged,
+}
+
 /// A retry sends only these fields, never the local directory or account.
 typedef MacRegistration = ({
   String folder,
@@ -40,6 +57,7 @@ final class MacPairing {
     this._key,
     this._registered,
     this.acknowledgementKey,
+    this.stage,
   );
 
   /// Original folder, destination and directory identity.
@@ -58,6 +76,9 @@ final class MacPairing {
 
   /// Reserved on local Stop. Use only after verified detach and registration.
   final String? acknowledgementKey;
+
+  /// Null until a stop begins.
+  final StopStage? stage;
 
   /// Short display code from the random tail, never used to address requests.
   String get code => id.substring(30).toUpperCase();
@@ -81,6 +102,9 @@ final class MacEnrollment {
   static const _channel = MethodChannel('dev.stube.general/offline');
   static String _hash(String data) => digest(utf8.encode(data));
   static StateError _blocked() => StateError('Mac enrollment needs recovery');
+
+  /// Whether this account and household ever enrolled a folder here.
+  bool get exists => _directory.existsSync();
 
   // The destination is newly allocated by native create. A changed folder or
   // directory inode at the same destination must hit the old record and fail.
@@ -114,7 +138,15 @@ final class MacEnrollment {
         key: native[key] ?? (throw _blocked()),
     });
     if (binding.values.any((v) => v.isEmpty)) throw _blocked();
-    final saved = MacPairing._(binding, _uuid(), label, _uuid(), false, null);
+    final saved = MacPairing._(
+      binding,
+      _uuid(),
+      label,
+      _uuid(),
+      false,
+      null,
+      null,
+    );
     _save(saved);
     final marked = await _channel.invokeMapMethod<String, String>(
       'markControlled',
@@ -131,29 +163,91 @@ final class MacEnrollment {
   }
 
   /// Preserve the original registration before local recovery or offline detach.
-  void beginStop(Map<String, String> native) {
-    final saved = read(native) ?? (throw _blocked());
-    _save(saved, stopping: true);
+  MacPairing beginStop(Map<String, String> native) =>
+      _begin(read(native) ?? (throw _blocked()));
+
+  MacPairing _begin(MacPairing saved) {
+    if (!saved.stopRequested) _save(saved, stage: StopStage.requested);
+    return reload(saved);
+  }
+
+  /// An intact record can outlive its folder when Stop could not use it.
+  /// That folder is already disconnected, so the server still has to hear.
+  void beginOrphans(Map<String, String>? native) {
+    for (final saved in _records().valid) {
+      if (saved.binding['name'] == native?['name']) continue;
+      try {
+        _begin(saved);
+      } on FileSystemException {
+        // Retried on the next signal. The current folder stays usable.
+      }
+    }
+  }
+
+  /// Record a step after verifying it. A stage never moves back.
+  void advance(MacPairing saved, StopStage stage) {
+    final value = reload(saved);
+    final proven = value.stage ?? (throw _blocked());
+    if (stage.index > proven.index) _save(value, stage: stage);
+  }
+
+  /// Report a finished disconnect once. Only the server's answer settles it,
+  /// so an unconfirmed report keeps its original key.
+  Future<void> acknowledge(
+    MacPairing saved,
+    Future<void> Function(String key) send,
+  ) async {
+    final value = reload(saved);
+    if (value.stage != StopStage.detached || value.registration != null) {
+      throw _blocked();
+    }
+    try {
+      await send(value.acknowledgementKey!);
+    } on StubeProblem catch (problem) {
+      _renewAfter(problem, saved);
+      rethrow;
+    }
+    _save(reload(saved), stage: StopStage.acknowledged);
+  }
+
+  /// The durable state of this exact pairing.
+  MacPairing reload(MacPairing saved) {
+    final value = _load(_file(saved.binding['name']!));
+    if (value.id != saved.id) throw _blocked();
+    return value;
   }
 
   /// Count damaged records separately so unrelated stops can still drain.
   /// A pending stop alone never proves detach.
   ({List<MacPairing> pending, int needsRecovery}) stopping() {
-    final pending = <MacPairing>[];
+    final (:valid, :needsRecovery) = _records();
+    return (
+      pending: [
+        for (final saved in valid)
+          if (saved.stopRequested && saved.stage != StopStage.acknowledged)
+            saved,
+      ],
+      needsRecovery: needsRecovery,
+    );
+  }
+
+  ({List<MacPairing> valid, int needsRecovery}) _records() {
+    final valid = <MacPairing>[];
     var needsRecovery = 0;
     if (_directory.existsSync()) {
       for (final file
           in _directory.listSync(followLinks: false).whereType<File>()) {
         if (!file.path.endsWith('.json')) continue;
         try {
-          final saved = _load(file);
-          if (saved.stopRequested) pending.add(saved);
+          valid.add(_load(file));
         } on StateError {
+          needsRecovery++;
+        } on FileSystemException {
           needsRecovery++;
         }
       }
     }
-    return (pending: pending, needsRecovery: needsRecovery);
+    return (valid: valid, needsRecovery: needsRecovery);
   }
 
   /// Resolve uncertain delivery before acknowledgement. A successful response
@@ -162,14 +256,7 @@ final class MacEnrollment {
     MacPairing saved,
     Future<void> Function(MacRegistration) send,
   ) async {
-    final file = _file(saved.binding['name']!);
-    MacPairing current() {
-      final value = _load(file);
-      if (value.id != saved.id || value._key != saved._key) throw _blocked();
-      return value;
-    }
-
-    var value = current();
+    var value = reload(saved);
     if (value.registration == null) return;
     if (!value.stopRequested) {
       final native = await _channel.invokeMapMethod<String, String>('current', {
@@ -182,27 +269,51 @@ final class MacEnrollment {
         'folder': value.binding['folder'],
         'destination': value.binding['name'],
       });
-      value = current();
+      value = reload(saved);
     }
     final request = value.registration;
     if (request == null) return;
-    await send(request);
-    _save(current(), registered: true);
+    try {
+      await send(request);
+    } on StubeProblem catch (problem) {
+      _renewAfter(problem, saved);
+      rethrow;
+    }
+    _save(reload(saved), registered: true);
   }
 
+  // The server replays a definitive refusal under the same key for a day, even
+  // after access returns. Repeating either request leaves the same state, so a
+  // new key is safe even if an earlier attempt arrived. A lost reply, a server
+  // error or a request still running keeps the key.
+  void _renewAfter(StubeProblem problem, MacPairing saved) {
+    if (problem.status < 400 || problem.status >= 500) return;
+    if (problem.status == 409) return;
+    try {
+      _save(reload(saved), renew: true);
+    } on FileSystemException {
+      // The old key stays valid. A full disk must not hide the refusal.
+    }
+  }
+
+  /// [renew] replaces the key of the one request that is due.
   void _save(
     MacPairing value, {
     bool registered = false,
-    bool stopping = false,
+    StopStage? stage,
+    bool renew = false,
   }) {
     final data = jsonEncode([
       scope,
       value.binding,
       value.id,
       value.label.name,
-      value._key,
+      renew && !value._registered ? _uuid() : value._key,
       registered || value._registered,
-      value.acknowledgementKey ?? (stopping ? _uuid() : null),
+      renew && value._registered
+          ? _uuid()
+          : value.acknowledgementKey ?? (stage == null ? null : _uuid()),
+      (stage ?? value.stage)?.name,
     ]);
     final file = _file(value.binding['name']!);
     _directory.createSync(recursive: true);
@@ -229,11 +340,13 @@ final class MacEnrollment {
               final String key,
               final bool registered,
               final String? ack,
+              final String? stage,
             ]
             when owner == scope &&
                 _file(name).path == file.path &&
                 _valid.hasMatch(id) &&
                 _valid.hasMatch(key) &&
+                (ack == null) == (stage == null) &&
                 (ack == null || (ack != key && _valid.hasMatch(ack))) &&
                 folder.isNotEmpty &&
                 identity.isNotEmpty) {
@@ -248,10 +361,11 @@ final class MacEnrollment {
             key,
             registered,
             ack,
+            stage == null ? null : StopStage.values.byName(stage),
           );
         }
       }
-    } on FileSystemException {
+    } on PathNotFoundException {
       throw _blocked();
     } on FormatException {
       throw _blocked();

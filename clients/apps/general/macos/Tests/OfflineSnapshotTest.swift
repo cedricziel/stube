@@ -16,6 +16,15 @@ struct OfflineSnapshotTest {
       precondition((try? OfflineEnrollment.mark(binding, expected: expected, pairing: id)) == nil)
     }
 
+    precondition(OfflineEnrollment.matches(original, identity: "1:23", pairing: nil))
+    precondition(OfflineEnrollment.matches(marked, identity: "1:23", pairing: pairing))
+    for (binding, identity, id) in [
+      (original, "1:24", nil), (original, "1:23", pairing), (marked, "1:23", nil),
+      (marked, "1:24", pairing), (marked, "1:23", UUID().uuidString)
+    ] as [([String: String], String, String?)] {
+      precondition(!OfflineEnrollment.matches(binding, identity: identity, pairing: id))
+    }
+
     // Pass a parent on case-sensitive APFS to exercise the ENOENT fallback.
     // Foundation can choose a replacement directory outside TMPDIR.
     let root: URL
