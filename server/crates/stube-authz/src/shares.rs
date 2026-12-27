@@ -40,7 +40,8 @@ use crate::http::Api;
 use crate::write;
 
 mod update;
-pub use update::{Expiry, ShareUpdate, update};
+pub(crate) use update::update_role;
+pub use update::{Expiry, RoleChange, ShareUpdate, update};
 
 /// The operation share cursors are sealed for (R30).
 const SHARES_OP: &str = "authz.shares";
@@ -455,6 +456,22 @@ pub struct DirectGrant {
     etag: String,
 }
 
+impl DirectGrant {
+    fn check(&self, row: &ShareRow) -> Result<(), Problem> {
+        if row.subject_type != "core/account"
+            || row.subject_relation.is_some()
+            || row.key().object != ObjectRef::from(&self.object)
+            || row.subject_id != self.subject.uuid()
+        {
+            return Err(Problem::core(CoreProblem::NotFound));
+        }
+        if self.role != row.relation || self.etag != quoted(&row.etag()) {
+            return Err(Problem::core(CoreProblem::PreconditionFailed));
+        }
+        Ok(())
+    }
+}
+
 /// `DELETE /shares/{id}`: revokes a share.
 ///
 /// # Errors
@@ -511,15 +528,7 @@ pub(crate) async fn revoke_grant(
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
     let account = row.subject_type == "core/account" && row.subject_relation.is_none();
     if let Some((grant, _)) = confirmed {
-        if !account
-            || object != ObjectRef::from(&grant.object)
-            || row.subject_id != grant.subject.uuid()
-        {
-            return Err(missing());
-        }
-        if grant.role != row.relation || grant.etag != quoted(&row.etag()) {
-            return Err(Problem::core(CoreProblem::PreconditionFailed));
-        }
+        grant.check(&row)?;
     } else if !account || principal.account_id().map(|a| a.uuid()) != Some(row.subject_id) {
         require_share(&mut tx, api, principal, &object).await?;
     }

@@ -311,6 +311,7 @@ pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
             tool.action.as_str(),
             crate::core_tools::REVOKE_SHARE_LINK
                 | crate::core_tools::SHARE
+                | crate::core_tools::UPDATE_SHARE
                 | crate::core_tools::UNSHARE
         )
     {
@@ -721,7 +722,9 @@ impl Confirm {
     async fn message(&self, request: Request<'_>, principal: &Principal) -> String {
         if matches!(
             request.name,
-            crate::core_tools::SHARE_NAME | crate::core_tools::UNSHARE_NAME
+            crate::core_tools::SHARE_NAME
+                | crate::core_tools::UPDATE_SHARE_NAME
+                | crate::core_tools::UNSHARE_NAME
         ) {
             // Only schema-validated IDs and the role enum, never a user-authored title.
             let field = |key: &str| request.args[key].as_str().unwrap_or_default();
@@ -731,6 +734,16 @@ impl Confirm {
                     field("subject"),
                     field("role"),
                     field("object")
+                );
+            }
+            if request.name == crate::core_tools::UPDATE_SHARE_NAME {
+                return format!(
+                    "Change grant {} for {} on {} from {} to {} and keep its expiry?",
+                    field("id"),
+                    field("subject"),
+                    field("object"),
+                    field("role"),
+                    field("new_role")
                 );
             }
             return format!(

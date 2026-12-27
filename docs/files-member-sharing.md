@@ -18,6 +18,12 @@ Ask your agent to call `core_share` with the file or folder ID as `object`, the 
 
 If the app loses the response, retry with the same arguments and key. If a direct grant already exists, Stube keeps it unchanged. Check `core_list_shares` for the current role and expiry.
 
+## Change a person's role
+
+Choose the direct account grant in `core_list_shares`. Ask the agent to call `core_update_share` with its `id`, `object.id` as `object`, `subject`, current `role`, `etag`, a fresh `idempotency_key` and the desired `new_role` of `viewer` or `editor`. Check the grant, account, item and both roles before confirming. The expiry stays the same.
+
+If the grant changed, list it again before deciding whether to proceed. If the response was interrupted, retry with the same arguments and key.
+
 ## Remove one person's direct grant
 
 Choose the account entry for the person and item you intend to change. Ask the agent to call `core_unshare` with that entry's `id`, `object.id` as `object`, `subject`, `role`, `etag` and a fresh `idempotency_key`. The app needs write access to core and Files. Check the account, item, role and share ID before confirming. Stube asks even if you allowed unattended writes.

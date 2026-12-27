@@ -247,6 +247,21 @@ impl ApiHandle {
         crate::shares::create_grant(ctx, self.get()?, principal, request, Some(replay)).await
     }
 
+    /// Changes only the confirmed Files grant's role.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::update`], including a stale version.
+    pub async fn update_share(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &crate::shares::RoleChange,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<crate::shares::ShareItem, Problem> {
+        crate::shares::update_role(ctx, self.get()?, principal, request, replay).await
+    }
+
     /// Removes the exact direct grant confirmed by the agent's user.
     ///
     /// # Errors

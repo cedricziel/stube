@@ -140,11 +140,13 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     if exposed.iter().any(|tool| {
         matches!(
             tool.name.as_str(),
-            crate::core_tools::SHARE_NAME | crate::core_tools::UNSHARE_NAME
+            crate::core_tools::SHARE_NAME
+                | crate::core_tools::UPDATE_SHARE_NAME
+                | crate::core_tools::UNSHARE_NAME
         )
     }) {
         items.push(ConsentItem::note(
-            "Adding or removing a direct Files grant always asks for confirmation.",
+            "Adding, changing or removing a direct Files grant always asks for confirmation.",
             false,
         ));
     }
