@@ -12,3 +12,6 @@ PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 dev.stube. All rights reserved.
+
+// The domain of the claimed https sign-in callback, the same as on iOS.
+APP_LINK_DOMAIN = stube.58lab.org
