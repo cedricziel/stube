@@ -174,7 +174,7 @@ describe("Stopping a Mac from Files inside Hub", () => {
     await page.getByRole("button", { name: /^(More|Details)$/ }).first().waitFor();
     await toolbar(page, "Details");
     await details().getByRole("button", { name: "Check desktop sync" }).click();
-    await details().getByRole("button", { name: "Stop syncing Work Mac DEF456" }).click();
+    await details().getByRole("button", { name: "Stop syncing Work Mac · DEF456" }).click();
     await dialog().screenshot({ path: `${shots}/files-stop-mac-confirm.png`, animations: "disabled" });
     await dialog().getByRole("button", { name: "Stop syncing", exact: true }).click();
     await row("Work Mac").getByText(/Stop requested/).waitFor();
@@ -199,7 +199,7 @@ describe("Stopping a Mac from Files inside Hub", () => {
     await details().getByRole("button", { name: "Check desktop sync" }).click();
 
     const stop = details().getByRole("button", {
-      name: "Stop syncing Work Mac DEF456",
+      name: "Stop syncing Work Mac · DEF456",
     });
     await stop.waitFor();
     // The large type is in effect, so the boxes below prove that it still fits.
@@ -207,7 +207,7 @@ describe("Stopping a Mac from Files inside Hub", () => {
     await fits(size.width, row("Work Mac"), row("Home Mac"), stop);
     await stop.click();
     await dialog().waitFor();
-    expect(await dialog().textContent()).toContain("Work Mac DEF456");
+    expect(await dialog().textContent()).toContain("Work Mac · DEF456");
     // Enter pressed once too often cancels.
     const cancel = dialog().getByRole("button", { name: "Cancel" });
     expect(await cancel.evaluate((button) => button.matches(":focus"))).toBe(

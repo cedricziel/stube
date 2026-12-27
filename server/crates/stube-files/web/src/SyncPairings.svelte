@@ -139,7 +139,7 @@
     const clash =
       (rows ?? []).filter((other) => codeOf(other.pairing_id) === code).length >
       1;
-    return `${PRESETS[mac.label] ?? "Other"} Mac ${clash ? mac.pairing_id : code}`;
+    return `${PRESETS[mac.label] ?? "Other"} Mac · ${clash ? mac.pairing_id : code}`;
   }
 
   function contact(mac: SyncPairing): string {
@@ -181,7 +181,7 @@
       if (refused) keys[attempt] = undefined;
       said = {
         text: refused
-          ? `The server refused to stop ${name}.`
+          ? `${name} was not asked to stop. The server refused the request.`
           : `Could not confirm the stop for ${name}. Check its state before you try again.`,
         hidden: false,
       };

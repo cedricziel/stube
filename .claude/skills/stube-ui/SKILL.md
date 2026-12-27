@@ -187,7 +187,7 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 ## Mac pairings in Files
 
-Folder details list a Home folder's Macs under **Check desktop sync** (`SyncPairings.svelte`, rendered by `SyncReport.svelte`). Hub hosts the same bundle, so never add a second screen for it. Keep the code equal to Hub for Mac's: the last six characters of the pairing ID, or the full ID when two match. Never preselect a Mac. Clear rows before every read and when the window's signal ends. Keep a stop's `Idempotency-Key` through an uncertain reply and drop it after a refusal. Run `pnpm exec vitest run --project files`, then `make web` and `pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts`.
+Folder details list a Home folder's Macs under **Check desktop sync** (`SyncPairings.svelte`, rendered by `SyncReport.svelte`). Hub hosts the same bundle, so never add a second screen for it. Name a Mac as Hub for Mac does, such as **Work Mac · DEF456**: the preset, then the last six characters of the pairing ID in capitals, or the full ID when two match. A refused stop (including 404 or 405 from an older server) must never read as requested. Never preselect a Mac. Clear rows before every read and when the window's signal ends. Keep a stop's `Idempotency-Key` through an uncertain reply and drop it after a refusal. Run `pnpm exec vitest run --project files`, then `make web` and `pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts`.
 
 ## Mac checked copies
 

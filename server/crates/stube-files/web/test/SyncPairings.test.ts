@@ -115,7 +115,7 @@ describe("Mac pairings in folder details", () => {
         return Response.json({ state: "stop_requested" });
       },
     });
-    const work = await stopButton(ui, "Work Mac DEF456");
+    const work = await stopButton(ui, "Work Mac · DEF456");
     expect(said(ui, "Home Mac")).toContain("ABC123");
     // Nothing is chosen for the person.
     expect(dialog(el)).toBeNull();
@@ -123,7 +123,7 @@ describe("Mac pairings in folder details", () => {
 
     fireEvent.click(work);
     const confirm = await asked(el);
-    expect(confirm.textContent).toContain("Work Mac DEF456");
+    expect(confirm.textContent).toContain("Work Mac · DEF456");
     expect(confirm.textContent).toContain("Trip");
     expect(confirm.textContent).toMatch(/keeps its copies/);
     expect(confirm.textContent).toMatch(/may keep syncing until it receives/);
@@ -155,7 +155,7 @@ describe("Mac pairings in folder details", () => {
         { ...WORK_MAC, label: "somethingElse" },
       ),
     });
-    await stopButton(ui, "Other Mac DEF456");
+    await stopButton(ui, "Other Mac · DEF456");
     expect(said(ui, "Home Mac")).toMatch(
       /Stopped\. This Mac reported the disconnect and keeps its copies/,
     );
@@ -168,7 +168,7 @@ describe("Mac pairings in folder details", () => {
       toFake: ["setInterval", "clearInterval", "performance"],
     });
     const { ui } = await check({ [LIST]: list(HOME_MAC, WORK_MAC) });
-    await stopButton(ui, "Home Mac ABC123");
+    await stopButton(ui, "Home Mac · ABC123");
     expect(said(ui, "Home Mac")).toContain(
       "Last contact less than a minute ago.",
     );
@@ -199,9 +199,9 @@ describe("Mac pairings in folder details", () => {
       HOME_MAC.received_at,
     );
     const { ui } = await check({ [LIST]: list(first, second, WORK_MAC) });
-    await stopButton(ui, `Work Mac ${first.pairing_id}`);
-    await stopButton(ui, `Work Mac ${second.pairing_id}`);
-    await stopButton(ui, "Work Mac DEF456");
+    await stopButton(ui, `Work Mac · ${first.pairing_id}`);
+    await stopButton(ui, `Work Mac · ${second.pairing_id}`);
+    await stopButton(ui, "Work Mac · DEF456");
   });
 
   it("cancel_or_stop_only_selected_mac", async () => {
@@ -222,7 +222,7 @@ describe("Mac pairings in folder details", () => {
       [stopOf(HOME_MAC.pairing_id)]: answer,
       [stopOf(WORK_MAC.pairing_id)]: answer,
     });
-    const work = await stopButton(ui, "Work Mac DEF456");
+    const work = await stopButton(ui, "Work Mac · DEF456");
     work.focus();
     fireEvent.click(work);
     let confirm = await asked(el);
@@ -239,9 +239,9 @@ describe("Mac pairings in folder details", () => {
     expect(sent).toEqual([]);
     expect(document.activeElement).toBe(work);
 
-    fireEvent.click(await stopButton(ui, "Home Mac ABC123"));
+    fireEvent.click(await stopButton(ui, "Home Mac · ABC123"));
     confirm = await asked(el);
-    expect(confirm.textContent).toContain("Home Mac ABC123");
+    expect(confirm.textContent).toContain("Home Mac · ABC123");
     fireEvent.click(
       within(confirm).getByRole("button", { name: "Stop syncing" }),
     );
@@ -255,8 +255,8 @@ describe("Mac pairings in folder details", () => {
         body: "",
       },
     ]);
-    await stopButton(ui, "Work Mac DEF456");
-    expect(ui.getByText("Stop requested for Home Mac ABC123.")).toBeTruthy();
+    await stopButton(ui, "Work Mac · DEF456");
+    expect(ui.getByText("Stop requested for Home Mac · ABC123.")).toBeTruthy();
   });
 
   it("lost_stop_reply_reloads_without_resend", async () => {
@@ -283,7 +283,7 @@ describe("Mac pairings in folder details", () => {
     const stop = async () => {
       const before = keys.length;
       const readsBefore = reads;
-      fireEvent.click(await stopButton(ui, "Work Mac DEF456"));
+      fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
       const confirm = await asked(el);
       fireEvent.click(
         within(confirm).getByRole("button", { name: "Stop syncing" }),
@@ -322,7 +322,7 @@ expect(button.hasAttribute("disabled")).toBe(false);
     });
     const stop = async () => {
       const before = keys.length;
-      fireEvent.click(await stopButton(ui, "Work Mac DEF456"));
+      fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
       const confirm = await asked(el);
       fireEvent.click(
         within(confirm).getByRole("button", { name: "Stop syncing" }),
@@ -352,7 +352,7 @@ expect(keys.length).toBe(before + 1);
       const { el, ui, button } = await check({
         [LIST]: () => (allowed ? list(WORK_MAC) : problem(status, type)),
       });
-      fireEvent.click(await stopButton(ui, "Work Mac DEF456"));
+      fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
       expect(dialog(el)).not.toBeNull();
       allowed = false;
       fireEvent.click(button);
@@ -373,7 +373,7 @@ expect(keys.length).toBe(before + 1);
         return problem(404, "urn:stube:problem:not-found");
       },
     });
-    fireEvent.click(await stopButton(ui, "Work Mac DEF456"));
+    fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
     const confirm = await asked(el);
     fireEvent.click(
       within(confirm).getByRole("button", { name: "Stop syncing" }),
@@ -392,7 +392,7 @@ expect(keys.length).toBe(before + 1);
           ? new Promise<Response>((resolve) => (release = resolve))
           : list(WORK_MAC),
     });
-    await stopButton(ui, "Work Mac DEF456");
+    await stopButton(ui, "Work Mac · DEF456");
     held = true;
     fireEvent.click(button);
     ctx.window.close();
@@ -404,6 +404,28 @@ expect(ctx.signal.aborted).toBe(true);
     expect(macs(ui)).toBeNull();
   });
 
+  // A server from before the stop route lists Macs but cannot stop one.
+  it.each([
+    [404, "urn:stube:problem:not-found"],
+    [405, "about:blank"],
+  ])("a %i stop is a clear failure, never requested", async (status, type) => {
+    const { el, ui } = await check({
+      [LIST]: () => list(WORK_MAC),
+      [stopOf(WORK_MAC.pairing_id)]: () => problem(status, type),
+    });
+    fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
+    const confirm = await asked(el);
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Stop syncing" }),
+    );
+    const failure = await ui.findByText(
+      "Work Mac · DEF456 was not asked to stop. The server refused the request.",
+    );
+    expect(failure.classList.contains("hidden")).toBe(false);
+    await stopButton(ui, "Work Mac · DEF456");
+    expect(ui.queryByText(/Stop requested/)).toBeNull();
+  });
+
   it("writes the accepted stop out when the reload cannot show it", async () => {
     let gone = false;
     const { el, ui } = await check({
@@ -413,13 +435,13 @@ expect(ctx.signal.aborted).toBe(true);
         return Response.json({ state: "stop_requested" });
       },
     });
-    fireEvent.click(await stopButton(ui, "Work Mac DEF456"));
+    fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
     const confirm = await asked(el);
     fireEvent.click(
       within(confirm).getByRole("button", { name: "Stop syncing" }),
     );
     await ui.findByText("Mac list unavailable.");
-    const said = ui.getByText("Stop requested for Work Mac DEF456.");
+    const said = ui.getByText("Stop requested for Work Mac · DEF456.");
     expect(said.classList.contains("hidden")).toBe(false);
   });
 
