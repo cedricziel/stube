@@ -645,6 +645,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           : phone != null
           ? ConnectPhonePage(
               appName: phone.name,
+              stepUp: widget.stepUp,
               client: AppPasswordsClient(
                 session: session,
                 household: home!,

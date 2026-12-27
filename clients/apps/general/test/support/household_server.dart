@@ -164,11 +164,15 @@ class HouseholdServer {
   FakeBrowser? browser;
   String freshAccount = subject;
 
-  /// The account's app passwords.
+  /// The account's app passwords, and the keys and sign-ins that created some.
   final appPasswords = <Map<String, Object?>>[];
+  final passwordRequests = <({String? key, bool fresh, Object? body})>[];
 
-  /// Optional refusal of an app password's revocation.
-  int? revokePasswordStatus;
+  /// Optional refusal of a new app password or of a revocation.
+  int? passwordStatus, revokePasswordStatus;
+
+  /// Number of app passwords created whose reply is lost.
+  int lostPasswords = 0;
 
   /// Answers a revocation only once this completes.
   Completer<void>? holdRevocation;
@@ -429,6 +433,30 @@ class HouseholdServer {
         return _json({'username': 'alex'});
       case '/api/v1/me/app-passwords' when request.method == 'GET':
         return _json({'items': appPasswords, 'next_cursor': null});
+      case '/api/v1/me/app-passwords':
+        final fresh = _claim(bearer, 'fresh') != null;
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        passwordRequests.add((
+          key: request.headers['idempotency-key'],
+          fresh: fresh,
+          body: body,
+        ));
+        if (passwordStatus case final status?) return _problem(status);
+        if (neverFresh || !(fresh || recentSignIn)) {
+          return _problem(401, type: 'step-up-required');
+        }
+        if (lostPasswords > 0) {
+          lostPasswords--;
+          throw http.ClientException('Lost reply');
+        }
+        final row = appPassword(
+          'new',
+          body['name']! as String,
+          'calendar',
+          household: household!,
+        );
+        appPasswords.add(row);
+        return _json({...row, 'password': 'stube_app_SECRET'});
       case final path
           when request.method == 'DELETE' &&
               path.startsWith('/api/v1/me/app-passwords/'):
