@@ -14,6 +14,11 @@
 - [x] 2.3 A slim month strip; prove with `tests/browser/phone.browser.test.ts` (`scrubber_rail_is_slim_while_its_touch_target_covers_no_tile`).
 - [ ] 2.4 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
 
+## 3. The selection bar (scope `photos`)
+
+- [x] 3.1 One bar while selecting; prove with `tests/browser/selection-bar.browser.test.ts`.
+- [ ] 3.2 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
+
 ## 4. Previews still being made (scope `photos`)
 
 - [x] 4.1 Say `state` in the missing-thumbnail problem; prove with `pending_is_derivative_unavailable_problem`.

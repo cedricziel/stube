@@ -81,6 +81,19 @@ describe("A preview that is still being made", () => {
     expect(gone.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("never_asks_for_a_tile_that_left_before_it_could", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const gone = show([() => refusal("pending")]);
+
+    // Gone while the code that asks is still being loaded.
+    void fireEvent.error(screen.getByRole("img"));
+    gone.view.unmount();
+    await import("../src/preview-wait.ts");
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(gone.fetch).not.toHaveBeenCalled();
+  });
+
   it("says_unavailable_when_there_is_none", async () => {
     const { failed } = show([() => refusal("failed")]);
 

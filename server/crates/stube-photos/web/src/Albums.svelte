@@ -23,7 +23,7 @@
   import AlbumDetailScreen from "./AlbumDetail.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
   import Lazy from "./Lazy.svelte";
-  import NewAlbumDialog from "./NewAlbumDialog.svelte";
+  import NewAlbum from "./NewAlbum.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
   import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
 
@@ -710,7 +710,7 @@
 </section>
 {/if}
 
-<NewAlbumDialog
+<NewAlbum
   bind:open={creating}
   {api}
   signal={controller.signal}

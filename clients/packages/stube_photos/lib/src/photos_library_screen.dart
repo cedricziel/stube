@@ -1875,7 +1875,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                         );
                       }
                     },
-              child: const Text('Save ZIP to Files'),
+              child: Text(archiveAction(widget.sendCopy!.archiveDialog!)),
             ),
           ..._unreadSelection(selection),
         ],

@@ -24,6 +24,7 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
 import 'support/album_list_line.dart';
+import 'support/album_menu.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
@@ -1648,6 +1649,83 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   }
 
+  for (final (name, selection, result) in [
+    ('mac_save_complete_only', false, 'ZIP saved'),
+    ('mac_save_selection', true, 'ZIP saved'),
+    ('mac_save_cancel_and_revocation', false, 'Save cancelled'),
+    ('mac_save_denied', false, 'Could not save'),
+    ('mac_save_stale_session', false, 'retired'),
+  ]) {
+    testWidgets(name, (tester) async {
+      const channel = MethodChannel('dev.stube.general/photosArchive');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      File? staged;
+      final release = Completer<void>();
+      final authorized = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'save');
+        final file = staged = File(call.arguments! as String);
+        expect(file.readAsBytesSync(), NativeServer.zip);
+        if (result == 'Save cancelled') return false;
+        final other = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(const MethodCall('current', 'other')),
+          null,
+        );
+        expect(channel.codec.decodeEnvelope(other!), isFalse);
+        if (result == 'retired') await release.future;
+        final answer = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('current', file.path)),
+          null,
+        );
+        final current = channel.codec.decodeEnvelope(answer!) as bool;
+        authorized.add(current);
+        return current;
+      });
+      server.revokeDownload = name == 'mac_save_denied';
+      if (selection) {
+        server.downloadItems = 2;
+        await selectPhotos(tester, picker: const PlatformSaveDialog());
+      } else {
+        await openAlbums(tester);
+        await tester.tap(find.text('Hillside'));
+        await idle(tester);
+        await tester.tap(find.byTooltip('More actions'));
+        await idle(tester);
+      }
+      await tester.tap(find.text('Save ZIP…'));
+      await idle(tester);
+      expect(find.textContaining('location'), findsOneWidget);
+      await tester.tap(find.text('Prepare ZIP'));
+      if (result == 'retired') {
+        await settleOrFail(
+          tester,
+          done: () => staged != null,
+          what: 'pending panel',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        release.complete();
+        await settleOrFail(
+          tester,
+          done: () => !staged!.parent.existsSync(),
+          what: 'cleanup',
+        );
+        expect(authorized, [false]);
+        return;
+      }
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(authorized, result == 'ZIP saved' ? [true] : isEmpty);
+      expect(staged == null, server.revokeDownload);
+      expect(staged?.parent.existsSync(), isNot(true));
+      expect(launched, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
   Future<void> chooseDestination(WidgetTester tester) async {
     await tester.tap(find.text('Add to album'));
     await idle(tester);
@@ -2384,7 +2462,7 @@ void main() {
         expect(server.requests, hasLength(requests));
         if (denied) {
           server.denyAlbumContents = true;
-          await tester.tap(find.byTooltip('Refresh album contents'));
+          await chooseAlbumAction(tester, 'Refresh album contents');
           await idle(tester);
           expect(find.text('problem'), findsOneWidget);
           expect(find.text('Show description'), findsNothing);
@@ -2749,16 +2827,16 @@ void main() {
 
   testWidgets('denied_album_drops_edit_action', (tester) async {
     await viewHillside(tester);
-    final edit = find.byTooltip('Edit album Hillside');
-    final stale = tester
-        .widget<IconButton>(
-          find.ancestor(of: edit, matching: find.byType(IconButton)),
-        )
-        .onPressed!;
+    final edit = albumAction('Edit album Hillside');
+    await openAlbumMenu(tester);
+    final stale = tester.widget<PopupMenuItem<VoidCallback>>(edit).value!;
     server.denyAlbumContents = true;
-    await tester.tap(find.byTooltip('Refresh album contents'));
+    await tester.tap(albumAction('Refresh album contents'));
     await idle(tester);
+    await openAlbumMenu(tester);
     expect(edit, findsNothing);
+    await tester.tapAt(Offset.zero);
+    await idle(tester);
     final requests = server.requests.length;
     stale();
     await idle(tester);

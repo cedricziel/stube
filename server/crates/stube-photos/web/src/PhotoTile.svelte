@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import type { ApiAccess } from "@stube/sdk";
   import { Icon } from "@stube/ui";
@@ -64,12 +65,19 @@
   const placeholder = $derived(thumbHashDataUrl(asset.thumbhash));
   const thumbnail = $derived(thumbnailUrl(api, asset));
   const unavailable = $derived(failed.has(thumbnail));
+  /** The thumbnail that has arrived: a picture with holes must not show its blurred copy through them. */
+  let arrived: string | null = $state(null);
 
   /** Why the thumbnail did not load is being asked, or the server is still making it. */
   let waiting: "asking" | "pending" | null = $state(null);
   /** The server had it, so one more failure is the browser's and final. */
   let again = false;
   let stop: (() => void) | undefined;
+  /** The tile left the grid: nothing may start asking for it any more. */
+  let gone = false;
+  onDestroy(() => {
+    gone = true;
+  });
 
   $effect(() => {
     // A new thumbnail starts over, and a tile that leaves stops asking.
@@ -94,7 +102,7 @@
     };
     try {
       const { awaitPreview } = await import("./preview-wait.ts");
-      if (url !== thumbnail) return;
+      if (gone || url !== thumbnail) return;
       stop = awaitPreview(api, path, {
         pending: () => (waiting = "pending"),
         ready: () => {
@@ -141,7 +149,7 @@
       <div class="unavailable" aria-hidden="true"><Icon name="photos" /></div>
     {/if}
   {:else}
-    {#if placeholder}
+    {#if placeholder && arrived !== thumbnail}
       <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
     {/if}
     <img
@@ -149,7 +157,10 @@
       src={thumbnail}
       alt={assetLabel(asset)}
       loading="lazy"
-      onload={() => failed.delete(thumbnail)}
+      onload={() => {
+        arrived = thumbnail;
+        failed.delete(thumbnail);
+      }}
       onerror={() => void broke(thumbnail)}
     />
   {/if}
@@ -232,9 +243,8 @@
   }
   .unavailable-label {
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
   .badge {
     position: absolute;
@@ -293,6 +303,12 @@
   }
   .tile .placeholder {
     filter: blur(var(--space-1));
+    /* A blur reaches past its picture: cut it to the picture's own shape. */
+    clip-path: inset(0 round var(--corners, var(--radius-md)));
+  }
+  /* Until the thumbnail is drawn, the placeholder behind it is what shows. */
+  .tile .placeholder + .thumbnail {
+    background: none;
   }
   .tile .thumbnail {
     transition: opacity var(--duration-fast) var(--easing-standard);
