@@ -28,6 +28,7 @@
     withNews,
     type AlbumDetail as AlbumDetailData,
     type AlbumTotals,
+    canUseAlbums,
   } from "./albums.ts";
 
   /**
@@ -490,6 +491,9 @@
           void reread();
         }}
         canSetCover={album.role === "owner"}
+        canAdd={canUseAlbums(ctx.session)}
+        canDownload={offersDownload(ctx)}
+        locale={ctx.session.locale}
         albumRevision={album.revision}
         onrefresh={reread}
         oncovered={covered}

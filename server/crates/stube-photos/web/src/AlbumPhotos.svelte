@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, EmptyState, Menu, ProblemView, Spinner, Toolbar } from "@stube/ui";
+  import { Button, EmptyState, Menu, ProblemView, Spinner } from "@stube/ui";
   import { bulkSummary, writeState } from "./bulk.ts";
   import { askable, asksForMenu, asksToFavourite, besideTile, itemMenu, type Point } from "./item-menu.ts";
   import {
@@ -30,7 +30,10 @@
     type AlbumDetail,
     type RemoveAnswer,
   } from "./albums.ts";
+  import AddToAlbum from "./AddToAlbum.svelte";
+  import Download from "./Download.svelte";
   import PhotoTile from "./PhotoTile.svelte";
+  import SelectionBar, { type SelectionAction } from "./SelectionBar.svelte";
   import Viewer from "./Viewer.svelte";
   import {
     empty as emptySelection,
@@ -65,6 +68,9 @@
     onremovalsettled,
     onremoved,
     canSetCover = false,
+    canAdd = false,
+    canDownload = false,
+    locale,
     albumRevision = 0,
     onrefresh,
     onshown,
@@ -107,6 +113,10 @@
     onremoved?: () => void;
     /** Whether the viewer offers "Set as album cover": the album is the member's own. */
     canSetCover?: boolean;
+    /** Whether the selection can go into another album, and be downloaded. */
+    canAdd?: boolean;
+    canDownload?: boolean;
+    locale?: string | undefined;
     /** The revision of the album as the screen last read it. */
     albumRevision?: number;
     /** Reads the album again, once a cover change was refused as stale; `null` when it could not be read. */
@@ -230,7 +240,26 @@
   const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
   const activeAsset = $derived(items[active]);
   const viewed = $derived(items.find((candidate) => candidate.id === viewerId));
-  const removable = $derived(items.filter(mayRemove));
+  /** With more to do than removing, every photo can be picked. */
+  const wide = $derived(canAdd || canDownload);
+  const pickable = $derived(wide ? items : items.filter(mayRemove));
+  const chosen = $derived(items.filter((asset) => selection.ids.has(asset.id)));
+  const othersChosen = $derived(chosen.some((asset) => !mayRemove(asset)));
+  const notMineChosen = $derived(chosen.some((asset) => !isOwn(asset)));
+  /** Why an action is disabled for this choice, empty when none is. */
+  const reason = $derived(
+    othersChosen
+      ? canAdd
+        ? "You can add or remove only yours."
+        : "You can remove only yours."
+      : canAdd && notMineChosen
+        ? "You can add only yours."
+        : "",
+  );
+  /** The reason's line is held open where one may appear, so that picking moves no photo. */
+  const mayNeedReason = $derived(
+    wide && items.some((asset) => !mayRemove(asset) || (canAdd && !isOwn(asset))),
+  );
 
   /** A failure without a problem of its own is an internal one, which offers "Try again". */
   const asProblem = (error: unknown, title: string): ProblemError =>
@@ -591,25 +620,66 @@
     await settleFocus();
   }
 
-  /** Extends the selection to `asset`, over the photos the member may take out. */
+  /** The photos the picker was opened for. */
+  let adding = $state(false);
+  let addIds: readonly string[] = $state.raw([]);
+
+  /** What could not be added stays picked. */
+  function added(message: string, failed: readonly string[]): void {
+    const kept = new Set(failed.filter((asset) => selection.ids.has(asset)));
+    if (kept.size === 0) leaveSelecting(false);
+    else {
+      selection = { ids: kept, anchor: null, base: kept };
+      announcedCount = kept.size;
+    }
+    say(message);
+  }
+
+  const actions = $derived.by((): SelectionAction[] => {
+    const why = `${menuId}-reason`;
+    const list: SelectionAction[] = [];
+    if (canAdd)
+      list.push({
+        id: "add",
+        label: "Add to album",
+        keep: true,
+        disabled: bulkBusy || notMineChosen,
+        describedby: notMineChosen ? why : undefined,
+        onselect: () => {
+          addIds = [...selection.ids];
+          adding = true;
+        },
+      });
+    list.push({
+      id: "remove",
+      label: "Remove from album",
+      loading: bulkBusy,
+      disabled: othersChosen,
+      describedby: othersChosen ? why : undefined,
+      onselect: () => void removeSelected(),
+    });
+    return list;
+  });
+
+  /** Extends the selection to `asset`, over the photos that can be picked. */
   function extendTo(asset: TimelineAsset, anchor: string | null): Change {
     const ends = new Set([asset.id, anchor]);
     const change = extend(
       selection,
-      items.filter((item) => mayRemove(item) || ends.has(item.id)).map((item) => item.id),
+      items.filter((item) => wide || mayRemove(item) || ends.has(item.id)).map((item) => item.id),
       asset.id,
       anchor,
     );
     return {
       ...change,
-      selection: prune(change.selection, new Set(removable.map((item) => item.id))),
+      selection: prune(change.selection, new Set(pickable.map((item) => item.id))),
     };
   }
 
   /** The photo the member points at: select mode toggles it, a Shift press extends the range. */
   function pick(asset: TimelineAsset, shift: boolean): void {
     if (shift) choose(extendTo(asset, selection.anchor));
-    else if (!mayRemove(asset)) onannounce("You can only take out photos you added");
+    else if (!wide && !mayRemove(asset)) onannounce("You can only take out photos you added");
     else choose(toggleInSelection(selection, asset.id));
   }
 
@@ -790,7 +860,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="photos" aria-busy={status === "loading" || undefined} onkeydown={onPageKeydown}>
-  {#if status === "ready" && removable.length > 0}
+  {#if status === "ready" && pickable.length > 0}
     <div class="select">
       <Button
         aria-pressed={selecting}
@@ -802,11 +872,18 @@
     </div>
   {/if}
   {#if selecting && selection.ids.size > 0}
-    <div class="selection-bar">
-      <Toolbar label="Selection">
-        <span class="selection-count">{selection.ids.size} selected</span>
-        <Button loading={bulkBusy} onclick={() => void removeSelected()}>Remove from album</Button>
-      </Toolbar>
+    <div class="chosen">
+      <SelectionBar
+        count={selection.ids.size}
+        {actions}
+        download={canDownload ? download : undefined}
+        onleave={() => {
+          leaveSelecting();
+        }}
+      />
+      {#if mayNeedReason}
+        <p class="reason" id="{menuId}-reason" aria-live="polite" data-selection-reason>{reason}</p>
+      {/if}
     </div>
   {/if}
   {#if status === "loading"}
@@ -849,7 +926,7 @@
             corners={corners(laid, index, "var(--radius-sm)")}
             active={index === active}
             picked={selecting && selection.ids.has(asset.id)}
-            selecting={selecting && mayRemove(asset)}
+            selecting={selecting && (wide || mayRemove(asset))}
             fresh={asset.new === true && !visit.neverOpened}
           />
         {/if}
@@ -873,6 +950,9 @@
       if (!open) menu = null;
     }}
   />
+  {#if canAdd}
+    <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />
+  {/if}
   <Viewer
     bind:open={viewerOpen}
     bind:assetId={viewerId}
@@ -900,6 +980,19 @@
   />
 </div>
 
+{#snippet download(compact: boolean)}
+  <Download
+    {compact}
+    {api}
+    {signal}
+    target={{
+      assets: chosen.map((asset) => asset.id),
+      file: chosen.length === 1 ? chosen[0] : undefined,
+    }}
+    {locale}
+  />
+{/snippet}
+
 <style>
   .photos {
     display: flex;
@@ -915,10 +1008,16 @@
     position: relative;
     outline: none;
   }
-  .selection-count {
+  /* What Download says hangs below this, over the photos. */
+  .chosen {
+    position: relative;
+  }
+  .reason {
+    margin: 0;
+    min-height: 1lh;
     color: var(--ink-muted);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
   }
   .more {
     display: flex;
