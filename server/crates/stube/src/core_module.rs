@@ -163,7 +163,6 @@ impl CoreTools {
             .await
     }
 
-    /// Answers one core tool call.
     async fn activity(
         &self,
         principal: &stube_sdk::Principal,
@@ -188,6 +187,7 @@ impl CoreTools {
         serde_json::to_value(list).map_err(|error| Problem::internal(&error))
     }
 
+    /// Answers one core tool call.
     fn call<'a>(
         &'a self,
         ctx: &'a dyn ToolCallCtx,
