@@ -8,7 +8,19 @@ Let a member recognize and disconnect one reported Mac pairing while keeping loc
 
 ### Requirement: Identify reported pairings privately
 
-Files SHALL list only the caller's reported pairings for an owned live managed Home folder. Each entry SHALL contain only a pairing UUID, last contact receipt time, freshness and control state. Clients SHALL present a matching Mac code and distinguish reports from live connectivity.
+Files SHALL list only the caller's reported pairings for an owned live managed Home folder. Each entry SHALL contain only a pairing UUID, member-selected preset label, last contact receipt time, freshness and control state. Clients SHALL present a localized label and matching Mac code and distinguish reports from live connectivity.
+
+#### Scenario: Recognize a Mac away from home
+
+- **WHEN** a member enables remote control on two Macs as Home Mac and Work Mac and opens the folder on their phone
+- **THEN** they can select Work Mac without consulting either computer and confirm its label and code without affecting Home Mac
+- **AND** repeated labels remain distinguishable by code, no target is preselected and a single-pairing GET returns only the requested owner-visible row
+
+#### Scenario: Upgrade and rollback
+
+- **WHEN** an existing Mac updates Hub against a server without pairing support
+- **THEN** its existing sync continues, Hub explains that remote control is unavailable and it sends no registration
+- **AND** only an explicit opt-in after successful discovery starts enrollment, and once enrollment begins neither a lost registration reply nor server rollback permits uncontrolled transfers
 
 #### Scenario: Two Macs and a legacy client
 
@@ -40,12 +52,12 @@ Files SHALL list only the caller's reported pairings for an owned live managed H
 
 ### Requirement: Stop one pairing on contact
 
-Files SHALL record an owner request independently of Mac acknowledgement. Updated Hub SHALL require a fresh authorized check for that pairing before each transfer request and keep local copies when disconnecting. A stop SHALL NOT sign out a session or change file permissions.
+Files SHALL record an owner request independently of Mac acknowledgement. Enrolled Hub SHALL require a fresh authorized check for that pairing before each transfer request and keep local copies when disconnecting. A stop SHALL NOT sign out a session or change file permissions.
 
 #### Scenario: Confirm or cancel
 
 - **WHEN** a member selects a pairing in web or embedded Files
-- **THEN** confirmation identifies the folder and Mac code, explains retained copies, possible delay and separate whole-session sign-out, and cancellation sends nothing
+- **THEN** confirmation identifies the folder, label and Mac code, explains retained copies, possible delay and separate whole-session sign-out, and cancellation sends nothing
 - **AND** confirmation through either view, REST stop or an approved files_stop_sync_pairing produces the same stop_requested state without advancing last contact or affecting another pairing
 
 #### Scenario: Retry and late delivery
@@ -60,6 +72,12 @@ Files SHALL record an owner request independently of Mac acknowledgement. Update
 - **THEN** it remains pending until Hub reports disconnect, even if the session expires
 - **AND** on foreground, reconnect, Check now or reviewed upload including resume, Hub checks first, blocks further transfers, preserves local copies and unsent drafts, disconnects locally and reports stopped
 - **AND** lost acknowledgement is retried after restart without reactivating the binding, and explicit re-pairing uses a new ID
+
+#### Scenario: Detached Mac signs back in
+
+- **WHEN** Hub disconnects locally but loses its session before acknowledgement
+- **THEN** other clients still show “Stop requested” and explain that disconnect is unconfirmed and transfers may continue until the Mac checks in
+- **AND** after sign-in under the original account and household Hub retries acknowledgement even without a current binding, and only a successful report changes the display to “Stopped”
 
 #### Scenario: Unavailable check or failed recovery
 
