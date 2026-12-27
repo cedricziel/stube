@@ -328,6 +328,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       // The next card reads them as the new account.
       _covers?.dispose();
       _covers = null;
+      _previews?.dispose();
+      _previews = null;
       _audiences.clear();
       _audienceAsked.clear();
     }
@@ -343,6 +345,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _ownNewAlbum.dispose();
     _albumRow.dispose();
     _covers?.dispose();
+    _previews?.dispose();
     _leftBehindEntry.dispose();
     _filterFocus.dispose();
     _filter.dispose();
@@ -1579,7 +1582,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return details.join(' · ');
   }
 
-  /// The albums as covers: two to a line on a phone, three where there is room.
   /// The album that stands large above the grid: of my shared albums with a
   /// cover the one changed last, where there is room for it.
   PhotosAlbumSummary? _featured(
@@ -1619,7 +1621,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         top: tokens.space3,
         right: tokens.space5,
       ),
-      child: _withCover(
+      child: _withSharpCover(
         album,
         ValueKey(('featured', album.id)),
         (context, cover) => PhotosAlbumFeatureCard(
@@ -1674,6 +1676,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     }
   }
 
+  /// The albums as covers: two to a line on a phone, three where there is room.
   Widget _grid(List<PhotosAlbumSummary> albums) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final seen = <String>{};
@@ -1733,13 +1736,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Widget _withCover(
     PhotosAlbumSummary album,
     Key key,
-    Widget Function(BuildContext context, ImageProvider? cover) card,
-  ) {
+    Widget Function(BuildContext context, ImageProvider? cover) card, {
+    bool preview = false,
+  }) {
     final id = albumCoverAssetId(album.cover);
     if (id == null) return KeyedSubtree(key: key, child: card(context, null));
     return PhotosAlbumCoverSlot(
       key: key,
-      loader: _covers ??= _coverLoader(widget.session),
+      loader: preview
+          ? _previews ??= _coverLoader(widget.session, variant: 'preview')
+          : _covers ??= _coverLoader(widget.session),
       item: PhotosTimelineBucketItem(
         archived: false,
         favourite: false,
@@ -1754,10 +1760,33 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     );
   }
 
+  /// [_withCover] for a card too large for a thumbnail: the preview replaces
+  /// it once it is there, and it stays if the preview cannot be read.
+  Widget _withSharpCover(
+    PhotosAlbumSummary album,
+    Key key,
+    Widget Function(BuildContext context, ImageProvider? cover) card,
+  ) => _withCover(
+    album,
+    key,
+    (context, thumbnail) => _withCover(
+      album,
+      ValueKey(('preview', album.id)),
+      (context, preview) => card(context, preview ?? thumbnail),
+      preview: true,
+    ),
+  );
+
   /// The cover pictures of this account; each card reads its own.
   PhotosLibraryThumbnailLoader? _covers;
 
-  PhotosLibraryThumbnailLoader _coverLoader(AccountSession session) {
+  /// The larger renditions, for the one card that needs them.
+  PhotosLibraryThumbnailLoader? _previews;
+
+  PhotosLibraryThumbnailLoader _coverLoader(
+    AccountSession session, {
+    String variant = 'thumb',
+  }) {
     bool current() =>
         mounted &&
         identical(session, widget.session) &&
@@ -1779,7 +1808,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             required canSendRequest,
           }) => client.getAssetThumbnail(
             assetId: assetId,
-            variant: 'thumb',
+            variant: variant,
             canSendRequest: canSendRequest,
             isFresh: current,
             transfer: transfer,

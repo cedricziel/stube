@@ -84,6 +84,8 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
                       child: Image(
                         image: picture,
                         fit: BoxFit.cover,
+                        // A sharper picture takes over without a blank.
+                        gaplessPlayback: true,
                         errorBuilder: (_, _, _) => const SizedBox.shrink(),
                       ),
                     ),
@@ -136,7 +138,10 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   spacing: tokens.space1,
                                   children: [
-                                    for (final name in people.take(3))
+                                    for (final name
+                                        in people
+                                            .where((name) => name.isNotEmpty)
+                                            .take(3))
                                       CircleAvatar(
                                         radius: tokens.space4,
                                         backgroundColor:

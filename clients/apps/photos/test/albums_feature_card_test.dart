@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/bundled_font.dart';
+import 'support/jpeg_fixtures.dart';
+import 'support/search_rig.dart';
 
 const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4';
 const _account = 'stube:core:account:';
@@ -67,6 +70,8 @@ void main() {
     List<String> accounts = const ['jonas', 'lea', 'ilse'],
     bool everyone = false,
     int detailStatus = 200,
+    List<String>? thumbnails,
+    Future<http.Response> Function()? preview,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -92,7 +97,7 @@ void main() {
       if (path == '/api/v1/household/members') {
         return json({
           'items': [
-            for (final name in ['Jonas', 'Lea', 'Ilse', 'Robin', 'Kim'])
+            for (final name in ['Jonas', 'Lea', 'Ilse', 'Robin', 'Kim', ''])
               {
                 'id': '$_account${name.toLowerCase()}',
                 'username': name.toLowerCase(),
@@ -103,6 +108,14 @@ void main() {
           ],
           'next_cursor': null,
         });
+      }
+      if (path.contains('/thumbnail/')) {
+        final variant = path.split('/').last;
+        thumbnails?.add(variant);
+        if (variant == 'preview') {
+          return preview?.call() ?? http.Response.bytes(jpegBaseline420, 200);
+        }
+        return http.Response.bytes(searchPng, 200);
       }
       final id = path.split('/').last;
       final album = albums.where((a) => (a['id']! as String).endsWith(id));
@@ -262,6 +275,40 @@ void main() {
     for (final colour in gradient.colors) {
       expect(colour.a, greaterThanOrEqualTo(0.65));
     }
+  });
+
+  /// The bytes of the picture behind the large card.
+  List<int> picture(WidgetTester tester) =>
+      (tester.widget<Image>(inCard(find.byType(Image))).image as MemoryImage)
+          .bytes;
+
+  testWidgets('the_large_card_alone_reads_the_preview', (tester) async {
+    final thumbnails = <String>[];
+    await open(tester, two, thumbnails: thumbnails);
+    expect(picture(tester), jpegBaseline420);
+    expect(thumbnails.where((v) => v == 'preview'), hasLength(1));
+  });
+
+  testWidgets('the_thumbnail_shows_until_the_preview_is_there', (tester) async {
+    final answer = Completer<http.Response>();
+    await open(tester, two, preview: () => answer.future);
+    expect(picture(tester), searchPng);
+
+    answer.complete(http.Response.bytes(jpegBaseline420, 200));
+    await settle(tester);
+    expect(picture(tester), jpegBaseline420);
+  });
+
+  testWidgets('a_preview_that_fails_leaves_the_thumbnail', (tester) async {
+    await open(tester, two, preview: () async => http.Response('', 404));
+    expect(picture(tester), searchPng);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a_person_without_a_name_has_no_initial', (tester) async {
+    await open(tester, two, accounts: ['jonas', '']);
+    expect(tester.takeException(), isNull);
+    expect(inCard(find.byType(CircleAvatar)), findsOneWidget);
   });
 
   testWidgets('the_card_grows_with_large_text', (tester) async {
