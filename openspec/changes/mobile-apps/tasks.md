@@ -583,3 +583,7 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 ## 49. Set a photo as album cover (scope `app-photos`)
 
 - [x] 49.1 Offer "Set as album cover" on an open photo or video of an owned album, with the sheet, Undo and "Use the newest photo". Failing tests `apps/photos/test/album_cover_test.dart`.
+
+## 50. Photos app: a locked backup record (scope `app-photos`)
+
+- [x] 50.1 Wait for another connection's lock on the backup record, for writes, status reads and a new record. Failing tests `a_run_starts_although_the_status_is_being_read`, `a_transaction_that_cannot_commit_is_done_again_as_a_whole`, `the_status_waits_for_a_writer_to_commit`, `a_new_ledger_waits_for_a_lock_like_an_existing_one`; guard `a_ledger_that_stays_locked_leaves_the_task_to_try_again`.

@@ -153,7 +153,14 @@ Future<BackupLedger> openExistingBackupLedger(
 Future<BackupLedger> createBackupLedger(File file, AccountScope scope) async {
   switch (await FileSystemEntity.type(file.path, followLinks: false)) {
     case FileSystemEntityType.notFound:
-      return BackupLedger.open(NativeDatabase(file), scope);
+      return BackupLedger.open(
+        NativeDatabase(
+          file,
+          setup: (raw) =>
+              raw.execute('PRAGMA busy_timeout = $ledgerBusyTimeoutMs'),
+        ),
+        scope,
+      );
     case FileSystemEntityType.file:
       return openExistingBackupLedger(file, scope);
     default:
