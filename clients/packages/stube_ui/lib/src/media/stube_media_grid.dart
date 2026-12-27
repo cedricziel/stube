@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show RenderSliverGrid;
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_tokens/stube_tokens.dart';
@@ -132,6 +133,8 @@ class StubeMediaGrid extends StatelessWidget {
     this.selectionMode = false,
     this.onTap,
     this.onOpen,
+    this.onLongPress,
+    this.longPressLabel,
     this.canOpen,
     this.onItemShown,
     this.onRetry,
@@ -162,6 +165,13 @@ class StubeMediaGrid extends StatelessWidget {
 
   /// Reports a double tap or a tap outside selection mode.
   final ValueChanged<StubeMediaItem>? onOpen;
+
+  /// Reports a long press outside selection mode, such as to start choosing with that item.
+  /// Without it, and in selection mode, a long press does what a tap does.
+  final ValueChanged<StubeMediaItem>? onLongPress;
+
+  /// Names [onLongPress] as an action for screen readers.
+  final String? longPressLabel;
 
   /// Whether this item can be opened outside selection mode; defaults to all items.
   final bool Function(StubeMediaItem item)? canOpen;
@@ -249,6 +259,10 @@ class StubeMediaGrid extends StatelessWidget {
                       onOpen: onOpen == null || !canOpen
                           ? null
                           : () => onOpen!(item),
+                      longPressLabel: longPressLabel,
+                      onLongPress: onLongPress == null || selectionMode
+                          ? null
+                          : () => onLongPress!(item),
                       onRetry: onRetry == null || canOpen || !item.failed
                           ? null
                           : () => onRetry!(item),
@@ -372,6 +386,8 @@ class StubeMediaTile extends StatelessWidget {
     this.onTap,
     this.onOpen,
     this.onRetry,
+    this.onLongPress,
+    this.longPressLabel,
     this.focusable = false,
     super.key,
   });
@@ -397,6 +413,12 @@ class StubeMediaTile extends StatelessWidget {
 
   /// Receives a tap that opens the picture.
   final VoidCallback? onOpen;
+
+  /// Receives a long press; without it a long press does what a tap does.
+  final VoidCallback? onLongPress;
+
+  /// Names [onLongPress] as an action for screen readers.
+  final String? longPressLabel;
 
   /// Whether the tile takes keyboard and switch focus; see [StubeMediaGrid.focusableTiles].
   final bool focusable;
@@ -446,6 +468,7 @@ class StubeMediaTile extends StatelessWidget {
         : (canOpen ? onOpen : null) ?? (item.failed ? onRetry : null);
     Widget picture(bool ring) => GestureDetector(
       onTap: selectionMode ? onTap : onOpen,
+      onLongPress: onLongPress,
       child: Container(
         constraints: BoxConstraints(
           minWidth: tokens?.targetMin ?? 0,
@@ -575,6 +598,9 @@ class StubeMediaTile extends StatelessWidget {
       label: label,
       selected: selected,
       button: selectionMode || canOpen,
+      customSemanticsActions: onLongPress == null || longPressLabel == null
+          ? null
+          : {CustomSemanticsAction(label: longPressLabel!): onLongPress!},
       child: focusable
           ? _TileFocus(onActivate: activate, builder: picture)
           : picture(false),

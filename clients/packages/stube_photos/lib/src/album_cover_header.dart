@@ -295,15 +295,18 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
         ),
       ),
     );
+    // Light status bar icons while the picture is behind them, else what the surface needs.
+    // Without saying which, Android keeps the last ones.
+    final lightIcons =
+        (picture != null && bar < 0.5) || theme.brightness == Brightness.dark;
     return KeyedSubtree(
       key: const ValueKey('album-cover-header'),
-      // Light status bar icons while the picture is behind them.
-      child: picture == null || bar >= 0.5
-          ? content
-          : AnnotatedRegion<SystemUiOverlayStyle>(
-              value: SystemUiOverlayStyle.light,
-              child: content,
-            ),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: lightIcons
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        child: content,
+      ),
     );
   }
 }

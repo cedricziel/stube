@@ -1275,3 +1275,26 @@ Items whose backing file came from this phone SHALL show a "from this phone" mar
 
 - **WHEN** 5 local photos are waiting for Wi-Fi
 - **THEN** the "Not backed up" view lists those 5 with the reason "Waiting for Wi-Fi"
+
+### Requirement: A long press starts choosing
+
+The app SHALL start selection with a photo or video chosen when the person presses and holds it, in the Library and in an open album, and SHALL offer the same as a named action to screen readers. Where selection cannot start, a long press SHALL do what a tap does.
+
+#### Scenario: Press and hold
+
+- **WHEN** the person presses and holds a tile outside selection mode
+- **THEN** selection starts with that item chosen, and nothing opens
+
+#### Scenario: Already choosing
+
+- **WHEN** the person presses and holds a tile in selection mode
+- **THEN** it does what a tap does
+
+### Requirement: Status bar icons stay readable over an album
+
+The app SHALL show light status bar icons while an album's cover lies behind them, and otherwise icons that contrast with the surface of the current theme, on Android and iOS.
+
+#### Scenario: The cover shrinks to a bar
+
+- **WHEN** the person scrolls an album until the bar replaces the cover, in the light theme
+- **THEN** the status bar icons turn dark, and light again on scrolling back to the cover
