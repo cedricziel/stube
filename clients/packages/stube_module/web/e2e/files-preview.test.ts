@@ -192,10 +192,24 @@ const state = () =>
     };
   });
 
-/** Moves down with the keyboard, which selects as it goes and scrolls the list. */
+/**
+ * Moves down with the keyboard, which selects as it goes and scrolls the list. One row a press,
+ * each waited for: the list drops the rows it has scrolled past, so a press too many cannot be
+ * seen and would never be undone.
+ */
 async function walkTo(name: string): Promise<void> {
+  const target = NOTES.findIndex((note) => note.name === name);
+  if (target < 0) throw new Error(`walkTo only walks the notes, not ${name}`);
   await option(NOTES[0]!.name).click();
-  while (!(await option(name).count())) await page.keyboard.press("PageDown");
+  for (const next of NOTES.slice(1, target + 1)) {
+    await page.keyboard.press("ArrowDown");
+    await expect
+      .poll(async () => (await state()).active, {
+        message: `ArrowDown should have reached ${next.name}`,
+        timeout: 10_000,
+      })
+      .toContain(next.name);
+  }
   await option(name).click();
 }
 

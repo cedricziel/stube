@@ -79,6 +79,7 @@ References: client-architecture group 30 ("Settings app"); client-architecture g
 References: mobile-apps group 31 ("iPad Files browser and operations (scope `ui`)")
 
 - [ ] 11.1 The retrofit of Files web to "Files and search" is planned by `files-web-frame`; this change starts none of it, and it is distinct from the iPad Files work in mobile-apps group 31; check: the README names `files-web-frame` for Files web.
+- [ ] 11.2 Previews in Files rows need a shared thumbnail step used by both Photos and Files, not a second Files-owned one; check: a change that names both modules exists before either builds it.
 
 ## 12. Verify
 

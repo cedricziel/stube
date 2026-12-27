@@ -4,8 +4,8 @@
 pub mod common;
 
 use common::{
-    app, begin, call, context, engine, home, household, linked_file, linked_folder, member,
-    migrated,
+    account_of, app, begin, call, context, engine, grant, home, household, linked_file,
+    linked_folder, member, migrated,
 };
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -463,4 +463,164 @@ async fn ensure_does_not_reveal_an_invisible_space_with_a_bad_path() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+}
+
+/// What a listed folder says it holds, by name: `(without a leading dot, with one)`, the
+/// second absent once the first is at the cap.
+#[expect(clippy::unwrap_used, reason = "a fixture fails the test by panicking")]
+async fn counts(
+    ctx: &stube_sdk::ctx::ModuleCtx,
+    principal: &stube_sdk::Principal,
+    folder: Uuid,
+) -> std::collections::BTreeMap<String, Option<(u32, Option<u32>)>> {
+    folders::children(ctx, principal, folder, query(None, 200))
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| (item.name, item.child_count.map(|c| (c.shown, c.hidden))))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_folder_says_how_much_is_in_it_without_the_trash() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    {
+        let mut tx = begin(db.db(), h).await;
+        let full = linked_folder(&mut tx, &alice, space, root, "full").await;
+        linked_folder(&mut tx, &alice, space, root, "empty").await;
+        linked_file(&mut tx, &alice, space, root, "note.txt").await;
+        let sub = linked_folder(&mut tx, &alice, space, full, "sub").await;
+        linked_file(&mut tx, &alice, space, full, "a.txt").await;
+        linked_file(&mut tx, &alice, space, full, ".DS_Store").await;
+        // What is below a child folder is not in this one.
+        linked_file(&mut tx, &alice, space, sub, "deeper.txt").await;
+        let gone = linked_file(&mut tx, &alice, space, full, "gone.txt").await;
+        sqlx::query("UPDATE m_files.nodes SET trashed_at = now() WHERE id = $1")
+            .bind(gone)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let said = counts(&ctx, &alice, root).await;
+
+    assert_eq!(said["full"], Some((2, Some(1))));
+    assert_eq!(said["empty"], Some((0, Some(0))));
+    assert_eq!(said["note.txt"], None);
+}
+
+#[tokio::test]
+async fn a_count_stops_at_a_thousand_and_then_leaves_hidden_names_uncounted() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    {
+        let mut tx = begin(db.db(), h).await;
+        for (name, shown, hidden) in [("over", 1005, 3), ("at", 1000, 3), ("under", 999, 5)] {
+            let folder = linked_folder(&mut tx, &alice, space, root, name).await;
+            sqlx::query(
+                "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+                 name_key, origin) \
+                 SELECT core.current_household(), gen_random_uuid(), 'folder', $1, $2, \
+                        p.prefix || i, p.prefix || i, 'managed' \
+                 FROM (VALUES ('n', $3::int), ('.h', $4::int)) p(prefix, many), \
+                      generate_series(1, p.many) i",
+            )
+            .bind(space)
+            .bind(folder)
+            .bind(shown)
+            .bind(hidden)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    let said = counts(&ctx, &alice, root).await;
+
+    assert_eq!(said["over"], Some((1000, None)));
+    assert_eq!(said["at"], Some((1000, None)));
+    assert_eq!(said["under"], Some((999, Some(5))));
+}
+
+#[tokio::test]
+async fn someone_who_may_see_only_a_subfolder_learns_nothing_about_its_parent() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (parent, shared) = {
+        let mut tx = begin(db.db(), h).await;
+        let parent = linked_folder(&mut tx, &alice, space, root, "parent").await;
+        let shared = linked_folder(&mut tx, &alice, space, parent, "shared").await;
+        linked_folder(&mut tx, &alice, space, parent, "private").await;
+        let inner = linked_folder(&mut tx, &alice, space, shared, "inner").await;
+        linked_file(&mut tx, &alice, space, inner, "a.txt").await;
+        grant(
+            &mut tx,
+            &alice,
+            vec![(
+                ObjectRef::new("files/folder", shared),
+                "viewer",
+                account_of(&bob),
+            )],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        (parent, shared)
+    };
+
+    let denied = folders::children(&ctx, &bob, parent, query(None, 200))
+        .await
+        .unwrap_err();
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    let said = counts(&ctx, &bob, shared).await;
+    assert_eq!(
+        said.into_iter().collect::<Vec<_>>(),
+        [("inner".to_owned(), Some((1, Some(0))))]
+    );
+}
+
+#[tokio::test]
+async fn an_empty_mounted_folder_gives_no_number() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    {
+        let mut tx = begin(db.db(), h).await;
+        for name in ["unread", "read"] {
+            let folder = linked_folder(&mut tx, &alice, space, root, name).await;
+            sqlx::query(
+                "UPDATE m_files.nodes SET origin = 'external', mount_id = $2, ext_path = name \
+                 WHERE id = $1",
+            )
+            .bind(folder)
+            .bind(Uuid::now_v7())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            if name == "read" {
+                linked_file(&mut tx, &alice, space, folder, "a.txt").await;
+            }
+        }
+        tx.commit().await.unwrap();
+    }
+
+    let said = counts(&ctx, &alice, root).await;
+
+    assert_eq!(said["unread"], None);
+    assert_eq!(said["read"], Some((1, Some(0))));
 }

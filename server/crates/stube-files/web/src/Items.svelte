@@ -1,7 +1,7 @@
 <script lang="ts">
   import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
   import type { FileNode } from "./api.ts";
-  import { type SortKey, type Formats, iconOf, kindOf } from "./format.ts";
+  import { type SortKey, type Formats, holds, iconOf, kindOf } from "./format.ts";
 
   let {
     items,
@@ -18,6 +18,7 @@
     tapToOpen = false,
     onlongpress,
     formats,
+    showHidden = false,
     sortInMenu = false,
     attach,
     emptyHint = "Files you add here appear in this list.",
@@ -45,6 +46,8 @@
     /** A press held on a row, which selects it and offers its actions; the tap after it opens nothing. */
     onlongpress?: ((item: FileNode, event: PointerEvent) => void) | undefined;
     formats: Formats;
+    /** Whether hidden entries count in what a folder holds. */
+    showHidden?: boolean;
     /** A narrow list has a menu to sort by, so its header shows the active sort alone. */
     sortInMenu?: boolean;
     /** Runs for each row's element, e.g. to make it draggable; a returned function cleans up. */
@@ -58,6 +61,10 @@
     ["modified", "Modified"],
     ["size", "Size"],
   ];
+
+  /** A file's size, or what a folder holds. */
+  const amount = (item: FileNode): string =>
+    item.kind === "folder" ? holds(item, showHidden) : formats.size(item.size);
 
   function ontap(event: MouseEvent): void {
     // A held press offers the actions; its click must not open as well.
@@ -195,7 +202,7 @@
               <span class="names">
                 <span class="name">{item.name}</span>
                 <span class="under">
-                  {[formats.day(item.modified_at), formats.size(item.size)]
+                  {[formats.day(item.modified_at), amount(item)]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
@@ -204,7 +211,7 @@
             <span class="meta modified">
               {formats.date(item.modified_at)}
             </span>
-            <span class="meta size">{formats.size(item.size)}</span>
+            <span class="meta size">{amount(item)}</span>
             <span class="spoken">{kindOf(item)}</span>
           </div>
         {/snippet}

@@ -12,11 +12,12 @@ The Files toolbar is five bare icons, two of them folders on a phone, and every 
 - Rows of 48 px with a 32 px tile; the columns Name, Modified and Size. Kind stays in Details.
 - A footer with how many items are shown and selected, and the upload progress.
 - On a phone, the date and size under the name, one "+" button, and the rest under "More".
-- Later groups: previews and folder item counts, then a Shared column.
+- Later groups: folder item counts, then a Shared column.
+- Rows keep type icons: previews are not part of this change.
 
 ## Impact
 
-Files module UI, and two icons in the shared registry. Group 1 adds no route, migration or setting; group 2 amends this change with what it needs from the server before code. Group 3 lets `GET /shares` name several objects, with no new route, migration or setting, for Files and, later, Photos album lists.
+Files module UI, and two icons in the shared registry. Group 1 adds no route, migration or setting; group 2 adds one field to the folder listing and no route, migration or setting. Group 3 lets `GET /shares` name several objects, with no new route, migration or setting, for Files and, later, Photos album lists.
 
 ## Non-goals
 
