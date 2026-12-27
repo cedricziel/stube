@@ -77,3 +77,12 @@ On a phone the month strip SHALL take less of the width than a touch target, and
 
 - **WHEN** the timeline is shown at 390 px
 - **THEN** the strip is at most 32 px wide and the slider covers no item
+
+### Requirement: The placeholder stays in its tile
+
+A tile's blurred placeholder SHALL show while its thumbnail loads and SHALL NOT draw outside the tile's picture.
+
+#### Scenario: Loading photos
+
+- **WHEN** a tile with a placeholder has not drawn its thumbnail yet
+- **THEN** the placeholder fills the picture and the gap beside it is the surface colour
