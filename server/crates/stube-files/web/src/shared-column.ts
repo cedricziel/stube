@@ -18,7 +18,12 @@ export interface Who {
   readonly id: string;
   readonly name: string;
   readonly household: boolean;
+  /** How far a household share reaches; 0 for one person or group. */
+  readonly reach: Reach;
 }
+
+/** Nobody of the household as such, its members, or everyone in it, guests included. */
+type Reach = 0 | 1 | 2;
 
 export interface RowSharing {
   readonly people: readonly Who[];
@@ -40,7 +45,20 @@ export const NOTHING_SHARED: SharedColumnState = {
 };
 
 const CHUNK = 100;
-const FAMILY = "Everyone at home can see what's in here";
+const SPACE_LINES: Record<Reach, string> = {
+  0: "",
+  1: "Household members can see what's in here",
+  2: "Everyone at home can see what's in here",
+};
+const HOUSEHOLD: Record<Reach, string> = {
+  0: "",
+  1: "Household members",
+  2: "Everyone at home",
+};
+
+/** What a shared space already gives the household; unsaid, take it for everyone. */
+const reachOf = (space: Space | undefined): Reach =>
+  space?.kind !== "shared" ? 0 : space.audience === "members" ? 1 : 2;
 
 interface Answer {
   readonly shares: readonly Share[];
@@ -211,16 +229,18 @@ export class SharedColumn {
   /** Names for the shares' subjects; one that cannot be had stays "Someone". */
   async #name(shares: readonly Share[], signal: AbortSignal): Promise<void> {
     if (shares.length === 0) return;
-    this.#members ??= listMembers(this.#api, signal).then(
+    // Read once for the window: leaving the folder that asked first must not end it.
+    this.#members ??= listMembers(this.#api, this.#ctx.signal).then(
       (members) => {
         for (const m of members) this.#names.set(m.id, m.display_name);
       },
       (error: unknown) => {
         this.#members = null;
-        if (!signal.aborted) console.error(error);
+        if (!this.#ctx.signal.aborted) console.error(error);
       },
     );
     await this.#members;
+    if (signal.aborted) return;
     const unknown = shares.flatMap((s) =>
       s.subject &&
       s.subject !== this.#ctx.session.householdId &&
@@ -237,19 +257,23 @@ export class SharedColumn {
     }
   }
 
-  /** Who `shares` name, each once, the household first; the caller is left out. */
+  /**
+   * Who `shares` name, each once, the household first; the caller is left out. Of two household
+   * shares the wider one counts.
+   */
   #people(shares: readonly Share[]): Who[] {
     const found = new Map<string, Who>();
     for (const { subject, audience } of shares) {
       if (!subject || subject === this.#ctx.session.accountId) continue;
       const household = subject === this.#ctx.session.householdId;
+      const reach: Reach = !household ? 0 : audience === "members" ? 1 : 2;
+      if ((found.get(subject)?.reach ?? 0) > reach) continue;
       found.set(subject, {
         id: subject,
         household,
+        reach,
         name: household
-          ? audience === "members"
-            ? "Household members"
-            : "Everyone at home"
+          ? HOUSEHOLD[reach]
           : (this.#names.get(subject) ?? "Someone"),
       });
     }
@@ -262,15 +286,14 @@ export class SharedColumn {
     // A line that leaves something out looks complete: none until the check said no or the
     // first read answered, and none after a failure.
     if (this.#failed || (!this.#mayNot && !this.#above)) return "";
-    const family = this.#space?.kind === "shared";
-    const said = family ? [FAMILY] : [];
+    const space = reachOf(this.#space);
+    const said = space === 0 ? [] : [SPACE_LINES[space]];
     const above = this.#above;
     if (above) {
-      // Family's line has said the household already.
-      const people = this.#people(above.shares).filter(
-        (who) => !(family && who.household),
+      // The space's line has said a household share that reaches no further than it does.
+      const [first, ...rest] = this.#people(above.shares).filter(
+        (who) => !who.household || who.reach > space,
       );
-      const [first, ...rest] = people;
       if (first) {
         const name = first.household
           ? first.name.charAt(0).toLowerCase() + first.name.slice(1)
@@ -280,7 +303,7 @@ export class SharedColumn {
             ? ""
             : ` and ${String(rest.length)} ${rest.length === 1 ? "other" : "others"}`;
         said.push(
-          `${family ? "Also" : "Everything in here is"} shared with ${name}${others}`,
+          `${space === 0 ? "Everything in here is" : "Also"} shared with ${name}${others}`,
         );
       }
       if (above.linked.size > 0)
@@ -296,13 +319,21 @@ export class SharedColumn {
   #publish(): void {
     const column = this.#mayShare && !this.#failed;
     // What the line above says is not said again on the rows.
-    const inherited = new Set(
-      this.#people(this.#above?.shares ?? []).map((who) => who.id),
+    const above = this.#people(this.#above?.shares ?? []);
+    const inherited = new Set(above.map((who) => who.id));
+    const household = Math.max(
+      reachOf(this.#space),
+      ...above.map((who) => who.reach),
     );
     const rows = new Map(
       [...this.#rows].map(([id, row]) => [
         id,
-        { ...row, people: row.people.filter((who) => !inherited.has(who.id)) },
+        {
+          ...row,
+          people: row.people.filter((who) =>
+            who.household ? who.reach > household : !inherited.has(who.id),
+          ),
+        },
       ]),
     );
     this.#onChange({ column, line: this.#line(), rows });

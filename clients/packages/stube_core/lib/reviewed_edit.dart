@@ -138,11 +138,21 @@ final class ReviewedEdit {
   }
 
   /// A retry uses fresh local consent, fresh Files metadata and a new check.
-  Future<EditOutcome> attempt({Future<Directory> Function()? recovery}) async {
+  Future<EditOutcome> attempt({
+    Future<Directory> Function()? recovery,
+    bool resolvingConflict = false,
+  }) async {
     try {
       var pending = await OfflineDraft.restore(_base);
+      final superseded =
+          resolvingConflict &&
+          pending != null &&
+          pending.document.id == _document.id &&
+          pending.document.name == _document.name &&
+          pending.document.version < _document.version;
       if (pending != null &&
-          (pending.folder != _folder || pending.document != _document)) {
+          (pending.folder != _folder ||
+              !superseded && pending.document != _document)) {
         return EditOutcome.review;
       }
       final local = await _snapshot();
@@ -160,7 +170,7 @@ final class ReviewedEdit {
       )) {
         return EditOutcome.review;
       }
-      if (pending != null) {
+      if (pending != null && !superseded) {
         final outcome = await _observed(pending, node, local.identity);
         if (outcome != null) return outcome;
       }
@@ -182,7 +192,7 @@ final class ReviewedEdit {
         return EditOutcome.retained;
       }
       if (!await _unchanged(review) || !_active()) return EditOutcome.review;
-      if (pending != null && !pending.matches(local.bytes)) {
+      if (pending != null && (superseded || !pending.matches(local.bytes))) {
         if (recovery == null) return EditOutcome.review;
         final directory = await recovery();
         if (!_active()) return EditOutcome.retained;

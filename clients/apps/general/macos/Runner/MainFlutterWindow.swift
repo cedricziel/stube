@@ -119,10 +119,10 @@ private enum OfflineCopy {
     case "open":
       NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(name)])
       return nil
-    case "update":
+    case "update", "saveSibling", "readSibling", "showSibling":
       let creatingRecovery = saved?["recovery"] == nil
       if creatingRecovery {
-        guard mkdirat(parent, recovery, 0o700) == 0
+        guard (call.method == "update" || call.method == "saveSibling"), mkdirat(parent, recovery, 0o700) == 0
         else { throw Failure.unavailable }
       }
       let archive = openat(parent, recovery, flags)
@@ -137,6 +137,35 @@ private enum OfflineCopy {
         binding["recovery"] = archiveID
         defaults.set(binding, forKey: key)
       } else if saved?["recovery"] != archiveID { throw Failure.unavailable }
+      if call.method != "update" {
+        guard args["identity"] as? String == identity,
+          let file = args["name"] as? String, !file.isEmpty, !file.hasPrefix("."),
+          !file.contains("/"), !file.contains("\0"),
+          let key = args["slot"] as? String, key.utf8.count == 64, key.allSatisfy({ $0.isHexDigit })
+        else { throw Failure.unavailable }
+        let slot = "Files-" + key
+        if call.method == "saveSibling" && mkdirat(archive, slot, 0o700) != 0 && errno != EEXIST {
+          throw Failure.unavailable
+        }
+        let sibling = openat(archive, slot, flags)
+        guard sibling >= 0 else { throw Failure.unavailable }
+        defer { Darwin.close(sibling) }
+        var info = stat()
+        guard fstat(sibling, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0
+        else { throw Failure.unavailable }
+        if call.method == "saveSibling" {
+          guard let bytes = args["bytes"] as? FlutterStandardTypedData, bytes.data.count <= 16 * 1024 * 1024
+          else { throw Failure.unavailable }
+          return try install(bytes.data, parent: archive, directory: sibling, file: file)
+        }
+        guard let snapshot = try OfflineSnapshot.read(sibling, file) else { throw Failure.unavailable }
+        if call.method == "showSibling" {
+          let url = documents.appendingPathComponent(recovery).appendingPathComponent(slot)
+          NSWorkspace.shared.activateFileViewerSelecting([url.appendingPathComponent(file)])
+          return nil
+        }
+        return FlutterStandardTypedData(bytes: snapshot.data)
+      }
       guard args["identity"] as? String == identity, let file = args["name"] as? String,
         let entry = args["entry"] as? String,
         let original = args["original"] as? FlutterStandardTypedData,
