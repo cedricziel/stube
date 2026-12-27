@@ -1430,7 +1430,8 @@
             },
           },
         ]),
-    ...(editAction
+    // The folder's own tools below hold "Resume note" already.
+    ...(editAction && !toolItems.some((item) => item.label === editAction.label && view.kind === "folder")
       ? [{ id: "edit", label: editAction.label, icon: "file-text" as const, onselect: editAction.onselect }]
       : []),
     ...(opened
@@ -1442,7 +1443,7 @@
           },
         }))
       : []),
-    ...(view.kind === "folder" ? toolItems : []),
+    ...(view.kind === "folder" ? toolItems : toolItems.filter((item) => item.id === "note" && note && !editAction)),
   ]);
 </script>
 
