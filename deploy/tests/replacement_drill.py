@@ -269,7 +269,7 @@ def diverge():
     later = Browser()
     later.sign_in(s["alice"])
     s["cookies"]["alice_after_backup"] = later.cookies
-    later.call("DELETE", "/api/v1/household/members/%s" % s["ids"]["bob"])
+    later.call("DELETE", "/api/v1/household/members/stube:core:account:%s" % s["ids"]["bob"])
     result("removed member loses the DAV password on the old server", 401,
            dav("bob", s["bob"]["dav"], "bob-private.txt")[0])
     s["state_after"] = children(later)["state"]
