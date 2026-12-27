@@ -6,6 +6,8 @@ To check who belongs to the selected household, open **Settings → Household me
 
 To remove someone, find them under **Household members**, tap **Remove**, check the name and household, and tap **Remove member**. They lose access to the household at once. Nothing is deleted: their own files and photos stay on the server, where other members cannot open them, and what they shared with others stays shared. Household owners can remove anyone else; household admins can remove members and guests. If Hub loses the response, choose **Retry removal**: Hub checks the list before it asks again.
 
+To leave a household yourself, open **Household members**, tap **Leave household** and confirm. The same applies to your files and shares. Hub signs you out, so sign in again to use another household; if this was your only one, you need a new invitation first. The only owner of a household cannot leave it: first make someone else an owner in web **Admin → Members**.
+
 To sign a member out of their devices without removing them, for example after a lost phone, use **Admin → Members** on the web.
 
 An assistant you approve for **List household members (includes email addresses if you manage members)** can also show the current roster. If you manage members, the assistant can see their email addresses.

@@ -637,6 +637,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             )
           : HouseholdMembersPage(
               household: household,
+              onLeft: () => _leftHousehold(session, household.name),
               client: HouseholdMembersClient(
                 session: session,
                 httpClient: widget.httpClient,
@@ -1343,6 +1344,15 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
   }
 
+  /// Set once the server confirms this account left its household, so whichever request
+  /// notices the ended sign-in first, the person reads why.
+  String? _leftNotice;
+
+  Future<void> _leftHousehold(AccountSession session, String household) {
+    _leftNotice = 'You left $household. Sign in again to continue.';
+    return _endSession(session);
+  }
+
   Future<void> _endSession(AccountSession session) async {
     _ended = true;
     _stopChecks();
@@ -1352,7 +1362,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (custom != null) return custom(session);
     final outcome = await widget.sessions.signOut(session);
     if (mounted && outcome is AccountSignedOut) {
-      widget.onSignedOut(session.server, 'Sign in again to continue.');
+      widget.onSignedOut(
+        session.server,
+        _leftNotice ?? 'Sign in again to continue.',
+      );
     }
   }
 

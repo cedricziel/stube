@@ -5,3 +5,7 @@
 ## 2. Remove a member in Hub
 
 - [x] 2.1 Offer removal where the server allows it, behind a confirmation, and read the roster again afterwards. Prove with `household_member_actions_test.dart`. Run analysis, visual and spec checks and applicable PR checks.
+
+## 3. Leave the household in Hub
+
+- [x] 3.1 Let a member leave behind a confirmation, sign out once the server confirms it, and explain the last owner's refusal. Prove with `household_member_actions_test.dart` and `household_switch_test.dart::leaving_the_open_household_signs_out_and_says_why`.
