@@ -8,12 +8,16 @@ abstract interface class RunKeeper {
   Future<bool> hold();
 
   /// Says in the phone's notification how far the run is: [done] of [total] items, and [bytes] of
-  /// [bytesTotal] inside them, which moves while one large item goes.
+  /// [bytesTotal] inside them, which moves while one large item goes. With [words] the notification
+  /// says those instead of the count, and its bar stands at [bar] of a million, or has no measure
+  /// while that is null.
   Future<void> show({
     required int done,
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   });
 
   /// Lets go: the run is over.
@@ -58,11 +62,15 @@ final class MethodChannelRunKeeper implements RunKeeper {
     required int? total,
     int bytes = 0,
     int? bytesTotal,
+    String? words,
+    int? bar,
   }) => _call<void>('show', {
     'done': done,
     'total': total,
     'bytes': bytes,
     'bytesTotal': bytesTotal,
+    'words': words,
+    'bar': bar,
   });
 
   @override

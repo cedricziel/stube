@@ -24,6 +24,7 @@ import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/run_card.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
@@ -233,7 +234,7 @@ void main() {
       await ledger.close();
     });
 
-    test('what_is_left_is_shown_before_the_library_is_read', () async {
+    test('what_is_left_is_the_number_the_phone_shows', () async {
       await controller.refresh();
       final report = _p(
         found: 9,
@@ -249,6 +250,7 @@ void main() {
       final progress = now().progress!;
       expect((progress.leftItems, progress.totalItems), (288, 300));
       expect(progress.doneItems, 7, reason: 'what the server had is done too');
+      expect(runCardWords(report), '${progress.leftItems} left');
     });
 
     test('a_run_with_nothing_to_do_only_looks_through_the_library', () async {
