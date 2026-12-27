@@ -1716,6 +1716,7 @@
           tapToOpen={touch.current}
           onlongpress={longPressed}
           {formats}
+          showHidden={settings.show_hidden}
         />
       {/if}
     </div>

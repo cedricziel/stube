@@ -33,6 +33,11 @@ export interface FileNode {
   readonly blake3: string | null;
   /** False for entries of an unavailable mount; absent on path ancestors. */
   readonly available?: boolean;
+  /**
+   * What a folder holds, without and with a leading dot; only a listing says it. Each number
+   * stops at 1000, which means 1000 or more.
+   */
+  readonly child_count?: { readonly shown: number; readonly hidden: number };
 }
 
 export interface Page<T> extends Paged<T> {

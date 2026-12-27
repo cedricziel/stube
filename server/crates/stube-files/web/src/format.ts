@@ -133,3 +133,13 @@ export const crumbsOf = (
       ? { label: label(node) }
       : { label: label(node), href: href(node) },
   );
+
+/** What a folder holds, as a row says it; empty when the server gives no count. */
+export function holds(node: FileNode, showHidden: boolean): string {
+  if (!node.child_count) return "";
+  const { shown, hidden } = node.child_count;
+  const count = shown + (showHidden ? hidden : 0);
+  if (count >= 1000) return "999+ items";
+  if (count === 0) return "Empty";
+  return count === 1 ? "1 item" : `${String(count)} items`;
+}
