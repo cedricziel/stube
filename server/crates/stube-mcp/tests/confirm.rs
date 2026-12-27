@@ -924,6 +924,8 @@ async fn stored_result_is_not_replayed_past_the_approval() {
         problem(&result)["type"],
         "urn:stube:problem:unauthenticated"
     );
+    *harness.stored.0.lock().unwrap() = Some(approval(false));
+    assert_eq!(harness.send(call()).await, done);
     assert_eq!(harness.runs(), 1);
 }
 

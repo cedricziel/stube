@@ -237,7 +237,7 @@ The server SHALL decide whether a destructive tool may run from the stored appro
 
 #### Scenario: Finished call is retried after the approval changed
 
-- **WHEN** a destructive call succeeded, the member then narrows or revokes the approval, and the client retries with the same idempotency key
+- **WHEN** a destructive call succeeded, the member then revokes the approval or narrows it so that it no longer covers the tool, and the client retries with the same idempotency key
 - **THEN** the stored result is not returned
 
 ### Requirement: The choice ends with the membership
