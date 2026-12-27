@@ -3990,6 +3990,12 @@ class _Sheet implements PhotosCopySharer {
   List<int>? bytes;
 
   @override
+  Future<PhotosCopyShareOutcome> shareAll(
+    List<PhotosCopyFile> files, {
+    Rect? origin,
+  }) async => PhotosCopyShareOutcome.dismissed;
+
+  @override
   Future<PhotosCopyShareOutcome> share(
     PhotosCopyFile file, {
     Rect? origin,

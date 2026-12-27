@@ -726,6 +726,30 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **WHEN** the signed-in `AccountSession` changes while album contents are open or a contents page or thumbnail is in flight
 - **THEN** the app immediately discards the open album, contents, cursor, and rendered thumbnails, ignores every late prior-session page or thumbnail response, and returns to the new account's owner list without requesting contents or thumbnails until the person deliberately opens an album from that new list
 
+### Requirement: Act on several photos of an album
+
+In an open album the Photos app SHALL let the person choose up to 500 loaded photos and add them to another album, take them out, or save two or more as a ZIP where the app offers ZIP files.
+
+#### Scenario: Own photos
+
+- **WHEN** every chosen photo is the person's own
+- **THEN** adding them to another album and removing them are enabled, and removing asks first, says where the photos stay and sends one request
+
+#### Scenario: Someone else's photo is chosen
+
+- **WHEN** a chosen photo was added by another person
+- **THEN** adding to another album is disabled, removing stays enabled only for the album's owner, and one line says why
+
+#### Scenario: Some photos fail
+
+- **WHEN** the server skips some photos of a removal or an addition
+- **THEN** the app says how many worked and keeps the skipped ones chosen
+
+#### Scenario: Back
+
+- **WHEN** the person uses Back, Escape or Cancel while choosing
+- **THEN** the choice ends and the album stays open
+
 ### Requirement: Conditional owner page validators remain live and exact
 
 A future supported conditional page response MAY reuse only a live body matching the exact active session, album, query, and page. Its validator and body SHALL be discarded together on Back, disposal, album change, or account change; neither is persisted. During an active request, any missing conditional support, validator, or matching body, or an unusable 304, SHALL restart an unconditional fetch from page one.
@@ -1149,6 +1173,35 @@ The app SHALL be able to rewrite a JPEG into a file that keeps the picture and i
 
 - **WHEN** the written file is read back and the remover does not reproduce it byte for byte, or the caller stops the work
 - **THEN** the result is refused or interrupted, and a 200 MiB photo is rewritten without holding it in memory
+
+### Requirement: Share several photos
+
+The app SHALL offer up to 50 chosen photos and videos, of at most 500 MB together, to one system share sheet as temporary numbered copies, with the choices a single Send copy has, and SHALL delete every copy when the run ends.
+
+#### Scenario: Too many or too large
+
+- **WHEN** more than 50 are chosen, or their bytes pass 500 MB while downloading
+- **THEN** no share sheet opens, nothing is left behind, and more than 50 request nothing
+
+#### Scenario: Preview
+
+- **WHEN** the person chooses previews
+- **THEN** each photo is sent as its preview and each video as its original
+
+#### Scenario: Some cannot be fetched
+
+- **WHEN** some are refused or fail to download and others are ready
+- **THEN** the app asks before sharing only the ready ones and reports the others, so they stay chosen
+
+#### Scenario: One cannot be cleaned
+
+- **WHEN** metadata is to be removed and any chosen one is not a JPEG the app can rewrite
+- **THEN** no share sheet opens and the app reports which ones
+
+#### Scenario: Stopped
+
+- **WHEN** the person cancels, or the account or screen changes before the sheet opens
+- **THEN** nothing is shared and the copies are deleted
 
 ### Requirement: Send a copy without metadata
 

@@ -632,7 +632,9 @@ void main() {
       isNull,
     );
     expect(
-      tester.widget<IconButton>(find.byType(IconButton).last).onPressed,
+      tester
+          .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.refresh))
+          .onPressed,
       isNull,
     );
     expect(mediaItems(tester).map((item) => item.id), [_assetId('one')]);
@@ -648,7 +650,9 @@ void main() {
       isNotNull,
     );
     expect(
-      tester.widget<IconButton>(find.byType(IconButton).last).onPressed,
+      tester
+          .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.refresh))
+          .onPressed,
       isNull,
     );
     await tapAndSettle(tester, find.text('Retry'));
