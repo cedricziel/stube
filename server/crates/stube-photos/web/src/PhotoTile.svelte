@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import type { ApiAccess } from "@stube/sdk";
   import { Icon } from "@stube/ui";
@@ -6,6 +7,7 @@
     assetLabel,
     PREVIEW_UNAVAILABLE,
     PREVIEW_UNAVAILABLE_SUFFIX,
+    thumbnailPath,
     thumbnailUrl,
     thumbHashDataUrl,
     tileId,
@@ -65,9 +67,59 @@
   const unavailable = $derived(failed.has(thumbnail));
   /** The thumbnail that has arrived: a picture with holes must not show its blurred copy through them. */
   let arrived: string | null = $state(null);
+
+  /** Why the thumbnail did not load is being asked, or the server is still making it. */
+  let waiting: "asking" | "pending" | null = $state(null);
+  /** The server had it, so one more failure is the browser's and final. */
+  let again = false;
+  let stop: (() => void) | undefined;
+  /** The tile left the grid: nothing may start asking for it any more. */
+  let gone = false;
+  let element: HTMLElement | undefined = $state();
+  onDestroy(() => {
+    gone = true;
+  });
+
+  $effect(() => {
+    // A new thumbnail starts over, and a tile that leaves stops asking.
+    if (!thumbnail) return undefined;
+    return () => {
+      stop?.();
+      waiting = null;
+      again = false;
+    };
+  });
+
+  async function broke(url: string): Promise<void> {
+    if (again) {
+      failed.add(url);
+      return;
+    }
+    waiting = "asking";
+    const path = thumbnailPath(asset);
+    const gaveUp = (): void => {
+      waiting = null;
+      failed.add(url);
+    };
+    try {
+      const { awaitPreview } = await import("./preview-wait.ts");
+      if (gone || url !== thumbnail || !element) return;
+      stop = awaitPreview(api, path, element, {
+        pending: () => (waiting = "pending"),
+        ready: () => {
+          again = true;
+          waiting = null;
+        },
+        none: gaveUp,
+      });
+    } catch {
+      gaveUp();
+    }
+  }
 </script>
 
 <div
+  bind:this={element}
   id={tileId(asset)}
   class="tile"
   class:active
@@ -79,7 +131,7 @@
   tabindex="-1"
   aria-label="{assetLabel(asset)}{length ? `, ${length}` : ''}{asset.favourite
     ? ', favourite'
-    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
+    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : waiting === 'pending' ? ', preview not ready yet' : ''}"
   style:top="{top}px"
   style:left="{left}%"
   style:width="{width}%"
@@ -92,6 +144,12 @@
         <span class="unavailable-label">{PREVIEW_UNAVAILABLE}</span>
       </span>
     </div>
+  {:else if waiting}
+    {#if placeholder}
+      <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+    {:else}
+      <div class="unavailable" aria-hidden="true"><Icon name="photos" /></div>
+    {/if}
   {:else}
     {#if placeholder && arrived !== thumbnail}
       <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
@@ -105,7 +163,7 @@
         arrived = thumbnail;
         failed.delete(thumbnail);
       }}
-      onerror={() => failed.add(thumbnail)}
+      onerror={() => void broke(thumbnail)}
     />
   {/if}
   {#if asset.favourite}
@@ -187,9 +245,8 @@
   }
   .unavailable-label {
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
   .badge {
     position: absolute;

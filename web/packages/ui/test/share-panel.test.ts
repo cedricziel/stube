@@ -255,6 +255,24 @@ describe("SharePanel", () => {
     });
   });
 
+  it("without_links_listed_an_unshared_album_is_only_said_to_be_unshared_at_home", async () => {
+    panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [],
+          next_cursor: null,
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    // A guest link may exist and is not listed here, so nothing says "Only you".
+    expect(
+      await screen.findByText("Not shared with anyone at home"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Only you")).toBeNull();
+  });
+
   it("people_come_before_everyone_and_one_click_never_shares_with_everyone", async () => {
     const user = userEvent.setup();
     let sent: unknown = null;

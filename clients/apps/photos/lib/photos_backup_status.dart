@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/foundation.dart' show TargetPlatform;
 
 /// Why the backup is not sending, or why one item is not backed up yet.
@@ -333,7 +335,21 @@ final class PhotosBackupProgress {
     this.currentName,
     this.currentBytesSent,
     this.currentBytesTotal,
+    this.endedItems = 0,
+    this.failedItems = 0,
   });
+
+  /// Those of [endedItems] that failed.
+  final int failedItems;
+
+  /// Items of this run that will not be sent in it: failed, or never taken by the server.
+  final int endedItems;
+
+  /// Items still to go, or null while the total is not known.
+  int? get leftItems => switch (totalItems) {
+    final total? => max(0, total - doneItems - endedItems),
+    null => null,
+  };
 
   /// Items sent in this run.
   final int doneItems;
@@ -554,8 +570,13 @@ final class PhotosBackupStatus {
   /// Whether the last "Retry failed" could not be carried out.
   final bool retryError;
 
-  /// Whether the backup can truthfully be called up to date: nothing is running or held, and
-  /// no item failed or waits. Only then does the screen say so.
+  /// Whether the backup can truthfully be called up to date: it is clean, and nothing is
+  /// still to be confirmed or could not be read.
+  bool get isAllConfirmed =>
+      isClean && sentCount == 0 && unreadSharedCount == 0;
+
+  /// Whether nothing is running or held, and no item failed or waits. See [isAllConfirmed]
+  /// before calling anything backed up.
   bool get isClean =>
       phase == PhotosBackupPhase.idle &&
       failedCount == 0 &&
@@ -577,4 +598,19 @@ final class PhotosBackupSelection {
 
   /// Whether the person is known to have selected the items.
   final bool known;
+}
+
+/// What a set-up backup takes of the library.
+final class PhotosBackupRange {
+  /// Everything, unless said otherwise.
+  const PhotosBackupRange({
+    this.selectedAlbums = false,
+    this.videosLeftOut = false,
+  });
+
+  /// Only the albums the person picked.
+  final bool selectedAlbums;
+
+  /// No videos.
+  final bool videosLeftOut;
 }

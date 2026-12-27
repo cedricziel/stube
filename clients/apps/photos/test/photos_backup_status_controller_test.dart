@@ -980,7 +980,7 @@ void main() {
       );
       await show(tester);
 
-      expect(find.text('Backup is up to date'), findsOneWidget);
+      expect(find.text('All backed up'), findsOneWidget);
       expect(find.byType(TextButton), findsNothing);
       expect(find.byType(StubeMessageBlock), findsNothing);
     });

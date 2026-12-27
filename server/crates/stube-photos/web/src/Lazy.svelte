@@ -1,4 +1,4 @@
-<script lang="ts" generics="Part">
+<script lang="ts" generics="Part extends object | string">
   import { untrack, type Snippet } from "svelte";
   import { Button, Spinner } from "@stube/ui";
 
@@ -8,6 +8,7 @@
    */
   let {
     load,
+    loaded,
     wanted = true,
     reload = true,
     onfailed,
@@ -18,6 +19,8 @@
     children,
   }: {
     load: () => Promise<Part>;
+    /** The part from an earlier time: drawn at once, without the spinner. */
+    loaded?: Part | undefined;
     wanted?: boolean;
     /** False while something would be lost by reloading. */
     reload?: boolean;
@@ -27,7 +30,9 @@
     children: Snippet<[Part]>;
   } = $props();
 
-  let come: { part: Part } | undefined = $state.raw();
+  let come: { part: Part } | undefined = $state.raw(
+    untrack(() => (loaded ? { part: loaded } : undefined)),
+  );
   let status: "idle" | "loading" | "failed" = $state("idle");
 
   $effect(() => {

@@ -20,7 +20,6 @@
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
-  import AlbumDetailScreen from "./AlbumDetail.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
@@ -62,6 +61,7 @@
 
   let section: HTMLElement | undefined = $state();
   let creating = $state(false);
+  let detailPart = $state.raw<typeof import("./AlbumDetail.svelte")>();
   /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
   let listing: "mine" | "shared" | "left" = $state("mine");
   /** The member picked a list; where they start is then no longer decided for them. */
@@ -560,38 +560,49 @@
 {/snippet}
 
 {#if route.kind !== "list"}
-  <AlbumDetailScreen
-    {ctx}
-    {api}
-    signal={controller.signal}
-    id={route.kind === "detail" ? route.id : null}
+  <!-- Its own download: the timeline and the list have no use for it. -->
+  <Lazy
+    load={async () => (detailPart = await import("./AlbumDetail.svelte"))}
+    loaded={detailPart}
     onback={() => {
       onnavigate(ALBUMS_PATH);
     }}
-    {openFile}
-    {onannounce}
-    onedited={(album: AlbumDetail, sentAt: number) => {
-      edited(album, sentAt);
-      onchange?.();
-    }}
-    onremovalstart={removalStart}
-    onremovalsettled={(id: string, changed: boolean) => {
-      removalSettled(id, changed);
-      onchange?.();
-    }}
-    onsharechange={(id: string) => {
-      albumChanged(id);
-      onchange?.();
-    }}
-    onadded={(id: string) => {
-      albumChanged(id);
-      onchange?.();
-    }}
-    onseen={(id: string) => {
-      seenAt.set(id, stamp());
-      onchange?.();
-    }}
-  />
+  >
+    {#snippet children({ default: AlbumDetailScreen })}
+        <AlbumDetailScreen
+          {ctx}
+          {api}
+          signal={controller.signal}
+          id={route.kind === "detail" ? route.id : null}
+          onback={() => {
+            onnavigate(ALBUMS_PATH);
+          }}
+          {openFile}
+          {onannounce}
+          onedited={(album: AlbumDetail, sentAt: number) => {
+            edited(album, sentAt);
+            onchange?.();
+          }}
+          onremovalstart={removalStart}
+          onremovalsettled={(id: string, changed: boolean) => {
+            removalSettled(id, changed);
+            onchange?.();
+          }}
+          onsharechange={(id: string) => {
+            albumChanged(id);
+            onchange?.();
+          }}
+          onadded={(id: string) => {
+            albumChanged(id);
+            onchange?.();
+          }}
+          onseen={(id: string) => {
+            seenAt.set(id, stamp());
+            onchange?.();
+          }}
+        />
+    {/snippet}
+  </Lazy>
 {:else}
 <section
   bind:this={section}

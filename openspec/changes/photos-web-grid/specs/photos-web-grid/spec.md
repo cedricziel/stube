@@ -133,6 +133,21 @@ The first page of `GET /albums/{id}/assets`, asked for without a cursor, SHALL c
 - **WHEN** the list is refused because the caller's library exceeds `max_library_set`
 - **THEN** no total is answered, and `GET /albums/{id}`, which reads no library for totals, answers as before
 
+### Requirement: A preview that is still being made
+
+A tile whose thumbnail is still being made SHALL show a calm placeholder instead of "Preview unavailable", and SHALL ask again after growing waits, a bounded number of times, while it is on screen. "Preview unavailable" SHALL stay for an item that has no thumbnail to be had.
+
+#### Scenario: A fresh upload
+
+- **WHEN** an uploaded video's thumbnail answers 404 with `state` `pending`
+- **THEN** its tile waits without an error and shows the picture once it is made
+
+#### Scenario: The answer is not kept, and tells only those who may see the item
+
+- **WHEN** a thumbnail is asked for while the item is pending
+- **THEN** the 404 carries `state` `pending` and `Cache-Control: no-store`
+- **AND** a person who may not see the item gets the plain not-found problem, without `state`
+
 ### Requirement: The top of an album
 
 The web album page SHALL open with a wide cover carrying the album's title and, from the first page on, one line with the dates and the numbers of photos and videos. Its space SHALL be kept while unknown, and unknown SHALL NOT be said as zero. The cover is about 256 px high; at 480 px and below 200 px, with the people under it. Its text SHALL keep a contrast of 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
