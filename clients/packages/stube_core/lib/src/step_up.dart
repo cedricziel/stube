@@ -5,6 +5,7 @@ import 'canonical_origin.dart';
 import 'oauth_client.dart';
 import 'revoke.dart';
 import 'secret_store.dart';
+import 'server.dart';
 
 /// Why a [StepUp] did not run its action.
 enum StepUpProblem {
@@ -66,9 +67,6 @@ final class StepUp {
   final SecretStore _secrets;
   final http.Client _http;
 
-  /// The fresh refresh token until the server confirms its end. Nothing restores a session from it.
-  String get _key => 'stube.step-up.${canonicalOrigin(session.server.origin)}';
-
   /// Runs [action] once with a fresh access token for [household], then ends that sign-in.
   ///
   /// [isCurrent] says whether the caller still wants the action. Throws [StepUpStopped] when
@@ -98,7 +96,7 @@ final class StepUp {
             onIssued: (refreshToken) async {
               issued = refreshToken;
               try {
-                await _secrets.write(_key, refreshToken);
+                await _secrets.write(_stepUpKey(session.server), refreshToken);
                 stored = true;
               } on Object {
                 // Refused below; the token in memory is still revoked.
@@ -130,26 +128,49 @@ final class StepUp {
   }
 
   /// Ends a fresh sign-in that an earlier run could not; false when one may still be left.
-  Future<bool> endLeftover() async {
-    try {
-      final left = await _secrets.read(_key);
-      return left == null || await _end(left);
-    } on Object {
-      return false;
-    }
-  }
+  Future<bool> endLeftover() =>
+      endStepUpLeftover(_secrets, _http, session.server);
 
-  Future<bool> _end(String token) async {
-    final endpoint = trustedRevocationEndpoint(session.server);
-    if (endpoint == null || !await revokeRefreshToken(_http, endpoint, token)) {
-      return false;
-    }
-    try {
-      if (await _secrets.read(_key) == token) await _secrets.delete(_key);
-      return true;
-    } on Object {
-      // Revoked, so harmless; the next call clears it.
-      return false;
-    }
+  Future<bool> _end(String token) =>
+      _endFreshSignIn(_secrets, _http, session.server, token);
+}
+
+/// The fresh refresh token until the server confirms its end. Nothing restores a session from it.
+String _stepUpKey(Server server) =>
+    'stube.step-up.${canonicalOrigin(server.origin)}';
+
+/// Ends the fresh sign-in that a [StepUp] on [server] left behind; false when one may still be
+/// left, and then its entry stays for the next try. Without one no request is made.
+Future<bool> endStepUpLeftover(
+  SecretStore secrets,
+  http.Client client,
+  Server server,
+) async {
+  try {
+    final left = await secrets.read(_stepUpKey(server));
+    return left == null || await _endFreshSignIn(secrets, client, server, left);
+  } on Object {
+    return false;
+  }
+}
+
+Future<bool> _endFreshSignIn(
+  SecretStore secrets,
+  http.Client client,
+  Server server,
+  String token,
+) async {
+  final endpoint = trustedRevocationEndpoint(server);
+  if (endpoint == null || !await revokeRefreshToken(client, endpoint, token)) {
+    return false;
+  }
+  final key = _stepUpKey(server);
+  try {
+    // A newer fresh sign-in may have taken the entry meanwhile.
+    if (await secrets.read(key) == token) await secrets.delete(key);
+    return true;
+  } on Object {
+    // Revoked, so harmless; the next call clears it.
+    return false;
   }
 }

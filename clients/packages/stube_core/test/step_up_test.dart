@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -50,7 +51,13 @@ class _Server implements BrowserAuthenticator {
   Map<String, String>? answer = {'code': 'code-1'};
   void Function()? whileOpen;
   int lostExchanges = 0;
+
+  /// Exchanges the server applied, but a proxy answered with this status or nothing.
+  int unansweredExchanges = 0;
+  int? proxyStatus;
+  bool codeUsed = false;
   bool revocationDown = false;
+  bool keysStall = false;
 
   final opened = <Uri>[];
   final exchanges = <Map<String, String>>[];
@@ -76,6 +83,7 @@ class _Server implements BrowserAuthenticator {
   http.Client get client => MockClient((request) async {
     switch (request.url.path) {
       case '/jwks':
+        if (keysStall) return Completer<http.Response>().future;
         return _json({
           'keys': [key.toJson()],
         });
@@ -96,6 +104,17 @@ class _Server implements BrowserAuthenticator {
         if (lostExchanges > 0) {
           lostExchanges--;
           throw http.ClientException('lost reply');
+        }
+        if (unansweredExchanges > 0) {
+          unansweredExchanges--;
+          codeUsed = true;
+          final status = proxyStatus;
+          return status == null
+              ? Completer<http.Response>().future
+              : http.Response('bad gateway', status);
+        }
+        if (codeUsed) {
+          return http.Response('{"error":"invalid_grant"}', 400);
         }
         return _json(_tokens());
     }
@@ -347,6 +366,112 @@ void main() {
       await expectLater(run(), stopped(StepUpProblem.failed));
     }
     expect(server.opened, isEmpty);
+  });
+
+  test('a_proxy_error_on_the_exchange_replays_the_code_once', () async {
+    for (final status in [500, 502, 504]) {
+      server
+        ..proxyStatus = status
+        ..codeUsed = false
+        ..unansweredExchanges = 1
+        ..exchanges.clear();
+      await expectLater(run(), stopped(StepUpProblem.failed));
+      expect(server.exchanges, hasLength(2), reason: '$status');
+      expect(server.exchanges.first, server.exchanges.last);
+      server
+        ..unansweredExchanges = 2
+        ..exchanges.clear();
+      await expectLater(run(), stopped(StepUpProblem.failed));
+      expect(server.exchanges, hasLength(2), reason: 'never a third');
+    }
+    expect(used, isEmpty);
+    expectOnlyCurrentSession();
+  });
+
+  test('an_ordinary_sign_in_sends_the_code_once', () async {
+    server
+      ..proxyStatus = 502
+      ..unansweredExchanges = 1;
+    final result = await OAuthClient(
+      server: session.server,
+      app: _app,
+      browser: server,
+      httpClient: server.client,
+    ).signIn();
+    expect(result, isA<SignInFailed>());
+    expect(server.exchanges, hasLength(1));
+  });
+
+  test('a_stalled_exchange_ends_and_replays_the_code_once', () async {
+    server.unansweredExchanges = 1;
+    final result = await OAuthClient(
+      server: session.server,
+      app: _app,
+      browser: server,
+      httpClient: server.client,
+      freshReplyTimeout: const Duration(milliseconds: 20),
+    ).signIn(freshFor: _flat).timeout(const Duration(seconds: 5));
+    expect(result, isA<SignInFailed>());
+    expect(server.exchanges, hasLength(2));
+  });
+
+  test('stalled_signing_keys_end_and_the_sign_in_is_still_reported', () async {
+    server.keysStall = true;
+    final issued = <String>[];
+    final result =
+        await OAuthClient(
+              server: session.server,
+              app: _app,
+              browser: server,
+              httpClient: server.client,
+              freshReplyTimeout: const Duration(milliseconds: 20),
+            )
+            .signIn(
+              freshFor: _flat,
+              onIssued: (token) async => issued.add(token),
+            )
+            .timeout(const Duration(seconds: 5));
+    expect(result, isA<SignInFailed>());
+    expect(issued, ['fresh-refresh'], reason: 'so the caller can revoke it');
+  });
+
+  test('signing_out_ends_the_leftover_of_that_server', () async {
+    server.revocationDown = true;
+    await run();
+    secrets.values['stube.step-up.https://other.example'] = 'other-leftover';
+    server.revocationDown = false;
+
+    expect(await sessions.signOut(session), isA<AccountSignedOut>());
+    expect(
+      server.revoked,
+      unorderedEquals(['fresh-refresh', 'current-refresh']),
+    );
+    expect(secrets.values.values, ['other-leftover']);
+  });
+
+  test('a_leftover_survives_an_offline_sign_out_until_a_later_start', () async {
+    server.revocationDown = true;
+    await run();
+    expect(await sessions.signOut(session), isA<AccountSignedOut>());
+    expect(secrets.values.values, ['fresh-refresh']);
+
+    final next = AccountSessions(
+      base: base,
+      secrets: secrets,
+      hooks: const AccountSignOutHooks.none(),
+      httpClient: server.client,
+    );
+    await next.endStepUpLeftovers([session.server]);
+    expect(secrets.values.values, ['fresh-refresh'], reason: 'still offline');
+    server.revocationDown = false;
+    // The account is gone and another server was added since.
+    final other = Server(
+      origin: Uri.parse('https://other.example'),
+      info: session.server.info,
+    );
+    await next.endStepUpLeftovers([other, session.server]);
+    expect(server.revoked, ['fresh-refresh']);
+    expect(secrets.values, isEmpty);
   });
 
   test('running_work_refreshes_its_own_session_meanwhile', () async {

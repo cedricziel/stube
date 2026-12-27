@@ -20,9 +20,9 @@ The fresh tokens do not become the app's session. Replacing it would revoke the 
 
 The request names the open household and `max_age=0`. The verified `sub` and the token's household must match the session. Otherwise the grant is revoked and the person is told.
 
-The fresh refresh token is written to its own keystore entry before anything else, because an app closed at that moment could not revoke it later. The entry is per server, is only ever sent to that server's revocation endpoint, and is cleared once the server confirms. A new step-up first clears an old entry and stops if it cannot, so at most one is left. Without a revocation endpoint on the server's own origin no step-up starts.
+The fresh refresh token is written to its own keystore entry before anything else, because an app closed at that moment could not revoke it later. The entry is per server, is only ever sent to that server's revocation endpoint, and is cleared once the server confirms. Signing out ends it too. Every app start tries each saved server, signed in or not, without holding up the first page. A new step-up first clears an old entry and stops if it cannot, so at most one is left. Without a revocation endpoint on the server's own origin no step-up starts.
 
-The code exchange is sent a second time when its reply is lost: the server revokes the grant of a replayed code. If both replies are lost, a grant may remain. It is listed under Sessions and devices.
+A fresh sign-in waits at most 20 seconds for each reply, so a stalled connection cannot leave the page waiting. Its code exchange is sent a second time when the reply is lost, late or a 5xx: the server revokes the grant of a replayed code. If both replies are lost, a grant may remain. It is listed under Sessions and devices.
 
 The browser keeps whoever signed in there last, as after any sign-in.
 

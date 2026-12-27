@@ -291,6 +291,7 @@ class OAuthClient {
     http.Client? httpClient,
     Random? random,
     DateTime Function()? clock,
+    this.freshReplyTimeout = const Duration(seconds: 20),
   }) : _http = httpClient ?? http.Client(),
        _random = random ?? Random.secure(),
        _clock = clock ?? DateTime.now;
@@ -304,6 +305,10 @@ class OAuthClient {
   /// The platform browser.
   final BrowserAuthenticator browser;
 
+  /// How long a sign-in with `freshFor` waits for each reply after the browser came back. An
+  /// ordinary sign-in has no limit.
+  final Duration freshReplyTimeout;
+
   final http.Client _http;
   final Random _random;
   final DateTime Function() _clock;
@@ -312,7 +317,8 @@ class OAuthClient {
   ///
   /// [freshFor] asks for a new sign-in (`max_age=0`) for that household, to
   /// confirm one action. A sign-in abandoned while the browser was open is then
-  /// not redeemed, and a lost token reply is asked for once more: the server
+  /// not redeemed, and a token request without a usable reply (none in time, or
+  /// a 5xx) is sent once more: the server
   /// answers, or revokes the grant that the first request began. [onIssued] gets
   /// the refresh token before anything in the reply is checked, so the caller
   /// can end a sign-in that is refused.
@@ -434,7 +440,7 @@ class OAuthClient {
     }
     return _exchange(
       metadata,
-      replayLostReply: freshFor != null,
+      fresh: freshFor != null,
       onIssued: onIssued,
       code: code,
       verifier: verifier,
@@ -495,7 +501,7 @@ class OAuthClient {
     required String verifier,
     required String nonce,
     required List<String> requested,
-    required bool replayLostReply,
+    required bool fresh,
     required Future<void> Function(String refreshToken)? onIssued,
   }) async {
     Future<http.Response> redeem() => _http.post(
@@ -512,14 +518,9 @@ class OAuthClient {
         'code_verifier': verifier,
       },
     );
-    http.Response response;
+    final http.Response response;
     try {
-      try {
-        response = await redeem();
-      } on http.ClientException {
-        if (!replayLostReply) rethrow;
-        response = await redeem();
-      }
+      response = fresh ? await _redeemFresh(redeem) : await redeem();
     } on http.ClientException {
       return const SignInFailed(
         SignInProblem.tokenRequestFailed,
@@ -559,7 +560,10 @@ class OAuthClient {
       );
     }
 
-    final claims = await _verifyIdToken(metadata, idToken, nonce: nonce);
+    final verifying = _verifyIdToken(metadata, idToken, nonce: nonce);
+    final claims = fresh
+        ? await verifying.timeout(freshReplyTimeout, onTimeout: () => null)
+        : await verifying;
     if (claims == null) {
       return const SignInFailed(
         SignInProblem.invalidIdToken,
@@ -592,6 +596,24 @@ class OAuthClient {
         household: unverifiedClaim(accessToken, 'hh'),
       ),
     );
+  }
+
+  /// Sends the code again when the first reply was lost: the grant it may have begun is unknown
+  /// here, and the server revokes it when it sees the code twice.
+  Future<http.Response> _redeemFresh(
+    Future<http.Response> Function() redeem,
+  ) async {
+    Future<http.Response> once() => redeem().timeout(
+      freshReplyTimeout,
+      onTimeout: () => throw http.ClientException('No reply in time'),
+    );
+    try {
+      final response = await once();
+      if (response.statusCode < 500) return response;
+    } on http.ClientException {
+      // Sent again below.
+    }
+    return once();
   }
 
   /// Validates the ID token's signature and claims, or null when it fails.

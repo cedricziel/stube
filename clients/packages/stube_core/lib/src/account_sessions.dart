@@ -777,6 +777,13 @@ class AccountSessions {
     httpClient: _http,
   );
 
+  /// Ends the fresh sign-ins that a [StepUp] left behind on any of [servers], signed in there or
+  /// not. For the app start, which must not wait for it. What cannot be ended now is kept for the
+  /// next call.
+  Future<void> endStepUpLeftovers(List<Server> servers) => Future.wait([
+    for (final server in servers) endStepUpLeftover(_secrets, _http, server),
+  ]);
+
   /// Signs [session]'s account out, once the person confirmed it.
   ///
   /// Under the account lock, held from before the secret changes until the
@@ -800,7 +807,18 @@ class AccountSessions {
   /// The [hooks] get this account's record and must affect only it. A failing
   /// hook does not change the outcome, and once the secret is deleted nothing
   /// that fails afterwards turns the outcome into a leftover secret.
+  ///
+  /// A fresh sign-in that a [StepUp] on this server left behind is ended too, best effort: it
+  /// changes no outcome, and [endStepUpLeftovers] tries again later.
   Future<SignOutOutcome> signOut(AccountSession session) async {
+    // Together, so an unreachable server is waited for only once.
+    final leftover = endStepUpLeftover(_secrets, _http, session.server);
+    final outcome = await _signOut(session);
+    await leftover;
+    return outcome;
+  }
+
+  Future<SignOutOutcome> _signOut(AccountSession session) async {
     final origin = canonicalOrigin(session.server.origin);
     final record = session.record;
     SignOutLeftover? leftover;

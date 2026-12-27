@@ -22,10 +22,14 @@ A Stube app SHALL be able to ask for a fresh sign-in in the system browser for o
 
 #### Scenario: Revocation did not arrive
 - **WHEN** the app is closed or offline before the fresh sign-in is revoked
-- **THEN** its refresh token stays only in the platform keystore, is never used as a session, and is revoked at the next start or before the next fresh sign-in
+- **THEN** its refresh token stays only in the platform keystore, is never used as a session, and is revoked at the next start, when the account signs out, or before the next fresh sign-in
+
+#### Scenario: Signed out with one left
+- **WHEN** the account signs out, or the app starts signed out or on another saved server, while such a token is stored
+- **THEN** it is revoked at the server it came from, the start does not wait for that, and it stays stored for the next start if the server cannot be reached
 
 #### Scenario: Token reply lost
-- **WHEN** the reply to the code exchange is lost
+- **WHEN** the reply to the code exchange is lost, does not come in time or is a 5xx
 - **THEN** the app sends the code once more, so the server either answers or revokes the grant it had begun
 
 #### Scenario: Uploads running
