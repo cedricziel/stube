@@ -203,7 +203,7 @@ fn verified(
         done: false,
         corrupt,
     };
-    Box::pin(futures_util::stream::unfold(
+    let stream = futures_util::stream::unfold(
         (source, state, hash, size),
         |(mut source, mut state, hash, size)| async move {
             if state.done {
@@ -261,7 +261,9 @@ fn verified(
                 }
             }
         },
-    ))
+    );
+    // Response compression polls past the end, where a bare `unfold` panics.
+    Box::pin(stream.fuse())
 }
 
 #[cfg(test)]
@@ -277,6 +279,17 @@ mod tests {
             produced.fetch_add(1, Ordering::SeqCst);
             Ok(bytes::Bytes::from(vec![7; size]))
         })))
+    }
+
+    /// Response compression polls a body again after it has ended.
+    #[tokio::test]
+    async fn a_read_polled_after_its_end_stays_ended() {
+        let content: Vec<u8> = vec![7; 64];
+        let hash = BlobHash::from_bytes(*blake3::hash(&content).as_bytes());
+        let source = counting(4, 16, Arc::new(AtomicUsize::new(0)));
+        let mut body = verified(source, hash, 64, || Box::pin(async {}));
+        while body.next().await.is_some() {}
+        assert!(body.next().await.is_none());
     }
 
     #[tokio::test]

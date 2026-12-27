@@ -28,6 +28,7 @@ pub mod settings;
 pub mod snapshot;
 pub mod spaces;
 pub mod subtree;
+mod sync_pairings;
 mod sync_report;
 mod thumbnail;
 pub mod trash;
@@ -118,6 +119,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 13,
         name: "content_text",
         sql: include_str!("../migrations/0013_content_text.sql"),
+    },
+    Migration {
+        version: 14,
+        name: "sync_pairings",
+        sql: include_str!("../migrations/0014_sync_pairings.sql"),
     },
 ];
 
@@ -282,6 +288,7 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
+                "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
@@ -323,6 +330,11 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     for route in sync_report::routes() {
         contributions.add(path_ids::describe(route));
     }
+    for route in sync_pairings::read_routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    contributions.add(path_ids::describe(sync_pairings::contact_route()));
+    contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
     Ok(())
 }
