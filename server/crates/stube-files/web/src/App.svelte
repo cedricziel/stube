@@ -1136,7 +1136,7 @@
     if (!pasting) void pasteHere(clip);
   }
 
-  /** The window's regions in F6 order; a closed one is skipped. */
+  /** The window's regions in F6 order; a closed or hidden one is skipped. */
   const REGIONS = [
     "nav[aria-label=Places]",
     "nav[aria-label=Breadcrumb]",
@@ -1160,7 +1160,10 @@
       // The folder's own regions are hidden while a search is open.
       if (region?.closest("[hidden]")) return [];
       const entry = region && entryOf(region);
-      return region && entry ? [{ region, entry }] : [];
+      // One the layout hides takes no focus, and F6 would stick before it. jsdom has no layout
+      // and no `checkVisibility`.
+      const hidden = entry && "checkVisibility" in entry && !entry.checkVisibility();
+      return region && entry && !hidden ? [{ region, entry }] : [];
     });
     const at = regions.findIndex(
       ({ region }) => from instanceof Node && region.contains(from),
@@ -1414,10 +1417,11 @@
   ]);
   /** The one file "Open with" acts on. */
   const opened = $derived(focus?.kind === "file" ? focus : null);
-  const SORTS: readonly [SortKey, string][] = [
-    ["name", "Sort by name"],
-    ["modified", "Sort by date modified"],
-    ["size", "Sort by size"],
+  /** Each sort, and what the active one says of its direction: ascending, then descending. */
+  const SORTS: readonly [SortKey, string, string, string][] = [
+    ["name", "Sort by name", "A to Z", "Z to A"],
+    ["modified", "Sort by date modified", "oldest first", "newest first"],
+    ["size", "Sort by size", "smallest first", "largest first"],
   ];
   const moreItems = $derived<MenuItem[]>([
     ...(alone ? places : []).map((place) => ({
@@ -1438,12 +1442,10 @@
       },
     },
     ...(view.kind === "folder"
-      ? SORTS.map(([key, label]) => ({
+      ? SORTS.map(([key, label, up, down]) => ({
           id: `sort-${key}`,
-          label,
-          ...(key === sort
-            ? { icon: "check" as const, hint: descending ? "descending" : "ascending" }
-            : {}),
+          label: key === sort ? `${label} (${descending ? down : up})` : label,
+          ...(key === sort ? { icon: "check" as const } : {}),
           onselect: () => {
             onsort(key);
           },

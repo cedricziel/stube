@@ -126,6 +126,45 @@ function opensWith(el: HTMLElement): void {
   expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
 }
 
+async function openDetails(el: HTMLElement): Promise<void> {
+  const direct = button(el, "Details");
+  if (direct) await userEvent.click(direct);
+  else {
+    await userEvent.click(button(el, "More") as HTMLElement);
+    await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
+  }
+  await waitFor(() => {
+    expect(el.querySelector(".layout.details")).not.toBeNull();
+  });
+}
+
+/** Where focus is, as F6 names the regions. */
+function region(): string {
+  const at = document.activeElement;
+  if (at?.closest("aside[aria-label=Details]")) return "details";
+  if (at?.closest("nav[aria-label=Breadcrumb]")) return "path";
+  if (at?.closest("nav[aria-label=Places]")) return "places";
+  return at?.closest(".content") ? "list" : "outside";
+}
+
+describe("F6 where the sidebar is hidden", () => {
+  it.each([
+    [600, true, ["details", "path", "list", "details"]],
+    [390, false, ["path", "list", "path"]],
+  ])("goes_round_the_regions_on_screen_at_%i_px", async (width, details, visited) => {
+    const el = await open(width);
+    if (details) await openDetails(el);
+    expect(el.querySelector(".sidebar")?.checkVisibility() ?? false).toBe(false);
+    el.querySelector<HTMLElement>("[role=listbox]")?.focus();
+    expect(region()).toBe("list");
+
+    for (const [press, next] of visited.entries()) {
+      await userEvent.keyboard("{F6}");
+      expect(region(), `after press ${String(press + 1)}`).toBe(next);
+    }
+  });
+});
+
 describe("The toolbar between a phone and a desktop", () => {
   it("still_names_new_folder_and_upload_in_the_default_window", async () => {
     const el = await open(880);
@@ -139,15 +178,7 @@ describe("The toolbar between a phone and a desktop", () => {
     async (width) => {
       const el = await open(width);
       await fits(el);
-      const direct = button(el, "Details");
-      if (direct) await userEvent.click(direct);
-      else {
-        await userEvent.click(button(el, "More") as HTMLElement);
-        await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
-      }
-      await waitFor(() => {
-        expect(el.querySelector(".layout.details")).not.toBeNull();
-      });
+      await openDetails(el);
       await fits(el);
       opensWith(el);
       // Where Details push the sidebar out, its places are in More.
