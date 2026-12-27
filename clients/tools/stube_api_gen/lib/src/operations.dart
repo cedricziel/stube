@@ -352,8 +352,10 @@ _Response _response(
         type: 'bool',
         decode: '(json) => json as bool',
       ),
-      'object' ||
-      'array' => const _Response(type: 'Object', decode: '(json) => json'),
+      'object' || 'array' => const _Response(
+        type: 'Object',
+        decode: '(json) => json as Object',
+      ),
       _ => const _Response(isVoid: true),
     };
   }
