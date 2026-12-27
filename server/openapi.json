@@ -2720,6 +2720,13 @@
               "null"
             ]
           },
+          "cover_chosen": {
+            "description": "Whether `cover` is one the owner chose. False while the album shows its newest photo,\nalso while a chosen one is out of sight. Always sent; optional so that a client can\nread an older server.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"

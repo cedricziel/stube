@@ -277,6 +277,18 @@ async fn forget(
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
+    // A chosen cover that went with them is not kept for another copy of it to revive.
+    sqlx::query(
+        "UPDATE m_photos.albums al SET cover_asset_id = NULL \
+          WHERE al.id = ANY($1) AND al.cover_asset_id IS NOT NULL AND NOT EXISTS ( \
+                SELECT 1 FROM m_photos.album_items i \
+                 WHERE i.household_id = al.household_id AND i.album_id = al.id \
+                   AND i.asset_id = al.cover_asset_id)",
+    )
+    .bind(&added_to)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     let mut left = crate::curation::BUDGET;
     for album in added_to {
         left -= crate::curation::check_album(ctx, tx, scope, album, left).await?;
@@ -970,6 +982,35 @@ mod tests {
                 .await,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_account_clears_a_cover_it_had_added() {
+        let world = World::new().await;
+        world.own_photo().await;
+        let carols = world.carol_adds().await;
+        world.check().await;
+        let mut tx = world.begin().await;
+        sqlx::query("UPDATE m_photos.albums SET cover_asset_id = $1")
+            .bind(carols)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let chosen = "SELECT count(*) FROM m_photos.albums WHERE cover_asset_id IS NOT NULL";
+        assert_eq!(world.count(chosen).await, 1);
+
+        world
+            .statement(
+                "DELETE FROM core.accounts WHERE id = $1",
+                uuid(&world.carol),
+            )
+            .await;
+        world
+            .deliver("dev.stube.core.account.deleted", &world.carol)
+            .await;
+
+        assert_eq!(world.count(chosen).await, 0);
     }
 
     #[tokio::test]

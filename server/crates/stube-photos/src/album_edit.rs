@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::album_items::{ALBUM_UPDATED, asset_uuid, own_album, shown_items};
+use crate::album_viewer;
 use crate::albums::{self, Album, COLLECTION, MAX_DESCRIPTION, MAX_TITLE, SORTS, global_id};
 use crate::state::escape;
 
@@ -285,6 +286,9 @@ async fn checked(
         && !shown_items(ctx, tx, principal, album, account, None, &[photo])
             .await?
             .contains(&photo)
+        && !album_viewer::from_others(tx, album, account)
+            .await?
+            .contains(&photo)
     {
         faults.push(FieldError::new("/cover", COVER_REFUSED));
     }
@@ -344,8 +348,11 @@ mod tests {
     use stube_sdk::time::OffsetDateTime;
 
     use super::*;
+    use crate::album_items::{PhotosRemoveAssets, remove};
     use crate::album_listing::list_assets;
-    use crate::albums::tests::{Harness, album_of, global_asset, harness, held, hide, status};
+    use crate::albums::tests::{
+        Harness, album_of, global_asset, harness, held, hide, share_album, status,
+    };
     use crate::test_support::{begin, household, member, migrated, wait_for_lock_waiter};
 
     struct World {
@@ -1505,5 +1512,272 @@ mod tests {
         let null: PhotosUpdateAlbum = serde_json::from_str(r#"{"cover":null}"#).unwrap();
         let out: PhotosUpdateAlbum = serde_json::from_str("{}").unwrap();
         assert_eq!((null.cover, out.cover), (Some(CoverChange::Clear), None));
+    }
+
+    impl World {
+        /// Someone else's photo in `album`, passed on to them and the owner as a contribution is.
+        async fn contributed(&self, album: Uuid, taken: &str) -> (Uuid, Principal) {
+            let who = member(self.db(), self.home, "member").await;
+            let photo = self.photo_of(&who, self.home, taken).await.0;
+            let mut tx = begin(self.db(), self.home).await;
+            sqlx::query(
+                "INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
+                 VALUES (core.current_household(), $1, $2, $3)",
+            )
+            .bind(album)
+            .bind(photo)
+            .bind(who.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            share_album(&mut tx, &self.owner, album, &who, &[photo]).await;
+            tx.commit().await.unwrap();
+            (photo, who)
+        }
+
+        /// The owner's cover, whether it was chosen, and the list's cover.
+        async fn told(&self, album: Uuid) -> (Option<String>, bool, Option<String>) {
+            let mut tx = begin(self.db(), self.home).await;
+            let got = albums::get(&self.h.ctx, &mut tx, &self.owner, album)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            (
+                got.cover,
+                got.cover_chosen == Some(true),
+                self.shown_covers(album).await.1,
+            )
+        }
+    }
+
+    fn told_as(photo: Uuid, chosen: bool) -> (Option<String>, bool, Option<String>) {
+        (Some(global_asset(photo)), chosen, Some(global_asset(photo)))
+    }
+
+    /// What takes a contributed photo out of sight for a while, and what brings it back.
+    const WHILE_AWAY: [(&str, &str); 2] = [
+        (
+            "DELETE FROM album_grants WHERE asset_id = $1",
+            "INSERT INTO album_grants (household_id, album_id, asset_id) \
+             SELECT household_id, album_id, asset_id FROM album_items WHERE asset_id = $1",
+        ),
+        (
+            "UPDATE assets SET trashed_at = now() WHERE id = $1",
+            "UPDATE assets SET trashed_at = NULL WHERE id = $1",
+        ),
+    ];
+
+    /// The cover `who` is told, whether it was chosen, and the cover of their album list.
+    async fn answer(
+        w: &World,
+        who: &Principal,
+        album: Uuid,
+    ) -> (Option<String>, bool, Option<String>) {
+        let mut tx = begin(w.db(), w.home).await;
+        let got = albums::get(&w.h.ctx, &mut tx, who, album).await.unwrap();
+        let query = albums::AlbumsQuery {
+            filter: Some("all".into()),
+            ..Default::default()
+        };
+        let page = albums::list(&w.h.ctx, &mut tx, who, &query, 1000)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let id = global_id(album).unwrap().to_string();
+        let listed = page.items.into_iter().find(|a| a.id == id).unwrap();
+        (got.cover, got.cover_chosen == Some(true), listed.cover)
+    }
+
+    async fn run(w: &World, sql: &'static str, ids: &[Uuid]) {
+        let mut tx = begin(w.db(), w.home).await;
+        for id in ids {
+            sqlx::query(sql).bind(id).execute(tx.conn()).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    /// An album where someone's contribution is chosen as cover and the owner holds an
+    /// identical copy of it, beside the owner, a contributor and a viewer.
+    async fn chosen_with_a_copy(
+        w: &World,
+        copy_taken: &str,
+    ) -> (Uuid, Uuid, Uuid, [(&'static str, Principal); 3]) {
+        let album = w.album().await;
+        let copy = w.photo_in(album, copy_taken).await;
+        let other = w.photo_in(album, "2026-07-12 10:00:00").await;
+        let (chosen, _) = w.contributed(album, "2026-07-10 10:00:00").await;
+        let (_, contributor) = w.contributed(album, "2026-07-01 10:00:00").await;
+        let viewer = member(w.db(), w.home, "member").await;
+        let mut tx = begin(w.db(), w.home).await;
+        share_album(&mut tx, &w.owner, album, &viewer, &[copy, other]).await;
+        tx.commit().await.unwrap();
+        run(
+            w,
+            "UPDATE assets SET content_blake3 = decode(repeat('cd', 32), 'hex') WHERE id = $1",
+            &[copy, chosen],
+        )
+        .await;
+        w.edit(album, cover_to(chosen)).await.unwrap();
+        let owner = w.owner.clone();
+        let callers = [
+            ("owner", owner),
+            ("contributor", contributor),
+            ("viewer", viewer),
+        ];
+        (album, chosen, copy, callers)
+    }
+
+    #[tokio::test]
+    async fn a_hidden_choice_neither_names_nor_picks_the_cover() {
+        let w = world().await;
+        for (away, back) in WHILE_AWAY {
+            // The identical copy is older than another photo, then the newest one.
+            for copy_taken in ["2026-07-05 10:00:00", "2026-07-20 10:00:00"] {
+                let (album, chosen, copy, callers) = chosen_with_a_copy(&w, copy_taken).await;
+                for (name, who) in &callers {
+                    assert!(answer(&w, who, album).await.1, "{name} before {away}");
+                }
+
+                run(&w, away, &[chosen]).await;
+
+                for (name, who) in &callers {
+                    let (cover, told, listed) = answer(&w, who, album).await;
+                    let newest = if copy_taken.starts_with("2026-07-20") {
+                        Some(global_asset(copy))
+                    } else {
+                        None
+                    };
+                    assert!(!told, "{name} {away} {copy_taken}");
+                    assert_ne!(cover, Some(global_asset(chosen)), "{name} {away}");
+                    assert_eq!(listed, cover, "{name} {away} {copy_taken}");
+                    match newest {
+                        Some(newest) => assert_eq!(cover, Some(newest), "{name} {away}"),
+                        None => assert_ne!(
+                            cover,
+                            Some(global_asset(copy)),
+                            "{name} {away}: the hidden choice picked the cover"
+                        ),
+                    }
+                }
+                run(&w, back, &[chosen]).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_visible_choice_counts_when_an_own_copy_stands_in() {
+        let w = world().await;
+        let (album, _, copy, callers) = chosen_with_a_copy(&w, "2026-07-05 10:00:00").await;
+        let (_, owner) = &callers[0];
+
+        let (cover, told, listed) = answer(&w, owner, album).await;
+
+        assert_eq!((cover, told), (Some(global_asset(copy)), true));
+        assert_eq!(listed, Some(global_asset(copy)));
+    }
+
+    #[tokio::test]
+    async fn owner_chooses_a_photo_someone_else_added() {
+        let w = world().await;
+        let album = w.album().await;
+        let mine = w.photo_in(album, "2026-07-10 10:00:00").await;
+        let (theirs, _) = w.contributed(album, "2026-07-09 10:00:00").await;
+        assert_eq!(w.told(album).await, told_as(mine, false));
+
+        let edited = w.edit(album, cover_to(theirs)).await.unwrap();
+
+        assert_eq!(edited.cover, Some(global_asset(theirs)));
+        assert_eq!(edited.cover_chosen, Some(true));
+        assert_eq!(w.told(album).await, told_as(theirs, true));
+        let cleared = w.edit(album, clear_cover()).await.unwrap();
+        assert_eq!(cleared.cover_chosen, Some(false));
+        assert_eq!(w.told(album).await, told_as(mine, false));
+    }
+
+    #[tokio::test]
+    async fn a_contributor_cannot_choose_the_cover() {
+        let w = world().await;
+        let album = w.album().await;
+        let (theirs, who) = w.contributed(album, "2026-07-09 10:00:00").await;
+
+        let refused = w
+            .edit_with(&who, album, expecting(1), cover_to(theirs))
+            .await
+            .unwrap_err();
+
+        assert_eq!(status(&refused), 404);
+        assert_eq!(w.chosen_cover(album).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_chosen_cover_out_of_sight_is_not_named_and_returns_with_the_photo() {
+        for (away, back) in WHILE_AWAY {
+            let w = world().await;
+            let album = w.album().await;
+            let mine = w.photo_in(album, "2026-07-10 10:00:00").await;
+            let (theirs, _) = w.contributed(album, "2026-07-09 10:00:00").await;
+            w.edit(album, cover_to(theirs)).await.unwrap();
+
+            w.sql(away, theirs).await;
+
+            assert_eq!(w.told(album).await, told_as(mine, false), "{away}");
+            let refused = w.edit(album, cover_to(theirs)).await.unwrap_err();
+            assert_eq!(status(&refused), 400, "{away}");
+
+            w.sql(back, theirs).await;
+
+            assert_eq!(w.told(album).await, told_as(theirs, true), "{back}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_choice_made_while_the_old_one_is_out_of_sight_replaces_it() {
+        for newest in [false, true] {
+            let w = world().await;
+            let album = w.album().await;
+            let older = w.photo_in(album, "2026-07-08 10:00:00").await;
+            let mine = w.photo_in(album, "2026-07-10 10:00:00").await;
+            let (theirs, _) = w.contributed(album, "2026-07-09 10:00:00").await;
+            w.edit(album, cover_to(theirs)).await.unwrap();
+            let (away, back) = WHILE_AWAY[0];
+            w.sql(away, theirs).await;
+
+            let change = if newest {
+                clear_cover()
+            } else {
+                cover_to(older)
+            };
+            w.edit(album, change).await.unwrap();
+            w.sql(back, theirs).await;
+
+            let expected = if newest {
+                told_as(mine, false)
+            } else {
+                told_as(older, true)
+            };
+            assert_eq!(w.told(album).await, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chosen_cover_that_is_gone_for_good_is_cleared() {
+        for by_owner in [true, false] {
+            let w = world().await;
+            let album = w.album().await;
+            let mine = w.photo_in(album, "2026-07-10 10:00:00").await;
+            let (theirs, who) = w.contributed(album, "2026-07-09 10:00:00").await;
+            w.edit(album, cover_to(theirs)).await.unwrap();
+
+            let mut tx = begin(w.db(), w.home).await;
+            let request = PhotosRemoveAssets {
+                assets: vec![global_asset(theirs)],
+            };
+            let by = if by_owner { &w.owner } else { &who };
+            remove(&w.h.ctx, &mut tx, by, album, request).await.unwrap();
+            tx.commit().await.unwrap();
+
+            assert_eq!(w.chosen_cover(album).await, None);
+            assert_eq!(w.told(album).await, told_as(mine, false));
+        }
     }
 }
