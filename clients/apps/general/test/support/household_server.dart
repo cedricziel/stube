@@ -119,7 +119,8 @@ class HouseholdServer {
   /// Number of removals applied whose reply is lost.
   int lostRemoves = 0;
 
-  /// The signed-in account left, so the server ended every sign-in for the household.
+  /// The server ended every sign-in for the household, as when the account left it: requests
+  /// and token refreshes are refused.
   bool left = false;
 
   /// Response to invitation creation.

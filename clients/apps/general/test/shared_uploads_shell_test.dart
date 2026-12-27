@@ -359,7 +359,7 @@ void main() {
       await tester.tap(button('Send'));
       await settle(tester, done: () => uploads.isNotEmpty);
 
-      server.modulesStatus = 401;
+      server.left = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await settle(
         tester,
