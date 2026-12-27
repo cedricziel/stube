@@ -7,8 +7,8 @@ Stube cannot distinguish a private card deliberately saved to Household.
 
 ## Find a number in Stube
 
-If you signed in to Hub before Contacts became available, sign out and
-sign in again to request access to the module.
+If you signed in to Hub before Contacts became available, its tab says
+**Sign in again**. Choose it to give Hub access to your contacts.
 
 With Contacts enabled, open **Contacts** on the web desktop or in Hub.
 Search by name or number. Spaces, parentheses and dashes in a number

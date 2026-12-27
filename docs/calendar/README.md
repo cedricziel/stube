@@ -155,7 +155,7 @@ times with seconds remain view-only in this editor.
 ### Check the same pickup in Hub
 
 Open **Calendar** in Hub. If you signed in before Calendar became available,
-sign out and sign back in to authorize it. The agenda stays in the app.
+choose **Sign in again** on its tab. The agenda stays in the app.
 
 On web, create three weekly Berlin pickups starting March 21, 2027 at 09:00.
 Open Hub in New York. Move the middle pickup to 11:00 Berlin time in Hub,
