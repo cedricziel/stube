@@ -19,6 +19,12 @@ const END_RECORD: u32 = 0x0605_4b50;
 const END_RECORD_64: u32 = 0x0606_4b50;
 const END_LOCATOR_64: u32 = 0x0706_4b50;
 const ZIP64_FIELD: u16 = 0x0001;
+/// The extended timestamp of Info-ZIP.
+const TIME_FIELD: u16 = 0x5455;
+/// Its flags: the modification time follows.
+const MODIFIED: u8 = 1;
+/// The older Unix field of Info-ZIP, the only time Apple's `ditto` and Archive Utility read.
+const UNIX_FIELD: u16 = 0x5855;
 
 /// A 32-bit field that holds this says: look in the ZIP64 field.
 const MAX32: u64 = 0xFFFF_FFFF;
@@ -43,8 +49,7 @@ const NAME_LIMIT: usize = 0xFFFF;
 #[derive(Debug)]
 struct Member {
     name: Vec<u8>,
-    time: u16,
-    date: u16,
+    stamp: Stamp,
     crc: u32,
     size: u64,
     offset: u64,
@@ -72,14 +77,48 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.to_owned())
 }
 
-/// The DOS time and date of `at` (UTC), with the year clamped to what ZIP can hold.
-fn dos(at: OffsetDateTime) -> (u16, u16) {
-    let at = at.to_offset(UtcOffset::UTC);
-    let year = u16::try_from(at.year().clamp(1980, 2107) - 1980).unwrap_or(0);
-    let date = (year << 9) | (u16::from(u8::from(at.month())) << 5) | u16::from(at.day());
-    let time =
-        (u16::from(at.hour()) << 11) | (u16::from(at.minute()) << 5) | (u16::from(at.second()) / 2);
-    (time, date)
+/// When an entry was modified, as its headers say it.
+#[derive(Debug, Clone, Copy)]
+struct Stamp {
+    /// The DOS fields, in UTC, with the year clamped to what they can hold. A DOS time has no
+    /// time zone, so a reader that has nothing else takes it for local time.
+    time: u16,
+    date: u16,
+    /// Seconds since 1970 UTC for the extra fields, when they fit their 32 bits.
+    unix: Option<i32>,
+}
+
+impl Stamp {
+    fn of(at: OffsetDateTime) -> Self {
+        let unix = i32::try_from(at.unix_timestamp()).ok();
+        let at = at.to_offset(UtcOffset::UTC);
+        let year = u16::try_from(at.year().clamp(1980, 2107) - 1980).unwrap_or(0);
+        Self {
+            date: (year << 9) | (u16::from(u8::from(at.month())) << 5) | u16::from(at.day()),
+            time: (u16::from(at.hour()) << 11)
+                | (u16::from(at.minute()) << 5)
+                | (u16::from(at.second()) / 2),
+            unix,
+        }
+    }
+
+    /// The two time fields, which are the same in the local header and the directory: the
+    /// extended timestamp, and the access and modification times of the older field.
+    fn extra(self) -> Vec<u8> {
+        let mut field = Vec::new();
+        if let Some(unix) = self.unix {
+            put16(&mut field, TIME_FIELD);
+            put16(&mut field, 5);
+            field.push(MODIFIED);
+            field.extend_from_slice(&unix.to_le_bytes());
+            put16(&mut field, UNIX_FIELD);
+            put16(&mut field, 8);
+            // No access time is kept, so it says the modification time.
+            field.extend_from_slice(&unix.to_le_bytes());
+            field.extend_from_slice(&unix.to_le_bytes());
+        }
+        field
+    }
 }
 
 fn put16(out: &mut Vec<u8>, value: u16) {
@@ -120,8 +159,17 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
 
     /// The local header. `known` is the checksum and size when they are known, and then no
     /// descriptor follows the data.
-    fn local(name: &[u8], at: (u16, u16), wide: bool, known: Option<(u32, u64)>) -> Vec<u8> {
-        let mut header = Vec::with_capacity(30 + name.len() + 20);
+    fn local(name: &[u8], at: Stamp, wide: bool, known: Option<(u32, u64)>) -> Vec<u8> {
+        let mut extra = Vec::new();
+        if wide {
+            let size = known.map_or(0, |(_, size)| size);
+            put16(&mut extra, ZIP64_FIELD);
+            put16(&mut extra, 16);
+            put64(&mut extra, size);
+            put64(&mut extra, size);
+        }
+        extra.extend(at.extra());
+        let mut header = Vec::with_capacity(30 + name.len() + extra.len());
         let (crc, size) = known.unwrap_or((0, 0));
         let mut flags = UTF8;
         if known.is_none() {
@@ -131,20 +179,15 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         put16(&mut header, if wide { VERSION_ZIP64 } else { VERSION });
         put16(&mut header, flags);
         put16(&mut header, 0);
-        put16(&mut header, at.0);
-        put16(&mut header, at.1);
+        put16(&mut header, at.time);
+        put16(&mut header, at.date);
         put32(&mut header, crc);
         put32(&mut header, if wide { u32::MAX } else { field32(size) });
         put32(&mut header, if wide { u32::MAX } else { field32(size) });
         put16(&mut header, u16::try_from(name.len()).unwrap_or(u16::MAX));
-        put16(&mut header, if wide { 20 } else { 0 });
+        put16(&mut header, u16::try_from(extra.len()).unwrap_or(u16::MAX));
         header.extend_from_slice(name);
-        if wide {
-            put16(&mut header, ZIP64_FIELD);
-            put16(&mut header, 16);
-            put64(&mut header, size);
-            put64(&mut header, size);
-        }
+        header.extend_from_slice(&extra);
         header
     }
 
@@ -163,7 +206,7 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         content: &[u8],
     ) -> io::Result<()> {
         let name = Self::name_of(path)?;
-        let at = dos(modified_at);
+        let at = Stamp::of(modified_at);
         let size = content.len() as u64;
         let crc = crc32fast::hash(content);
         let wide = size >= MAX32;
@@ -174,8 +217,7 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         self.members.push(Member {
             folder: content.is_empty() && path.ends_with('/'),
             name,
-            time: at.0,
-            date: at.1,
+            stamp: at,
             crc,
             size,
             offset,
@@ -199,7 +241,7 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         E: std::error::Error + Send + Sync + 'static,
     {
         let name = Self::name_of(path)?;
-        let at = dos(modified_at);
+        let at = Stamp::of(modified_at);
         let wide = size >= MAX32;
         let offset = self.offset;
         self.put(&Self::local(&name, at, wide, None)).await?;
@@ -231,8 +273,7 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         self.put(&descriptor).await?;
         self.members.push(Member {
             name,
-            time: at.0,
-            date: at.1,
+            stamp: at,
             crc,
             size: length,
             offset,
@@ -264,7 +305,17 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         } else {
             (MODE_FILE, 0)
         };
-        let mut entry = Vec::with_capacity(46 + member.name.len() + 4 + wide_values.len());
+        let mut extra = Vec::new();
+        if !wide_values.is_empty() {
+            put16(&mut extra, ZIP64_FIELD);
+            put16(
+                &mut extra,
+                u16::try_from(wide_values.len()).unwrap_or(u16::MAX),
+            );
+            extra.extend_from_slice(&wide_values);
+        }
+        extra.extend(member.stamp.extra());
+        let mut entry = Vec::with_capacity(46 + member.name.len() + extra.len());
         put32(&mut entry, CENTRAL_HEADER);
         put16(&mut entry, UNIX | version);
         put16(&mut entry, version);
@@ -274,8 +325,8 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         }
         put16(&mut entry, flags);
         put16(&mut entry, 0);
-        put16(&mut entry, member.time);
-        put16(&mut entry, member.date);
+        put16(&mut entry, member.stamp.time);
+        put16(&mut entry, member.stamp.date);
         put32(&mut entry, member.crc);
         put32(&mut entry, field32(member.size));
         put32(&mut entry, field32(member.size));
@@ -283,26 +334,14 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
             &mut entry,
             u16::try_from(member.name.len()).unwrap_or(u16::MAX),
         );
-        let extra = if wide_values.is_empty() {
-            0
-        } else {
-            4 + wide_values.len()
-        };
-        put16(&mut entry, u16::try_from(extra).unwrap_or(u16::MAX));
+        put16(&mut entry, u16::try_from(extra.len()).unwrap_or(u16::MAX));
         put16(&mut entry, 0);
         put16(&mut entry, 0);
         put16(&mut entry, 0);
         put32(&mut entry, (mode << 16) | dos_attributes);
         put32(&mut entry, field32(member.offset));
         entry.extend_from_slice(&member.name);
-        if !wide_values.is_empty() {
-            put16(&mut entry, ZIP64_FIELD);
-            put16(
-                &mut entry,
-                u16::try_from(wide_values.len()).unwrap_or(u16::MAX),
-            );
-            entry.extend_from_slice(&wide_values);
-        }
+        entry.extend_from_slice(&extra);
         entry
     }
 

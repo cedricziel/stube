@@ -22,8 +22,8 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use stube_zip_stream::{Archive, Names, finish, stream, write_body, write_empty, write_text};
-use support::{DESCRIPTOR, Kept, LOCAL, local, parse};
-use time::{Date, Month, OffsetDateTime, Time};
+use support::{DESCRIPTOR, Kept, LOCAL, extra_fields, local, parse};
+use time::{Date, Month, OffsetDateTime, Time, UtcOffset};
 use tokio::io::AsyncWrite;
 
 const MAX32: u64 = 0xFFFF_FFFF;
@@ -46,6 +46,16 @@ async fn collect(
         bytes.extend_from_slice(&chunk.unwrap());
     }
     bytes
+}
+
+/// The header id of the extended timestamp.
+const TIME_FIELD: u16 = 0x5455;
+/// The header id of the older Info-ZIP Unix field, the one Apple's unpacker reads.
+const UNIX_FIELD: u16 = 0x5855;
+
+fn only_the_time(extra: &[u8]) -> bool {
+    let fields = extra_fields(extra);
+    fields.len() == 2 && fields.contains_key(&TIME_FIELD) && fields.contains_key(&UNIX_FIELD)
 }
 
 /// Takes bytes and keeps the first and the last of them, and how many there were. Clones share
@@ -153,7 +163,10 @@ async fn small_entries_have_plain_central_fields_and_unix_modes() {
     let file = &parsed.entries[1];
     for entry in &parsed.entries {
         assert!(entry.is_unix(), "made by Unix: {:#x}", entry.made_by);
-        assert!(entry.zip64.is_none() && entry.extra.is_empty(), "{entry:?}");
+        assert!(
+            entry.zip64.is_none() && only_the_time(&entry.extra),
+            "{entry:?}"
+        );
         assert_ne!(entry.compressed32, 0xFFFF_FFFF);
         assert_ne!(entry.size32, 0xFFFF_FFFF);
         assert_ne!(entry.offset32, 0xFFFF_FFFF);
@@ -198,7 +211,7 @@ async fn a_streamed_entry_is_described_the_same_in_every_place() {
     assert_eq!(header.flags, entry.flags);
     assert_eq!(header.needed, 20);
     assert_eq!((header.crc, header.compressed32, header.size32), (0, 0, 0));
-    assert_eq!(header.extra, []);
+    assert!(only_the_time(&header.extra), "{:?}", header.extra);
     let after = header.data + 13;
     assert_eq!(kept.u32(after), DESCRIPTOR);
     assert_eq!(kept.u32(after + 4), entry.crc);
@@ -215,6 +228,88 @@ async fn a_streamed_entry_is_described_the_same_in_every_place() {
 }
 
 #[tokio::test]
+async fn every_header_says_the_time_in_utc_to_the_second() {
+    // 12:00:31 at UTC+2 is 10:00:31 UTC, a second the DOS field cannot hold.
+    let modified_at = at()
+        .replace_second(31)
+        .unwrap()
+        .to_offset(UtcOffset::from_hms(2, 0, 0).unwrap());
+    let body = futures_util::stream::iter([Ok::<_, io::Error>(Bytes::from_static(b"abc"))]);
+    let bytes = collect(stream(move |mut zip| async move {
+        write_empty(&mut zip, "Folder/", modified_at).await?;
+        write_body(&mut zip, "Folder/a.bin", modified_at, 3, body).await?;
+        finish(zip).await
+    }))
+    .await;
+    let kept = Kept::whole(bytes);
+    let seconds = i32::try_from(modified_at.unix_timestamp())
+        .unwrap()
+        .to_le_bytes();
+    let time = [&[1][..], &seconds].concat();
+    // Access time, then modification time.
+    let unix = [seconds, seconds].concat();
+
+    for entry in parse(&kept).entries {
+        let header = local(&kept, entry.offset);
+        for extra in [&entry.extra, &header.extra] {
+            let fields = extra_fields(extra);
+            assert_eq!(fields[&TIME_FIELD], time);
+            assert_eq!(fields[&UNIX_FIELD], unix);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_time_past_2038_is_left_to_the_dos_field() {
+    let modified_at = at().replace_year(2040).unwrap();
+    let bytes = collect(stream(move |mut zip| async move {
+        write_text(&mut zip, "a.txt", modified_at, "a").await?;
+        finish(zip).await
+    }))
+    .await;
+    let kept = Kept::whole(bytes);
+
+    let entry = &parse(&kept).entries[0];
+
+    assert_eq!(entry.extra, [], "{entry:?}");
+    assert_eq!(local(&kept, 0).extra, []);
+    assert_eq!(entry.date >> 9, 2040 - 1980);
+}
+
+/// `unzip` on a machine two hours east of UTC gives the file the moment it had, not those
+/// hours earlier.
+#[tokio::test]
+async fn unzip_away_from_utc_keeps_the_moment() {
+    if !tool("unzip", "-v") {
+        return;
+    }
+    let bytes = collect(stream(|mut zip| async move {
+        write_text(&mut zip, "a.txt", at(), "a").await?;
+        finish(zip).await
+    }))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let zip = dir.path().join("archive.zip");
+    std::fs::write(&zip, bytes).unwrap();
+
+    let run = Command::new("unzip")
+        .env("TZ", "XXX-02")
+        .arg("-q")
+        .arg("-d")
+        .arg(dir.path())
+        .arg(&zip)
+        .output()
+        .unwrap();
+
+    assert!(run.status.success(), "{run:?}");
+    let modified = std::fs::metadata(dir.path().join("a.txt"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(OffsetDateTime::from(modified), at());
+}
+
+#[tokio::test]
 async fn a_size_that_fits_32_bits_stays_32_bits() {
     let size = MAX32 - 1;
 
@@ -224,7 +319,10 @@ async fn a_size_that_fits_32_bits_stays_32_bits() {
     let entry = &parsed.entries[0];
     assert_eq!(entry.size32, 0xFFFF_FFFE);
     assert_eq!(entry.compressed32, 0xFFFF_FFFE);
-    assert!(entry.zip64.is_none() && entry.extra.is_empty(), "{entry:?}");
+    assert!(
+        entry.zip64.is_none() && only_the_time(&entry.extra),
+        "{entry:?}"
+    );
     assert_eq!(entry.needed, 20);
     // The entry is small enough, but the directory behind 4 GiB of data is not at a 32-bit offset.
     assert_eq!(parsed.end.offset32, 0xFFFF_FFFF);
@@ -234,7 +332,7 @@ async fn a_size_that_fits_32_bits_stays_32_bits() {
     assert_eq!(entry.crc, crc);
     let header = local(&kept, 0);
     assert_eq!(header.needed, 20);
-    assert_eq!(header.extra, []);
+    assert!(only_the_time(&header.extra), "{:?}", header.extra);
     let after = header.data + size;
     assert_eq!(kept.u32(after), DESCRIPTOR);
     assert_eq!(kept.u32(after + 8), 0xFFFF_FFFE, "a 32-bit descriptor");
@@ -269,7 +367,11 @@ async fn a_size_that_does_not_fit_32_bits_is_64_bits_where_it_is_needed() {
         (header.compressed32, header.size32),
         (0xFFFF_FFFF, 0xFFFF_FFFF)
     );
-    assert_eq!(header.extra.len(), 20, "a ZIP64 field of two sizes");
+    assert_eq!(
+        header.extra.len(),
+        20 + 9 + 12,
+        "a ZIP64 field of two sizes, then the times"
+    );
     let after = header.data + size;
     assert_eq!(kept.u32(after), DESCRIPTOR);
     assert_eq!(kept.u64(after + 8), size, "a 64-bit descriptor");
@@ -305,8 +407,8 @@ async fn a_body_longer_than_its_small_size_stops_the_stream() {
 
 #[tokio::test]
 async fn an_offset_that_fits_32_bits_stays_32_bits() {
-    // The second entry starts at 31 + size + 16 bytes.
-    let first = MAX32 - 1 - 47;
+    // The second entry starts at 52 + size + 16 bytes: a header of 30, the name and 21 of time.
+    let first = MAX32 - 1 - 68;
     let keep = Keep::default();
     let mut zip = Archive::new(keep.clone());
     let (body, _) = zeros(first);
@@ -330,7 +432,7 @@ async fn an_offset_that_fits_32_bits_stays_32_bits() {
 
 #[tokio::test]
 async fn an_offset_that_does_not_fit_32_bits_is_64_bits_for_that_entry_only() {
-    let first = MAX32 - 47;
+    let first = MAX32 - 68;
     let keep = Keep::default();
     let mut zip = Archive::new(keep.clone());
     let (body, _) = zeros(first);
@@ -543,7 +645,10 @@ async fn extracts(label: &str, files: Files) {
             "unzip -t: {}",
             String::from_utf8_lossy(&test.stdout)
         );
+        // An entry with an extra field has `unzip` convert its UTF-8 name to the locale, which
+        // in the `C` locale leaves escapes for what is not ASCII.
         let run = Command::new("unzip")
+            .env("LC_ALL", "C.UTF-8")
             .arg("-q")
             .arg("-d")
             .arg(&out)
