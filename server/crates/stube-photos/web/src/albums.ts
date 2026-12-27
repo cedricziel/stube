@@ -75,6 +75,9 @@ export async function listContributable(
   return (await listShared(api, signal)).filter(mayContribute);
 }
 
+/** The most albums the server gives at once. */
+export const LIST_PAGE = 200;
+
 /** Every album shared with the caller, over every page. */
 export const listShared = (
   api: ApiAccess,
@@ -364,6 +367,10 @@ export const newLabel = (album: AlbumSummary): string | null => {
   if (count < 1) return null;
   return `${count > 99 ? "99+" : String(count)} new`;
 };
+
+/** How many of the albums have something new: what a switch or a section says. */
+export const countNew = (albums: readonly AlbumSummary[]): number =>
+  albums.filter((album) => newLabel(album) !== null).length;
 
 /** The fields an edit sends: only the ones the member changed, the title trimmed. */
 export interface AlbumEdit {
