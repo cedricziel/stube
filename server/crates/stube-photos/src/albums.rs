@@ -292,12 +292,15 @@ pub(crate) async fn get(
     .await
     .map_err(|error| Problem::internal(&error))?;
     let account = readable.account;
+    let choice = visible_choices(ctx, tx, principal, &[id], account)
+        .await?
+        .remove(&id);
     let (cover, not_shown_to_others) =
         if readable.mine() || album_viewer::added_to(tx, id, account).await? {
             let not_shown = not_shown(ctx, tx, principal, id, readable.owner, account).await?;
-            let own = cover_of(ctx, tx, principal, id).await?;
+            let own = cover_of(ctx, tx, principal, id, choice).await?;
             let others = album_viewer::from_others(tx, id, account).await?;
-            (cover_among(tx, id, own, &others).await?, not_shown)
+            (cover_among(tx, choice, own, &others).await?, not_shown)
         } else {
             let seen = album_viewer::from_others(tx, id, account).await?;
             (seen.first().copied(), None)
@@ -308,7 +311,7 @@ pub(crate) async fn get(
         title: row.title,
         description: row.description,
         cover: cover.map(asset_id).transpose()?,
-        cover_chosen: Some(is_chosen(tx, id, cover).await?),
+        cover_chosen: Some(is_chosen(tx, choice, cover).await?),
         sort: row.sort,
         revision: row.revision,
         role,
@@ -379,23 +382,17 @@ async fn audience(
 }
 
 /// The cover of an album whose caller has photos of their own in it (`own` is the cover
-/// among those) beside what others added: the album's chosen one if the caller sees it, else
+/// among those) beside what others added: the [`visible_choices`] one if there is one, else
 /// the one taken last.
 async fn cover_among(
     tx: &mut HouseholdTx,
-    album: Uuid,
+    chosen: Option<Uuid>,
     own: Option<Uuid>,
     others: &[Uuid],
 ) -> Result<Option<Uuid>, Problem> {
     if others.is_empty() {
         return Ok(own);
     }
-    let chosen: Option<Uuid> =
-        sqlx::query_scalar("SELECT cover_asset_id FROM albums WHERE id = $1")
-            .bind(album)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
     if let Some(chosen) = chosen {
         // The caller's copy first: the album lists it in place of the one someone else added.
         if let Some(own) = own {
@@ -421,22 +418,73 @@ async fn cover_among(
     .map_err(|error| Problem::internal(&error))
 }
 
-/// Whether the photo `album` shows as its cover is the chosen one, or an identical copy of it.
+/// The chosen cover of each of `albums`, only while that photo itself is in the album for
+/// this caller: one they added, hold and have not hidden, or one passed on to them, not in the
+/// trash either way. Any other choice counts as none, so that nothing is read from a photo
+/// they cannot see, its content included.
+async fn visible_choices(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    albums: &[Uuid],
+    account: Uuid,
+) -> Result<HashMap<Uuid, Uuid>, Problem> {
+    // Each choice, whether it is theirs to see as its adder, and the still that withholds it.
+    let chosen: Vec<(Uuid, Uuid, bool, Option<Uuid>)> = sqlx::query_as(concat!(
+        "SELECT al.id, x.id, \
+                EXISTS (SELECT 1 FROM album_items i \
+                         WHERE i.album_id = al.id AND i.asset_id = x.id AND i.added_by = $2) \
+                AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
+                      JOIN m_photos.assets h \
+                        ON h.household_id = s.household_id AND h.id = s.asset_id \
+                     WHERE s.household_id = x.household_id AND s.account_id = $2 AND s.hidden \
+                       AND (h.id = x.id OR h.content_blake3 = x.content_blake3)), \
+                (SELECT still.id FROM m_photos.assets still \
+                  WHERE still.household_id = x.household_id AND still.id = x.motion_of \
+                    AND still.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("x", "still"),
+        ") \
+           FROM albums al \
+           JOIN assets x ON x.household_id = al.household_id AND x.id = al.cover_asset_id \
+          WHERE al.id = ANY($1) AND x.trashed_at IS NULL"
+    ))
+    .bind(albums)
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if chosen.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let asked: Vec<Uuid> = chosen.iter().map(|(album, ..)| *album).collect();
+    let passed = album_viewer::from_others_in(tx, &asked, account).await?;
+    let authz = ctx.authz()?;
+    let mut visible = HashMap::new();
+    for (album, photo, own, still) in chosen {
+        let mut seen = passed.get(&album).is_some_and(|ids| ids.contains(&photo));
+        if !seen && own {
+            let holds = |id| ObjectRef::new("photos/asset", id);
+            seen = authz.check(tx, principal, "library", &holds(photo)).await?
+                && match still {
+                    Some(still) => !authz.check(tx, principal, "library", &holds(still)).await?,
+                    None => true,
+                };
+        }
+        if seen {
+            visible.insert(album, photo);
+        }
+    }
+    Ok(visible)
+}
+
+/// Whether the photo shown as the cover is the chosen one, or an identical copy that stands in
+/// for it. `chosen` is one of [`visible_choices`].
 async fn is_chosen(
     tx: &mut HouseholdTx,
-    album: Uuid,
+    chosen: Option<Uuid>,
     shown: Option<Uuid>,
 ) -> Result<bool, Problem> {
-    let Some(shown) = shown else {
-        return Ok(false);
-    };
-    let chosen: Option<Uuid> =
-        sqlx::query_scalar("SELECT cover_asset_id FROM albums WHERE id = $1")
-            .bind(album)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-    let Some(chosen) = chosen else {
+    let (Some(chosen), Some(shown)) = (chosen, shown) else {
         return Ok(false);
     };
     if chosen == shown {
@@ -475,7 +523,7 @@ async fn not_shown(
         Err(problem) => return Err(problem),
     };
     let listed = crate::copies::listed(tx, authz, principal, &library).await?;
-    let own = held_items(tx, &[album], account, &listed)
+    let own = held_items(tx, &[album], account, &listed, &HashMap::new())
         .await?
         .remove(&album)
         .map_or(0, |held| held.count);
@@ -504,6 +552,7 @@ async fn cover_of(
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
+    chosen: Option<Uuid>,
 ) -> Result<Option<Uuid>, Problem> {
     let authz = ctx.authz()?;
     let account = principal
@@ -535,7 +584,10 @@ async fn cover_of(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    if let Some(stand_in) = stand_in_for_chosen(ctx, tx, principal, album, account).await? {
+    if let Some(chosen) = chosen
+        && let Some(stand_in) =
+            stand_in_for_chosen(ctx, tx, principal, album, account, chosen).await?
+    {
         return Ok(Some(stand_in));
     }
     let mut checks = 0;
@@ -571,7 +623,8 @@ async fn cover_of(
     match library_ids(tx, authz, principal, library_limit(ctx)?).await {
         Ok(library) => {
             let listed = crate::copies::listed(tx, authz, principal, &library).await?;
-            Ok(held_items(tx, &[album], account, &listed)
+            let choices = chosen.map(|chosen| (album, chosen)).into_iter().collect();
+            Ok(held_items(tx, &[album], account, &listed, &choices)
                 .await?
                 .remove(&album)
                 .and_then(|held| held.cover))
@@ -774,12 +827,13 @@ async fn summaries_of(
                     .iter()
                     .any(|row| row.id == *id && row.owner_account == account)
         });
+    let choices = visible_choices(ctx, tx, principal, &reads, account).await?;
     let (listed, mut held) = if reads.is_empty() {
         (None, HashMap::new())
     } else {
         let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
         let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
-        let held = held_items(tx, &reads, account, &listed).await?;
+        let held = held_items(tx, &reads, account, &listed, &choices).await?;
         (Some(listed), held)
     };
     let visits = crate::album_visits::visits(tx, account, &ids).await?;
@@ -794,7 +848,8 @@ async fn summaries_of(
             let own = held.remove(&row.id).unwrap_or_default();
             let shown = shown.remove(&row.id).unwrap_or_default();
             let others = &shown.ids[shown.own..];
-            let cover = cover_among(tx, row.id, own.cover, others).await?;
+            let chosen = choices.get(&row.id).copied();
+            let cover = cover_among(tx, chosen, own.cover, others).await?;
             let count = i64::try_from(shown.ids.len()).unwrap_or(i64::MAX);
             let shared = !mine
                 || crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
@@ -890,7 +945,7 @@ struct Members {
 /// The count and cover of each of `albums` over the photos the caller lists. An item counts
 /// if it is held, not in the trash, not a Live Photo clip that its still withholds and not a
 /// photo `listed` marks hidden (design D8), and copies of one photo count once, as in the
-/// timeline. The cover is the explicit `cover_asset_id`'s photo when it is one of those,
+/// timeline. The cover is the photo `choices` names for the album when it is one of those,
 /// and otherwise the one with the latest `taken_local`, the greater id breaking a tie; an
 /// album with none has no cover.
 async fn held_items(
@@ -898,9 +953,10 @@ async fn held_items(
     albums: &[Uuid],
     account: Uuid,
     listed: &Listed,
+    choices: &HashMap<Uuid, Uuid>,
 ) -> Result<HashMap<Uuid, Held>, Problem> {
-    let rows: Vec<(Uuid, Option<Uuid>, Uuid, bool)> = sqlx::query_as(
-        "SELECT al.id, al.cover_asset_id, a.id, a.state = 'failed' \
+    let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT al.id, a.id, a.state = 'failed' \
            FROM albums al \
            JOIN (SELECT household_id, album_id, asset_id FROM album_items \
                   WHERE album_id = ANY($1) AND added_by = $2) i \
@@ -915,9 +971,9 @@ async fn held_items(
     .await
     .map_err(|error| Problem::internal(&error))?;
     let mut albums: HashMap<Uuid, Members> = HashMap::new();
-    for (album, cover, id, failed) in rows {
+    for (album, id, failed) in rows {
         let members = albums.entry(album).or_default();
-        members.cover = cover;
+        members.cover = choices.get(&album).copied();
         members.items.push((id, failed));
     }
     let mut held = HashMap::new();
@@ -976,22 +1032,15 @@ async fn own_copy(
 }
 
 /// The caller's own copy of the chosen cover, when the chosen one is someone else's.
+/// `chosen` is one of [`visible_choices`].
 async fn stand_in_for_chosen(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
     account: Uuid,
+    chosen: Uuid,
 ) -> Result<Option<Uuid>, Problem> {
-    let chosen: Option<Uuid> =
-        sqlx::query_scalar("SELECT cover_asset_id FROM albums WHERE id = $1")
-            .bind(album)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-    let Some(chosen) = chosen else {
-        return Ok(None);
-    };
     let copy = cover_for(ctx, tx, principal, album, account, chosen, true).await?;
     let Some(copy) = copy.filter(|copy| *copy != chosen) else {
         return Ok(None);
@@ -3545,7 +3594,7 @@ pub(crate) mod tests {
         let mut tx = begin(w.test_db.db(), w.home).await;
         // The owner holds Bob's photo too, older than it, and one newer than both.
         content_of(&mut tx, &[w.owners, w.bobs]).await;
-        held(&mut tx, w.album, &w.owner, "2026-07-12 12:00:00").await;
+        let newest = held(&mut tx, w.album, &w.owner, "2026-07-12 12:00:00").await;
         sqlx::query("UPDATE albums SET cover_asset_id = $2 WHERE id = $1")
             .bind(w.album)
             .bind(w.bobs)
@@ -3565,8 +3614,11 @@ pub(crate) mod tests {
             }
             let (album, card, _) = read_as(&w, &w.owner).await;
 
-            assert_eq!(card["cover"], global_asset(w.owners), "{passed_on}");
-            assert_eq!(album["cover"], global_asset(w.owners), "{passed_on}");
+            // The owner's copy stands in while Bob's photo is shown to them; after that the
+            // choice does not count, and the copy it would have picked is one photo of many.
+            let cover = if passed_on { w.owners } else { newest };
+            assert_eq!(card["cover"], global_asset(cover), "{passed_on}");
+            assert_eq!(album["cover"], global_asset(cover), "{passed_on}");
         }
     }
 
