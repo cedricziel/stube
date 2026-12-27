@@ -47,6 +47,7 @@ stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-jobs.workspace = true
 stube-mcp.workspace = true
+stube-notify.workspace = true
 stube-music = { workspace = true, optional = true }
 stube-tasks = { workspace = true, optional = true }
 stube-photos = { workspace = true, optional = true }

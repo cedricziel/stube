@@ -33,17 +33,17 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-
 
 Requires: core-foundation group 3 ("Configuration (`stube`)")
 
-- [ ] 15.2 Create `server/crates/stube-notify` (`kind = "core"`) with migration `0001_notify.sql` (`core.notifications`, `core.notification_preferences`, RLS through the core helpers only); prove with failing tests `migrations::tests::notification_rows_of_other_household_are_invisible_under_rls` (both tables) and the startup policy check passing
+- [x] 15.2 Create `server/crates/stube-notify` (`kind = "core"`) with migration `0001_notify.sql` (`core.notifications`, `core.notification_preferences`, RLS through the core helpers only); prove with failing tests `migrations::tests::notification_rows_of_other_household_are_invisible_under_rls` (both tables) and the startup policy check passing
 
 ## 16. `stube-notify`: kinds, preferences resolution and `Notify::send`
 
 Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events group 11 ("Event outbox")
 
-- [ ] 16.1 Collect the modules' `NotificationKind`s; prove with failing test `kinds::tests::categories_come_from_enabled_modules`
-- [ ] 16.2 Implement effective-channel resolution (override, else default); prove with failing tests `prefs::tests::default_channels_apply_without_override`, `prefs::tests::override_wins_over_default`, `prefs::tests::unknown_category_is_ignored_at_resolution`
-- [ ] 16.3 Implement `Notify::send` (validation, membership check, dedup, suppressed, row); prove with failing tests `send::tests::recipient_outside_household_is_refused`, `send::tests::all_channels_off_is_suppressed_and_writes_nothing`, `send::tests::duplicate_dedup_key_returns_existing_id`, `send::tests::same_key_other_recipient_is_stored`, `send::tests::rolled_back_transaction_leaves_no_row`, `send::tests::module_disabled_is_refused`
-- [ ] 16.4 Register the service in the server: provide `notify` and give each declaring module its bound handle, leaving `features.notifications` false (D13); prove with failing test `ctx::tests::declared_notify_has_a_provider`
-- [ ] 16.5 Implement `mark_subject_read`; prove with failing tests `send::tests::subject_read_marks_only_that_recipient_subject_and_module`, `send::tests::rolled_back_subject_read_leaves_it_unread`
+- [x] 16.1 Collect the modules' `NotificationKind`s; prove with failing test `kinds::tests::categories_come_from_enabled_modules`
+- [x] 16.2 Implement effective-channel resolution (override, else default); prove with failing tests `prefs::tests::default_channels_apply_without_override`, `prefs::tests::override_wins_over_default`, `prefs::tests::unknown_category_is_ignored_at_resolution`
+- [x] 16.3 Implement `Notify::send` (validation, membership check, dedup, suppressed, row); prove with failing tests `send::tests::recipient_outside_household_is_refused`, `send::tests::all_channels_off_is_suppressed_and_writes_nothing`, `send::tests::duplicate_dedup_key_returns_existing_id`, `send::tests::same_key_other_recipient_is_stored`, `send::tests::rolled_back_transaction_leaves_no_row`, `send::tests::module_disabled_is_refused`
+- [x] 16.4 Register the service in the server: provide `notify` and give each declaring module its bound handle, leaving `features.notifications` false (D13); prove with failing test `ctx::tests::declared_notify_has_a_provider`
+- [x] 16.5 Implement `mark_subject_read`; prove with failing tests `send::tests::subject_read_marks_only_that_recipient_subject_and_module`, `send::tests::rolled_back_subject_read_leaves_it_unread`
 
 ## 17. `stube-notify`: list and detail over REST
 

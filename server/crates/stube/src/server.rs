@@ -739,6 +739,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Notify);
     registry.provide(Capability::Search);
     registry.provide(Capability::Activity);
     registry.provide(Capability::Scratch);
