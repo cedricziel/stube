@@ -28,8 +28,11 @@ Decisions 1 to 5 of [`member-calendars`](../member-calendars/design.md) apply wi
 - Unknown, foreign and moved contacts get the same 404. UIDs, names, limits and
   counts are for each book. Contacts emits no CloudEvents and writes no activity,
   notification or search document, and logs no names or numbers.
+- Private books are created for every current member except guests at once, or on
+  joining, so the authorization audit does not show who uses Contacts.
 - Moving makes a new contact with a new name and ETag. The MCP tool uses
-  `always_confirm`.
+  `always_confirm`, and so does `contacts_import_cards`, whose prompt names the
+  target book: a standing approval must not fill the shared book.
 - A guest keeps a private book they have. After someone leaves, nobody can read it,
   it returns to the same account within 30 days, and is then deleted.
 - Whoever runs the server can reach the stored data outside the product.
@@ -37,7 +40,7 @@ Decisions 1 to 5 of [`member-calendars`](../member-calendars/design.md) apply wi
 ### 2. The common part moves into the SDK
 
 `stube_sdk::collections` takes over Calendar's `collections.rs`: the authorization
-type, creating the caller's private and the shared row with their tuples, opening one
+type, creating the shared row and every member's private one with their tuples, opening one
 with a permission check, and the handler and daily job for members who leave. A module
 names its table and type. The table needs the columns `household_id`, `id`,
 `account_id` and `left_at`, as the SDK's default purge already relies on

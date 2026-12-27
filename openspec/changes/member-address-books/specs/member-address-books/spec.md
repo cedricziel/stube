@@ -41,6 +41,11 @@ text. This includes household owners and admins and instance admins.
 - **THEN** each read, change, deletion, move, photo and import answers as for a contact that never existed, with 404 `urn:stube:problem:not-found` or CardDAV 404
 - **AND** B can save a contact with the same UID and name in B's own book and in the shared one
 
+#### Scenario: The audit does not show who uses Contacts
+
+- **WHEN** B, a household owner, reads the authorization audit before and after A first opens Contacts, saves a private contact and reads it
+- **THEN** the audit has no new entry
+
 #### Scenario: Lists and search text
 
 - **WHEN** B lists or searches contacts, or refreshes a phone

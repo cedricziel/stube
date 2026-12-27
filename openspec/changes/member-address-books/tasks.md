@@ -62,7 +62,7 @@ Requires: member-calendars group 10 ("A private calendar for each member"); memb
 
 About 480 lines. A member can keep a contact that nobody else can find, over REST and MCP.
 
-- [ ] 8.1 Start with `owner_and_admin_find_no_private_contact`, which tries every route, tool, CardDAV address, list, export and error text, `shared_uid_is_free_in_a_private_book` and `existing_cards_stay_shared_with_their_etags`. Add the `books` table, `book_id`, `GET /books` and its tool, and take every query through the collection.
+- [ ] 8.1 Start with `owner_and_admin_find_no_private_contact`, which tries every route, tool, CardDAV address, list, export and error text, `shared_uid_is_free_in_a_private_book`, `audit_is_unchanged_when_a_member_starts_using_contacts` and `existing_cards_stay_shared_with_their_etags`. Add the `books` table, `book_id`, `GET /books` and its tool, and take every query through the collection.
 - [ ] 8.2 Start with `create_needs_a_book`. Require `book` on creation, and send it from the form.
 - [ ] 8.3 Start with `private_write_leaves_no_event_activity_or_search_document`, `household_export_leaves_private_out_with_a_fixed_note` and `account_export_holds_only_my_private_book`.
 
@@ -86,7 +86,7 @@ About 480 lines. A person decides who sees a contact, and can change their mind.
 About 490 lines. Unblocks the import screen; an assistant can already import small files.
 
 - [ ] 11.1 Start with `converts_other_versions_and_keeps_every_property`, `fills_a_missing_name_and_says_so`, `card_without_uid_is_imported_once` and `bounds_cards_lines_and_time`.
-- [ ] 11.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing` and `foreign_book_is_refused_before_reading`. Add the route and the tool.
+- [ ] 11.2 Start with `import_parity`, `dry_run_stores_nothing`, `import_is_all_or_nothing`, `foreign_book_is_refused_before_reading` and `standing_approval_cannot_import`. Add the route and the tool with `always_confirm`, with `mcp_confirm` coverage.
 
 ## 12. Move an address book in and out
 
