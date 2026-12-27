@@ -85,4 +85,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Failed'), findsNothing);
   });
+
+  testWidgets('a_toast_with_an_action_runs_it_and_still_leaves', (
+    tester,
+  ) async {
+    final messenger = await pumpApp(tester);
+    var undone = 0;
+    void show() => showStubeToast(
+      messenger,
+      'Cover changed',
+      action: (label: 'Undo', onPressed: () => undone++),
+    );
+
+    show();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(undone, 1);
+
+    // An action must not keep the notice for good.
+    show();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+    expect(find.text('Cover changed'), findsNothing);
+  });
 }

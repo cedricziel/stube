@@ -26,6 +26,7 @@ enum StubeToastKind {
 /// Shows [message] as the app's one transient notice (mobile-apps design D6): a floating bar with
 /// the kind's icon and a dismiss button. A newer toast replaces the one shown. A screen reader
 /// announces "Error: message" without moving focus; an error stays eight seconds, the rest four.
+/// A toast with an [action], such as Undo, stays eight seconds.
 ///
 /// [messenger] is the app's `ScaffoldMessengerState`, so a call from outside the widget tree (the
 /// module bridge) works while any screen is open.
@@ -33,6 +34,7 @@ void showStubeToast(
   ScaffoldMessengerState messenger,
   String message, {
   StubeToastKind kind = StubeToastKind.info,
+  ({String label, VoidCallback onPressed})? action,
 }) {
   messenger
     ..removeCurrentSnackBar()
@@ -40,7 +42,14 @@ void showStubeToast(
       SnackBar(
         behavior: SnackBarBehavior.floating,
         showCloseIcon: true,
-        duration: Duration(seconds: kind == StubeToastKind.error ? 8 : 4),
+        duration: Duration(
+          seconds: kind == StubeToastKind.error || action != null ? 8 : 4,
+        ),
+        // Without this a snack bar with an action stays until dismissed.
+        persist: false,
+        action: action == null
+            ? null
+            : SnackBarAction(label: action.label, onPressed: action.onPressed),
         // Built where the snack bar shows, below the app's theme: the messenger sits above it.
         content: Builder(
           builder: (context) {

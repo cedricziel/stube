@@ -579,3 +579,7 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 - [x] 48.2a Refresh the Photos guard for the reviewed Hub icon field, retaining the manifest and share-target checks. Failing test `general_app_manifest_and_share_targets_are_unchanged`.
 - [x] 48.3 Recognize CalDAV and CardDAV rows without tabs. Failing test `protocol_modules_have_distinct_icons`.
 - [x] 48.4 Run focused checks and the verify skill. Require passing CI before merge.
+
+## 49. Set a photo as album cover (scope `app-photos`)
+
+- [x] 49.1 Offer "Set as album cover" on an open photo or video of an owned album, with the sheet, Undo and "Use the newest photo". Failing tests `apps/photos/test/album_cover_test.dart`.

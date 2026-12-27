@@ -32,6 +32,7 @@ class PhotosVideoPage extends StatefulWidget {
     this.motion = false,
     this.attribution,
     this.removal,
+    this.onSetCover,
     this.copies,
     super.key,
   });
@@ -47,6 +48,9 @@ class PhotosVideoPage extends StatefulWidget {
 
   /// Offers "Remove from album" when set; its owner closes the page after a removal.
   final AlbumPhotoRemoval? removal;
+
+  /// Offers "Set as album cover" beside "Remove from album".
+  final VoidCallback? onSetCover;
 
   /// Offers "Send copy" and, where the device can, "Save to device"; never for a motion clip.
   final PhotosSendCopyService? copies;
@@ -347,6 +351,11 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
                 PopupMenuButton<void>(
                   tooltip: 'More actions',
                   itemBuilder: (_) => [
+                    if (widget.onSetCover case final setCover?)
+                      PopupMenuItem<void>(
+                        onTap: setCover,
+                        child: const Text('Set as album cover'),
+                      ),
                     PopupMenuItem<void>(
                       onTap: _askRemoval,
                       child: const Text('Remove from album'),
