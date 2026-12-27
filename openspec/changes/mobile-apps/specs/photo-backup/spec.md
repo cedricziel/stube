@@ -193,10 +193,10 @@ Backup SHALL follow the person's policy: network (Wi-Fi only by default; optiona
 
 On Android the app SHALL schedule periodic backup with WorkManager under constraints from the policy, SHALL enqueue a run when MediaStore reports new images or videos, SHALL run "Back up now" as a user-initiated data transfer job with a progress notification on Android 14 and later (an expedited job promoted to a `dataSync` foreground service on earlier versions), and SHALL stop cleanly when the system stops the work.
 
-#### Scenario: New photo while the app is closed
+#### Scenario: New photo, whether or not the app is open
 
-- **WHEN** the person takes a photo with the camera app and the phone is on Wi-Fi
-- **THEN** a backup run starts within the WorkManager content trigger delay and uploads it, without the Photos app being opened
+- **WHEN** the person takes a photo with the camera app and the phone is on Wi-Fi, whether or not the Photos app is open
+- **THEN** a backup run starts within the WorkManager content trigger delay and uploads it, without a press
 
 #### Scenario: System stops the work
 
