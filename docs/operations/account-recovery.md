@@ -49,15 +49,24 @@ not paste it into a chat or a ticket.
 
 ## Use the link
 
-1. Open the link and choose **Continue**. This signs the account out of every
-   other browser and app.
+1. Open the link and choose **Continue**. This ends the account's sign-ins
+   in browsers and Stube apps.
 2. Add a passkey, or a password with an authenticator app.
 
-Continuing does not remove passkeys, the password, app passwords or access
-tokens. If someone stole a device, deal with what it could use:
+These keep working after you continue:
+
+- passkeys
+- the password, unless you set a new one
+- recovery codes
+- app passwords and access tokens, and every app that uses one
+- linked sign-ins, such as an account from another service
+
+If someone stole a device, deal with what it could use:
 
 - On the account security page (`/account/security`), remove its passkeys,
   change the password and authenticator, and create new recovery codes.
+- On the same page, check **Linked sign-ins** and unlink any that is not yours
+  or that the thief can use.
 - In **Settings**, under **App passwords and tokens**, revoke the ones it had.
 
 ## See which links were made
@@ -67,5 +76,17 @@ Sign-in → Recovery links**: who made it, for whom, when, and whether it was
 used. The list never shows the link itself. A link made on the server has no
 name beside it.
 
-Stube sends the person no message about a link. They notice when it is used,
-because every browser and app of theirs is signed out.
+Stube sends the person no message about a link. They can notice that it was
+used, because their browsers and Stube apps are signed out. Apps that use an
+app password or access token stay connected.
+
+## Go back to an older version
+
+A link made in Stube stops working when the administrator who made it loses
+that right. Versions from before this feature do not check that. Before you
+start one on the same database, stop Stube and delete the unused links:
+
+```sql
+DELETE FROM core.one_time_links
+WHERE kind = 'recovery' AND used_at IS NULL AND issued_by IS NOT NULL;
+```

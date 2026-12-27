@@ -5,6 +5,7 @@ import { axeViolations } from "../axe.ts";
 import { json, openAdmin, problem, SELF } from "./fixtures.ts";
 
 const ADA = "stube:core:account:00000000-0000-7000-8000-00000000000b";
+const BO = "stube:core:account:00000000-0000-7000-8000-00000000000c";
 const URL_ = "https://home.example/recover/s3cret-token";
 const EXPIRES = "2026-12-27T15:00:00Z";
 const LINK = `/api/v1/admin/accounts/${encodeURIComponent(ADA)}/recovery-link`;
@@ -19,14 +20,15 @@ const person = (id: string, name: string, more: object = {}) => ({
   ...more,
 });
 
-const api = (ada: object = {}) => ({
+const api = (ada: object = {}, self: object = {}) => ({
   "GET /api/v1/me": { instance_admin: true },
   "GET /api/v1/household/join-rules": { items: [], providers: [] },
   "GET /api/v1/household/audit/recoveries": { items: [] },
   "GET /api/v1/system/backup": { backup: null, alert: null },
   "GET /api/v1/admin/accounts": {
     items: [
-      person(SELF, "Test User", { instance_admin: true }),
+      person(SELF, "Test User", { instance_admin: true, ...self }),
+      person(BO, "Bo Builder"),
       person(ADA, "Ada Lovelace", ada),
       person("stube:core:account:x", "Gone Person", { status: "disabled" }),
     ],
@@ -74,7 +76,20 @@ describe("Admin: recovery links", () => {
     expect(
       question.getByText(/can take over the account ada, with everything/),
     ).toBeTruthy();
-    expect(question.getByText(/signs Ada Lovelace out of every/)).toBeTruthy();
+    expect(
+      question.getByText(/ends Ada Lovelace's sign-ins in browsers/),
+    ).toBeTruthy();
+    const stays = question.getByText(/keep working/).textContent;
+    for (const kept of [
+      "passkeys",
+      "password",
+      "recovery codes",
+      "app passwords",
+      "access tokens",
+      "linked sign-ins",
+    ]) {
+      expect(stays).toContain(kept);
+    }
     expect(ctx.calls.api).not.toContain(`POST ${LINK}`);
 
     await user.click(question.getByRole("button", { name: "Make link" }));
@@ -118,10 +133,55 @@ describe("Admin: recovery links", () => {
     );
   });
 
+  it("late_refusal_stays_out_of_another_persons_dialog", async () => {
+    const user = userEvent.setup();
+    let refuse!: (response: Response) => void;
+    openAdmin({
+      route: "/sign-in",
+      api: {
+        ...api(),
+        [`POST ${LINK}`]: () =>
+          new Promise<Response>((resolve) => {
+            refuse = resolve;
+          }),
+      },
+    });
+    const question = await ask(user);
+    await user.click(question.getByRole("button", { name: "Make link" }));
+    await user.click(question.getByRole("button", { name: "Cancel" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Make a recovery link for Bo Builder",
+      }),
+    );
+    const other = within(
+      screen.getByRole("dialog", {
+        name: "Make a recovery link for Bo Builder?",
+      }),
+    );
+    refuse(problem(409, "urn:stube:problem:conflict", "Conflict"));
+    // The button is free again once Ada's answer was handled.
+    await vi.waitFor(() => {
+      expect(
+        other
+          .getByRole("button", { name: "Make link" })
+          .getAttribute("aria-busy"),
+      ).not.toBe("true");
+    });
+    expect(other.queryByRole("alert")).toBeNull();
+  });
+
   it("administrators_and_disabled_people_get_no_link_here", async () => {
     const user = userEvent.setup();
-    openAdmin({ route: "/sign-in", api: api() });
+    // The server refuses to revoke an administrator's link, so nothing offers it.
+    openAdmin({
+      route: "/sign-in",
+      api: api({}, { recovery_link_expires_at: EXPIRES }),
+    });
     const list = await choose(user);
+    expect(
+      list.queryByRole("button", { name: "Revoke the link for Test User" }),
+    ).toBeNull();
     expect(list.queryByText("Gone Person")).toBeNull();
     expect(
       list.getByText("Runs this server. Make their link on the server itself."),

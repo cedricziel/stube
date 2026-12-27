@@ -66,7 +66,7 @@
       // The person may have closed the dialog meanwhile; the list offers to revoke it.
       if (person?.id === account.id) created = data;
     } catch (error) {
-      refusal = explain(error);
+      if (person?.id === account.id) refusal = explain(error);
     } finally {
       busy = false;
     }
@@ -115,7 +115,7 @@
                 : ""}
             </span>
           </div>
-          {#if account.recovery_link_expires_at}
+          {#if account.recovery_link_expires_at && !account.instance_admin}
             <Button
               aria-label="Revoke the link for {account.display_name}"
               disabled={busy}
@@ -173,10 +173,14 @@
     <ul class="effects type-body">
       <li>The link works once, for one hour.</li>
       <li>
-        Using it signs {person?.display_name ?? ""} out of every browser and app,
-        then lets them add a new way to sign in.
+        Using it ends {person?.display_name ?? ""}'s sign-ins in browsers and
+        Stube apps, then lets them add a new way to sign in.
       </li>
-      <li>Their passkeys, password and app passwords keep working.</li>
+      <li>
+        Their passkeys, password, recovery codes, app passwords, access tokens
+        and linked sign-ins keep working. So does any app that uses an app
+        password or access token.
+      </li>
       {#if person?.recovery_link_expires_at}
         <li>It replaces the link that still works now.</li>
       {/if}
