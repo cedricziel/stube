@@ -12,6 +12,12 @@ const SCAN = node(fileId(9), "scan.pdf", {
   modified_at: "2026-07-14T10:00:00Z",
 });
 
+const OLD = node(fileId(10), "lease.pdf", {
+  size: 1000,
+  media_type: "application/pdf",
+  modified_at: "2025-07-14T10:00:00Z",
+});
+
 const cleanup: (() => unknown)[] = [];
 // The rows leave out this year's year, so "this year" must not be the day the tests run.
 beforeEach(() => {
@@ -24,7 +30,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function open(width = 1200) {
+async function open(width = 1200, items = [PHOTOS, SCAN]) {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get: () => width,
@@ -33,12 +39,12 @@ async function open(width = 1200) {
   document.body.append(el);
   const ctx = filesContext({
     route: `/folder/${HOME}`,
-    api: { ...SPACES, ...folder(ROOT, [PHOTOS, SCAN]) },
+    api: { ...SPACES, ...folder(ROOT, items) },
   });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   await waitFor(() => {
-    if (!el.querySelector(`[data-node="${SCAN.id}"]`)) throw new Error("no rows");
+    if (!el.querySelector(`[data-node="${items.at(-1)?.id ?? ""}"]`)) throw new Error("no rows");
   });
   return { el, ui: within(el) };
 }
@@ -108,5 +114,28 @@ describe("The Files frame", () => {
     expect(said(row(el, SCAN.id).querySelector(".under"))).toMatch(/^Jul 14 · 4\.8 MB$/);
     expect(said(row(el, PHOTOS.id).querySelector(".under"))).toBe("Jul 14");
     expect(await axeViolations(el)).toEqual([]);
+  });
+
+  it("sorts_from_more_on_a_phone_and_reverses_the_current_one", async () => {
+    const { el, ui } = await open(390);
+    const sorting = () => menuItems(el, "More").filter((label) => label.startsWith("Sort by"));
+    const pressed = () => said(ui.getByRole("button", { name: /^Sort by /, pressed: true }));
+    expect(sorting()).toEqual(["Sort by name ascending", "Sort by date modified", "Sort by size"]);
+
+    fireEvent.click(ui.getByRole("menuitem", { name: /^Sort by size/, hidden: true }));
+    await waitFor(() => {
+      expect(sorting()).toContain("Sort by size ascending");
+    });
+    expect(pressed()).toBe("Size");
+    fireEvent.click(ui.getByRole("menuitem", { name: /^Sort by size/, hidden: true }));
+    await waitFor(() => {
+      expect(sorting()).toContain("Sort by size descending");
+    });
+  });
+
+  it("gives_the_year_of_a_date_from_an_earlier_one", async () => {
+    const { el } = await open(390, [OLD]);
+
+    expect(said(row(el, OLD.id).querySelector(".under"))).toMatch(/^Jul 14, 2025 · /);
   });
 });

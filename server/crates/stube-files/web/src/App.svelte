@@ -1414,6 +1414,11 @@
   ]);
   /** The one file "Open with" acts on. */
   const opened = $derived(focus?.kind === "file" ? focus : null);
+  const SORTS: readonly [SortKey, string][] = [
+    ["name", "Sort by name"],
+    ["modified", "Sort by date modified"],
+    ["size", "Sort by size"],
+  ];
   const moreItems = $derived<MenuItem[]>([
     ...(alone ? places : []).map((place) => ({
       id: `place-${place.key}`,
@@ -1432,6 +1437,18 @@
         show(mode === "list" ? "grid" : "list");
       },
     },
+    ...(view.kind === "folder"
+      ? SORTS.map(([key, label]) => ({
+          id: `sort-${key}`,
+          label,
+          ...(key === sort
+            ? { icon: "check" as const, hint: descending ? "descending" : "ascending" }
+            : {}),
+          onselect: () => {
+            onsort(key);
+          },
+        }))
+      : []),
     ...(view.kind === "place"
       ? []
       : [
@@ -1717,6 +1734,7 @@
           onlongpress={longPressed}
           {formats}
           showHidden={settings.show_hidden}
+          sortInMenu
         />
       {/if}
     </div>

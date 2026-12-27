@@ -19,6 +19,7 @@
     onlongpress,
     formats,
     showHidden = false,
+    sortInMenu = false,
     attach,
     emptyHint = "Files you add here appear in this list.",
   }: {
@@ -47,6 +48,8 @@
     formats: Formats;
     /** Whether hidden entries count in what a folder holds. */
     showHidden?: boolean;
+    /** A narrow list has a menu to sort by, so its header shows the active sort alone. */
+    sortInMenu?: boolean;
     /** Runs for each row's element, e.g. to make it draggable; a returned function cleans up. */
     attach?: ((el: HTMLElement, item: FileNode) => unknown) | undefined;
     /** Below "This folder is empty". */
@@ -160,7 +163,7 @@
 >
   {#if view === "list"}
     {#if items.length > 0}
-      <div class="header" role="presentation">
+      <div class="header" class:in-menu={sortInMenu} role="presentation">
         {#each COLUMNS as [key, name] (key)}
           <button
             type="button"
@@ -395,15 +398,19 @@
   /* A narrow list is one column, the date and size under the name. */
   @container items (inline-size < 560px) {
     .header {
-      grid-template-columns: minmax(0, 1fr) 5rem;
+      display: flex;
+    }
+
+    /* Where More sorts, the header only names the active sort. */
+    .header.in-menu .column:not([aria-pressed="true"]) {
+      display: none;
     }
 
     .row {
       grid-template-columns: minmax(0, 1fr);
     }
 
-    /* The header keeps Size to sort by. */
-    .modified,
+    .row .modified,
     .row .size {
       display: none;
     }
