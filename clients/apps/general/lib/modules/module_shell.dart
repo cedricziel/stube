@@ -730,6 +730,21 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _photosPath(url) == '/asset/${item.id}') {
         return 'Photos';
       }
+      if (item.type_ == 'photos/album' &&
+          _photosPath(url) == '/album/${item.id}') {
+        return 'Photos · Album';
+      }
+      final kind = switch (item.type_) {
+        'music/track' => 'Track',
+        'music/album' => 'Album',
+        'music/artist' => 'Artist',
+        _ => null,
+      };
+      if (kind != null &&
+          _hostsMusic &&
+          musicObjectPath(item.id) == '/${kind.toLowerCase()}/${item.id}') {
+        return 'Music · $kind';
+      }
       return null;
     }
 
@@ -750,13 +765,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         source: source,
         open: (item, fresh) async {
           bool active() => current() && fresh();
-          if (!active()) return false;
-          switch (source(item)) {
-            case 'Photos':
+          if (!active() || source(item) == null) return false;
+          switch (item.type_.split('/').first) {
+            case 'photos':
               navigator.pop();
-              _showPhotos('/asset/${item.id}');
+              _showPhotos(_photosPath(address(item))!);
               return true;
-            case 'Files':
+            case 'music':
+              // The bundle reads the item anew and says when it can't.
+              navigator.pop();
+              unawaited(_showWebRoute('music', musicObjectPath(item.id)!));
+              return true;
+            default:
               final error = await _filesLinkOpener(
                 isCurrent: active,
                 showRoute: _showFilesRoute,
@@ -764,8 +784,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               if (error != null || !active()) return false;
               navigator.pop();
               return true;
-            default:
-              return false;
           }
         },
       ),

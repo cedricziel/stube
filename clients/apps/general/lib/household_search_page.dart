@@ -23,7 +23,8 @@ class HouseholdSearchPage extends StatefulWidget {
   final Future<SearchResponse> Function(String, String?, bool Function())
   search;
 
-  /// The local viewer name, or null for unsupported objects.
+  /// The row's label, starting with the local viewer's name, or null for
+  /// objects Hub cannot open.
   final String? Function(SearchItem) source;
 
   /// Opens a verified object and closes this page on success.
@@ -146,7 +147,11 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
           StubeValueTile(
             title: item.title,
             value: source,
-            icon: source == 'Files' ? 'file' : 'photos',
+            icon: switch (source.split(' ').first) {
+              'Files' => 'file',
+              'Music' => 'music',
+              _ => 'photos',
+            },
             onTap: _opening ? null : () => unawaited(_open(item)),
           ),
     ];
@@ -183,12 +188,16 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
             if (_problem case final problem?)
               StubeProblemView(problem: problem, onRetry: _search),
             ...rows,
+            if (rows.length < (_page?.items.length ?? 0))
+              const StubeMessageBlock.info(
+                message: "Some results can't be opened in Hub.",
+              ),
             if (_page?.nextCursor case final cursor?)
               TextButton(
                 onPressed: _opening ? null : () => unawaited(_search(cursor)),
                 child: const Text('Next results'),
               )
-            else if (_page != null && rows.isEmpty)
+            else if (_page?.items.isEmpty ?? false)
               const StubeEmptyState(icon: 'search', title: 'No matches'),
           ],
         ),
