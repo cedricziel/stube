@@ -516,13 +516,21 @@ export async function listOpeners(
   );
 }
 
+const archivePath = (id: string): string =>
+  `${BASE}/folders/${pathId(id)}/archive`;
+
+/** Same-origin URL the browser downloads a folder's ZIP from. */
+export function folderArchiveUrl(api: ApiAccess, id: string): string {
+  return api.mediaUrl(archivePath(id));
+}
+
 /** A folder's visible subtree as one ZIP (files design D7). */
 export function folderArchive(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
 ): Promise<Response> {
-  return send(api, `${BASE}/folders/${pathId(id)}/archive`, {
+  return send(api, archivePath(id), {
     headers: { accept: "application/zip" },
     signal,
   });

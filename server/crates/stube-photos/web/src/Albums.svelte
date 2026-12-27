@@ -9,6 +9,8 @@
     albumPath,
     ALBUMS_PATH,
     listAlbums,
+    listEvery,
+    LIST_PAGE,
     listShared,
     MY_ALBUMS,
     newLabel,
@@ -20,6 +22,7 @@
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
+  import NewCount from "./NewCount.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
@@ -106,6 +109,31 @@
   });
   let sharedProblem: ProblemError | null = $state(null);
   let sharedReading: Promise<unknown> = Promise.resolve();
+  /** Every album of the member, for the switch's number: the list on screen holds only some. */
+  let mine: { items: readonly AlbumSummary[]; sentAt: number } = $state.raw({ items: [], sentAt: 0 });
+  /** An album of their own, against the read that listed it last. */
+  const ownMarker = (album: AlbumSummary, readAt: number): string | null =>
+    (seenAt.get(album.id) ?? 0) > readAt ? null : newLabel(album);
+  const newMineCount = $derived.by(() => {
+    const marks = new SvelteMap(mine.items.map((album) => [album.id, ownMarker(album, mine.sentAt)]));
+    for (const album of items) {
+      const readAt = seen[album.id]?.readAt ?? 0;
+      if (!marks.has(album.id) || readAt >= mine.sentAt) marks.set(album.id, ownMarker(album, readAt));
+    }
+    return [...marks.values()].filter((mark) => mark !== null).length;
+  });
+  /** A failure keeps the last number: the list itself says what is wrong. */
+  async function readMine(): Promise<boolean> {
+    const sentAt = stamp();
+    try {
+      const found = await listEvery(api, controller.signal, "owned", LIST_PAGE);
+      if (sentAt > mine.sentAt) mine = { items: found, sentAt };
+      return true;
+    } catch {
+      return controller.signal.aborted;
+    }
+  }
+
   const sharedMarker = (album: AlbumSummary): string | null =>
     (seenAt.get(album.id) ?? 0) > shared.sentAt ? null : newLabel(album);
   const newSharedCount = $derived(
@@ -115,11 +143,12 @@
   /** Reads what the list on screen shows again, for what others did meanwhile. */
   async function check(): Promise<boolean> {
     if (route.kind !== "list" || listing === "left") return true;
-    const [own, others] = await Promise.all([
+    const [own, all, others] = await Promise.all([
       listing === "mine" ? refreshOwn() : true,
+      readMine(),
       readShared(),
     ]);
-    return own && others;
+    return own && all && others;
   }
 
   /**
@@ -223,6 +252,7 @@
       return;
     }
     untrack(refreshShared);
+    void untrack(readMine);
     if (!listStarted) {
       listStarted = true;
       if (householdOwner) void loadLeftBehind();
@@ -645,7 +675,10 @@
       onclick={() => {
         chosen = true;
         listing = "mine";
-      }}>{MY_ALBUMS}</Button
+        void readMine();
+        void refreshOwn();
+      }}
+      >{MY_ALBUMS}<NewCount count={newMineCount} /></Button
     >
     <Button
       variant={listing === "shared" ? "secondary" : "quiet"}
@@ -655,8 +688,7 @@
         listing = "shared";
         refreshShared();
       }}
-      >{SHARED_WITH_ME}{#if newSharedCount > 0}
-        <span class="new">{newSharedCount}<span class="spoken"> new</span></span>{/if}</Button
+      >{SHARED_WITH_ME}<NewCount count={newSharedCount} /></Button
     >
   </div>
   {#if phones && phonesFirst}<div class="phones">{@render phones()}</div>{/if}
@@ -703,7 +735,7 @@
             ? "Updating count…"
             : ownCaption(album)}
       marker={(album: AlbumSummary) =>
-        (seenAt.get(album.id) ?? 0) > (seen[album.id]?.readAt ?? 0) ? null : newLabel(album)}
+        ownMarker(album, seen[album.id]?.readAt ?? 0)}
     />
     {#if more === "error" && moreProblem}
       <p class="more-problem">{moreProblem.title}</p>
@@ -762,23 +794,19 @@
   .phones :global(.line) {
     padding-inline: 0;
   }
+  /* A label and its number stay on one line; on a phone the buttons give up padding to fit. */
   .switch {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
   }
-  .new {
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-full);
-    background: var(--accent);
-    color: var(--on-accent);
-    font: var(--type-meta);
-    letter-spacing: var(--type-meta-tracking);
-  }
-  .spoken {
-    position: absolute;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .switch :global(button) {
     white-space: nowrap;
+  }
+  @media (max-width: 480px) {
+    .switch :global(button) {
+      padding-inline: var(--space-2);
+    }
   }
   .heading {
     margin: 0;

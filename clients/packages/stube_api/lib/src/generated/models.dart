@@ -2693,27 +2693,36 @@ class PhotosAlbum {
 
 /// One page of the photos of an album.
 class PhotosAlbumAssetPage {
-  const PhotosAlbumAssetPage({required this.items, this.nextCursor});
+  const PhotosAlbumAssetPage({
+    required this.items,
+    this.nextCursor,
+    this.totals,
+  });
 
-  factory PhotosAlbumAssetPage.fromJson(Map<String, dynamic> json) =>
-      PhotosAlbumAssetPage(
-        items: (json['items'] as List<dynamic>)
-            .map(
-              (item) => PhotosTimelineBucketItem.fromJson(
-                item as Map<String, dynamic>,
-              ),
-            )
-            .toList(),
-        nextCursor: json['next_cursor'] == null
-            ? null
-            : json['next_cursor'] as String,
-      );
+  factory PhotosAlbumAssetPage.fromJson(
+    Map<String, dynamic> json,
+  ) => PhotosAlbumAssetPage(
+    items: (json['items'] as List<dynamic>)
+        .map(
+          (item) =>
+              PhotosTimelineBucketItem.fromJson(item as Map<String, dynamic>),
+        )
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+    totals: json['totals'] == null
+        ? null
+        : PhotosAlbumTotals.fromJson(json['totals'] as Map<String, dynamic>),
+  );
 
   final List<PhotosTimelineBucketItem> items;
   final String? nextCursor;
+  final PhotosAlbumTotals? totals;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+    if (totals != null) 'totals': totals!.toJson(),
   };
 }
 
@@ -2858,6 +2867,39 @@ class PhotosAlbumSummary {
     'shared': shared,
     'title': title,
     'updated_at': updatedAt.toUtc().toIso8601String(),
+  };
+}
+
+/// What an album's list shows its caller, over all of its pages.
+class PhotosAlbumTotals {
+  const PhotosAlbumTotals({
+    this.firstTaken,
+    this.lastTaken,
+    required this.photos,
+    required this.videos,
+  });
+
+  factory PhotosAlbumTotals.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumTotals(
+        firstTaken: json['first_taken'] == null
+            ? null
+            : json['first_taken'] as String,
+        lastTaken: json['last_taken'] == null
+            ? null
+            : json['last_taken'] as String,
+        photos: json['photos'] as int,
+        videos: json['videos'] as int,
+      );
+
+  final String? firstTaken;
+  final String? lastTaken;
+  final int photos;
+  final int videos;
+  Map<String, dynamic> toJson() => {
+    if (firstTaken != null) 'first_taken': firstTaken!,
+    if (lastTaken != null) 'last_taken': lastTaken!,
+    'photos': photos,
+    'videos': videos,
   };
 }
 

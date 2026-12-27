@@ -273,6 +273,20 @@ The details panel SHALL show a node's shares and links and let users with `share
 - **WHEN** a member without `share` opens the details of a file in a shared space
 - **THEN** the panel shows existing shares read-only and offers no create action
 
+### Requirement: Download a folder
+
+Where the bundle offers a folder as a ZIP to a signed-in member, the browser's own download SHALL fetch it from `GET /folders/{id}/archive`, so the page holds none of the archive and the browser shows its progress. Before it starts that download, the bundle SHALL ask the route and drop the answer at its headers; a refusal SHALL be said in the window with its reason and start nothing. A link-mode window SHALL keep reading the ZIP through `ctx.api.fetch`, which carries its token.
+
+#### Scenario: A large folder
+
+- **WHEN** a member downloads a folder of 1 GB as a ZIP
+- **THEN** the browser saves it itself and the page's memory does not grow with the folder
+
+#### Scenario: Refused before it starts
+
+- **WHEN** the folder was removed, access was revoked, the session ended or the request is rate limited
+- **THEN** the window says the folder could not be downloaded and why, and no download starts
+
 ### Requirement: Copy a signed-in link
 
 The details panel of a signed-in member's selected file or folder (the open folder when nothing is selected), also on a phone through the item's actions, SHALL offer "Copy link" for its canonical address, `<origin>/app/files/{folder|file}/<global id>`, built from the window's origin, `basePath` and the module's routes. The link SHALL carry no query, fragment or credential, and the panel says it shares nothing. A link-mode window SHALL offer none.
