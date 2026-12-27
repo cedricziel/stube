@@ -25,6 +25,7 @@ pub fn manifest() -> Manifest {
             Capability::Scratch,
             Capability::Activity,
             Capability::Search,
+            Capability::Thumbnails,
         ])
         .default_enabled(true)
         .secret_keys(&[])
@@ -67,6 +68,7 @@ mod tests {
                 Capability::Scratch,
                 Capability::Activity,
                 Capability::Search,
+                Capability::Thumbnails,
             ]
         );
     }

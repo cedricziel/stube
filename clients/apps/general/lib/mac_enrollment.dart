@@ -1,0 +1,278 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/services.dart';
+import 'package:stube_core/desktop_folder.dart';
+
+/// The only descriptions that can leave the Mac.
+enum MacLabel {
+  /// Home Mac.
+  home,
+
+  /// Work Mac.
+  work,
+
+  /// Travel Mac.
+  travel,
+
+  /// Shared Mac.
+  shared,
+
+  /// Other Mac.
+  other,
+}
+
+/// A retry sends only these fields, never the local directory or account.
+typedef MacRegistration = ({
+  String folder,
+  String id,
+  MacLabel label,
+  String key,
+});
+
+/// Private state retained independently of the native binding after Stop.
+final class MacPairing {
+  MacPairing._(
+    this.binding,
+    this.id,
+    this.label,
+    this._key,
+    this._registered,
+    this.acknowledgementKey,
+  );
+
+  /// Original folder, destination and directory identity.
+  final Map<String, String> binding;
+
+  /// Full pairing ID, including on retries.
+  final String id;
+
+  /// The preset chosen at opt-in, retained after confirmation.
+  final MacLabel label;
+  final String _key;
+  final bool _registered;
+
+  /// A local stop has begun. Never resume transfers for this pairing.
+  bool get stopRequested => acknowledgementKey != null;
+
+  /// Reserved on local Stop. Use only after verified detach and registration.
+  final String? acknowledgementKey;
+
+  /// Short display code from the random tail, never used to address requests.
+  String get code => id.substring(30).toUpperCase();
+
+  /// Absent once the original registration has been confirmed.
+  MacRegistration? get registration => _registered
+      ? null
+      : (folder: binding['folder']!, id: id, label: label, key: _key);
+}
+
+/// Call under MacFolder's per-account and household lock. No product caller
+/// until transfer checks and detach recovery are available.
+final class MacEnrollment {
+  /// [scope] is the same account and household digest as the native channel.
+  MacEnrollment(Directory storage, this.scope)
+    : _directory = Directory('${storage.path}/pairings-${_hash(scope)}');
+
+  /// Native binding namespace.
+  final String scope;
+  final Directory _directory;
+  static const _channel = MethodChannel('dev.stube.general/offline');
+  static String _hash(String data) => digest(utf8.encode(data));
+  static StateError _blocked() => StateError('Mac enrollment needs recovery');
+
+  // The destination is newly allocated by native create. A changed folder or
+  // directory inode at the same destination must hit the old record and fail.
+  File _file(String name) => File('${_directory.path}/${_hash(name)}.json');
+
+  /// Only a binding without either half of enrollment is legacy.
+  MacPairing? read(Map<String, String> native) {
+    final name = native['name'];
+    if (name == null || name.isEmpty) throw _blocked();
+    final file = _file(name);
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) ==
+            FileSystemEntityType.notFound &&
+        !native.containsKey('controlled') &&
+        !native.containsKey('pairing')) {
+      return null;
+    }
+    final saved = _load(file);
+    if (native['controlled'] != '1' ||
+        saved.id != native['pairing'] ||
+        saved.binding.entries.any((e) => native[e.key] != e.value)) {
+      throw _blocked();
+    }
+    return saved;
+  }
+
+  /// Persist intent first. A failed native mark leaves a blocked partial opt-in.
+  Future<MacPairing> enroll(Map<String, String> native, MacLabel label) async {
+    if (read(native) != null) throw _blocked();
+    final binding = Map<String, String>.unmodifiable({
+      for (final key in ['folder', 'name', 'identity'])
+        key: native[key] ?? (throw _blocked()),
+    });
+    if (binding.values.any((v) => v.isEmpty)) throw _blocked();
+    final saved = MacPairing._(binding, _uuid(), label, _uuid(), false, null);
+    _save(saved);
+    final marked = await _channel.invokeMapMethod<String, String>(
+      'markControlled',
+      {
+        'scope': scope,
+        'folder': binding['folder'],
+        'destination': binding['name'],
+        'identity': binding['identity'],
+        'pairing': saved.id,
+      },
+    );
+    if (marked == null || marked['pairing'] != saved.id) throw _blocked();
+    return read(marked) ?? (throw _blocked());
+  }
+
+  /// Preserve the original registration before local recovery or offline detach.
+  void beginStop(Map<String, String> native) {
+    final saved = read(native) ?? (throw _blocked());
+    _save(saved, stopping: true);
+  }
+
+  /// Count damaged records separately so unrelated stops can still drain.
+  /// A pending stop alone never proves detach.
+  ({List<MacPairing> pending, int needsRecovery}) stopping() {
+    final pending = <MacPairing>[];
+    var needsRecovery = 0;
+    if (_directory.existsSync()) {
+      for (final file
+          in _directory.listSync(followLinks: false).whereType<File>()) {
+        if (!file.path.endsWith('.json')) continue;
+        try {
+          final saved = _load(file);
+          if (saved.stopRequested) pending.add(saved);
+        } on StateError {
+          needsRecovery++;
+        }
+      }
+    }
+    return (pending: pending, needsRecovery: needsRecovery);
+  }
+
+  /// Resolve uncertain delivery before acknowledgement. A successful response
+  /// settles registration only, never permission to transfer or proof of stop.
+  Future<void> settle(
+    MacPairing saved,
+    Future<void> Function(MacRegistration) send,
+  ) async {
+    final file = _file(saved.binding['name']!);
+    MacPairing current() {
+      final value = _load(file);
+      if (value.id != saved.id || value._key != saved._key) throw _blocked();
+      return value;
+    }
+
+    var value = current();
+    if (value.registration == null) return;
+    if (!value.stopRequested) {
+      final native = await _channel.invokeMapMethod<String, String>('current', {
+        'scope': scope,
+      });
+      if (native == null || read(native)?.id != saved.id) throw _blocked();
+      // Preferences can outlive a directory renamed or replaced in Finder.
+      await _channel.invokeMethod<void>('verify', {
+        'scope': scope,
+        'folder': value.binding['folder'],
+        'destination': value.binding['name'],
+      });
+      value = current();
+    }
+    final request = value.registration;
+    if (request == null) return;
+    await send(request);
+    _save(current(), registered: true);
+  }
+
+  void _save(
+    MacPairing value, {
+    bool registered = false,
+    bool stopping = false,
+  }) {
+    final data = jsonEncode([
+      scope,
+      value.binding,
+      value.id,
+      value.label.name,
+      value._key,
+      registered || value._registered,
+      value.acknowledgementKey ?? (stopping ? _uuid() : null),
+    ]);
+    final file = _file(value.binding['name']!);
+    _directory.createSync(recursive: true);
+    File('${file.path}.tmp')
+      ..writeAsStringSync(jsonEncode([data, _hash(data)]), flush: true)
+      ..renameSync(file.path);
+  }
+
+  MacPairing _load(File file) {
+    try {
+      if (jsonDecode(file.readAsStringSync())
+          case [final String data, final String checksum]
+          when checksum == _hash(data)) {
+        if (jsonDecode(data)
+            case [
+              final String owner,
+              {
+                'folder': final String folder,
+                'name': final String name,
+                'identity': final String identity,
+              },
+              final String id,
+              final String label,
+              final String key,
+              final bool registered,
+              final String? ack,
+            ]
+            when owner == scope &&
+                _file(name).path == file.path &&
+                _valid.hasMatch(id) &&
+                _valid.hasMatch(key) &&
+                (ack == null || (ack != key && _valid.hasMatch(ack))) &&
+                folder.isNotEmpty &&
+                identity.isNotEmpty) {
+          return MacPairing._(
+            Map.unmodifiable({
+              'name': name,
+              'folder': folder,
+              'identity': identity,
+            }),
+            id,
+            MacLabel.values.byName(label),
+            key,
+            registered,
+            ack,
+          );
+        }
+      }
+    } on FileSystemException {
+      throw _blocked();
+    } on FormatException {
+      throw _blocked();
+    } on ArgumentError {
+      throw _blocked();
+    }
+    throw _blocked();
+  }
+
+  static final _valid = RegExp(
+    r'^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$',
+  );
+
+  static String _uuid() {
+    final random = Random.secure();
+    String hex(int n) =>
+        List.generate(n, (_) => random.nextInt(16).toRadixString(16)).join();
+    final time = DateTime.now().millisecondsSinceEpoch
+        .toRadixString(16)
+        .padLeft(12, '0');
+    final variant = (8 + random.nextInt(4)).toRadixString(16);
+    return '${time.substring(0, 8)}-${time.substring(8)}-7${hex(3)}-$variant${hex(3)}-${hex(12)}';
+  }
+}

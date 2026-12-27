@@ -52,6 +52,7 @@ mod summaries;
 pub mod surface;
 #[cfg(test)]
 mod test_support;
+mod thumbnails;
 pub mod timeline;
 
 use std::sync::{Arc, OnceLock};
@@ -89,6 +90,7 @@ impl Module for Photos {
             contributions.add(tool);
         }
         ingest::contribute(contributions, self.0.clone());
+        thumbnails::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         identify::contribute(contributions, self.0.clone());
         for tool in albums_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {

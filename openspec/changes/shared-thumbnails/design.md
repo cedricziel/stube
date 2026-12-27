@@ -60,7 +60,7 @@ One queue serves everybody, one preview at a time, so a member can notice that t
 
 Photos offers its `thumb` for the exact Files file the asset came from, with its grant for that file as proof. Where several files stand behind one asset, it offers only for those it holds a grant for.
 
-New imports: after `photos.derive` stores a picture's `thumb`, Photos offers it. Old ones: a household job reads assets in batches of 200 and offers each `thumb` whose blob is there; a missing one is skipped, not recorded. It only inserts, continues from its cursor after an interruption, and the server serves requests while it runs. Videos are left out. Photos' rows, blobs and routes do not change.
+New imports: after `photos.derive` stores a picture's `thumb`, Photos offers it. Old ones: a backfill lane goes once over each household's file snapshots and queues one low-priority `photos.hand-over` job per ready picture, which offers the `thumb` if its blob is there; a missing one is skipped, not recorded. It only inserts, the lane and the queue resume after an interruption, and the server serves requests while they run. No cursor or progress table is added, as with Photos' other recoveries. Videos are left out. Photos' rows, blobs and routes do not change.
 
 ## D9. Portability
 
