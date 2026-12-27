@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -16,8 +17,7 @@ const _readAt = '2026-03-04T05:06:07.000Z';
 const _png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
 
-String _id(int n) =>
-    'stube:photos:album:00000000-0000-7000-8000-00000000000$n';
+String _id(int n) => 'stube:photos:album:00000000-0000-7000-8000-00000000000$n';
 
 /// The server with albums of Bea's own, as [albums] describes them.
 class _Home {
@@ -34,15 +34,27 @@ class _Home {
   bool assetsFail = false;
   bool seenFails = false;
   bool empty = false;
+  bool listFails = false;
+
+  /// One album to a page, to prove that every page counts.
+  bool paged = false;
 
   late final http.Client client = MockClient((request) async {
     final path = request.url.path;
     requests.add('${request.method} $path');
     if (path == '/api/photos/v1/albums') {
-      return _page([
-        if (request.url.queryParameters['filter'] == 'owned')
-          for (final (i, title) in albums.keys.indexed) _summary(i, title),
-      ]);
+      if (listFails) return _problem(503);
+      final shared = request.url.queryParameters['filter'] == 'shared';
+      final mine = [
+        for (final (i, title) in albums.keys.indexed)
+          if (title.startsWith('Theirs') == shared) _summary(i, title),
+      ];
+      if (!paged) return _page(mine);
+      final at = int.parse(request.url.queryParameters['cursor'] ?? '0');
+      return _json({
+        'items': mine.skip(at).take(1).toList(),
+        'next_cursor': at + 1 < mine.length ? '${at + 1}' : null,
+      });
     }
     if (path.contains('/thumbnail/')) {
       return http.Response.bytes(base64Decode(_png), 200);
@@ -130,10 +142,22 @@ void main() {
     }
   }
 
+  Future<PhotosNewAlbums> counts(WidgetTester tester, _Home home) async {
+    final counts = PhotosNewAlbums(
+      session: await albumSession(tester, accountId: _me, locks: locks),
+      httpClient: home.client,
+      isCurrent: () => true,
+    )..start();
+    addTearDown(counts.dispose);
+    await settle(tester);
+    return counts;
+  }
+
   Future<void> show(
     WidgetTester tester,
     _Home home, {
     List<String>? add,
+    PhotosNewAlbums? newAlbums,
   }) async {
     final session = await albumSession(tester, accountId: _me, locks: locks);
     await tester.pumpWidget(
@@ -143,6 +167,7 @@ void main() {
           body: SingleChildScrollView(
             child: OwnerAlbumsSection(
               addAssetIds: add,
+              newAlbums: newAlbums,
               session: session,
               httpClient: NoHouseholdOwner(home.client),
               isSessionActive: (_) => true,
@@ -173,7 +198,7 @@ void main() {
     final semantics = tester.ensureSemantics();
     final home = _Home({
       'Lake': {'new_count': 3},
-      'Theirs hills': {'never_opened': true, 'new_count': 0},
+      'Hills': {'never_opened': true, 'new_count': 0},
       'Sea': {'new_count': 100},
       'Quiet': {'new_count': 0},
       'Old server': {},
@@ -289,5 +314,101 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('every_page_of_both_lists_is_counted', (tester) async {
+    final home = _Home({
+      'Lake': {'new_count': 3},
+      'Quiet': {},
+      'Sea': {'new_count': 1},
+      'Theirs hills': {'never_opened': true},
+    })..paged = true;
+
+    final found = await counts(tester, home);
+
+    expect(found.count(shared: false), 2);
+    expect(found.count(shared: true), 1);
+    expect(found.value, 3);
+  });
+
+  testWidgets('the_switches_count_albums_and_a_seen_one_leaves', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final home = _Home({
+      'Lake': {'new_count': 3},
+      'Sea': {'new_count': 1},
+      'Theirs hills': {'never_opened': true},
+    });
+    final found = await counts(tester, home);
+    await show(tester, home, newAlbums: found);
+
+    expect(find.bySemanticsLabel(RegExp(r'My albums\n2 new')), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'Shared with me\n1 new')),
+      findsOneWidget,
+    );
+
+    // The list the server sends next still says new: it has not heard yet.
+    await openAndReturn(tester, 'Lake');
+
+    expect(find.bySemanticsLabel(RegExp(r'My albums\n1 new')), findsOneWidget);
+    expect(found.value, 2);
+    semantics.dispose();
+  });
+
+  testWidgets('counts_stay_when_reading_them_fails_and_update_on_resume', (
+    tester,
+  ) async {
+    final home = _Home({
+      'Lake': {'new_count': 3},
+    });
+    final found = await counts(tester, home);
+
+    home.listFails = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    expect(found.value, 1);
+
+    home.listFails = false;
+    home.albums['Lake'] = {'new_count': 0};
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    expect(found.value, 0);
+  });
+
+  testWidgets('the_albums_tab_says_how_many_are_new', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final count = ValueNotifier(0);
+    addTearDown(count.dispose);
+    for (final width in [390.0, 900.0]) {
+      tester.view
+        ..physicalSize = Size(width, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosLibraryNavigation(
+            library: const SizedBox(),
+            albums: const SizedBox(),
+            accountName: 'Bea',
+            onAccount: () {},
+            newAlbums: count,
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(find.bySemanticsLabel(RegExp(r'\d new')), findsNothing);
+
+      count.value = 2;
+      await settle(tester);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('2 new')), findsOneWidget);
+      count.value = 0;
+    }
+    semantics.dispose();
   });
 }

@@ -39,3 +39,27 @@ class PhotosNewMark extends StatelessWidget {
     );
   }
 }
+
+/// How many albums have something new, on a switch or a button; nothing when
+/// none has. A screen reader hears "2 new".
+class PhotosNewCount extends StatelessWidget {
+  /// Creates the count.
+  const PhotosNewCount(this.count, {super.key});
+
+  /// How many albums.
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count < 1) return const SizedBox.shrink();
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: tokens.space2),
+      child: Semantics(
+        label: '$count new',
+        excludeSemantics: true,
+        child: PhotosNewMark('$count'),
+      ),
+    );
+  }
+}

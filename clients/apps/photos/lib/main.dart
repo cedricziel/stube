@@ -73,6 +73,7 @@ class StubeApp extends StatefulWidget {
     this.storedServerGone,
     this.now,
     this.libraryContentBuilder,
+    this.countNewAlbums = true,
     this.openBackupLedger,
     this.openPillLedger,
     this.backupBuilder,
@@ -149,6 +150,10 @@ class StubeApp extends StatefulWidget {
 
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
+
+  /// Whether the Albums tab counts albums with something new. Tests that time the token
+  /// requests of something else turn it off.
+  final bool countNewAlbums;
 
   /// Optional signed-in Library content; production leaves it unset until loaded content exists.
   final Widget Function(AccountSession session)? libraryContentBuilder;
@@ -244,6 +249,7 @@ class _StubeAppState extends State<StubeApp> {
         storedServerGone: widget.storedServerGone,
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,
+        countNewAlbums: widget.countNewAlbums,
         openBackupLedger: widget.openBackupLedger,
         openPillLedger: widget.openPillLedger,
         backupBuilder: widget.backupBuilder,

@@ -3160,7 +3160,7 @@ Future<void> _start(
 }) async {
   await tester.pumpWidget(
     StubeApp(
-      httpClient: NoHouseholdOwner(client),
+      httpClient: NoNewCounts(NoHouseholdOwner(client)),
       browser: browser,
       selectionLog: selectionLog,
       openStorage: fixture.phone.open,

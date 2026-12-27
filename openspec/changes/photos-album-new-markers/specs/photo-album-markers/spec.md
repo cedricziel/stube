@@ -132,9 +132,27 @@ On the web an album's tile and its sidebar row, for the member's own albums as f
 - **WHEN** the member saw the album's photos
 - **THEN** its row and the counts no longer include it
 
-### Requirement: The apps say what is new on an album
+### Requirement: The apps say what is new wherever albums are reached
 
-In the Photos app and Hub an album's tile, for the member's own albums as for shared ones, SHALL say "New" or how many photos are new, as part of its accessible name. Choosing an album to add to SHALL show no mark. The app SHALL mark an album seen, with the time it read the album before its photos, only once the photos are shown, and SHALL keep the mark when loading them or marking fails. With a server that does not say what is new, it SHALL show no mark and send nothing.
+In the Photos app and Hub an album's tile, for the member's own albums as for shared ones, SHALL say "New" or how many photos are new, as part of its accessible name. Choosing an album to add to SHALL show no mark. With a server that does not say what is new, it SHALL show no mark.
+
+#### Scenario: A tile
+
+- **WHEN** another person added three photos to an album the member sees
+- **THEN** its tile says "3 new"
+
+### Requirement: The apps count the albums with something new
+
+The "My albums" and "Shared with me" switches SHALL say how many of their albums have something new, and the Photos app's Albums destination and Hub's Albums button how many albums have, counting every page of both lists. The counts SHALL be read when the app opens, when it comes back and when an album list is read, and a failed read SHALL keep the last counts.
+
+#### Scenario: On the Library
+
+- **WHEN** one own and one shared album have something new and the member is on the Library
+- **THEN** the Albums entry says 2 new
+
+### Requirement: The apps mark an album seen
+
+The app SHALL mark an album seen, with the time it read the album before its photos, only once the photos are shown, and SHALL keep the mark when loading them or marking fails. With a server that does not say what is new, it SHALL send nothing.
 
 #### Scenario: Seen in the app
 

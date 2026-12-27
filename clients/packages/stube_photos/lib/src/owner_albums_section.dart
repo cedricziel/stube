@@ -20,6 +20,7 @@ import 'photos_choice_pills.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
 import 'photos_new_album_action.dart';
+import 'photos_new_albums.dart';
 import 'photos_new_mark.dart';
 import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
@@ -44,6 +45,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.addsVideo = false,
     this.pickerBack,
     this.openAlbumId,
+    this.newAlbums,
     this.reviewSuggestions = false,
     this.findRequests,
     this.copies,
@@ -89,6 +91,10 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
+
+  /// Counts the albums with something new, for the two switches; this section
+  /// tells it when it read the list or saw an album. The host owns it.
+  final PhotosNewAlbums? newAlbums;
 
   /// Enables explicit assistant review in Apple Hub's Albums list.
   final bool reviewSuggestions;
@@ -753,6 +759,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _loadingMore = false;
     });
     if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
+    if (replace && widget.addAssetIds == null) {
+      unawaited(widget.newAlbums?.refresh());
+    }
     if (replace && widget.addAssetIds != null) {
       unawaited(_loadTargets());
     }
@@ -1602,6 +1611,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       : albumNewMark(album);
 
   void _sawAlbum(String id) {
+    widget.newAlbums?.saw(id);
     if (mounted) setState(() => _seen[id] = _listReads);
   }
 
@@ -1943,14 +1953,20 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PhotosChoicePills<bool>(
-          key: const PageStorageKey('photos-album-lists'),
-          choices: const [false, true],
-          selected: _shared,
-          label: (shared) => shared ? 'Shared with me' : 'My albums',
-          onSelected: _busy || remaining != null
-              ? null
-              : (shared) => _showList(shared: shared),
+        ListenableBuilder(
+          listenable: widget.newAlbums ?? const AlwaysStoppedAnimation(0),
+          builder: (context, _) => PhotosChoicePills<bool>(
+            key: const PageStorageKey('photos-album-lists'),
+            choices: const [false, true],
+            selected: _shared,
+            label: (shared) => shared ? 'Shared with me' : 'My albums',
+            onSelected: _busy || remaining != null
+                ? null
+                : (shared) => _showList(shared: shared),
+            newCount: widget.addAssetIds != null
+                ? null
+                : (shared) => widget.newAlbums?.count(shared: shared) ?? 0,
+          ),
         ),
         if (widget.reviewSuggestions)
           TextButton(
