@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 describe("The Files frame on a phone", () => {
-  it.each([320, 390])("fits_%i_px_with_the_date_and_size_under_the_name", async (width) => {
+  it.each([320, 390, 520])("fits_%i_px_with_the_date_and_size_under_the_name", async (width) => {
     await page.viewport(width, 844);
     const el = document.createElement("div");
     el.style.height = "600px";

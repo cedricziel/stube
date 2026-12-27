@@ -389,7 +389,7 @@
   }
 
   /* A narrow list is one column, the date and size under the name. */
-  @container items (inline-size < 480px) {
+  @container items (inline-size < 560px) {
     .header {
       display: flex;
     }
