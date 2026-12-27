@@ -43,6 +43,7 @@ cargo build --locked -p stube-photos-sandbox
 cp target/debug/stube-photos-sandbox "$OUT/stube-photos-sandbox"
 build_test photos -p stube-photos --lib
 build_test pdf_text -p stube-files --test pdf_text
+build_test thumbnails -p stube-thumbnails --lib
 
 # The runtime base of server/Dockerfile (same digest), with the same package list.
 base=$(sed -n 's/^FROM \(debian:trixie-slim@sha256:[0-9a-f]*\) AS runtime$/\1/p' server/Dockerfile)
@@ -98,3 +99,4 @@ preflight() {
 preflight
 run photos --include-ignored derive_worker
 run pdf_text --ignored real_
+run thumbnails --ignored real_

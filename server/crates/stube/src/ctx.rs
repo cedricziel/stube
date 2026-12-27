@@ -432,6 +432,7 @@ mod tests {
                 &stube_identity::api::ApiHandle::default(),
                 &stube_web::manifest::ManifestHandle::default(),
                 &stube_blobs::api::BlobsApiHandle::default(),
+                &stube_thumbnails::ThumbnailsHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &crate::household_jobs::InstanceApiHandle::default(),
                 &crate::module_purge::ApiHandle::default(),
@@ -455,6 +456,7 @@ mod tests {
             Capability::Jobs,
             Capability::Mcp,
             Capability::Search,
+            Capability::Scratch,
         ] {
             registry.provide(capability);
         }

@@ -256,6 +256,7 @@ impl Module for CoreModule {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Mcp,
+                Capability::Scratch,
             ])
     }
 

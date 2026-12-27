@@ -127,6 +127,7 @@ impl Fixture {
             &[
                 stube_db::core_migrations(),
                 stube_blobs::migrations(),
+                stube_jobs::migrations(),
                 stube_thumbnails::migrations(),
             ],
         )
