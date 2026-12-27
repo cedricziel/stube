@@ -28,7 +28,7 @@ class _Tasks extends StatefulWidget {
   State<_Tasks> createState() => _TasksState();
 }
 
-typedef _ListInfo = ({String id, String name, int revision});
+typedef _ListInfo = ({String id, String name, int revision, bool? deletable});
 
 enum _Edit { create, rename }
 
@@ -39,6 +39,15 @@ class _TasksState extends State<_Tasks> {
   String? selected;
   _Edit? editing;
   _ListInfo? original;
+
+  /// The item or chore being edited, as it was when the form opened.
+  Object? task;
+  final taskName = TextEditingController();
+  DateTime? taskDue;
+  String? taskAssignee;
+
+  /// Servers with corrections say which lists can be deleted.
+  bool get corrections => lists.any((list) => list.deletable != null);
   final label = TextEditingController();
   DateTime? due;
   String? loaded;
@@ -74,6 +83,7 @@ class _TasksState extends State<_Tasks> {
   void dispose() {
     lifecycle.dispose();
     listName.dispose();
+    taskName.dispose();
     label.dispose();
     super.dispose();
   }
@@ -98,6 +108,7 @@ class _TasksState extends State<_Tasks> {
                 id: row['id'] as String,
                 name: row['name'] as String,
                 revision: row['revision'] as int,
+                deletable: row['deletable'] as bool?,
               );
             },
           )
@@ -142,8 +153,10 @@ class _TasksState extends State<_Tasks> {
       }
       notice = message;
     });
+    var discovering = true;
     try {
       await discoverLists();
+      discovering = false;
       if (!mounted) return;
       final query = {'list_id': selected};
       final items = await widget.api
@@ -196,11 +209,19 @@ class _TasksState extends State<_Tasks> {
               title: row.title,
               dueOn: row.dueOn,
               assignee: null,
+              revision: row.revision,
             ),
       ];
+      // Removed elsewhere while being edited: no row is left to hold the form.
+      final edited = task;
+      if (edited != null && !rows.contains(idOf(edited))) {
+        endTask();
+        notice = 'That task was already removed.';
+      }
     } catch (e) {
       if (!mounted) return;
-      if (deny(e)) return;
+      // A list deleted between two reads is stale, not lost access.
+      if (deny(e, missing: discovering || originalApi)) return;
       if (shopping == null) {
         notice = 'Could not refresh tasks.';
       } else {
@@ -214,15 +235,25 @@ class _TasksState extends State<_Tasks> {
     }
   }
 
-  bool deny(Object error) {
+  Set<String> get rows => {
+    for (final item in shopping ?? const <ShoppingItem>[]) item.id,
+    for (final chore in chores) chore.id,
+  };
+
+  String idOf(Object task) =>
+      task is ShoppingItem ? task.id : (task as WeeklyChore).id;
+
+  bool deny(Object error, {bool missing = false}) {
     if (error is! StubeProblem ||
-        !const {401, 403, 404}.contains(error.status)) {
+        !(const {401, 403}.contains(error.status) ||
+            missing && error.status == 404)) {
       return false;
     }
     denied = true;
     lists = [];
     selected = null;
     endEdit();
+    endTask();
     shopping = null;
     loaded = null;
     stale = false;
@@ -235,11 +266,16 @@ class _TasksState extends State<_Tasks> {
 
   void write(
     String path,
-    Map<String, Object> body, {
+    Map<String, Object>? body, {
+    String method = 'post',
     bool add = false,
     _Edit? edit,
     ShoppingItem? item,
     WeeklyChore? chore,
+
+    /// Applies a confirmed reply and returns what to say about it.
+    String? Function(Object? result)? done,
+    String? gone,
   }) {
     if (busy || retry != null || shopping == null) return;
     final random = Random.secure();
@@ -248,9 +284,10 @@ class _TasksState extends State<_Tasks> {
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
     final started = DateTime.now();
-    final send = item != null || edit == _Edit.rename
-        ? widget.api.put<Object?>
-        : widget.api.post<Object?>;
+    final send = switch (method) {
+      'put' => widget.api.put<Object?>,
+      _ => widget.api.post<Object?>,
+    };
     Future<void> save() async {
       if (busy || denied) return;
       setState(() {
@@ -262,12 +299,14 @@ class _TasksState extends State<_Tasks> {
         busy = false;
         clearDraft();
         endEdit();
+        endTask();
         await refresh(
           message: 'Retry expired. Check the list before trying again.',
         );
         return;
       }
       String? message;
+      var conflicted = false;
       try {
         final result = await send(
           '/api/tasks/v1/$path',
@@ -281,15 +320,21 @@ class _TasksState extends State<_Tasks> {
           endEdit();
         }
         if (add) clearDraft();
+        message = done?.call(result);
       } catch (e) {
         if (!mounted) return;
         if (deny(e)) {
           setState(() => busy = false);
           return;
         }
-        if (e is StubeProblem && e.status == 400) {
+        if (e is StubeProblem && e.status == 404) {
+          message = gone ?? 'That task was already removed.';
+          endTask();
+          endEdit();
+        } else if (e is StubeProblem && e.status == 400) {
           message = 'Check the details and try again.';
         } else {
+          conflicted = e is StubeProblem && e.status == 409;
           retry = save;
           message = 'Change unconfirmed.';
         }
@@ -297,26 +342,93 @@ class _TasksState extends State<_Tasks> {
       busy = false;
       await refresh(message: message);
       // A 409 can also mean the first write still holds the key.
-      if (!mounted || retry == null || shopping == null) return;
-      if (item != null &&
-              shopping!.any(
-                (row) => row.id == item.id && row.revision != item.revision,
-              ) ||
-          chore != null &&
-              chores.any(
-                (row) =>
-                    row.id == chore.id &&
-                    (row.dueOn != chore.dueOn ||
-                        row.assignee != chore.assignee),
-              )) {
+      if (!conflicted || !mounted || retry == null || shopping == null) return;
+      final sameItem =
+          item == null ||
+          shopping!.any(
+            (row) => row.id == item.id && row.revision == item.revision,
+          );
+      final sameChore =
+          chore == null ||
+          chores.any(
+            (row) =>
+                row.id == chore.id &&
+                row.revision == chore.revision &&
+                row.dueOn == chore.dueOn &&
+                row.assignee == chore.assignee,
+          );
+      if (!sameItem || !sameChore) {
         setState(() {
           retry = null;
+          endTask();
           notice = 'The list changed. Check it again.';
         });
       }
     }
 
     unawaited(save());
+  }
+
+  void endTask() {
+    task = null;
+    taskName.clear();
+    taskDue = null;
+    taskAssignee = null;
+  }
+
+  void beginTask(Object row) {
+    setState(() {
+      task = row;
+      notice = null;
+      if (row is ShoppingItem) {
+        taskName.text = row.label;
+      } else if (row is WeeklyChore) {
+        taskName.text = row.title;
+        taskDue = DateTime.parse(row.dueOn);
+        taskAssignee = names.containsKey(row.assignee) ? row.assignee : null;
+      }
+    });
+  }
+
+  String taskPath(Object row) => row is ShoppingItem
+      ? 'shopping/${row.id}'
+      : 'chores/${(row as WeeklyChore).id}';
+
+  int revisionOf(Object row) =>
+      row is ShoppingItem ? row.revision : (row as WeeklyChore).revision!;
+
+  void saveTask() {
+    final row = task!;
+    final name = taskName.text.trim();
+    final date = taskDue?.toIso8601String().substring(0, 10);
+    final weeklyTask = row is WeeklyChore;
+    if (name.isEmpty || weeklyTask && (date == null || taskAssignee == null)) {
+      setState(
+        () => notice = weeklyTask
+            ? 'Enter a task, date and assignee.'
+            : 'Enter a task.',
+      );
+      return;
+    }
+    write(
+      taskPath(row),
+      {
+        if (weeklyTask) ...{
+          'title': name,
+          'due_on': date!,
+          'assignee': taskAssignee!,
+        } else
+          'label': name,
+        'revision': revisionOf(row),
+      },
+      method: 'put',
+      item: row is ShoppingItem ? row : null,
+      chore: row is WeeklyChore ? row : null,
+      done: (_) {
+        endTask();
+        return null;
+      },
+    );
   }
 
   void endEdit() {
@@ -343,10 +455,13 @@ class _TasksState extends State<_Tasks> {
       return;
     }
     final row = original;
-    write(row == null ? 'lists' : 'lists/${row.id}', {
-      'name': name,
-      if (row != null) 'revision': row.revision,
-    }, edit: editing);
+    write(
+      row == null ? 'lists' : 'lists/${row.id}',
+      {'name': name, if (row != null) 'revision': row.revision},
+      method: row == null ? 'post' : 'put',
+      edit: editing,
+      gone: 'That list was already removed.',
+    );
   }
 
   void add() {
@@ -387,16 +502,99 @@ class _TasksState extends State<_Tasks> {
     },
   );
 
-  Future<void> pickDue() async {
+  Future<void> pickDue(DateTime? current, ValueSetter<DateTime> use) async {
+    // A date set elsewhere may lie outside the usual years.
+    final first = DateTime(2000);
+    final last = DateTime(2100, 12, 31);
     final picked = await showDatePicker(
       context: context,
-      initialDate: due,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100, 12, 31),
+      initialDate: current,
+      firstDate: current != null && current.isBefore(first) ? current : first,
+      lastDate: current != null && current.isAfter(last) ? current : last,
       builder: (_, child) => inDeviceLocale(child!),
     );
-    if (picked != null && mounted) setState(() => due = picked);
+    if (picked != null && mounted) setState(() => use(picked));
   }
+
+  Widget dateButton(
+    String label,
+    String empty,
+    DateTime? value,
+    VoidCallback? onPressed,
+  ) => inDeviceLocale(
+    Builder(
+      builder: (context) => OutlinedButton(
+        onPressed: onPressed,
+        child: Text(
+          value == null
+              ? empty
+              : '$label: '
+                    '${MaterialLocalizations.of(context).formatFullDate(value)}',
+        ),
+      ),
+    ),
+  );
+
+  Widget assigneePicker(String? value, ValueChanged<String?>? onChanged) =>
+      DropdownButton<String>(
+        icon: const StubeIcon('chevron-down'),
+        value: value,
+        hint: const Text('Assigned to'),
+        isExpanded: true,
+        items: [
+          for (final m in names.entries)
+            DropdownMenuItem(
+              value: m.key,
+              child: Text(m.value, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: onChanged,
+      );
+
+  Widget taskForm(bool enabled) => Column(
+    key: ValueKey('edit-${idOf(task!)}'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      TextField(
+        controller: taskName,
+        enabled: enabled,
+        autofocus: true,
+        decoration: const InputDecoration(labelText: 'Name'),
+      ),
+      if (task is WeeklyChore) ...[
+        dateButton(
+          'Due date',
+          'Choose due date',
+          taskDue,
+          enabled
+              ? () => unawaited(pickDue(taskDue, (day) => taskDue = day))
+              : null,
+        ),
+        assigneePicker(
+          taskAssignee,
+          enabled ? (value) => setState(() => taskAssignee = value) : null,
+        ),
+      ],
+      Wrap(
+        alignment: WrapAlignment.end,
+        children: [
+          TextButton(
+            onPressed: busy
+                ? null
+                : () => setState(() {
+                    endTask();
+                    notice = null;
+                  }),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: enabled ? saveTask : null,
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -411,19 +609,37 @@ class _TasksState extends State<_Tasks> {
       return const StubeLoading(label: 'Loading tasks…');
     }
     final enabled = !busy && retry == null;
+    // One form at a time: nothing else changes while a task is open.
+    final idle = enabled && task == null;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    Widget itemTile(ShoppingItem item) => ListTile(
-      title: Text(item.label),
-      trailing: TextButton(
-        onPressed: enabled
-            ? () => write('shopping/${item.id}/checked', {
-                'checked': !item.checked,
-                'revision': item.revision,
-              }, item: item)
-            : null,
-        child: Text(item.checked ? 'Undo' : 'Done'),
-      ),
+    Widget more(Object row, String name) => IconButton(
+      icon: const StubeIcon('more'),
+      tooltip: 'Edit $name',
+      onPressed: idle ? () => beginTask(row) : null,
     );
+    bool open(String id) => task != null && idOf(task!) == id;
+    Widget itemTile(ShoppingItem item) => open(item.id)
+        ? taskForm(enabled)
+        : ListTile(
+            title: Text(item.label),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: idle
+                      ? () => write(
+                          'shopping/${item.id}/checked',
+                          {'checked': !item.checked, 'revision': item.revision},
+                          method: 'put',
+                          item: item,
+                        )
+                      : null,
+                  child: Text(item.checked ? 'Undo' : 'Done'),
+                ),
+                if (corrections) more(item, item.label),
+              ],
+            ),
+          );
 
     final list = ListView(
       padding: EdgeInsets.all(tokens.space4),
@@ -438,7 +654,7 @@ class _TasksState extends State<_Tasks> {
               for (final row in lists)
                 DropdownMenuItem(value: row.id, child: Text(row.name)),
             ],
-            onChanged: enabled
+            onChanged: idle
                 ? (id) {
                     if (id == null || id == selected) return;
                     selected = id;
@@ -452,11 +668,11 @@ class _TasksState extends State<_Tasks> {
           children: [
             if (items != null && !originalApi && editing == null) ...[
               TextButton(
-                onPressed: enabled ? () => beginEdit(_Edit.create) : null,
+                onPressed: idle ? () => beginEdit(_Edit.create) : null,
                 child: const Text('New list'),
               ),
               TextButton(
-                onPressed: enabled ? () => beginEdit(_Edit.rename) : null,
+                onPressed: idle ? () => beginEdit(_Edit.rename) : null,
                 child: const Text('Rename'),
               ),
             ],
@@ -508,68 +724,52 @@ class _TasksState extends State<_Tasks> {
             ),
           ),
           if (weekly) ...[
-            inDeviceLocale(
-              Builder(
-                builder: (context) => OutlinedButton(
-                  onPressed: enabled ? () => unawaited(pickDue()) : null,
-                  child: Text(
-                    due == null
-                        ? 'Choose first due date'
-                        : 'First due date: '
-                              '${MaterialLocalizations.of(context).formatFullDate(due!)}',
-                  ),
-                ),
-              ),
-            ),
-            DropdownButton<String>(
-              icon: const StubeIcon('chevron-down'),
-              value: assignee,
-              hint: const Text('Assigned to'),
-              isExpanded: true,
-              items: [
-                for (final m in names.entries)
-                  DropdownMenuItem(
-                    value: m.key,
-                    child: Text(m.value, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: enabled
-                  ? (value) => setState(() => assignee = value)
+            dateButton(
+              'First due date',
+              'Choose first due date',
+              due,
+              enabled
+                  ? () => unawaited(pickDue(due, (day) => due = day))
                   : null,
+            ),
+            assigneePicker(
+              assignee,
+              enabled ? (value) => setState(() => assignee = value) : null,
             ),
           ],
           SizedBox(height: tokens.space2),
-          FilledButton(
-            onPressed: enabled ? add : null,
-            child: const Text('Add'),
-          ),
+          FilledButton(onPressed: idle ? add : null, child: const Text('Add')),
           for (final item in items)
             if (!item.checked) itemTile(item),
           for (final chore in chores)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ListTile(
-                  title: Text(chore.title),
-                  subtitle: Text(
-                    '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
+            if (open(chore.id))
+              taskForm(enabled)
+            else
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ListTile(
+                    title: Text(chore.title),
+                    subtitle: Text(
+                      '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
+                    ),
+                    trailing: corrections ? more(chore, chore.title) : null,
                   ),
-                ),
-                TextButton(
-                  onPressed: enabled
-                      ? () => write('chores/${chore.id}/complete', {
-                          'due_on': chore.dueOn,
-                          'take_over': chore.assignee == null,
-                        }, chore: chore)
-                      : null,
-                  child: Text(
-                    chore.assignee != null
-                        ? 'Complete'
-                        : 'Complete and take over',
+                  TextButton(
+                    onPressed: idle
+                        ? () => write('chores/${chore.id}/complete', {
+                            'due_on': chore.dueOn,
+                            'take_over': chore.assignee == null,
+                          }, chore: chore)
+                        : null,
+                    child: Text(
+                      chore.assignee != null
+                          ? 'Complete'
+                          : 'Complete and take over',
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
           if (items.any((item) => item.checked)) ...[
             Padding(
               padding: EdgeInsets.fromLTRB(
