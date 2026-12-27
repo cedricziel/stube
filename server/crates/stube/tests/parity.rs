@@ -420,6 +420,50 @@ async fn core_activity_matches_rest() {
     f.stop().await;
 }
 
+/// The actor of the newest activity, over REST and over MCP.
+fn activity_actors(f: &Fixture) -> [serde_json::Value; 2] {
+    let rest = f.rest(&user(f), "GET", "/api/v1/activity", None);
+    let mcp = f.mcp_call(&agent(f), "core_activity", &json!({}));
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    [
+        rest.body["orderedItems"][0]["actor"].clone(),
+        mcp.structured()["orderedItems"][0]["actor"].clone(),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn core_activity_names_members_and_nobody_else() {
+    let f = Fixture::new().await;
+    let item = create_item(&f, &user(&f), "Activity item");
+    let object = item_id(&item);
+    let now = OffsetDateTime::now_utc();
+    let member = f.new_member().await;
+    f.seed_activity_by(member, &object, now).await;
+    for actor in activity_actors(&f) {
+        assert_eq!(actor["name"], "Other", "{actor}");
+    }
+
+    f.leave_home(member).await;
+    for actor in activity_actors(&f) {
+        assert_eq!(actor.get("name"), None, "a former member: {actor}");
+    }
+
+    let stranger = f.stranger().await;
+    f.seed_activity_by(stranger, &object, now + time::Duration::seconds(1))
+        .await;
+    for actor in activity_actors(&f) {
+        assert!(
+            actor["id"]
+                .as_str()
+                .unwrap()
+                .contains(&stranger.to_string())
+        );
+        assert_eq!(actor.get("name"), None, "another household: {actor}");
+    }
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn core_activity_clamps_an_oversized_limit_like_rest() {
     let f = Fixture::new().await;
