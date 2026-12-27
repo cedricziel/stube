@@ -75,6 +75,7 @@
   let stop: (() => void) | undefined;
   /** The tile left the grid: nothing may start asking for it any more. */
   let gone = false;
+  let element: HTMLElement | undefined = $state();
   onDestroy(() => {
     gone = true;
   });
@@ -102,8 +103,8 @@
     };
     try {
       const { awaitPreview } = await import("./preview-wait.ts");
-      if (gone || url !== thumbnail) return;
-      stop = awaitPreview(api, path, {
+      if (gone || url !== thumbnail || !element) return;
+      stop = awaitPreview(api, path, element, {
         pending: () => (waiting = "pending"),
         ready: () => {
           again = true;
@@ -118,6 +119,7 @@
 </script>
 
 <div
+  bind:this={element}
   id={tileId(asset)}
   class="tile"
   class:active

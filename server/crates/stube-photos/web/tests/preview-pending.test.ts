@@ -37,6 +37,7 @@ function show(answers: (() => Response)[]) {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("A preview that is still being made", () => {
@@ -79,6 +80,46 @@ describe("A preview that is still being made", () => {
     gone.view.unmount();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(gone.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks_only_while_the_tile_is_on_screen", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let see: (seen: boolean) => void = () => undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(tell: (entries: { isIntersecting: boolean }[]) => void) {
+          see = (isIntersecting) => {
+            tell([{ isIntersecting }]);
+          };
+        }
+        observe = vi.fn();
+        disconnect = disconnect;
+      },
+    );
+    const { fetch, view } = show([() => refusal("pending")]);
+    await fireEvent.error(screen.getByRole("img"));
+    await import("../src/preview-wait.ts");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).not.toHaveBeenCalled();
+
+    see(true);
+    await waitFor(() => {
+      expect(tile().getAttribute("aria-label")).toContain("preview not ready yet");
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // Scrolled away: it keeps its tries for when it comes back.
+    see(false);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    see(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
   });
 
   it("never_asks_for_a_tile_that_left_before_it_could", async () => {

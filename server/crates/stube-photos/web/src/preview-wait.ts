@@ -13,20 +13,49 @@ export interface PreviewAnswers {
 
 /**
  * Asks why the thumbnail at `path` did not load, since an image element is not told, and keeps
- * asking while it is being made. Returns what stops the asking.
+ * asking while it is being made, but only while `tile` is on screen: tiles stay mounted when
+ * scrolled away. Returns what stops the asking.
  */
-export function awaitPreview(api: ApiAccess, path: string, answers: PreviewAnswers): () => void {
+export function awaitPreview(
+  api: ApiAccess,
+  path: string,
+  tile: Element,
+  answers: PreviewAnswers,
+): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let asked = 0;
   let pending = false;
+  /** When the next question is owed; none while one is out or none is left. */
+  let due: number | undefined = Date.now();
+  let visible = typeof IntersectionObserver === "undefined";
+  const observer = visible
+    ? undefined
+    : new IntersectionObserver((entries) => {
+        visible = entries.at(-1)?.isIntersecting ?? visible;
+        schedule();
+      });
+
+  function schedule(): void {
+    clearTimeout(timer);
+    if (stopped || !visible || due === undefined) return;
+    timer = setTimeout(() => void ask(), Math.max(0, due - Date.now()));
+  }
+
+  function stop(): void {
+    stopped = true;
+    clearTimeout(timer);
+    observer?.disconnect();
+  }
 
   async function ask(): Promise<void> {
+    due = undefined;
     let state: unknown;
     try {
       const response = await api.fetch(path);
       if (response.ok) {
         if (!stopped) answers.ready();
+        stop();
         return;
       }
       state = ((await response.json()) as { state?: unknown }).state;
@@ -37,17 +66,21 @@ export function awaitPreview(api: ApiAccess, path: string, answers: PreviewAnswe
     if (stopped) return;
     if (state !== "pending") {
       answers.none();
+      stop();
       return;
     }
     pending = true;
     answers.pending();
     const wait = WAITS[asked++];
-    if (wait !== undefined) timer = setTimeout(() => void ask(), wait);
+    if (wait === undefined) {
+      stop();
+      return;
+    }
+    due = Date.now() + wait;
+    schedule();
   }
 
-  void ask();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-  };
+  if (observer) observer.observe(tile);
+  else void ask();
+  return stop;
 }
