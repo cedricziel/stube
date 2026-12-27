@@ -1602,6 +1602,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                         serverName: widget.session.server.info.name,
                         serverOrigin: widget.session.server.origin,
                         openInBrowser: _openModuleInBrowser,
+                        holdsReadScope: () =>
+                            widget.session.tokens.hasScope('${module.id}:read'),
                         onSignInAgain: widget.onSignInAgain,
                       )
               : ModuleBrowserLanding(

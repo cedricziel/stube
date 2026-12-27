@@ -24,6 +24,7 @@ class HostedModulePage extends StatefulWidget {
     required this.serverName,
     required this.serverOrigin,
     required this.openInBrowser,
+    required this.holdsReadScope,
     required this.onSignInAgain,
     super.key,
   });
@@ -42,6 +43,9 @@ class HostedModulePage extends StatefulWidget {
 
   /// Opens the browser link.
   final ModuleBrowserLauncher openInBrowser;
+
+  /// Whether the sign-in asked to read [module]. One that did not is older than the module.
+  final bool Function() holdsReadScope;
 
   /// Starts sign-in again.
   final VoidCallback onSignInAgain;
@@ -98,6 +102,20 @@ class _HostedModulePageState extends State<HostedModulePage> {
   Widget _tryAgain(VoidCallback? onPressed) =>
       ModuleTryAgain(onPressed: onPressed);
 
+  Widget _signInPage(String description) => Material(
+    child: _page(
+      title: 'Sign in again',
+      description: description,
+      actions: <Widget>[
+        FilledButton(
+          onPressed: widget.onSignInAgain,
+          style: touchTarget(),
+          child: const Text('Sign in again'),
+        ),
+      ],
+    ),
+  );
+
   Widget _status(
     BuildContext context,
     ModuleWebViewState state,
@@ -130,20 +148,13 @@ class _HostedModulePageState extends State<HostedModulePage> {
           ),
         );
       case ModuleWebViewState.signInRequired:
-        return Material(
-          child: _page(
-            title: 'Sign in again',
-            description: 'Your sign-in for $_name ended.',
-            actions: <Widget>[
-              FilledButton(
-                onPressed: widget.onSignInAgain,
-                style: touchTarget(),
-                child: const Text('Sign in again'),
-              ),
-            ],
-          ),
-        );
+        return _signInPage('Your sign-in for $_name ended.');
       case ModuleWebViewState.forbidden:
+        if (!widget.holdsReadScope()) {
+          return _signInPage(
+            'You signed in before $_name was added. Sign in again to use it.',
+          );
+        }
         return Material(
           child: _page(
             title: 'No access to $_name',

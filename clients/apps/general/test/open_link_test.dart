@@ -211,20 +211,20 @@ void main() {
 
   const track = 'stube:music:track:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10';
 
-  void musicOnly({bool authorized = true}) {
-    server.modules[homeId] = [navModule('music', 'Music', icon: 'music')];
+  void onlyModule(String id, String name, {bool authorized = true}) {
+    server.modules[homeId] = [navModule(id, name, icon: id)];
     server.extraManifestModules.add({
-      'id': 'music',
+      'id': id,
       'version': '0.1.0',
       'authorized': authorized,
       'surface': {
-        'nav': {'name': 'Music', 'icon': 'music'},
-        'routes': ['/music', '/music/track/{id}'],
+        'nav': {'name': name, 'icon': id},
+        'routes': ['/$id', '/$id/track/{id}'],
         'open_with': <Object>[],
         'share_targets': <Object>[],
       },
       'bundle': {
-        'entry': '/ui/modules/music/index.js',
+        'entry': '/ui/modules/$id/index.js',
         'css': <String>[],
         'contract': '^1.3',
         'runtime': 'shared',
@@ -235,6 +235,9 @@ void main() {
       'content_reads': <String>[],
     });
   }
+
+  void musicOnly({bool authorized = true}) =>
+      onlyModule('music', 'Music', authorized: authorized);
 
   testWidgets('music_track_opens_in_hub', (tester) async {
     musicOnly();
@@ -326,6 +329,21 @@ void main() {
     expect(find.text('Open in browser'), findsNothing);
     expect(page().pages.where((p) => p.baseUrl != null), isEmpty);
     expect(launched, isEmpty);
+  });
+
+  // The fixture's session predates Calendar: it holds no `calendar:read`.
+  testWidgets('a_session_older_than_a_module_is_asked_to_sign_in_again', (
+    tester,
+  ) async {
+    onlyModule('calendar', 'Calendar', authorized: false);
+    await openShell(tester);
+    final again = find.widgetWithText(FilledButton, 'Sign in again');
+    await settle(tester, done: () => again.evaluate().isNotEmpty);
+    expect(find.text('No access to Calendar'), findsNothing);
+    expect(page().pages.where((p) => p.baseUrl != null), isEmpty);
+    await tester.tap(again);
+    await tester.pump();
+    expect(signInAgain, 1);
   });
 
   testWidgets('music_track_rejects_another_origin', (tester) async {

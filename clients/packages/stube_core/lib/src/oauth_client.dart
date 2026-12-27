@@ -8,6 +8,7 @@ import 'package:jose_plus/jose.dart';
 import 'jwt_claims.dart';
 import 'openid_metadata.dart';
 import 'server.dart';
+import 'server_info.dart';
 
 /// The app-link host the store apps claim their sign-in redirect on.
 ///
@@ -29,6 +30,9 @@ const oauthBaseScopes = [
 
 /// The scope the apps never request, whatever a caller passes.
 const _instanceAdmin = 'instance:admin';
+
+/// How long sign-in waits for the server's current module list.
+const _discoveryTimeout = Duration(seconds: 5);
 
 int _effectivePort(Uri uri) {
   if (uri.hasPort) {
@@ -312,6 +316,7 @@ class OAuthClient {
     final state = _randomToken(16);
     final nonce = _randomToken(16);
     final verifier = _randomToken(32);
+    final scopes = _scope(await _servedModules());
     final request = metadata.authorizationEndpoint.replace(
       queryParameters: {
         ...metadata.authorizationEndpoint.queryParameters,
@@ -320,7 +325,7 @@ class OAuthClient {
         'redirect_uri': app.redirectUri.toString(),
         'code_challenge': _challenge(verifier),
         'code_challenge_method': 'S256',
-        'scope': _scope().join(' '),
+        'scope': scopes.join(' '),
         'state': state,
         'nonce': nonce,
         'resource': '${server.origin}/api',
@@ -399,15 +404,44 @@ class OAuthClient {
       );
     }
 
-    return _exchange(metadata, code: code, verifier: verifier, nonce: nonce);
+    return _exchange(
+      metadata,
+      code: code,
+      verifier: verifier,
+      nonce: nonce,
+      requested: scopes,
+    );
+  }
+
+  /// The modules the server serves now, so a sign-in after an upgrade asks for the new
+  /// ones. The saved document answers when the current one cannot be read.
+  Future<ServerInfo> _servedModules() async {
+    final request =
+        http.Request('GET', server.origin.resolve('/.well-known/stube'))
+          ..followRedirects = false
+          ..headers['accept'] = 'application/json';
+    try {
+      final response = await _http
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(_discoveryTimeout);
+      if (response.statusCode == 200) {
+        return ServerInfo.fromJson(
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
+        );
+      }
+    } on Object {
+      // Sign-in still works with the modules already known.
+    }
+    return server.info;
   }
 
   /// The scopes this app asks for: the base set plus the module scopes the
   /// server enables.
-  List<String> _scope() => [
+  List<String> _scope(ServerInfo served) => [
     ...oauthBaseScopes,
     for (final module in app.modules)
-      if (server.info.hasModule(module)) ...['$module:read', '$module:write'],
+      if (served.hasModule(module)) ...['$module:read', '$module:write'],
   ].where((scope) => scope != _instanceAdmin).toList();
 
   Future<SignInResult> _exchange(
@@ -415,6 +449,7 @@ class OAuthClient {
     required String code,
     required String verifier,
     required String nonce,
+    required List<String> requested,
   }) async {
     final http.Response response;
     try {
@@ -493,7 +528,7 @@ class OAuthClient {
         accessToken: accessToken,
         refreshToken: refreshToken is String ? refreshToken : null,
         expiresAt: _clock().add(Duration(seconds: expiresIn)),
-        scopes: scope is String ? scope.split(' ') : _scope(),
+        scopes: scope is String ? scope.split(' ') : requested,
       ),
       account: SignedInAccount(
         subject: claims.subject ?? '',
