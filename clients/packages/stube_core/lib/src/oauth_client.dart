@@ -310,12 +310,23 @@ class OAuthClient {
 
   /// Runs the whole flow and returns what happened.
   ///
+  /// [freshFor] asks for a new sign-in (`max_age=0`) for that household, to
+  /// confirm one action. A sign-in abandoned while the browser was open is then
+  /// not redeemed, and a lost token reply is asked for once more: the server
+  /// answers, or revokes the grant that the first request began. [onIssued] gets
+  /// the refresh token before anything in the reply is checked, so the caller
+  /// can end a sign-in that is refused.
+  ///
   /// The browser is not opened when [isCurrent] says the person left while the server's
   /// modules were being read; the result is then [SignInCancelled].
   ///
   /// The token request is only made after `state` and `iss` are accepted, and
   /// the ID token is only used after its signature and claims are validated.
-  Future<SignInResult> signIn({bool Function()? isCurrent}) async {
+  Future<SignInResult> signIn({
+    bool Function()? isCurrent,
+    String? freshFor,
+    Future<void> Function(String refreshToken)? onIssued,
+  }) async {
     final metadata = server.metadata;
     if (metadata == null) {
       return const SignInFailed(
@@ -342,6 +353,7 @@ class OAuthClient {
         'state': state,
         'nonce': nonce,
         'resource': '${server.origin}/api',
+        if (freshFor != null) ...{'max_age': '0', 'household': freshFor},
       },
     );
 
@@ -417,8 +429,13 @@ class OAuthClient {
       );
     }
 
+    if (freshFor != null && isCurrent != null && !isCurrent()) {
+      return const SignInCancelled();
+    }
     return _exchange(
       metadata,
+      replayLostReply: freshFor != null,
+      onIssued: onIssued,
       code: code,
       verifier: verifier,
       nonce: nonce,
@@ -478,23 +495,31 @@ class OAuthClient {
     required String verifier,
     required String nonce,
     required List<String> requested,
+    required bool replayLostReply,
+    required Future<void> Function(String refreshToken)? onIssued,
   }) async {
-    final http.Response response;
+    Future<http.Response> redeem() => _http.post(
+      metadata.tokenEndpoint,
+      headers: const {
+        'accept': 'application/json',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: {
+        'grant_type': 'authorization_code',
+        'code': code,
+        'redirect_uri': app.redirectUri.toString(),
+        'client_id': app.clientId,
+        'code_verifier': verifier,
+      },
+    );
+    http.Response response;
     try {
-      response = await _http.post(
-        metadata.tokenEndpoint,
-        headers: const {
-          'accept': 'application/json',
-          'content-type': 'application/x-www-form-urlencoded',
-        },
-        body: {
-          'grant_type': 'authorization_code',
-          'code': code,
-          'redirect_uri': app.redirectUri.toString(),
-          'client_id': app.clientId,
-          'code_verifier': verifier,
-        },
-      );
+      try {
+        response = await redeem();
+      } on http.ClientException {
+        if (!replayLostReply) rethrow;
+        response = await redeem();
+      }
     } on http.ClientException {
       return const SignInFailed(
         SignInProblem.tokenRequestFailed,
@@ -523,6 +548,8 @@ class OAuthClient {
       );
     }
 
+    final refreshToken = decoded['refresh_token'];
+    if (refreshToken is String) await onIssued?.call(refreshToken);
     final accessToken = decoded['access_token'];
     final idToken = decoded['id_token'];
     if (accessToken is! String || idToken is! String) {
@@ -547,7 +574,6 @@ class OAuthClient {
         'Sign-in failed, try again',
       );
     }
-    final refreshToken = decoded['refresh_token'];
     final scope = decoded['scope'];
     final name = claims['name'];
     final email = claims['email'];
