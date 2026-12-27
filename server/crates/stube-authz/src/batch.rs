@@ -4,6 +4,7 @@
 //! subjects and depth limit are the check's; permissions are unions, so no cycle cut is
 //! needed.
 
+use crate::declines::not_left;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -19,27 +20,33 @@ use crate::write::internal;
 
 /// The objects among `$3` with an unexpired tuple of a relation in `$4` naming a subject
 /// in the set.
-const DIRECT: &str = "SELECT object_id, min(expires_at) FROM core.authz_tuples \
+const DIRECT: &str = concat!(
+    "SELECT object_id, min(expires_at) FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
       AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-    GROUP BY object_id";
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+    not_left!("$6"),
+    " GROUP BY object_id"
+);
 
 /// [`DIRECT`], also over removed objects' tuples valid when they were removed.
-const DIRECT_WITH_REMOVED: &str = "SELECT object_id, NULL::timestamptz FROM core.authz_tuples \
+const DIRECT_WITH_REMOVED: &str = concat!(
+    "SELECT object_id, NULL::timestamptz FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
       AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-    UNION SELECT object_id, NULL::timestamptz FROM core.authz_removed_tuples \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+    not_left!("$6"),
+    "UNION SELECT object_id, NULL::timestamptz FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
       AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > removed_at)";
+      AND (expires_at IS NULL OR expires_at > removed_at)"
+);
 
 /// What the unexpired direct tupleset tuples of the objects point at.
 const TUPLESET: &str = "SELECT object_id, subject_type, subject_id, expires_at \

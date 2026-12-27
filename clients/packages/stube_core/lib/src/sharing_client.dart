@@ -138,8 +138,7 @@ final class SharingClient {
   /// Makes the household share [id] grant the account itself nothing from now on. Everyone
   /// else keeps what it gives. A 404 [StubeProblem] says the share does not reach the account,
   /// or that the server is too old to leave one.
-  Future<void> leave(String id) =>
-      _client.post<void>('/api/v1/shares/$id/leave');
+  Future<void> leave(String id) => CoreApi(_client).leaveShare(id: id);
 
   /// Every share of the object with the global id [object]. Only who may share it can read them.
   Future<List<ObjectShare>> shares(String object) async => [

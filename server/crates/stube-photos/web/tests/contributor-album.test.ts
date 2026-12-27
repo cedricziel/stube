@@ -572,9 +572,9 @@ describe("Leaving an album one added to", () => {
     expect(within(await ask()).getByText(/no longer see the photo you added, until/)).not.toBeNull();
   });
 
-  it("nothing_is_lost_while_the_household_share_still_covers_the_person", async () => {
-    filled({}, [mine, everyone]);
+  it("leaving_the_household_share_says_what_others_lose_too", async () => {
+    filled({}, [mine, everyone], 3);
 
-    expect(within(await ask()).queryByText(/Others will/)).toBeNull();
+    expect(within(await ask()).getByText(/no longer see the 3 photos you added, until/)).not.toBeNull();
   });
 });
