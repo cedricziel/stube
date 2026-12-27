@@ -1,8 +1,8 @@
 ## 1. Make one suggestion available to the member
 
-- [ ] 1.1 Start with `album_suggestion_rest_and_mcp_match` and `album_suggestion_has_no_download_side_effect`. Exercise real gateway and MCP calls for owners and shared viewers, including an album titled like an instruction. Implement the two REST/tool pairs in Photos. Assert exact schemas, no share or download issuance and no sensitive output.
-- [ ] 1.2 Prove `album_suggestion_is_private_and_expires`, `album_retry_cannot_replace_or_extend` and `album_suggestion_rechecks_access` with a controlled clock, parallel writes, a full store, malformed input, missing scope or approval, link access, different accounts sharing the same album, another household and instance, and revocation before retry or read. Repeat REST with the same Idempotency-Key and MCP with the same arguments. Verify no reserved retry field is advertised.
-- [ ] 1.3 Regenerate via `make api-client`, run `make api-check` and update Photos contribution guidance. Run focused parity tests, strict specs, `verify` and required CI.
+- [x] 1.1 Start with `album_suggestion_rest_and_mcp_match` and `album_suggestion_has_no_download_side_effect`. Exercise real gateway and MCP calls for owners and shared viewers, including an album titled like an instruction. Implement the two REST/tool pairs in Photos. Assert exact schemas, no share or download issuance and no sensitive output.
+- [x] 1.2 Prove `album_suggestion_is_private_and_expires`, `album_retry_cannot_replace_or_extend` and `album_suggestion_rechecks_access` with a controlled clock, parallel writes, a full store, malformed input, missing scope or approval, link access, different accounts sharing the same album, another household and instance, and revocation before retry or read. Repeat REST with the same Idempotency-Key and MCP with the same arguments. Verify no reserved retry field is advertised.
+- [x] 1.3 Regenerate via `make api-client`, run `make api-check` and update Photos contribution guidance. Run focused parity tests, strict specs, `verify` and required CI.
 
 ## 2. Open and save from web Photos
 
