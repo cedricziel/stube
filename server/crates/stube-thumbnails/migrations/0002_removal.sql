@@ -17,6 +17,11 @@ BEGIN
       AND source_hash = OLD.hash
     RETURNING id, thumb_hash
   LOOP
+    -- Images can be shared, and their sources differ: take the blob's row first, as a
+    -- release does, so that of two removals the later one sees the earlier one's.
+    PERFORM 1 FROM core.blobs
+    WHERE household_id = OLD.household_id AND hash = preview.thumb_hash
+    FOR UPDATE;
     -- The preview's own reference: no account pays for it, so there is no charge to end.
     DELETE FROM core.blob_refs
     WHERE household_id = OLD.household_id AND hash = preview.thumb_hash

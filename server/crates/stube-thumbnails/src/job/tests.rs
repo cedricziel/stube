@@ -736,3 +736,24 @@ async fn a_render_that_finishes_after_the_removal_leaves_nothing() {
     assert_eq!(f.count(ROWS).await, 0);
     assert_eq!(f.count(PREVIEWS).await, 0);
 }
+
+#[tokio::test]
+async fn two_removals_at_once_still_drop_the_image_they_shared() {
+    let f = Fixture::new().await;
+    // Different pictures, so no lock on the source serialises the two, and one preview.
+    let one = f.previewed(PICTURE).await;
+    let other = f.previewed("GIF89a\x04\x00\x03\x00 another").await;
+
+    let mut first = f.store.begin(&f.scope()).await.unwrap();
+    f.files.release(&mut first, &one.0, None).await.unwrap();
+    let second = async { f.release(&other.0, None).await };
+    let commit = async {
+        // Long enough for the second removal to reach the shared image.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        first.commit().await.unwrap();
+    };
+    tokio::join!(second, commit);
+
+    assert_eq!(f.count(PREVIEWS).await, 0);
+    assert_eq!(f.count(DROPPED).await, 1);
+}
