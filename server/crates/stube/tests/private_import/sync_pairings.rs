@@ -293,11 +293,12 @@ async fn pairings_hidden_from_shared_editor_and_other_home() {
     f.approve_client_in(f.account, super::parity::CLIENT, f.other)
         .await;
     let path = collection(gid);
+    let editor = f.token_for(other, "user", SCOPES, "/api");
+    let id = gid.rsplit(':').next().unwrap();
+    let children = format!("/api/files/v1/folders/{id}/children");
+    assert_eq!(f.rest(&editor, "GET", &children, None).status, 200);
     for (token, agent) in [
-        (
-            f.token_for(other, "user", SCOPES, "/api"),
-            f.token_for(other, "agent", SCOPES, "/mcp"),
-        ),
+        (editor, f.token_for(other, "agent", SCOPES, "/mcp")),
         (
             f.token("user", SCOPES, "/api", f.other),
             f.token("agent", SCOPES, "/mcp", f.other),
@@ -318,6 +319,46 @@ async fn pairings_hidden_from_shared_editor_and_other_home() {
                 404
             );
         }
+    }
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairings_reject_former_member() {
+    let (f, _, _, _) = setup().await;
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let user = f.token_for(member, "user", SCOPES, "/api");
+    let agent = f.token_for(member, "agent", SCOPES, "/mcp");
+    let spaces = f.rest(&user, "GET", "/api/files/v1/spaces", None);
+    let home = spaces.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["kind"] == "home")
+        .unwrap();
+    let root = home["root"].as_str().unwrap();
+    let pairing = register(&f, &user, root, "work");
+    let list = collection(root);
+    let one = format!("{list}/{pairing}");
+    let global = format!("stube:files:pairing:{pairing}");
+    for path in [&list, &one] {
+        assert_eq!(f.rest(&user, "GET", path, None).status, 200);
+    }
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(member)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for path in [&list, &one] {
+        let reply = f.rest(&user, "GET", path, None);
+        assert_eq!(reply.status, 401, "{}", reply.text);
+    }
+    for args in [json!({"id":root}), json!({"id":root,"pairing":global})] {
+        assert_eq!(f.mcp_call(&agent, "files_sync_pairings", &args).status, 401);
     }
     Arc::into_inner(f).unwrap().stop().await;
 }
