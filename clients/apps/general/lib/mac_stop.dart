@@ -59,16 +59,29 @@ final class MacStop {
     '${drafts(storage, scope, binding).path}/${digest(utf8.encode(document))}',
   );
 
-  /// Whether files may move for [binding]. Enrolled bindings stay blocked
-  /// until each transfer has its own live check.
+  /// Whether nothing on this Mac forbids moving files for [binding]. An
+  /// enrolled binding also needs [permit] before every step.
   bool permits(Map<String, String> binding) {
     try {
-      return enrollment.read(binding) == null;
-    } on StateError {
-      return false;
-    } on FileSystemException {
+      _unstopped(binding);
+      return true;
+    } on TransferBlocked {
       return false;
     }
+  }
+
+  /// The usable pairing of [binding], or null for an ordinary folder.
+  MacPairing? _unstopped(Map<String, String> binding) {
+    final MacPairing? pairing;
+    try {
+      pairing = enrollment.read(binding);
+    } on StateError {
+      throw const TransferBlocked();
+    } on FileSystemException {
+      throw const TransferBlocked();
+    }
+    if (pairing?.stopRequested ?? false) throw const TransferBlocked();
+    return pairing;
   }
 
   /// Save the intent to stop [binding]. Null when it was never enrolled or its
@@ -81,6 +94,39 @@ final class MacStop {
       return null;
     }
     return enrollment.beginStop(binding);
+  }
+
+  /// Announce the start of a pass over [binding]. Throws when the server cannot
+  /// be told, and never registers a confirmed pairing again.
+  Future<void> contact(
+    Map<String, String> binding,
+    DesktopFolder source,
+  ) async {
+    final pairing = _unstopped(binding);
+    if (pairing == null) return;
+    await _register(pairing, source);
+    await source.pairingSeen(binding['folder']!, pairing.id).timeout(_wait);
+    // An empty folder asks for nothing else, and must not look synced.
+    await permit(binding, source);
+  }
+
+  /// Throws unless the server confirms this exact pairing right now. An
+  /// ordinary folder never asks.
+  Future<void> permit(
+    Map<String, String>? binding,
+    DesktopFolder source,
+  ) async {
+    if (binding == null) throw const TransferBlocked();
+    final pairing = _unstopped(binding);
+    if (pairing == null) return;
+    if (pairing.registration != null ||
+        !await source
+            .pairingReported(binding['folder']!, pairing.id)
+            .timeout(_wait, onTimeout: () => false) ||
+        // Stop can begin on this Mac while the server answers.
+        !permits(binding)) {
+      throw const TransferBlocked();
+    }
   }
 
   /// Export every unsent draft of [binding], or throw and leave it paired.
@@ -160,25 +206,28 @@ final class MacStop {
     if ((await current())?['name'] == pairing.binding['name']) {
       throw StateError('Still paired');
     }
-    const wait = Duration(seconds: 15);
-    final folder = pairing.binding['folder']!;
-    await enrollment.settle(
-      pairing,
-      (request) => source
-          .registerPairing(
-            folder,
-            request.id,
-            label: request.label.name,
-            key: request.key,
-          )
-          .timeout(wait),
-    );
+    await _register(pairing, source);
     await enrollment.acknowledge(
       pairing,
-      (key) =>
-          source.pairingStopped(folder, pairing.id, key: key).timeout(wait),
+      (key) => source
+          .pairingStopped(pairing.binding['folder']!, pairing.id, key: key)
+          .timeout(_wait),
     );
   }
+
+  static const _wait = Duration(seconds: 15);
+  Future<void> _register(MacPairing pairing, DesktopFolder source) =>
+      enrollment.settle(
+        pairing,
+        (request) => source
+            .registerPairing(
+              request.folder,
+              request.id,
+              label: request.label.name,
+              key: request.key,
+            )
+            .timeout(_wait),
+      );
 
   /// Whether a recorded stop still needs work.
   bool get waiting => enrollment.stopping().pending.isNotEmpty;

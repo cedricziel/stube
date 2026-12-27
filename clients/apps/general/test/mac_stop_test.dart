@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -349,8 +350,13 @@ void main() {
     await stage('Newer draft');
     calls.clear();
     await restart();
-    expect(contacts.map((c) => c.pairing).toSet(), {old.id});
-    expect(contacts.last.body, {'kind': 'stopped'});
+    List<Object?> sent(MacPairing pairing) => [
+      for (final c in contacts)
+        if (c.pairing == pairing.id) (c.body! as Map)['kind'],
+    ];
+    expect(sent(old), ['register', 'stopped']);
+    // The new pairing starts its own pass and is never stopped.
+    expect(sent(next), ['register', 'check']);
     expect(calls, isEmpty);
     expect(native!['pairing'], next.id);
     expect(recovered(), isEmpty);
@@ -362,7 +368,7 @@ void main() {
     );
     final kept = enrollment().read(native!)!;
     expect(kept.stopRequested, isFalse);
-    expect(kept.registration, next.registration);
+    expect(kept.registration, isNull);
   });
 
   test('a native stop that keeps the binding is not acknowledged', () async {
@@ -454,6 +460,67 @@ void main() {
       expect(stops().begin(native!), isNotNull);
     },
   );
+
+  test('permission needs registration and no stop during the check', () async {
+    final pairing = await enroll();
+    var asked = 0;
+    void Function()? during;
+    final source = DesktopFolder.forSession(
+      session,
+      httpClient: MockClient((request) async {
+        asked++;
+        during?.call();
+        return http.Response(
+          jsonEncode({
+            'pairing_id': pairing.id,
+            'label': 'work',
+            'received_at': '2026-12-27T12:00:00Z',
+            'stale': false,
+            'state': 'reported',
+          }),
+          200,
+        );
+      }),
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+    );
+    Future<void> blocked() => expectLater(
+      stops().permit(native, source),
+      throwsA(isA<TransferBlocked>()),
+    );
+    await blocked();
+    expect(asked, 0);
+    await enrollment().settle(pairing, (_) async {});
+    await stops().permit(native, source);
+    expect(asked, 1);
+    during = () => stops().begin(native!);
+    await blocked();
+    expect(asked, 2);
+    await blocked();
+    expect(asked, 2, reason: 'a local stop needs no server');
+  });
+
+  testWidgets('a check that never answers is a refusal', (t) async {
+    final pairing = await enroll();
+    await enrollment().settle(pairing, (_) async {});
+    final source = DesktopFolder.forSession(
+      session,
+      httpClient: MockClient((_) => Completer<http.Response>().future),
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+    );
+    Object? outcome;
+    unawaited(
+      stops()
+          .permit(native, source)
+          .then(
+            (_) => outcome = 'permitted',
+            onError: (Object e) => outcome = e,
+          ),
+    );
+    await t.pump(const Duration(seconds: 16));
+    expect(outcome, isA<TransferBlocked>());
+  });
 
   test('one refusal never holds back another report', () async {
     final stopped = <MacPairing>[];
