@@ -412,6 +412,18 @@ These are the Apple Developer account owner's, and no lane makes them. Until the
 2. Add only the missing `match` profile for `dev.stube.photos.share` and refresh the app's; never `match nuke` (rule from `ios-fastlane-builds`).
 3. The signed Photos lane takes two bundle ids and its entitlement check covers `PlugIns/*.appex` (task 6.1); it is the change that makes a signed build carry the extension.
 
+## Verify the Mac's remote stop
+
+`scripts/live-server.py` starts a throwaway server with one synthetic member, runs one command against it and removes everything. This test runs Hub's folder check and stop code against it. The native channel and the keystore are fakes and no screen is shown. It is skipped without the server, so CI does not run it.
+
+```bash
+cargo build -p stube
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/apps/general && python3 ../../../scripts/live-server.py "$server" -- flutter test test/mac_stop_live_test.dart)
+```
+
+A `STUBE_MODULES__*` variable reaches the server, for a host without `vips` or the photo sandbox.
+
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.

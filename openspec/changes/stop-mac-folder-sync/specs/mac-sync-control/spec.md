@@ -70,7 +70,7 @@ Files SHALL record an owner request independently of Mac acknowledgement. Enroll
 
 - **WHEN** the request arrives while Hub is closed or offline
 - **THEN** it remains pending until Hub reports disconnect, even if the session expires
-- **AND** on foreground, reconnect, Check now or reviewed upload including resume, Hub checks first, blocks further transfers, preserves local copies and unsent drafts, disconnects locally and reports stopped
+- **AND** on start once the household is known, foreground, reconnect, Check now or reviewed upload including resume, Hub checks first, blocks further transfers, preserves local copies and unsent drafts, disconnects locally and reports stopped
 - **AND** lost acknowledgement is retried after restart without reactivating the binding, and explicit re-pairing uses a new ID
 
 #### Scenario: Detached Mac signs back in

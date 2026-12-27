@@ -239,7 +239,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (_checking) return;
     final session = widget.session;
     final home = session.tokens.household;
-    if (home == null || !_isCurrentHousehold(home)) return;
+    if (home == null) {
+      // A restart knows the household only once a request refreshed the token.
+      _checkPending = true;
+      return;
+    }
+    if (!_isCurrentHousehold(home)) return;
     final pass = _reconnect ??= MacReconnect(
       session: session,
       household: home,
@@ -280,7 +285,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (_mac) {
       _network.setMethodCallHandler((call) async {
-        if (call.method == 'online') _checkFolder();
+        if (call.method != 'online') return;
+        _checkFolder();
+        if (widget.session.tokens.household == null) unawaited(_refresh());
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkFolder());
     }
@@ -1326,7 +1333,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       );
       return;
     } finally {
-      if (generation == _generation) _refreshPending.value = false;
+      if (generation == _generation) {
+        _refreshPending.value = false;
+        _resumePendingCheck();
+      }
     }
     if (!mounted || generation != _generation) return;
     _loaded(found);
