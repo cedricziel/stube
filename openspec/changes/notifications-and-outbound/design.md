@@ -497,6 +497,13 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 **The bell comes last.** The server reports `features.notifications` only from the change that sends the first notice, so no released build shows a bell that stays empty.
 
+**The Hub app.** The list is in Hub only. A bell in the top bar, on every tab, opens it; there is no row under Settings. Hub shows the bell only when discovery has the `notifications` object (D6), which the server publishes together with `features.notifications`, so that release also has read, dismiss and preferences. Hub reads discovery at start and on each return, through `DiscoveryAvailability`, and asks nothing of a server without the object. It does not add the object to the stored `ServerInfo`.
+
+- The unread count is read at start, on return and, at most once a minute, when a page over the tabs closes. A read that fails keeps the last count. There is no polling and no push.
+- Opening the list marks nothing read. Tapping a notice asks `POST /objects/resolve` for its subject: a subject the account can no longer see takes the row off the list with "This is no longer available"; otherwise the notice is marked read and the album opens in Photos, or the folder in Files.
+- The list is kept in memory only and is dropped on sign-out and on a household switch.
+- The bell counts unread notices. The Photos tab counts albums with something new. Both stay: the bell is spoken as "Notifications, 3 unread", the tab as "2 new".
+
 ## Problem types
 
 | Type                                                | Status | Used when                                                                                  |
