@@ -461,7 +461,7 @@ All `ToolSpec`s use the same service functions as REST and have a `ParityCase`:
 | `music_library_status`, `music_list_formats`                               | `GET /library`, `GET /formats`                | read-only                                           |
 | `music_rescan_library`                                                     | `POST /library/rescan`                        | write, idempotent                                   |
 
-`ParityExemption`s: `GET /tracks/{id}/stream` and `GET /artwork/{id}` (binary media; an agent gets the track's metadata and its web deep link instead) and `POST /plays` with `submission` (a play is a client playback event; an agent does not listen). `ResourceSpec`s `music/track`, `music/album`, `music/artist`, `music/playlist` (`application/json`, not listable) return the same JSON as the `GET` routes. Output trust is `UserControlled` (tags are user data). Tool and resource visibility follow mcp-host: hidden when the module is off for the household.
+REST-only, with a documented parity exemption: `GET /tracks/{id}/stream` and `GET /artwork/{id}` (binary media; an agent gets the track's metadata and its web deep link instead) and `POST /plays` with `submission` (a play is a client playback event; an agent does not listen). A `ParityExemption` contribution names a tool, so it cannot name a route without one; the reason is written in the route's module documentation instead. `ResourceSpec`s `music/track`, `music/album`, `music/artist`, `music/playlist` (`application/json`, not listable) return the same JSON as the `GET` routes. Output trust is `UserControlled` (tags are user data). Tool and resource visibility follow mcp-host: hidden when the module is off for the household.
 
 ### D12. Search
 

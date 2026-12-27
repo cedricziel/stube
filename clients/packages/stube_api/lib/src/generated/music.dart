@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -147,4 +149,8 @@ class MusicApi {
     '/api/music/v1/library/rescan',
     decode: (json) => RescanJob.fromJson(json as Map<String, dynamic>),
   );
+
+  /// streamTrack
+  Future<Stream<List<int>>> streamTrack({required String id}) =>
+      _client.getStream('/api/music/v1/tracks/${id}/stream');
 }

@@ -33,6 +33,8 @@ pub mod resolve;
 /// The four search sources and their documents (design D12).
 pub mod search;
 pub mod settings;
+/// `GET`/`HEAD /tracks/{id}/stream`: the original bytes of a track (design D8).
+pub mod stream;
 pub mod surface;
 /// Bounded audio tag parsing and extraction.
 pub mod tags;
@@ -80,7 +82,7 @@ impl Module for Music {
         for tool in mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
         }
-        for route in http::routes() {
+        for route in http::routes().into_iter().chain(stream::routes()) {
             contributions.add(route);
         }
         Ok(())

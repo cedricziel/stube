@@ -1474,7 +1474,7 @@ pub async fn get_lyrics_in(
     })
 }
 
-async fn require_track_view(
+pub(crate) async fn require_track_view(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
     principal: &Principal,
@@ -2019,7 +2019,7 @@ fn sort_parameter(values: &[&str]) -> Parameter {
 }
 
 /// The `{id}` of a path that names a Music `kind`.
-fn id_parameter(kind: &str) -> Parameter {
+pub(crate) fn id_parameter(kind: &str) -> Parameter {
     Parameter::builder()
         .name("id")
         .description(Some(format!(

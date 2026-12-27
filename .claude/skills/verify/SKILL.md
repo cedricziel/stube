@@ -269,6 +269,7 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 # Music artist, album and track reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \
+  tracks/0190aa00-0000-7000-8000-000000000001/stream \
   artists artists/0190aa00-0000-7000-8000-000000000002 \
   albums albums/0190aa00-0000-7000-8000-000000000003; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
