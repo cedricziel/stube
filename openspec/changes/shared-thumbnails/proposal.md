@@ -7,7 +7,7 @@ A person looking for a picture in Files sees a row of identical image icons and 
 ## What Changes
 
 - **Smallest outcome.** A member opens a folder in Files and sees small pictures for the pictures in it, in the list and in the grid. The proof is that folder on the web at 1440 and 390 pixels, and the same folder inside Hub.
-- **Core.** A thumbnail service: one preview per household and picture content, made when a person first looks at it, or taken from a module that already made one. It is a core addition because two modules need it, Files and Photos.
+- **Core.** A thumbnail service: one preview per picture file, made when a person first looks at it, or taken from a module that already made one. It is a core addition because two modules need it, Files and Photos.
 - **SDK.** A `thumbnails` capability. Additive: module contract 1.20.
 - **Files.** One route for the preview of a file, checked like the content route, and previews in the web list and grid.
 - **Photos.** Photos hands the previews it has made, old and new, to the service, so nobody waits for work that is already done. Photos keeps its own rows, files and routes.

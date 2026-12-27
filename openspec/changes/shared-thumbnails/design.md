@@ -4,7 +4,9 @@
 
 The service lives in a core crate and owns a table, a job and a blob per preview. A helper crate would give each module its own copy of the table, the queue and the cleanup, which is what task 11.2 forbids.
 
-`core.thumbnails` (forced row-level security, `household_id`): `id`, `source_hash`, `size`, `state` (`pending`, `ready`, `failed`), `thumb_hash`, `width`, `height`, `recipe`, `failure`, `retry_at`, `job_id`, `asked_at`, `created_at`, unique on `(household_id, source_hash, size)`. The preview blob is referenced by the owner `stube:core:thumbnail:<id>` with no account, so no person's storage pays for it. It counts in the household's stored bytes as Photos' previews do today. There is one size, 512 pixels on the longer side, which is Photos' `thumb`.
+`core.thumbnails` (forced row-level security, `household_id`): `id`, `source_owner` (the Files file), `source_hash`, `size`, `requested_by` (account), `state` (`pending`, `ready`, `failed`), `thumb_hash`, `width`, `height`, `recipe`, `failure`, `retry_at`, `job_id`, `asked_at`, `created_at`, unique on `(household_id, source_owner, source_hash, size)`. The preview blob is referenced by the owner `stube:core:thumbnail:<id>` with no account, so no person's storage pays for it. It counts in the household's stored bytes as Photos' previews do today. There is one size, 512 pixels on the longer side, which is Photos' `thumb`.
+
+A preview belongs to a file, not to bytes. With one row per content, a member could upload a picture and see from an instant `ready` that somebody already has it in a private home. Keying by space or owner is not enough, because a member who may edit one shared folder in another person's home could test the rest of that home. So the state, the failure and the timing of a preview depend only on its file and on what people who can see that file did. Two identical files are decoded separately. Their previews are the same bytes, which the blob store keeps once; nothing may skip decoding because that blob or another file's row exists.
 
 The service emits and consumes no events.
 
@@ -13,15 +15,15 @@ The service emits and consumes no events.
 The `thumbnails` capability has two calls, both plain records, so it maps to a WIT interface as `request` and `offer` functions.
 
 - `request(owner, hash, media type)` answers `ready` with the preview, `pending`, or `unavailable`. `owner` is an object of the calling module that references `hash`; anything else is `not found`, as with `Blobs::read`. The module checks the caller's `view` on the object first.
-- `offer(source, preview receipt)` records a preview the module already made. `source` is the proof that the module read that content (a reference of its own or a content grant). An offer never replaces a preview that exists. The exact proof type is fixed when the service is built, and this section is amended then.
+- `offer(file, source proof, preview receipt)` records a preview the module already made for one file of another module. The proof is the module's content grant for exactly that file. An offer reaches only that file and never replaces a preview that exists. The exact proof type is fixed when the service is built, and this section is amended then.
 
 Additive: module contract 1.20.
 
 ## D3. Made only when looked at
 
-The job `core.thumbnails.render` runs on its own queue `thumbnails`, one at a time unless the existing `[jobs.queues.thumbnails]` setting says otherwise. Only requests from a screen enter that queue, so a photo import on the `photos` queue never stands in front of them. Jobs are deduplicated by content hash.
+The job `core.thumbnails.render` runs on its own queue `thumbnails`, one at a time unless the existing `[jobs.queues.thumbnails]` setting says otherwise. Only requests from a screen enter that queue, so a photo import on the `photos` queue never stands in front of them. Jobs are deduplicated by file and content.
 
-Each request writes `asked_at`. When the job starts and nobody has asked for 15 seconds, it removes the row and does nothing. A screen that still shows the picture asks again after the `Retry-After` of 3 seconds, so rows that left the view drop out without a cancel route. At most 200 previews per household are pending; a request beyond that answers `pending` and queues nothing.
+Each request writes `asked_at`. When the job starts and nobody has asked for 15 seconds, it removes the row and does nothing. A screen that still shows the picture asks again after the `Retry-After` of 3 seconds, so rows that left the view drop out without a cancel route. At most 200 previews per account and 1000 on the whole server are pending; a request beyond either answers `pending` and queues nothing. The cap is per account so that reaching it says nothing about what others are doing.
 
 A `pending` row keeps its job's id. A request that finds the row `pending` while that job is neither waiting nor running queues it again, so a killed server or a cleaned job table leaves no row waiting for ever.
 
@@ -46,15 +48,17 @@ The service adds no settings. The program that wires modules together reads Phot
 
 ## D6. Cleanup
 
-When the last reference to a source content other than a thumbnail's own is released, the core removes the row and its blob reference in the same transaction. Deleting one of two identical files keeps the preview. Old file versions keep their content, and so keep the preview, although no route serves it.
+When a file stops referencing a content, the core removes that file's row for it and the row's blob reference in the same transaction. This covers a permanent delete, new content and a module purge. Old file versions are referenced by their own history object, so they keep no preview. Another file with the same content keeps its own.
 
 ## D7. Access
 
-The client names a file, never a hash. The Files route runs the content route's `view` check on every request, then asks the service with the file's current content. `v` only makes the URL change with the content; the route serves the current content.
+The client names a file, never a hash. The Files route runs the content route's `view` check on every request, then asks the service for that file and its current content. `v` only makes the URL change with the content; the route serves the current content.
 
-Sharing one preview between identical files is safe inside a household: a caller sees it only through a file they can view, which has the same bytes.
+One queue serves everybody, one preview at a time, so a member can notice that the server is busy. That says nothing about which pictures others have.
 
 ## D8. Photos hands over
+
+Photos offers its `thumb` for the exact Files file the asset came from, with its grant for that file as proof. Where several files stand behind one asset, it offers only for those it holds a grant for.
 
 New imports: after `photos.derive` stores a picture's `thumb`, Photos offers it. Old ones: a household job reads assets in batches of 200 and offers each `thumb` whose blob is there; a missing one is skipped, not recorded. It only inserts, continues from its cursor after an interruption, and the server serves requests while it runs. Videos are left out. Photos' rows, blobs and routes do not change.
 

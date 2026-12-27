@@ -4,12 +4,17 @@
 
 ### Requirement: Photos hands over its previews
 
-Photos SHALL offer the `thumb` of each picture it processes to the thumbnail service, so Files shows it without decoding the picture again. Photos SHALL keep its own rows, blobs and routes.
+Photos SHALL offer the `thumb` of each picture it processes for the Files file the asset came from, so Files shows it without decoding that file again, and for no file Photos holds no grant for. Photos SHALL keep its own rows, blobs and routes.
 
 #### Scenario: A picture Photos processed
 
 - **WHEN** a member opens a folder with a picture whose Photos preview exists
 - **THEN** Files shows it at once and no decoder runs
+
+#### Scenario: An identical file Photos does not read
+
+- **WHEN** another file has the same bytes as a processed picture
+- **THEN** that file's preview is not ready because of the offer
 
 #### Scenario: Denied
 

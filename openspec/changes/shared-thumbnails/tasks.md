@@ -12,10 +12,10 @@ The sandbox launcher and `stube-sandbox` are already shared. What Photos still h
 
 Requires: shared-thumbnails group 1
 
-- [ ] 2.1 The migration, the `thumbnails` capability and `request`, with module contract 1.20 and the `stube-module` skill; prove with `a_module_gets_no_preview_of_content_it_does_not_reference` and `another_household_has_no_preview`.
-- [ ] 2.2 The job, the queue default and the decoder values passed in by the binary; prove with `a_preview_is_upright_and_has_no_metadata`, `identical_content_is_decoded_once` and `missing_photos_values_fall_back_to_the_defaults`.
-- [ ] 2.3 Bounds: unasked jobs, the pending cap, remembered failures and the disk reserve; prove with `a_job_nobody_waits_for_is_dropped`, `asking_for_10000_pictures_queues_at_most_200`, `a_broken_picture_is_decoded_once_until_the_recipe_changes`, `a_timeout_is_tried_again_after_a_day`, `a_pending_preview_without_a_job_is_queued_again_after_a_restart`, `a_ready_preview_with_a_lost_blob_is_made_again` and `a_full_disk_starts_nothing`.
-- [ ] 2.4 `offer` and cleanup; prove with `an_offer_never_replaces_a_preview`, `the_preview_stays_while_a_copy_exists` and `the_preview_goes_with_the_last_copy`.
+- [ ] 2.1 The migration, the `thumbnails` capability and `request`, with module contract 1.20 and the `stube-module` skill; prove with `a_module_gets_no_preview_of_content_it_does_not_reference`, `another_household_has_no_preview` and `an_uploaded_copy_of_a_private_picture_looks_never_seen` (ready, pending and failed on the other side).
+- [ ] 2.2 The job, the queue default and the decoder values passed in by the binary; prove with `a_preview_is_upright_and_has_no_metadata`, `one_file_and_content_is_decoded_once` and `missing_photos_values_fall_back_to_the_defaults`.
+- [ ] 2.3 Bounds: unasked jobs, the pending cap, remembered failures and the disk reserve; prove with `a_job_nobody_waits_for_is_dropped`, `asking_for_10000_pictures_queues_at_most_200`, `one_accounts_pending_previews_do_not_cap_another`, `a_broken_picture_is_decoded_once_until_the_recipe_changes`, `a_timeout_is_tried_again_after_a_day`, `a_pending_preview_without_a_job_is_queued_again_after_a_restart`, `a_ready_preview_with_a_lost_blob_is_made_again` and `a_full_disk_starts_nothing`.
+- [ ] 2.4 `offer` and cleanup; prove with `an_offer_never_replaces_a_preview`, `an_offer_reaches_only_its_own_file`, `deleting_an_identical_file_keeps_the_others_preview` and `new_content_removes_the_old_preview`.
 
 ## 3. Photos hands over (scope `photos`)
 

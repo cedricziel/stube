@@ -2,14 +2,14 @@
 
 ## ADDED Requirements
 
-### Requirement: One preview per household and content
+### Requirement: One preview per file and content
 
-The core SHALL keep at most one preview per household, picture content and size, WebP, at most 512 pixels on the longer side. It SHALL make previews for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF, apply the orientation and remove all metadata, including place and camera.
+The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF, with the orientation applied and all metadata removed, including place and camera.
 
 #### Scenario: Two identical files
 
 - **WHEN** a member looks at two files with the same bytes
-- **THEN** one preview is made and both show it
+- **THEN** each is decoded for itself and both show the same preview
 
 #### Scenario: A rotated photo with a place
 
@@ -21,9 +21,18 @@ The core SHALL keep at most one preview per household, picture content and size,
 - **WHEN** a second household holds the same bytes and nobody there looked at it
 - **THEN** that household has no preview and learns nothing about the first one
 
+### Requirement: A preview tells nothing about other files
+
+The state, failure and timing of a file's preview SHALL depend only on that file and on what people who can see it did. The service SHALL NOT skip work because another file has the same content.
+
+#### Scenario: An uploaded copy of a private picture
+
+- **WHEN** a member uploads bytes that another member has in a private home, whose preview is ready, pending or failed
+- **THEN** the status and headers are the same as for bytes nobody has
+
 ### Requirement: A module proves it has the content
 
-The service SHALL answer a module only for content an object of that module references, and SHALL take an offered preview only with proof that the module read the content. It SHALL NOT replace an existing preview.
+The service SHALL answer a module only for content an object of that module references, and SHALL take an offered preview only with the module's grant for that exact file, for that file alone. It SHALL NOT replace an existing preview.
 
 #### Scenario: A foreign hash
 
@@ -32,7 +41,7 @@ The service SHALL answer a module only for content an object of that module refe
 
 ### Requirement: Made when first looked at
 
-A preview SHALL be made only after a person looks at a picture, or be offered by a module. Requested previews SHALL run on their own queue, one at a time by default, behind no import or other background work, and at most one job SHALL exist per content.
+A preview SHALL be made only after a person looks at a picture, or be offered by a module. Requested previews SHALL run on their own queue, one at a time by default, behind no import or other background work, and at most one job SHALL exist per file and content.
 
 #### Scenario: A folder during a large import
 
@@ -41,12 +50,17 @@ A preview SHALL be made only after a person looks at a picture, or be offered by
 
 ### Requirement: Asking is bounded
 
-A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and a household SHALL have at most 200 previews pending.
+A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and at most 200 previews per account and 1000 on the server SHALL be pending. Beyond that a request SHALL answer pending and queue nothing.
 
 #### Scenario: Scrolling through 10,000 pictures
 
 - **WHEN** a member scrolls quickly through a folder of 10,000 pictures
-- **THEN** no more than 200 jobs are pending, and rows that left the view are not decoded
+- **THEN** no more than 200 jobs are pending for that member, and rows that left the view are not decoded
+
+#### Scenario: Someone else is busy
+
+- **WHEN** one member has 200 previews pending and another opens a folder
+- **THEN** the other member's previews are queued as usual
 
 #### Scenario: A row comes back
 
@@ -104,16 +118,16 @@ The core SHALL NOT start a preview while the disk is below its existing free-spa
 - **WHEN** free space is below the reserve and a member opens a folder of new pictures
 - **THEN** the icons stay, no job runs, and previews appear after space is free again
 
-### Requirement: The preview leaves with the last copy
+### Requirement: The preview leaves with its file's content
 
-When the last reference to a picture's content is released, the core SHALL delete its preview.
+When a file stops referencing a content, the core SHALL delete that file's preview of it.
 
-#### Scenario: Deleting one of two copies
+#### Scenario: Deleting one of two identical files
 
-- **WHEN** a member deletes one of two identical files for good
-- **THEN** the other still shows its preview
+- **WHEN** a member deletes one of them for good
+- **THEN** its preview is gone and the other file still shows its own
 
-#### Scenario: Deleting the last copy
+#### Scenario: New content
 
-- **WHEN** the last copy is deleted for good
-- **THEN** the preview's row and blob reference are gone
+- **WHEN** a file gets new content
+- **THEN** the preview of the old content is gone, whether or not an old version is kept
