@@ -40,6 +40,8 @@ enum Error {
     Storage(io::Error),
     /// Names the file, table or record that is wrong.
     Integrity(String),
+    /// A file of a set that this user may not open. Nothing is known about its content.
+    Unreadable(String),
     Newer {
         made_by: String,
         migration: String,
@@ -62,7 +64,7 @@ const FULL: &str = "the backup destination is full, so no backup was made and no
                     backup was removed; free space there or choose another destination \
                     (STUBE_BACKUP_PATH)";
 
-/// The file that is missing, unreadable or not what the set records.
+/// The file that is missing or not what the set records.
 fn damaged(path: &Path) -> Error {
     Error::Integrity(path.display().to_string())
 }
@@ -194,6 +196,14 @@ fn explain(error: Error, args: &[&str]) -> (u8, String) {
                 3,
                 format!("missing data, checksum mismatch or inconsistent restore: {what}"),
             ),
+            Error::Unreadable(path) => (
+                1,
+                format!(
+                    "cannot read {path}: permission denied. Nothing is known to be damaged. \
+                     Files and folders must be readable by the user Stube runs as (10001 in \
+                     the Compose setup); a copy made by another user changes their owner"
+                ),
+            ),
         }
 }
 
@@ -295,6 +305,7 @@ impl Object {
 // A server-writable path must never resolve to the scheduler's secrets.
 fn regular(path: &Path) -> Result<File> {
     use rustix::fs::{Mode, OFlags, openat};
+    use rustix::io::Errno;
     use std::path::Component;
     let mut file = File::open(if path.is_absolute() { "/" } else { "." })?;
     for part in path.components() {
@@ -309,7 +320,10 @@ fn regular(path: &Path) -> Result<File> {
             OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
             Mode::empty(),
         )
-        .map_err(|_| damaged(path))?
+        .map_err(|error| match error {
+            Errno::ACCESS | Errno::PERM => Error::Unreadable(path.display().to_string()),
+            _ => damaged(path),
+        })?
         .into();
     }
     if !file.metadata()?.is_file() {

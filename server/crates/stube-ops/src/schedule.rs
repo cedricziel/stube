@@ -37,7 +37,7 @@ pub(super) fn complete(dir: &Path, kind: &str) -> Result<Vec<(OffsetDateTime, Pa
         else {
             let _ = writeln!(
                 io::stderr(),
-                "ignoring damaged {kind} manifest in {}",
+                "ignoring an unreadable or damaged {kind} set in {}",
                 path.display()
             );
             continue;

@@ -443,7 +443,33 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_set_the_server_may_not_read_is_not_called_damaged() -> Result<()> {
+        let dir = crate::temp()?;
+        let manifest = dir.path().join("manifest.json");
+        fs::write(&manifest, "{}")?;
+        fs::set_permissions(&manifest, fs::Permissions::from_mode(0o000))?;
+        // Root reads any file, so there is nothing to deny.
+        if fs::File::open(&manifest).is_ok() {
+            return Ok(());
+        }
+        let set = dir.path().display().to_string();
+        let Err(error) = verify(&set, false).await else {
+            return Err(Error::Config);
+        };
+        let (status, message) = crate::explain(error, &["backup", "verify"]);
+        assert_eq!(status, 1, "{message}");
+        assert!(
+            message.contains("permission denied") && message.contains("manifest.json"),
+            "{message}"
+        );
+        assert!(!message.contains("checksum mismatch"), "{message}");
+        Ok(())
+    }
 
     #[test]
     fn cleanup_failure_preserves_verification_error() {

@@ -145,6 +145,7 @@ fn cause(error: &Error) -> String {
         Error::Running => "another backup kept the destination busy for 30 minutes".to_owned(),
         Error::Storage(error) => format!("storage unavailable: {error}"),
         Error::Integrity(what) => format!("the copy failed its check: {what}"),
+        Error::Unreadable(path) => format!("cannot read {path}: permission denied"),
         _ => "the database could not be read or dumped; check the backup login, PostgreSQL \
               and its tools"
             .to_owned(),
