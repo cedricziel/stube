@@ -533,30 +533,35 @@ it.each(["member", "guest"])(
   },
 );
 
-it("Hub hides the folder audience when sharing is denied", async () => {
-  const api = world.api;
-  const calls: string[] = [];
-  world.api = (req) => {
-    const path = req.path.split("?")[0]!;
-    if (path === "/api/v1/authz/check")
-      return { body: { allowed: !askingToShareReports(req.body) } };
-    if (
-      path === "/api/v1/shares" ||
-      path === "/api/v1/share-links" ||
-      path === "/api/v1/household/members"
-    )
-      calls.push(path);
-    return api(req);
-  };
-  ({ page, errors } = await openFilesHost(browser, backend, PHONE));
-  await enterReports();
-  await toolbar(page, "Details");
-  await page
-    .getByText("Only people who can share this item see who has access.")
-    .waitFor();
-  expect(
-    await page.getByRole("button", { name: "Share", exact: true }).count(),
-  ).toBe(0);
-  expect(calls).toEqual([]);
-  expect(errors).toEqual([]);
-});
+it.each(["on the folder", "on the space too"])(
+  "Hub hides the folder audience when sharing is denied %s",
+  async (where) => {
+    const everywhere = where === "on the space too";
+    const api = world.api;
+    const calls: string[] = [];
+    world.api = (req) => {
+      const path = req.path.split("?")[0]!;
+      if (path === "/api/v1/authz/check")
+        return { body: { allowed: !(everywhere || askingToShareReports(req.body)) } };
+      // The list asks with `objects=` for who may share the space; Details asks about one `object=`.
+      if (
+        ((path === "/api/v1/shares" || path === "/api/v1/share-links") &&
+          (everywhere || req.path.includes("?object="))) ||
+        path === "/api/v1/household/members"
+      )
+        calls.push(req.path);
+      return api(req);
+    };
+    ({ page, errors } = await openFilesHost(browser, backend, PHONE));
+    await enterReports();
+    await toolbar(page, "Details");
+    await page
+      .getByText("Only people who can share this item see who has access.")
+      .waitFor();
+    expect(
+      await page.getByRole("button", { name: "Share", exact: true }).count(),
+    ).toBe(0);
+    expect(calls).toEqual([]);
+    expect(errors).toEqual([]);
+  },
+);
