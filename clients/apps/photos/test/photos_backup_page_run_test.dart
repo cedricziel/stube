@@ -1379,7 +1379,22 @@ void main() {
         'the explanation',
       );
 
-      expect(w.source.enumerations, 0);
+      // The status counts what is left to back up, which lists the library; no run began.
+      final run = await tester.runAsync(() async {
+        final enrolled = await resolveBackupEnrollment(
+          durable: w.directories.durableFor(
+            backupWorldOrigin,
+            backupWorldAccount,
+          ),
+          scope: w.scope,
+          openLedger: openExistingBackupLedger,
+        );
+        final ledger = (enrolled as BackupEnrolled).ledger;
+        final first = await ledger.run(1);
+        await ledger.close();
+        return first;
+      });
+      expect(run, isNull);
       expect(w.source.opened, isEmpty);
       expect(backup.busy, isFalse);
       expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
