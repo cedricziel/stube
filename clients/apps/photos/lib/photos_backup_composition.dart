@@ -729,6 +729,23 @@ base class PhotosBackup {
     }
   }
 
+  /// What the set-up backup takes of the library; null when the setup cannot be read.
+  Future<PhotosBackupRange?> range() async {
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return null;
+      return PhotosBackupRange(
+        selectedAlbums: setup.albums != null,
+        videosLeftOut: !setup.policy.includeVideos,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
   /// Whether the person turned backup off; false when the setup cannot be read.
   Future<bool> turnedOff() async {
     try {
@@ -1141,6 +1158,12 @@ base class PhotosBackup {
       await Future.any([Future<void>.delayed(_takeOverPoll), calledOff.future]);
     }
   }
+
+  /// The name the account's server gives itself.
+  String get serverName => session.server.info.name.trim();
+
+  /// What the phone's network and power are now.
+  Future<DeviceConditions> conditions() => _conditions();
 
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
   void stop() {

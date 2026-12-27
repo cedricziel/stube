@@ -195,7 +195,7 @@ void main() {
       letTimePass();
       await untilShown(
         tester,
-        find.text('Backup is up to date'),
+        find.text('All backed up'),
         'the run that started by itself',
       );
       expect(w.filed(), ['a.jpg', 'b.jpg']);
@@ -221,7 +221,7 @@ void main() {
       letTimePass();
       await untilShown(
         tester,
-        find.text('Backup is up to date'),
+        find.text('All backed up'),
         'the run that started by itself',
       );
       expect(w.filed(), ['a.jpg', 'b.jpg']);
@@ -269,11 +269,7 @@ void main() {
 
       w.askHousehold = null;
       await tester.tap(_backUpNow);
-      await untilShown(
-        tester,
-        find.text('Backup is up to date'),
-        'the next press',
-      );
+      await untilShown(tester, find.text('All backed up'), 'the next press');
     });
 
     pageTest('leaving the app ends the wait and nothing starts later', (
@@ -425,7 +421,7 @@ void main() {
         'the finished run',
       );
 
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
       expect(w.filed(), isEmpty);
     });
   });
@@ -447,7 +443,7 @@ void main() {
       );
 
       expect(find.text('Your other photos are not backed up.'), findsOneWidget);
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
   });
 
@@ -479,7 +475,7 @@ void main() {
     }
 
     pageTest('new photos are counted, not called up to date', (tester) async {
-      await backUpThen(tester, 'Backup is up to date', () {
+      await backUpThen(tester, 'All backed up', () {
         w.source.items = [...w.source.items, newPhoto('c'), newPhoto('d')];
       });
 
@@ -488,7 +484,7 @@ void main() {
         find.text('2 items are not backed up yet. Press “Back up now”.'),
         'the count of new items',
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
     });
 
     pageTest('access widened from a selection is counted', (tester) async {
@@ -518,11 +514,7 @@ void main() {
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
       await tester.tap(_backUpNow);
-      await untilShown(
-        tester,
-        find.text('Backup is up to date'),
-        'the finished run',
-      );
+      await untilShown(tester, find.text('All backed up'), 'the finished run');
       await tester.pumpWidget(const SizedBox());
       w.source.items = [...w.source.items, newPhoto('c')];
       final gate = w.source.enumerationGate = Completer<void>();
@@ -576,7 +568,7 @@ void main() {
     pageTest('a phone that cannot be read through vouches for nothing new', (
       tester,
     ) async {
-      await backUpThen(tester, 'Backup is up to date', () {
+      await backUpThen(tester, 'All backed up', () {
         w.source.enumerationFails = true;
       });
 
@@ -607,7 +599,7 @@ void main() {
         await tester.tap(_backUpNow);
         await untilShown(
           tester,
-          find.text('Backup is up to date'),
+          find.text('All backed up'),
           'the finished run',
         );
         await tester.pumpWidget(const SizedBox());
@@ -615,7 +607,7 @@ void main() {
         await show(tester, backup);
         await untilShown(tester, _backUpNow, 'the status again');
 
-        expect(find.text('Backup is up to date'), findsNothing);
+        expect(find.text('All backed up'), findsNothing);
         expect(find.text('Nothing waiting to back up'), findsOneWidget);
       });
     }
@@ -656,7 +648,7 @@ void main() {
 
       w.source.hold = null;
       await tester.tap(_backUpNow);
-      await untilShown(tester, find.text('Backup is up to date'), 'the run');
+      await untilShown(tester, find.text('All backed up'), 'the run');
       expect(left, findsNothing);
     });
 
@@ -1320,7 +1312,7 @@ void main() {
         ),
         'what the check found',
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
 
       await tester.tap(_backUpNow);
       await until(
@@ -1392,7 +1384,7 @@ void main() {
         find.textContaining('Checking that your photos are still there'),
         'the check',
       );
-      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.text('All backed up'), findsNothing);
 
       await tester.tap(_backUpNow);
       await tester.pump();

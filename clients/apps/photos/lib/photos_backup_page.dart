@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
+import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
@@ -92,6 +93,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   // Completes when the check no longer reads the ledger.
   Future<void>? _restoreCheck;
   var _keptOn = false;
+  // What a running backup goes over, read again as it goes on.
+  DeviceConditions? _conditions;
+  var _readingConditions = false;
+  PhotosBackupRange? _range;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
@@ -189,6 +194,48 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (mounted) setState(() {});
   }
 
+  void _statusChanged() {
+    final status = _controller?.status.value;
+    if (status?.phase == PhotosBackupPhase.backingUp) {
+      unawaited(_readConditions());
+    }
+  }
+
+  Future<void> _readConditions() async {
+    final backup = widget.backup;
+    if (backup == null || _readingConditions) return;
+    _readingConditions = true;
+    DeviceConditions? read;
+    try {
+      read = await backup.conditions();
+    } on Object {
+      read = null;
+    }
+    _readingConditions = false;
+    if (mounted) setState(() => _conditions = read);
+  }
+
+  /// "to Home · on Wi-Fi, charging"; only what is known.
+  String? get _destination {
+    final backup = widget.backup;
+    if (backup == null) return null;
+    final conditions = _conditions;
+    final over = [
+      switch (conditions?.network.link) {
+        // The joiner keeps "Wi-Fi" on one line.
+        NetworkLink.wifi => 'on Wi-\u2060Fi',
+        NetworkLink.cellular => 'on mobile data',
+        _ => null,
+      },
+      if (conditions?.charging ?? false) 'charging',
+    ].nonNulls.join(', ');
+    final words = [
+      if (backup.serverName.isNotEmpty) 'to ${backup.serverName}',
+      if (over.isNotEmpty) over,
+    ].join(' · ');
+    return words.isEmpty ? null : words;
+  }
+
   void _startWaitChanged() {
     if (!mounted) return;
     final wait = widget.backup?.startWait.value;
@@ -206,8 +253,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
     final off = await widget.backup?.turnedOff() ?? false;
+    final range = await widget.backup?.range();
     if (!mounted || read != _setupRead || generation != _generation) return;
     setState(() {
+      _range = range;
       _pending = pending;
       _start = start;
       _selection = selection;
@@ -353,6 +402,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
     final off = await widget.backup?.turnedOff() ?? false;
+    final range = await widget.backup?.range();
     if (!mounted || generation != _generation) {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
@@ -372,6 +422,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             : () => backup.sentConfirming(ledger, deviceId),
       );
       widget.backup?.attach(controller.runObserver);
+      controller.status.addListener(_statusChanged);
       _settings = widget.backup?.settings(found.ledger, found.deviceId);
       controller.showStart(widget.backup?.startWait.value);
       unawaited(controller.refresh());
@@ -387,6 +438,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     }
     setState(() {
       _found = found;
+      _range = range;
       _pending = pending;
       _start = start;
       _selection = selection;
@@ -622,6 +674,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        destination: _destination,
+        // Without a backup to ask, the screen only shows what the record holds.
+        range: backup == null ? const PhotosBackupRange() : _range,
         start: _start,
         selection: _selection,
         notRecorded: _notRecorded,
