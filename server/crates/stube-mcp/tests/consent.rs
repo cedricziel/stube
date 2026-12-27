@@ -12,9 +12,10 @@ use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
 use stube_mcp::approvals::{Approvals as _, PgApprovals, choice_subscriber};
+use stube_mcp::catalog::Catalog;
 use stube_mcp::consent::{APPROVAL_CREATED, Consent, ConsentTool, ToolAccess};
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventError, EventId, Events, NewEvent};
-use stube_sdk::mcp::{ConsentExtension as _, ConsentRequest};
+use stube_sdk::mcp::{ConsentExtension as _, ConsentRequest, ToolAnnotations, ToolSpec};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource as _};
 use stube_sdk::{AccountId, ClientId, GlobalId, HouseholdId, Role};
 
@@ -57,6 +58,7 @@ fn tool(name: &str) -> ConsentTool {
         scopes: vec!["core:read".to_owned()],
         access: ToolAccess::See,
         outside: false,
+        always_confirm: false,
     }
 }
 
@@ -83,6 +85,65 @@ async fn grant(
         .await
         .unwrap();
     tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn mandatory_tool_consent() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let home = Households::new(db.clone()).create("Home").await.unwrap().id;
+    let alice = account(db, "alice").await;
+    let client = ClientId::new("agent");
+    let scopes = ["demo:write".to_owned()];
+    let approvals = Arc::new(PgApprovals::new(db.clone()));
+    let build = |action| {
+        ToolSpec::builder(action, action, "Demo")
+            .input_schema(serde_json::json!({"type": "object"}))
+            .output_schema(serde_json::json!({"type": "object"}))
+            .annotations(ToolAnnotations::new(false, true, true, false))
+    };
+    for mixed in [false, true] {
+        let mut tools = vec![(
+            "demo_disconnect".to_owned(),
+            build("disconnect").always_confirm().build().unwrap(),
+        )];
+        if mixed {
+            tools.push(("demo_delete".to_owned(), build("delete").build().unwrap()));
+        }
+        let catalog = Catalog::new(tools);
+        let consent = Consent::for_catalog(&catalog, approvals.clone());
+        let sections = consent.sections(&ConsentRequest::new(
+            "/mcp",
+            home,
+            alice,
+            &client,
+            &scopes,
+            Role::Member,
+        ));
+        let item = sections
+            .iter()
+            .flat_map(|s| &s.items)
+            .find(|item| item.label == "disconnect")
+            .unwrap();
+        assert!(item.detail.contains("always asks for confirmation"));
+        assert!(!item.detail.contains("outside"));
+        assert_eq!(
+            sections
+                .iter()
+                .flat_map(|s| &s.choices)
+                .any(|c| c.id == "unattended_writes"),
+            mixed
+        );
+
+        // The helper posts the choice even if the page did not offer it.
+        grant(&consent, db, home, alice, &scopes).await;
+        let stored = approvals
+            .lookup(home, alice, &client)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.unattended_writes, mixed);
+    }
 }
 
 #[tokio::test]

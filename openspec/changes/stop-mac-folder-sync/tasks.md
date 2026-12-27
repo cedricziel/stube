@@ -12,7 +12,7 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 2a. Require confirmation even for unattended agents
 
-- [ ] 2a.1 Fail `mandatory_tool_refuses_unattended`, `mandatory_tool_consent`, `two_pairing_prompts_differ` and `mandatory_tool_preserves_existing_defaults`. Add the shared SDK flag and host checks before exposing stop. Test using synthetic tools with two global IDs, bump the SDK minor contract, update owning skills, run architecture and semver checks. This group can proceed independently from groups 1 and 2.
+- [x] 2a.1 Fail `mandatory_tool_refuses_unattended`, `mandatory_tool_consent`, `two_pairing_prompts_differ` and `mandatory_tool_preserves_existing_defaults`. Add the shared SDK flag and host checks before exposing stop. Test using synthetic tools with two global IDs, bump the SDK minor contract, update owning skills, run architecture and semver checks. This group can proceed independently from groups 1 and 2.
 
 ## 3. Record a stop for exactly one pairing
 
