@@ -194,7 +194,7 @@ it("aborts_a_request_whose_row_left", async () => {
   expect(aborted).toEqual([1]);
 });
 
-it.each([404, 507, 500])("keeps_the_icon_and_does_not_ask_again_after_%i", async (status) => {
+it.each([404, 507])("keeps_the_icon_and_does_not_ask_again_after_%i", async (status) => {
   vi.useFakeTimers();
   const { api, asked, answer } = server();
   const previews = createPreviews(api);
@@ -210,6 +210,46 @@ it.each([404, 507, 500])("keeps_the_icon_and_does_not_ask_again_after_%i", async
 
   expect(previews.url(row.item)).toBeUndefined();
   expect(asked).toEqual([1]);
+});
+
+it.each([500, 401])("shows_the_picture_after_a_request_that_failed_with_%i", async (status) => {
+  vi.useFakeTimers();
+  const { api, asked, answer } = server();
+  const previews = createPreviews(api);
+  const row = at(rows(previews, many(1)));
+  scroll(row.el, true);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(1, status);
+
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(asked).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await answer(1, 200);
+
+  expect(asked).toEqual([1, 1]);
+  expect(previews.url(row.item)).toBe("blob:1");
+});
+
+it("gives_up_after_3_tries_and_tries_anew_when_the_row_comes_back", async () => {
+  vi.useFakeTimers();
+  const { api, asked, answer } = server();
+  const previews = createPreviews(api);
+  const row = at(rows(previews, many(1)));
+  scroll(row.el, true);
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 3; i += 1) {
+    await answer(1, 502);
+    await vi.advanceTimersByTimeAsync(30_000);
+  }
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(asked).toEqual([1, 1, 1]);
+
+  scroll(row.el, false);
+  await vi.advanceTimersByTimeAsync(0);
+  scroll(row.el, true);
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(asked).toEqual([1, 1, 1, 1]);
 });
 
 it("keeps_a_picture_whose_row_is_drawn_again", async () => {

@@ -10,6 +10,10 @@ import { type FileNode, pathId } from "./api.ts";
 const MOST = 12;
 /** The pause, in seconds, when an answer names none. */
 const WAIT = 3;
+/** The pause, in seconds, after a request that failed. */
+const RETRY_WAIT = 30;
+/** The most failed requests for a picture while it stays in view. */
+const TRIES = 3;
 /** The types the server makes previews of. */
 const TYPES = new Set(["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`));
 
@@ -20,6 +24,8 @@ interface Entry {
   /** Set while the picture is waited for, one of the {@link MOST}. */
   request: AbortController | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
+  /** The requests that failed; a picture that comes into view again starts over. */
+  failed: number;
 }
 
 /** A new version of a file is another picture. */
@@ -28,12 +34,13 @@ const keyOf = (item: FileNode): string => `${item.id}@${item.blake3 ?? String(it
 const previewed = (item: FileNode): boolean =>
   item.kind === "file" && item.origin === "managed" && TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
 
-const seconds = (response: Response): number => Number(response.headers.get("retry-after")) || WAIT;
+const seconds = (response: Response | undefined, otherwise = WAIT): number =>
+  Number(response?.headers.get("retry-after")) || otherwise;
 
 export function createPreviews(api: ApiAccess) {
   const urls = new SvelteMap<string, string>();
   const entries = new Map<string, Entry>();
-  /** Pictures that answered there is nothing to show. */
+  /** Pictures that answered there is nothing to show, or no room to make it. */
   const none = new Set<string>();
   const keys = new WeakMap<Element, { key: string; path: string }>();
   let pausedUntil = 0;
@@ -64,7 +71,7 @@ export function createPreviews(api: ApiAccess) {
   }
 
   function enter(el: Element, { key, path }: { key: string; path: string }): void {
-    const entry = entries.get(key) ?? { path, shown: new Set<Element>(), request: undefined, timer: undefined };
+    const entry = entries.get(key) ?? { path, shown: new Set<Element>(), request: undefined, timer: undefined, failed: 0 };
     entry.shown.add(el);
     entries.set(key, entry);
   }
@@ -97,8 +104,10 @@ export function createPreviews(api: ApiAccess) {
     if (Date.now() < pausedUntil) return;
     const free = MOST - [...entries.values()].filter((entry) => entry.request).length;
     if (free <= 0) return;
+    const wanted = ([key, entry]: [string, Entry]): boolean =>
+      !entry.request && entry.shown.size > 0 && entry.failed < TRIES && !urls.has(key) && !none.has(key);
     const next = [...entries]
-      .filter(([key, entry]) => !entry.request && entry.shown.size > 0 && !urls.has(key) && !none.has(key))
+      .filter(wanted)
       .map(([key, entry]) => ({ key, entry, at: top(entry) }))
       .sort((a, b) => a.at.top - b.at.top || a.at.left - b.at.left);
     for (const { key, entry } of next.slice(0, free)) {
@@ -128,14 +137,20 @@ export function createPreviews(api: ApiAccess) {
     entry.request = undefined;
     if (response?.status === 429) pause(seconds(response));
     else if (image) urls.set(key, URL.createObjectURL(image));
-    else none.add(key);
+    else if (response?.status === 404 || response?.status === 507) none.add(key);
+    else {
+      // A lost connection, an ended session or a restarting server passes.
+      entry.failed += 1;
+      pause(seconds(response, RETRY_WAIT));
+    }
     pump();
   }
 
   function pause(wait: number): void {
-    pausedUntil = Date.now() + wait * 1000;
+    // A short pause never cuts a longer one.
+    pausedUntil = Math.max(pausedUntil, Date.now() + wait * 1000);
     clearTimeout(resume);
-    resume = setTimeout(pump, wait * 1000);
+    resume = setTimeout(pump, pausedUntil - Date.now());
   }
 
   return {
