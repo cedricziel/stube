@@ -21,6 +21,12 @@ class NativeServer extends http.BaseClient {
 
   final HouseholdServer households;
 
+  /// A small synthetic payload with the ZIP end marker the client checks.
+  static final zip = [80, 75, 3, 4, 80, 75, 5, 6, ...List.filled(18, 0)];
+  bool revokeDownload = false;
+  int downloadItems = 1;
+  Object? downloadRequest;
+
   /// Whether the manifest lists Photos for a household, and whether it authorizes the session.
   final photosEnabled = <String, bool>{homeId: true, cabinId: true};
   final photosAuthorized = <String, bool>{homeId: true, cabinId: true};
@@ -139,6 +145,31 @@ class NativeServer extends http.BaseClient {
     final household = _claim(bearer);
     final path = request.url.path;
     requests.add((method: request.method, path: path, household: household));
+    const downloads = '/api/photos/v1/downloads';
+    final address = '$downloads/${'a' * 43}';
+    if (path == downloads && request.method == 'POST') {
+      downloadRequest = jsonDecode(await request.finalize().bytesToString());
+      return _reply(
+        201,
+        jsonEncode({
+          'download': address,
+          'items': downloadItems,
+          'bytes': zip.length,
+          'name': 'Hillside.zip',
+        }),
+        'application/json',
+        request,
+      );
+    }
+    if (path == address && request.method == 'GET') {
+      if (revokeDownload) return _problem(404, request);
+      return http.StreamedResponse(
+        Stream.value(zip),
+        200,
+        headers: {'content-type': 'application/zip'},
+        request: request,
+      );
+    }
     if (path == '/oauth/token' && revoked) {
       return _reply(
         400,

@@ -11,3 +11,9 @@ Hub and Photos share album contents. The existing single-item copy and device li
 ## Risks / Trade-offs
 
 The OS may need space for both scratch and destination. Treat write errors as failures. Once the system has accepted a copy, revocation cannot recall it. No device claim from a host test. Physical iPhone and iPad proof remains in #1833.
+
+Group 3 snapshots the accepted Library selection. Submit only the explicit global IDs. If the server omits unreadable items at planning time, stop before fetching the ZIP so the person can refresh. The existing ZIP note covers omissions during streaming. A single item continues through the viewer.
+
+## Hub on iPhone and iPad
+
+Pass Hub’s existing system SaveDialog through PhotosSendCopyService on iOS only. Embedded Photos owns confirmation, staging, cancellation and session checks just as in standalone Photos. Android keeps Send copy. Keep the web bridge separate and never open a browser to save.

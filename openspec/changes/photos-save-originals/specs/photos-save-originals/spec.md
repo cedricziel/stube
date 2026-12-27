@@ -17,3 +17,31 @@ Stube Photos on iOS SHALL let the signed-in person export a visible nonempty alb
 #### Scenario: Interrupted or cancelled
 - **WHEN** the person cancels, the session changes, storage fills or the transfer fails
 - **THEN** the app releases scratch data, never claims success and never hands a partial file to the picker
+
+### Requirement: Save selected originals in Files
+
+Stube Photos and the native Photos tab in Hub on iOS SHALL offer the same confirmed ZIP export for 2–500 distinct items explicitly selected in the signed-in Library. Only the current accepted selection may be requested, including the original motion component of a Live Photo.
+
+#### Scenario: Explicit selection across months
+- **WHEN** a person selects two or more items and confirms the location warning
+- **THEN** the request names only those asset IDs, without an album, and cancelling returns to the selection without claiming a save
+
+#### Scenario: Selection becomes unreadable
+- **WHEN** the selection changes, a selected item is no longer accepted, the session ends or the server plans fewer than the selected items
+- **THEN** the app abandons the request before picker handoff and offers no stale or partial plan
+
+#### Scenario: Single item or album contribution
+- **WHEN** one item is selected or the picker is adding items to an album
+- **THEN** the ZIP action stays hidden and single-original actions remain unchanged
+
+### Requirement: Save an album inside Hub
+
+Hub on iPhone and iPad SHALL offer the same album export in its native Photos tab, with the same authorization and cleanup rules. Android SHALL retain its existing copy action.
+
+#### Scenario: Confirm in Hub
+- **WHEN** a signed-in viewer confirms a nonempty album in Hub
+- **THEN** the system picker receives the complete ZIP without opening a browser and cancellation reports no success
+
+#### Scenario: Access changes during preparation
+- **WHEN** the household or session changes or the archive returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** Hub offers no archive and removes staged data
