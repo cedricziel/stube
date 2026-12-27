@@ -1457,6 +1457,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _own(String assetId) =>
       _addedBy.containsKey(assetId) ? _mine(assetId) : _owned;
 
+  /// Starts choosing, with [first] already chosen.
+  void _startChoosing([String? first]) {
+    setState(() {
+      _removalNotice = null;
+      _chosen = {?first};
+    });
+    // After the menu has given the focus back.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _chosen != null) _cancelSelection.requestFocus();
+    });
+  }
+
   void _toggleChosen(String id) {
     final chosen = _chosen;
     if (chosen == null || _removingChosen) return;
@@ -1911,18 +1923,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           label: 'Select photos',
           icon: const Icon(Icons.check_circle_outline),
           menuOnly: true,
-          onPressed: _loading
-              ? null
-              : () => setState(() {
-                  _removalNotice = null;
-                  _chosen = {};
-                  // After the menu has given the focus back.
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && _chosen != null) {
-                      _cancelSelection.requestFocus();
-                    }
-                  });
-                }),
+          onPressed: _loading ? null : _startChoosing,
         ),
       if (_owned && (_assets.isNotEmpty || _favouritesOnly))
         StubeBarAction(
@@ -2159,6 +2160,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             selectionMode: _chosen != null,
             selected: _chosen ?? const {},
             onTap: (item) => _toggleChosen(item.id),
+            longPressLabel: 'Select',
+            onLongPress: _loading || _accessLost
+                ? null
+                : (item) => _startChoosing(item.id),
             onOpen: (item) =>
                 item.video ? _openVideo(item.id) : _openStill(item.id),
             sections: [

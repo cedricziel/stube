@@ -602,3 +602,8 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 
 - [x] 53.1 Drop EXIF and XMP from a WebP preview before it is shared, and refuse anything else. Failing tests `apps/photos/test/photos_preview_metadata_test.dart`.
 - [x] 53.2 Share the JPEG previews a server makes, rewritten without metadata. Failing tests `a server preview is shared as it is`, `several server previews are shared together`, against real server output in `apps/photos/test/fixtures/`.
+
+## 54. Photos app: long press to choose, readable status bar (scope `app-photos`)
+
+- [x] 54.1 Press and hold a photo to start selection, in the Library and an album, with a named screen-reader action. Failing tests `a long press starts choosing with that photo`, `a_long_press_starts_choosing`.
+- [x] 54.2 Set status bar icons that contrast with what is behind them on the album page. Failing test `the_status_bar_stays_readable_in_the_light`.
