@@ -11,6 +11,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 
 import 'photos_jpeg_strip.dart';
+import 'photos_webp_strip.dart';
 
 /// The most bytes one copy may hold. A larger original is refused, not trimmed, so the disk a
 /// copy can take is bounded; the stream is written as it arrives and never held in memory.
@@ -1182,6 +1183,9 @@ class PhotosSendCopyService {
       );
       if (ended != null) return ended;
       sink = null;
+      if (preview && !motion && !ofVideo) {
+        return await _cleanPreview(described!);
+      }
       return described!;
     } finally {
       await _bounded(iterator.cancel);
@@ -1198,6 +1202,16 @@ class PhotosSendCopyService {
         );
       }
     }
+  }
+
+  /// Rewrites the preview [copy] without EXIF and XMP, which a server may have stored with
+  /// it. One that is not a whole WebP file cannot be checked, so it is not handed on.
+  Future<Object> _cleanPreview(PhotosCopyFile copy) async {
+    final file = File(copy.path);
+    final clean = webpWithoutMetadata(await file.readAsBytes());
+    if (clean == null) return PhotosSendCopyStatus.unavailable;
+    await file.writeAsBytes(clean, flush: true);
+    return copy;
   }
 
   IOSink _openCopy(PhotosCopyFile copy) => _openForWrite(File(copy.path));
