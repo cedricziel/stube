@@ -6227,7 +6227,7 @@
             "description": "Replaced file",
             "headers": {
               "ETag": {
-                "description": "New content version on guarded replacement",
+                "description": "Content version this replacement left the file at",
                 "schema": {
                   "type": "string"
                 }
