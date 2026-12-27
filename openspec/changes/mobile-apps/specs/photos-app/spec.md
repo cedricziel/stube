@@ -1203,6 +1203,30 @@ The app SHALL offer up to 50 chosen photos and videos, of at most 500 MB togethe
 - **WHEN** the person cancels, or the account or screen changes before the sheet opens
 - **THEN** nothing is shared and the copies are deleted
 
+### Requirement: Share chosen photos
+
+The Library and album selections SHALL offer Share for the chosen items, ask for Original or Preview before anything is requested, show how many are prepared with Cancel, and keep or end the selection by how the run ends.
+
+#### Scenario: Not allowed or too many
+
+- **WHEN** more than 50 are chosen, or a chosen album item is not the person's own
+- **THEN** Share is shown disabled with the reason
+
+#### Scenario: What is sent
+
+- **WHEN** the question shows
+- **THEN** it says that originals can include location data, that metadata removal works for JPEG photos only, and, with previews and a video chosen, that videos are sent as originals and can include location data
+
+#### Scenario: Cleaning refused
+
+- **WHEN** an item cannot be cleaned of metadata
+- **THEN** the app says how many and offers to share previews instead
+
+#### Scenario: Afterwards
+
+- **WHEN** the share sheet reports a destination
+- **THEN** the selection ends, keeping only items that could not be fetched; when it is dismissed or nothing is sent, the selection stays
+
 ### Requirement: Send a copy without metadata
 
 The Library viewer's Send copy question SHALL offer "Remove metadata (JPEG only)", off every time, with what is sent unchanged when it is off. When it is on, the app SHALL disclose what is removed and kept before anything is requested, offer only a verified rewritten JPEG, delete the downloaded original before the share sheet opens, and refuse, sharing nothing and never falling back to the original, anything it cannot rewrite.

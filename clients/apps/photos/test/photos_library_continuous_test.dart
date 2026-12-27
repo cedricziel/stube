@@ -31,6 +31,7 @@ void main() {
     WidgetTester tester, {
     Map<String, int> months = const {'2026-07': 30, '2026-06': 30},
     _Picker? picker,
+    FakeSharer? sharer,
     Size size = const Size(390, 800),
     bool tabs = false,
     bool saved = false,
@@ -43,6 +44,7 @@ void main() {
     final rig = _Rig(tester, {...months})
       ..session = await librarySession(tester, locks, tokenClient: tokenClient)
       ..picker = picker
+      ..sharer = sharer
       ..tabs = tabs
       ..unreachable.addAll(unreachable);
     if (saved) rig.directory = Directory('${locks.path}/cache');
@@ -533,6 +535,27 @@ void main() {
     expect(find.text('2 selected'), findsOneWidget);
   });
 
+  testWidgets('chosen_library_photos_are_shared', (tester) async {
+    final sharer = FakeSharer()..root = locks;
+    final rig = await open(
+      tester,
+      months: {'2026-07': 3, '2026-06': 3},
+      sharer: sharer,
+    );
+    await select(tester, rig, ['2026-07', '2026-06']);
+
+    await tester.tap(find.text('Share'));
+    await rig.settle();
+    await tester.tap(find.text('Choose where to send'));
+    for (var i = 0; i < 100 && sharer.sheets.isEmpty; i++) {
+      await rig.settle();
+    }
+    await rig.settle();
+
+    expect(sharer.sheets.single, hasLength(2));
+    expect(find.textContaining('selected'), findsNothing);
+  });
+
   testWidgets('selection_zip_refresh_revokes_pending_save', (tester) async {
     final picker = _Picker(locks);
     final rig = await open(
@@ -783,6 +806,7 @@ class _Rig {
       ValueKey('photos-library-item-${_id(month, i)}');
 
   _Picker? picker;
+  FakeSharer? sharer;
   Object? plan;
   Completer<void>? archiveHeld;
   late final _client = MockClient.streaming((request, body) async {
@@ -820,6 +844,9 @@ class _Rig {
     }
     final path = request.url.path;
     requests.add(path);
+    if (path.endsWith('/original')) {
+      return _bytes(base64Decode(_pixel), 'image/png');
+    }
     if (path.contains('/thumbnail/')) {
       await held?.future;
       return _bytes(base64Decode(_pixel), 'image/png');
@@ -878,9 +905,17 @@ class _Rig {
           );
     final client = connect();
     final screen = PhotosLibraryScreen(
-      sendCopy: picker == null
+      sendCopy: picker == null && sharer == null
           ? null
-          : PhotosSendCopyService(sharer: FakeSharer(), archiveDialog: picker),
+          : PhotosSendCopyService(
+              sharer: sharer ?? FakeSharer(),
+              archiveDialog: picker,
+              tempRoot: switch (sharer?.root) {
+                final root? => () async => root,
+                null => null,
+              },
+              sweepsShareCache: false,
+            ),
       session: session,
       offline: saved?.offline,
       refreshRequest: refreshRequest,
