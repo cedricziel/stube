@@ -14,11 +14,18 @@ pub use service::ModuleThumbnails;
 use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "thumbnails",
-    sql: include_str!("../migrations/0001_thumbnails.sql"),
-}];
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "thumbnails",
+        sql: include_str!("../migrations/0001_thumbnails.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "removal",
+        sql: include_str!("../migrations/0002_removal.sql"),
+    },
+];
 
 /// The migrations of `core/thumbnails`, applied after `core/db`.
 #[must_use]

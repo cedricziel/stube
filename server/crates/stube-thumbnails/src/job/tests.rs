@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
+use stube_blobs::api::BlobsApiHandle;
 use stube_blobs::store::StoreSettings;
 use stube_blobs::{Backend, BlobsConfig};
 use stube_db::households::Households;
@@ -209,6 +210,12 @@ impl Fixture {
     /// A file referencing `bytes`.
     async fn file(&self, bytes: &str) -> (GlobalId, BlobHash) {
         let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let hash = self.write(&file, bytes).await;
+        (file, hash)
+    }
+
+    /// Makes `file` reference `bytes`.
+    async fn write(&self, file: &GlobalId, bytes: &str) -> BlobHash {
         let body = futures_util::stream::iter([Ok(bytes.to_owned().into())]);
         let (meta, receipt) = self
             .files
@@ -217,11 +224,11 @@ impl Fixture {
             .unwrap();
         let mut tx = self.store.begin(&self.scope()).await.unwrap();
         self.files
-            .reference_scoped(&mut tx, &self.scope(), &meta.hash, &file, &receipt, None)
+            .reference_scoped(&mut tx, &self.scope(), &meta.hash, file, &receipt, None)
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        (file, meta.hash)
+        meta.hash
     }
 
     async fn ask(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
@@ -607,4 +614,146 @@ async fn a_job_that_died_is_not_queued_again_for_a_day() {
     f.set("UPDATE core.thumbnails SET retry_at = now()").await;
     assert_eq!(f.ask(&file).await, Thumbnail::Pending);
     assert_eq!(f.count(JOBS).await, 2);
+}
+
+/// How many references the core holds, one for each preview.
+const PREVIEWS: &str = "SELECT count(*) FROM core.blob_refs WHERE owner_module = 'core'";
+/// How many previews' images nothing holds any more.
+const DROPPED: &str = "SELECT count(*) FROM core.blobs \
+    WHERE media_type = 'image/webp' AND unreferenced_since IS NOT NULL";
+
+impl Fixture {
+    /// A file with a ready preview.
+    async fn previewed(&self, bytes: &str) -> (GlobalId, BlobHash) {
+        let file = self.file(bytes).await;
+        self.ask(&file).await;
+        let row: Uuid = sqlx::query_scalar("SELECT id FROM core.thumbnails WHERE owner_id = $1")
+            .bind(file.0.uuid())
+            .fetch_one(self.store.begin(&self.scope()).await.unwrap().conn())
+            .await
+            .unwrap();
+        self.renderer
+            .render(&self.scope(), row, Box::pin(std::future::pending()), false)
+            .await
+            .unwrap();
+        file
+    }
+
+    async fn release(&self, file: &GlobalId, hash: Option<&BlobHash>) {
+        let mut tx = self.store.begin(&self.scope()).await.unwrap();
+        self.files.release(&mut tx, file, hash).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn deleting_an_identical_file_keeps_the_others_preview() {
+    let f = Fixture::new().await;
+    let gone = f.previewed(PICTURE).await;
+    let kept = f.previewed(PICTURE).await;
+
+    f.release(&gone.0, None).await;
+
+    assert_eq!(f.count(ROWS).await, 1);
+    assert_eq!(f.count(PREVIEWS).await, 1);
+    // Both previews were the same bytes, which the other file still holds.
+    assert_eq!(f.count(DROPPED).await, 0);
+    assert!(matches!(f.ask(&kept).await, Thumbnail::Ready { .. }));
+
+    f.release(&kept.0, None).await;
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.count(PREVIEWS).await, 0);
+    assert_eq!(f.count(DROPPED).await, 1);
+}
+
+#[tokio::test]
+async fn new_content_removes_the_old_preview() {
+    let f = Fixture::new().await;
+    let (file, old) = f.previewed(PICTURE).await;
+    // As Files does when a file gets new content.
+    f.write(&file, "GIF89a\x04\x00\x03\x00 another").await;
+
+    f.release(&file, Some(&old)).await;
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.count(PREVIEWS).await, 0);
+    assert_eq!(f.count(DROPPED).await, 1);
+}
+
+#[tokio::test]
+async fn purging_files_removes_every_preview() {
+    let f = Fixture::new().await;
+    f.previewed(PICTURE).await;
+    f.previewed("GIF89a\x04\x00\x03\x00 another").await;
+    let handle = BlobsApiHandle::default();
+    handle.set(f.store.clone());
+
+    let later = time::OffsetDateTime::now_utc() + time::Duration::minutes(1);
+    handle
+        .release_module_batch(&f.scope(), "files", later)
+        .await
+        .unwrap();
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.count(PREVIEWS).await, 0);
+    assert_eq!(f.count(DROPPED).await, 1);
+}
+
+#[tokio::test]
+async fn a_household_purge_leaves_no_previews() {
+    let f = Fixture::new().await;
+    f.previewed(PICTURE).await;
+    f.ask(&f.file("GIF89a\x04\x00\x03\x00 waiting").await).await;
+
+    // Nothing purges a household yet; whatever does removes its references.
+    let mut tx = f.store.instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.blob_refs WHERE household_id = $1 AND owner_module = 'files'")
+        .bind(f.home)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.count(PREVIEWS).await, 0);
+    assert_eq!(f.count(DROPPED).await, 1);
+}
+
+#[tokio::test]
+async fn a_render_that_finishes_after_the_removal_leaves_nothing() {
+    let f = Fixture::new().await;
+    let (file, hash) = f.file(PICTURE).await;
+    f.ask(&(file.clone(), hash)).await;
+    let id = f.row().await;
+
+    f.release(&file, None).await;
+    f.renderer
+        .keep(&f.scope(), id, &file, &hash, (PREVIEW.to_vec(), 2, 1))
+        .await
+        .unwrap();
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.count(PREVIEWS).await, 0);
+}
+
+#[tokio::test]
+async fn two_removals_at_once_still_drop_the_image_they_shared() {
+    let f = Fixture::new().await;
+    // Different pictures, so no lock on the source serialises the two, and one preview.
+    let one = f.previewed(PICTURE).await;
+    let other = f.previewed("GIF89a\x04\x00\x03\x00 another").await;
+
+    let mut first = f.store.begin(&f.scope()).await.unwrap();
+    f.files.release(&mut first, &one.0, None).await.unwrap();
+    let second = async { f.release(&other.0, None).await };
+    let commit = async {
+        // Long enough for the second removal to reach the shared image.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        first.commit().await.unwrap();
+    };
+    tokio::join!(second, commit);
+
+    assert_eq!(f.count(PREVIEWS).await, 0);
+    assert_eq!(f.count(DROPPED).await, 1);
 }
