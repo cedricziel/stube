@@ -175,11 +175,18 @@
                     : "Remaining"}
               </li>
             {/each}
-            {#each result?.gaps ?? [] as gap, index (index)}<li>
-                <bdi>{gap}</bdi>
-              </li>{/each}
           </ul>
         </details>
+        {#if result?.gaps.length}
+          <details>
+            <summary>Excluded ({result.gaps.length})</summary>
+            <ul>
+              {#each result.gaps as gap, index (index)}
+                <li><bdi>{gap}</bdi></li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
       {/if}
       {#if !complete && !copying && trial.progress}
         <Button variant="quiet" onclick={() => void discard()}>

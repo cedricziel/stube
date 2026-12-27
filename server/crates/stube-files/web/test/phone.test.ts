@@ -133,12 +133,26 @@ describe("Phone layout", () => {
     cleanup.push(() => handle.unmount());
 
     await listOf(el, fileId(9));
-    expect(el.querySelector('button[aria-label="Back"]')).toBeNull();
-    const up = el.querySelector<HTMLButtonElement>(
-      'button[aria-label="Up a folder"]',
-    );
-    if (!up) throw new Error("no Up a folder");
-    fireEvent.click(up);
+    const button = (label: string): HTMLButtonElement | null =>
+      el.querySelector(`button[aria-label="${label}"]`);
+    const press = (label: string): void => {
+      const target = button(label);
+      if (!target) throw new Error(`no ${label}`);
+      fireEvent.click(target);
+    };
+    expect(button("Back")).toBeNull();
+
+    // Open details are closed by Back; nothing goes up until they are gone.
+    press("Details");
+    await waitFor(() => {
+      expect(button("Back")).not.toBeNull();
+    });
+    expect(button("Up a folder")).toBeNull();
+    press("Back");
+    await waitFor(() => {
+      expect(button("Up a folder")).not.toBeNull();
+    });
+    press("Up a folder");
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
   });
 
