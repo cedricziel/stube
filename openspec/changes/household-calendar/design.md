@@ -44,7 +44,9 @@ Support multiple independent resources so importing never replaces a neighbour.
 ## Risks / Trade-offs
 
 Phones differ in discovery, filters, recurrence encoding and conditional
-writes. Keep the module off by default until the two-phone drill succeeds.
+writes. Ship the module in the default build and image, but keep it off for each
+household until an owner or admin turns it on, at least until the two-phone
+drill succeeds.
 Reject unsupported filters explicitly. Exercise the supported clients'
 actual requests before claiming compatibility. A member can keep an already
 downloaded copy after leaving. Revocation prevents future access.
