@@ -58,6 +58,8 @@ export function fakeServer(): FakeServer {
       fetch: async (path, init = {}) => {
         const method = (init.method ?? "GET").toUpperCase();
         const headers = new Headers(init.headers);
+        // The list asks whether it may say who sees its items; that changes nothing.
+        if (path === "/api/v1/authz/check") return Response.json({ allowed: false });
         server.log.push(
           method === "PATCH"
             ? `PATCH ${path} @${headers.get("upload-offset") ?? "?"}`

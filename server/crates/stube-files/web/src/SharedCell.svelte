@@ -75,6 +75,11 @@
     font: var(--type-meta);
   }
 
+  /* On a selected row the soft accent is the row's: the circle stands out from it. */
+  :global([aria-selected="true"]) .circle {
+    background: var(--surface-raised);
+  }
+
   .circle + .circle {
     margin-inline-start: calc(-1 * var(--space-1));
   }

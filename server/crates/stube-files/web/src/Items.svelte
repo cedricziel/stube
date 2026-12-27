@@ -289,7 +289,7 @@
 
   .sharing .header,
   .sharing .row {
-    grid-template-columns: minmax(0, 1fr) 6rem 11rem 6rem;
+    grid-template-columns: minmax(0, 1fr) 7rem 11rem 6rem;
   }
 
   .header {
