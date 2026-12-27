@@ -1054,7 +1054,13 @@ async fn select_authorized_derivative(
     };
     check_hidden_access(principal, hidden, include_hidden, config.hidden_reauth)?;
     if state != "ready" {
-        return Err(derivative_unavailable());
+        // Only a pending asset is worth asking about again.
+        let state = if state == "pending" {
+            "pending"
+        } else {
+            "failed"
+        };
+        return Err(derivative_unavailable().with_extension("state", state));
     }
     let rows = sqlx::query_as::<_, (String, String)>(
         "SELECT format, blob_hash FROM m_photos.derivatives \
@@ -1067,7 +1073,7 @@ async fn select_authorized_derivative(
     .await
     .map_err(|error| Problem::internal(&error))?;
     let Some(row) = select_derivative(&rows, accept, variant) else {
-        return Err(derivative_unavailable());
+        return Err(derivative_unavailable().with_extension("state", "failed"));
     };
     let selected = SelectedDerivative {
         library: authz.check(&mut tx, principal, "library", &object).await?,
@@ -2181,6 +2187,23 @@ pub(crate) mod tests {
 
         assert_eq!(status, http::StatusCode::NOT_FOUND);
         assert_eq!(body["type"], "urn:stube:problem:derivative-unavailable");
+        assert_eq!(body["state"], "pending");
+
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET state = 'failed' WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = get_with_auth(
+            &app,
+            &format!("/api/photos/v1/assets/{id}/thumbnail/thumb"),
+            None,
+            Some("timeline-test"),
+        )
+        .await;
+        assert_eq!(body["state"], "failed");
     }
 
     async fn stored_thumbnail() -> (stube_db::testing::TestDb, Router, Uuid, String) {

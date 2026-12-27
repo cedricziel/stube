@@ -214,7 +214,9 @@ describe("Photos timeline", () => {
       expect(box(tile)).toEqual(before);
       expect(tile.textContent).not.toMatch(/retry|failed|error/i);
       expect(tile.querySelector("button, a")).toBeNull();
-      expect(app.requests.length).toBe(requestsBefore);
+      // One question why, and no more.
+      const asked = app.requests.slice(requestsBefore).filter(({ path }) => path.includes("/thumbnail/"));
+      expect(asked).toHaveLength(1);
     }
 
     it("failed_thumbnail_shows_unavailable_tile", async () => {

@@ -77,3 +77,12 @@ On a phone the month strip SHALL take less of the width than a touch target, and
 
 - **WHEN** the timeline is shown at 390 px
 - **THEN** the strip is at most 32 px wide and the slider covers no item
+
+### Requirement: A preview that is still being made
+
+A tile whose thumbnail is still being made SHALL show a calm placeholder instead of "Preview unavailable", and SHALL ask again after growing waits, a bounded number of times, while it is on screen. "Preview unavailable" SHALL stay for an item that has no thumbnail to be had.
+
+#### Scenario: A fresh upload
+
+- **WHEN** an uploaded video's thumbnail answers 404 with `state` `pending`
+- **THEN** its tile waits without an error and shows the picture once it is made

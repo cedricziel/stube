@@ -6,6 +6,7 @@
     assetLabel,
     PREVIEW_UNAVAILABLE,
     PREVIEW_UNAVAILABLE_SUFFIX,
+    thumbnailPath,
     thumbnailUrl,
     thumbHashDataUrl,
     tileId,
@@ -63,6 +64,49 @@
   const placeholder = $derived(thumbHashDataUrl(asset.thumbhash));
   const thumbnail = $derived(thumbnailUrl(api, asset));
   const unavailable = $derived(failed.has(thumbnail));
+
+  /** Why the thumbnail did not load is being asked, or the server is still making it. */
+  let waiting: "asking" | "pending" | null = $state(null);
+  /** The server had it, so one more failure is the browser's and final. */
+  let again = false;
+  let stop: (() => void) | undefined;
+
+  $effect(() => {
+    // A new thumbnail starts over, and a tile that leaves stops asking.
+    if (!thumbnail) return undefined;
+    return () => {
+      stop?.();
+      waiting = null;
+      again = false;
+    };
+  });
+
+  async function broke(url: string): Promise<void> {
+    if (again) {
+      failed.add(url);
+      return;
+    }
+    waiting = "asking";
+    const path = thumbnailPath(asset);
+    const gaveUp = (): void => {
+      waiting = null;
+      failed.add(url);
+    };
+    try {
+      const { awaitPreview } = await import("./preview-wait.ts");
+      if (url !== thumbnail) return;
+      stop = awaitPreview(api, path, {
+        pending: () => (waiting = "pending"),
+        ready: () => {
+          again = true;
+          waiting = null;
+        },
+        none: gaveUp,
+      });
+    } catch {
+      gaveUp();
+    }
+  }
 </script>
 
 <div
@@ -77,7 +121,7 @@
   tabindex="-1"
   aria-label="{assetLabel(asset)}{length ? `, ${length}` : ''}{asset.favourite
     ? ', favourite'
-    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : ''}"
+    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : waiting === 'pending' ? ', preview not ready yet' : ''}"
   style:top="{top}px"
   style:left="{left}%"
   style:width="{width}%"
@@ -90,6 +134,12 @@
         <span class="unavailable-label">{PREVIEW_UNAVAILABLE}</span>
       </span>
     </div>
+  {:else if waiting}
+    {#if placeholder}
+      <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
+    {:else}
+      <div class="unavailable" aria-hidden="true"><Icon name="photos" /></div>
+    {/if}
   {:else}
     {#if placeholder}
       <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
@@ -100,7 +150,7 @@
       alt={assetLabel(asset)}
       loading="lazy"
       onload={() => failed.delete(thumbnail)}
-      onerror={() => failed.add(thumbnail)}
+      onerror={() => void broke(thumbnail)}
     />
   {/if}
   {#if asset.favourite}
