@@ -31,7 +31,8 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 ## 6. Web
 
-- [ ] 6.1 `correct a task`, `delete and undo`, `clear completed` and `delete a list` in `web/test/corrections.test.ts` cover lost replies, conflicts, denial and axe. Update `docs/household-tasks.md`.
+- [x] 6.1 `correct a task` in `web/test/corrections.test.ts` covers lost replies, conflicts, removed tasks, denial and axe. Update `docs/household-tasks.md`.
+- [ ] 6.2 `delete and undo`, `clear completed` and `delete a list` cover the same for removals. Update the guide.
 
 ## 7. Stube Hub
 

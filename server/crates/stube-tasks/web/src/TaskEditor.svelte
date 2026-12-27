@@ -1,0 +1,93 @@
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { Button, TextField, Select } from "@stube/ui";
+
+  interface Draft {
+    name: string;
+    due: string;
+    assignee: string | undefined;
+  }
+  let {
+    initial,
+    weekly,
+    options,
+    disabled,
+    saveDisabled,
+    onsave,
+    oncancel,
+  }: {
+    initial: Draft;
+    weekly: boolean;
+    options: { value: string; label: string }[];
+    disabled: boolean;
+    saveDisabled: boolean;
+    onsave: (draft: Draft) => void;
+    oncancel: () => void;
+  } = $props();
+
+  // A refresh while editing must not overwrite what is being typed.
+  let name = $state(untrack(() => initial.name));
+  let due = $state(untrack(() => initial.due));
+  let assignee = $state(untrack(() => initial.assignee));
+  let form: HTMLFormElement | undefined = $state();
+  const incomplete = $derived(!name.trim() || (weekly && (!due || !assignee)));
+  onMount(() => form?.querySelector("input")?.focus());
+</script>
+
+<form
+  bind:this={form}
+  onsubmit={(e) => {
+    e.preventDefault();
+    if (!saveDisabled && !incomplete) onsave({ name, due, assignee });
+  }}
+>
+  <div class="fields">
+    <TextField label="Name" maxlength={200} {disabled} bind:value={name} />
+    {#if weekly}
+      <TextField
+        type="date"
+        label="Due date"
+        min="0001-01-01"
+        max="9999-12-31"
+        required
+        {disabled}
+        bind:value={due}
+      />
+      <Select
+        label="Assigned to"
+        {options}
+        {disabled}
+        bind:value={assignee}
+      />
+    {/if}
+  </div>
+  <div class="actions">
+    <Button {disabled} onclick={oncancel}>Cancel</Button>
+    <Button
+      type="submit"
+      variant="primary"
+      disabled={saveDisabled || incomplete}
+    >
+      Save
+    </Button>
+  </div>
+</form>
+
+<style>
+  form {
+    display: grid;
+    gap: var(--space-3);
+    flex: 1;
+    min-width: 0;
+  }
+  .fields {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+</style>

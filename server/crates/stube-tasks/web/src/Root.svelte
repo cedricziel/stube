@@ -1,7 +1,15 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, TextField, Select, Icon, Checkbox } from "@stube/ui";
+  import {
+    Button,
+    TextField,
+    Select,
+    Icon,
+    IconButton,
+    Checkbox,
+  } from "@stube/ui";
+  import TaskEditor from "./TaskEditor.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   interface Item {
@@ -15,6 +23,7 @@
     title: string;
     due_on: string;
     assignee: string | null;
+    revision: number;
   }
   interface Member {
     id: string;
@@ -26,7 +35,17 @@
   interface Write {
     path: string;
     init: RequestInit;
-    item: Row | undefined;
+    /** The task as it was when the change was made, to recognise a conflict. */
+    item?: Row | undefined;
+    /** Applies a confirmed reply. Returns true when nothing is left to refresh. */
+    done?: ((reply: unknown) => boolean | undefined) | undefined;
+    /** What to say when the thing to change is gone. */
+    gone?: string | undefined;
+  }
+  interface Draft {
+    name: string;
+    due: string;
+    assignee: string | undefined;
   }
   interface List {
     id: string;
@@ -35,6 +54,7 @@
     revision: number;
   }
   const api = "/api/tasks/v1/";
+  const gone = "That task was already removed.";
   let route = $state(untrack(() => ctx.route.path));
   let lists = $state<List[]>([]);
   function resolveList(path: string) {
@@ -48,6 +68,9 @@
   }
   const selected = $derived(resolveList(route));
   let editing = $state<List | "new">();
+  let edited = $state.raw<Row>();
+  let message = $state("");
+  let root: HTMLElement | undefined = $state();
   let title = $state("");
   const nameTooLong = $derived(Array.from(title.trim()).length > 80);
   let weekly = $state(false);
@@ -74,6 +97,8 @@
   function reset() {
     rows = undefined;
     editing = undefined;
+    edited = undefined;
+    message = "";
     title = "";
     weekly = false;
     members = [];
@@ -106,13 +131,25 @@
     reset();
     retry = undefined;
   }
+  interface Failure {
+    status: number;
+    type?: string | undefined;
+  }
   async function request(path: string, init?: RequestInit, read?: number) {
     const response = await ctx.api.fetch(path, { ...init, signal: ctx.signal });
     if (read !== undefined && read !== generation)
       throw new Error("Superseded read");
-    if ([401, 403, 404].includes(response.status)) clear();
-    if (!response.ok)
-      throw new Error(response.statusText, { cause: response.status });
+    const { status } = response;
+    // A missing task or list is not lost access; only the lists themselves are.
+    if (status === 401 || status === 403) clear();
+    else if (status === 404 && path.startsWith(api + "lists") && !init) clear();
+    if (!response.ok) {
+      const problem = (await response.json().catch(() => ({}))) as {
+        type?: string;
+      };
+      const failure: Failure = { status, type: problem.type };
+      throw new Error(response.statusText, { cause: failure });
+    }
     return response;
   }
   async function pages<T>(base: string, current: number) {
@@ -170,27 +207,22 @@
       }
       rows = items;
       stale = false;
+      // Removed elsewhere while being edited: there is no row left to hold the form.
+      if (edited && !items.some((row) => row.id === edited?.id)) {
+        edited = undefined;
+        message = gone;
+      }
     } catch {
       if (current === generation) stale = true;
     } finally {
       if (current === generation) reading = false;
     }
   }
-  function changed(original: Row, row: Row) {
-    if ("revision" in original && "revision" in row)
-      return original.revision !== row.revision;
-    return (
-      "due_on" in original &&
-      "due_on" in row &&
-      (original.due_on !== row.due_on || original.assignee !== row.assignee)
-    );
-  }
   function submit(item?: Row) {
     if (blocked || !selected) return;
     const base =
       api + ((item ? "title" in item : weekly) ? "chores" : "shopping");
     if (!item && (!label.trim() || (weekly && (!due || !assignee)))) return;
-    invalid = false;
     const purchase = item && "checked" in item;
     let body;
     if (item) {
@@ -203,29 +235,92 @@
         ? { title: label.trim(), due_on: due, assignee, list_id: selected.id }
         : { label: label.trim(), list_id: selected.id };
     }
-    send(
-      item
-        ? base + "/" + item.id + (purchase ? "/checked" : "/complete")
-        : base,
-      purchase ? "PUT" : "POST",
-      body,
-      item,
-    );
+    if (item)
+      send(
+        base + "/" + item.id + (purchase ? "/checked" : "/complete"),
+        purchase ? "PUT" : "POST",
+        body,
+        { item, gone },
+      );
+    else
+      send(base, "POST", body, {
+        gone: "That list was removed.",
+        done: () => {
+          weekly = false;
+          label = "";
+          due = "";
+          assignee = undefined;
+          return false;
+        },
+      });
+  }
+  const taskPath = (row: Row) =>
+    api + ("title" in row ? "chores/" : "shopping/") + row.id;
+  async function closeEditor() {
+    const id = edited?.id;
+    edited = undefined;
+    await tick();
+    root?.querySelector<HTMLElement>(`[data-edit="${id ?? ""}"]`)?.focus();
+  }
+  function saveTask(row: Row, draft: Draft) {
+    const revision = row.revision;
+    const body =
+      "title" in row
+        ? {
+            title: draft.name,
+            due_on: draft.due,
+            assignee: draft.assignee,
+            revision,
+          }
+        : { label: draft.name, revision };
+    send(taskPath(row), "PUT", body, {
+      item: row,
+      gone,
+      done: () => {
+        void closeEditor();
+        return false;
+      },
+    });
   }
   function saveName() {
     if (!editing || nameBlocked) return;
     const name = title.trim();
-    if (editing === "new") send(api + "lists", "POST", { name });
+    if (editing === "new")
+      send(
+        api + "lists",
+        "POST",
+        { name },
+        {
+          done: (reply) => {
+            openList((reply as List).id);
+            return true;
+          },
+        },
+      );
     else
-      send(api + "lists/" + editing.id, "PUT", {
-        name,
-        revision: editing.revision,
-      });
+      send(
+        api + "lists/" + editing.id,
+        "PUT",
+        { name, revision: editing.revision },
+        {
+          gone: "That list was already removed.",
+          done: () => {
+            editing = undefined;
+            return false;
+          },
+        },
+      );
   }
-  function send(path: string, method: string, body: unknown, item?: Row) {
+  function send(
+    path: string,
+    method: string,
+    body: unknown,
+    write: Omit<Write, "path" | "init">,
+  ) {
     invalid = false;
+    message = "";
     void save({
-      item,
+      ...write,
       path,
       init: {
         method,
@@ -233,7 +328,7 @@
           "Content-Type": "application/json",
           "Idempotency-Key": '"' + crypto.randomUUID() + '"',
         },
-        body: JSON.stringify(body),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
     });
   }
@@ -241,27 +336,24 @@
     saving = true;
     retry = undefined;
     conflict = false;
+    let reply: unknown;
     try {
       const response = await request(write.path, write.init);
-      if (write.path === api + "lists") {
-        const created = (await response.json()) as List;
-        if (denied) return;
-        saving = false;
-        openList(created.id);
-        return;
-      }
-      if (write.path.startsWith(api + "lists/")) editing = undefined;
-      else if (!write.item) {
-        weekly = false;
-        label = "";
-        due = "";
-        assignee = undefined;
-      }
+      if (write.done) reply = await response.json();
     } catch (error) {
       if (denied) return;
-      const status = error instanceof Error ? error.cause : undefined;
+      const failure =
+        error instanceof Error ? (error.cause as Failure | undefined) : null;
+      const status = failure?.status;
+      if (status === 404 && write.gone) {
+        message = write.gone;
+        editing = undefined;
+        edited = undefined;
+        await refresh();
+        return;
+      }
       if (
-        typeof status === "number" &&
+        status !== undefined &&
         status >= 400 &&
         status < 500 &&
         ![408, 409, 425, 429].includes(status)
@@ -270,10 +362,8 @@
         await refresh();
         return;
       }
-      if (
-        (!write.item && !write.path.startsWith(api + "lists/")) ||
-        status !== 409
-      ) {
+      const list = write.path.startsWith(api + "lists/");
+      if ((!write.item && !list) || status !== 409) {
         retry = write;
         return;
       }
@@ -296,8 +386,12 @@
         !stale &&
         !reading &&
         original &&
-        rows?.some((row) => row.id === original.id && changed(original, row))
+        !rows?.some(
+          (row) =>
+            row.id === original.id && row.revision === original.revision,
+        )
       ) {
+        edited = undefined;
         retry = undefined;
         conflict = true;
       }
@@ -305,6 +399,7 @@
     } finally {
       saving = false;
     }
+    if (denied || write.done?.(reply)) return;
     await refresh();
   }
   onMount(() => {
@@ -344,7 +439,7 @@
     if (!document.hidden) void refresh();
   }}
 />
-<section aria-label="Household tasks">
+<section aria-label="Household tasks" bind:this={root}>
   {#if denied}
     <p role="alert">You no longer have access to this list.</p>
   {:else}
@@ -379,7 +474,7 @@
         </div>
         <Button
           variant="quiet"
-          disabled={locked || reading || stale || !!editing}
+          disabled={locked || reading || stale || !!editing || !!edited}
           onclick={() => {
             editing = "new";
             title = "";
@@ -394,7 +489,7 @@
           {#if selected}<Button
               variant="quiet"
               size="sm"
-              disabled={blocked || !!editing}
+              disabled={blocked || !!editing || !!edited}
               onclick={() => {
                 editing = selected;
                 title = selected.name;
@@ -500,6 +595,7 @@
             </Button>
           {:else if saving}Saving…{:else if reading}Refreshing…
           {:else if invalid}Check the details and try again.
+          {:else if message}{message}
           {:else if conflict}This list changed. Check the latest version before
             trying again.
           {:else if rows?.length === 0 && !editing}Your list is empty.{/if}
@@ -522,22 +618,52 @@
                     ? "Complete and take over"
                     : "Complete"}
                 <li>
-                  <span class:done>
-                    {title}
-                    {#if "title" in item}<small>
-                        Weekly · {name(item.assignee)} · {item.due_on}
-                      </small>{/if}
-                  </span>
-                  <Button
-                    variant="quiet"
-                    disabled={blocked || !!editing}
-                    aria-label={action + " " + title}
-                    onclick={() => {
-                      submit(item);
-                    }}
-                  >
-                    <Icon name={done ? "restore" : "check"} size="sm" />{action}
-                  </Button>
+                  {#if edited?.id === item.id}
+                    <TaskEditor
+                      initial={{
+                        name: title,
+                        due: "due_on" in edited ? edited.due_on : "",
+                        assignee:
+                          "assignee" in edited
+                            ? (edited.assignee ?? undefined)
+                            : undefined,
+                      }}
+                      weekly={"title" in edited}
+                      {options}
+                      disabled={locked}
+                      saveDisabled={blocked}
+                      onsave={(draft: Draft) => {
+                        if (edited) saveTask(edited, draft);
+                      }}
+                      oncancel={() => void closeEditor()}
+                    />
+                  {:else}
+                    <span class:done>
+                      {title}
+                      {#if "title" in item}<small>
+                          Weekly · {name(item.assignee)} · {item.due_on}
+                        </small>{/if}
+                    </span>
+                    <Button
+                      variant="quiet"
+                      disabled={blocked || !!editing || !!edited}
+                      aria-label={action + " " + title}
+                      onclick={() => {
+                        submit(item);
+                      }}
+                    >
+                      <Icon name={done ? "restore" : "check"} size="sm" />{action}
+                    </Button>
+                    <IconButton
+                      icon="more"
+                      label={"Edit " + title}
+                      data-edit={item.id}
+                      disabled={blocked || !!editing || !!edited}
+                      onclick={() => {
+                        edited = item;
+                      }}
+                    />
+                  {/if}
                 </li>
               {/each}
             </ul>

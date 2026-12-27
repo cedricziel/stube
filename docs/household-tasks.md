@@ -15,9 +15,15 @@ A weekly task stays on the list. Its due date advances one week from the display
 
 Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed the task, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
 
+## Correct a task
+
+These steps are for the web. Stube Hub does not offer them yet.
+
+- To fix a mistake, select the **…** button beside a task (**Edit** and the task’s name). Change the name and select **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+
 ## Browser checks
 
-Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, and retrying after a lost reply.
+Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, and retrying after a lost reply.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
 
