@@ -79,6 +79,15 @@ class _Home {
   bool membersFail = false;
   bool originalGone = false;
 
+  /// A server from before a household share could be left.
+  bool cannotLeave = false;
+
+  /// Whether leaving the household share fails for now.
+  bool leaveFails = false;
+
+  /// Whether the person the album belongs to has left the household.
+  bool ownerGone = false;
+
   /// Whether the person has an album of their own.
   bool owns = true;
 
@@ -120,16 +129,28 @@ class _Home {
       ];
       return http.Response('', 204);
     }
+    if (request.method == 'POST' && path.endsWith('/leave')) {
+      await leaveGate?.future;
+      if (cannotLeave) return _problem('Not found', 404);
+      if (leaveFails) return _problem('Not now', 503);
+      final share = path.split('/')[4];
+      subjects = [
+        for (final subject in subjects)
+          if (!share.endsWith(subject.split(':').last)) subject,
+      ];
+      return http.Response('', 204);
+    }
     if (path == '/api/v1/household/members') {
       if (membersFail) return _problem('Not now', 503);
       return _page([
-        {
-          'id': _alex,
-          'username': 'alex',
-          'display_name': 'Alex',
-          'email': null,
-          'role': 'owner',
-        },
+        if (!ownerGone)
+          {
+            'id': _alex,
+            'username': 'alex',
+            'display_name': 'Alex',
+            'email': null,
+            'role': 'owner',
+          },
         {
           'id': _bea,
           'username': 'bea',
@@ -645,10 +666,59 @@ void main() {
     expect(find.text('Nothing shared with you yet'), findsOneWidget);
   });
 
-  testWidgets('an_album_for_everyone_cannot_be_left', (tester) async {
+  const leaveEveryone =
+      'POST /api/v1/shares/stube:core:share:'
+      '00000000-0000-7000-8000-0000000000ff/leave';
+
+  testWidgets('an_album_for_everyone_can_be_left', (tester) async {
     home.subjects = [_everyone];
     await openShared(tester);
     await askToLeave(tester);
+    expect(
+      find.text('Leave “Hillside”? You will no longer see it.'),
+      findsOneWidget,
+    );
+    expect(changes(), isEmpty);
+    await tap(tester, find.text('Leave'));
+    expect(changes(), [leaveEveryone]);
+    expect(find.text('Hillside'), findsNothing);
+  });
+
+  testWidgets('leaving_ends_both_ways_the_album_reaches', (tester) async {
+    home.subjects = [_bea, _everyone];
+    await openShared(tester);
+    await askToLeave(tester);
+    await tap(tester, find.text('Leave'));
+    expect(changes(), [
+      leaveEveryone,
+      'DELETE /api/v1/shares/stube:core:share:${_id(_bea)}',
+    ]);
+    expect(home.subjects, isEmpty);
+    expect(find.text('Hillside'), findsNothing);
+  });
+
+  testWidgets('a_failed_leave_can_be_tried_again', (tester) async {
+    home
+      ..subjects = [_bea, _everyone]
+      ..leaveFails = true;
+    await openShared(tester);
+    await askToLeave(tester);
+    await tap(tester, find.text('Leave'));
+    expect(find.text('Not now'), findsOneWidget);
+    expect(home.subjects, [_bea, _everyone]);
+    home.leaveFails = false;
+    await tap(tester, find.text('Leave'));
+    expect(home.subjects, isEmpty);
+    expect(find.text('Hillside'), findsNothing);
+  });
+
+  testWidgets('an_older_server_says_the_album_cannot_be_left', (tester) async {
+    home
+      ..subjects = [_everyone]
+      ..cannotLeave = true;
+    await openShared(tester);
+    await askToLeave(tester);
+    await tap(tester, find.text('Leave'));
     expect(
       find.text(
         '“Hillside” is shared with everyone in the household, so you cannot '
@@ -657,13 +727,16 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Leave'), findsNothing);
-    expect(changes(), isEmpty);
+    expect(home.subjects, [_everyone]);
   });
 
-  testWidgets('leaving_says_when_the_album_stays', (tester) async {
-    home.subjects = [_bea, _everyone];
+  testWidgets('an_older_server_says_when_the_album_stays', (tester) async {
+    home
+      ..subjects = [_bea, _everyone]
+      ..cannotLeave = true;
     await openShared(tester);
     await askToLeave(tester);
+    await tap(tester, find.text('Leave'));
     expect(
       find.text(
         'Leave “Hillside”? It is also shared with everyone in the household, '
@@ -671,9 +744,25 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(home.subjects, [_bea, _everyone]);
     await tap(tester, find.text('Leave'));
     expect(home.subjects, [_everyone]);
     expect(find.text('Hillside'), findsOneWidget);
+  });
+
+  testWidgets('a_left_behind_album_cannot_be_given_back', (tester) async {
+    home
+      ..subjects = [_everyone]
+      ..ownerGone = true;
+    await openShared(tester);
+    await askToLeave(tester);
+    expect(
+      find.text(
+        'Leave “Hillside”? You will no longer see it. Nobody can share it with '
+        'you again, so this cannot be undone.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an_ended_share_leaves_the_list_on_the_way_back', (tester) async {
