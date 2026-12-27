@@ -805,6 +805,79 @@ describe("SharePanel", () => {
       expect(chosen("Grace")).toContain("Can view");
     });
 
+    it("drops queued changes when an older reload denies access", async () => {
+      const user = userEvent.setup();
+      const onchange = vi.fn();
+      const grace = { ...share, etag: '"1"' };
+      const heidi = {
+        ...grace,
+        subject: HEIDI,
+        id: share.id.replace(/71$/, "72"),
+      };
+      let deny!: (response: Response) => void;
+      let fail!: (error: Error) => void;
+      const reload = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ items: [grace, heidi], next_cursor: null }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              deny = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((_, reject) => {
+              fail = reject;
+            }),
+        );
+      const ctx = panel(
+        {
+          [`GET /api/v1/shares?object=${object}&limit=200`]: reload,
+          ...Object.fromEntries(
+            [grace, heidi].map((item) => [
+              `PATCH /api/v1/shares/${item.id}`,
+              () => Response.json({ ...item, role: "viewer", etag: '"2"' }),
+            ]),
+          ),
+        },
+        { changeRoles: "members", onchange },
+      );
+
+      await choose(user, "Grace", "Can view");
+      await choose(user, "Grace", "Can edit");
+      await choose(user, "Heidi", "Can view");
+      await waitFor(() => {
+        expect(reload).toHaveBeenCalledTimes(3);
+      });
+      deny(
+        Response.json(
+          {
+            type: "urn:stube:problem:forbidden",
+            title: "Not allowed",
+            status: 403,
+          },
+          {
+            status: 403,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      );
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledOnce();
+      });
+      fail(new TypeError("Offline"));
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledTimes(2);
+      });
+      expect(
+        ctx.calls.api.filter((call) => call.startsWith("PATCH")),
+      ).toHaveLength(2);
+      expect(screen.getByText(/Only people who can share/)).toBeTruthy();
+    });
+
     it("never re-grants a queued member edit if the response loses its version", async () => {
       const user = userEvent.setup();
       const onchange = vi.fn();

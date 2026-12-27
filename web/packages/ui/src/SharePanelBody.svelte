@@ -285,7 +285,8 @@
       if (mine === latest[kind] && typeof access === "object" && access)
         access = { ...access, shares, names: named };
     } catch (error) {
-      if (signal.aborted || mine !== latest[kind]) return;
+      if (signal.aborted) return;
+      // A newer request may fail offline, so any denial invalidates cached access.
       if (
         error instanceof ProblemError &&
         [401, 403, 404].includes(error.status)
