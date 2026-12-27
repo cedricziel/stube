@@ -31,6 +31,7 @@ const CASES: &[&str] = &[
     "core_activity",
     "core_list_shares",
     "core_share",
+    "core_update_share",
     "core_unshare",
     "core_list_my_links",
     "core_revoke_share_link",

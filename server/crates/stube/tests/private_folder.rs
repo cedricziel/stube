@@ -456,7 +456,9 @@ async fn files_share_listing_parity() {
 
 fn confirm_member(f: &Fixture, agent: &str, args: &Value) -> Reply {
     let forms = json!({"elicitation":{"form":{}}});
-    let tool = if args.get("id").is_some() {
+    let tool = if args.get("new_role").is_some() {
+        "core_update_share"
+    } else if args.get("id").is_some() {
         "core_unshare"
     } else {
         "core_share"
@@ -465,7 +467,7 @@ fn confirm_member(f: &Fixture, agent: &str, args: &Value) -> Reply {
     let message = asked.body["result"]["inputRequests"]["confirm"]["params"]["message"]
         .as_str()
         .unwrap();
-    for field in ["id", "subject", "object", "role"] {
+    for field in ["id", "subject", "object", "role", "new_role"] {
         if let Some(value) = args[field].as_str() {
             assert!(message.contains(value), "{message}");
         }
@@ -541,7 +543,7 @@ async fn member_revocation_parity() {
         retried.text
     );
     assert_eq!(received(&f, &viewer).as_array().unwrap().len(), 2);
-    check_audit_and_narrow_approval(&f, &file, member, "tuple.removed").await;
+    check_audit_and_narrow_approval(&f, &file, member, "tuple.removed", 1).await;
     for (object, key) in [
         (file.to_string(), "visible"),
         (format!("stube:files:file:{}", other.uuid()), "absent"),
@@ -662,6 +664,7 @@ async fn check_audit_and_narrow_approval(
     file: &GlobalId,
     member: stube_sdk::AccountId,
     action: &str,
+    expected: i64,
 ) {
     use stube_db::ModuleTxSource;
     use stube_sdk::scope::{TxScope, TxSource as _};
@@ -679,7 +682,7 @@ async fn check_audit_and_narrow_approval(
     .fetch_one(tx.conn())
     .await
     .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, expected);
     stube_sdk::db::sqlx::query(
         "UPDATE core.mcp_approvals SET scopes = ARRAY['core:write'] WHERE account_id = $1",
     )
@@ -759,7 +762,7 @@ async fn member_creation_parity() {
         confirm_member(&f, &agent, &edit).structured()["role"],
         "editor"
     );
-    check_audit_and_narrow_approval(&f, &file, member, "tuple.added").await;
+    check_audit_and_narrow_approval(&f, &file, member, "tuple.added", 1).await;
     assert_eq!(
         f.mcp_call(&agent, tool, &args).tool_problem()["type"],
         "urn:stube:problem:forbidden"
@@ -827,4 +830,100 @@ fn invalid_creation_requests(f: &Fixture, agent: &str, args: &Value) {
         assert_eq!(reply.tool_problem()["type"], "urn:stube:problem:validation");
         assert!(!reply.text.contains(value));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_role_parity() {
+    let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let viewer = f.token_for(member, "user", SCOPES, "/api");
+    let (folder, file) = home_copy(&f, &owner);
+    let id = create(
+        &f,
+        &owner,
+        SHARES,
+        json!({"object":folder.to_string(),"subject":member.to_string(),
+        "role":"viewer","expires_at":"2099-01-01T00:00:00Z"}),
+        "temporary",
+    );
+    let listed = f.mcp_call(
+        &agent,
+        "core_list_shares",
+        &json!({"object":folder.to_string()}),
+    );
+    let before = &listed.structured()["items"][0];
+    let args = json!({"id":before["id"],"object":before["object"]["id"],"subject":before["subject"],
+        "role":before["role"],"etag":before["etag"],"new_role":"editor","idempotency_key":"promote"});
+    let tool = "core_update_share";
+    let refused = f.mcp_call(&agent, tool, &args);
+    assert_eq!(
+        refused.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-required",
+        "{}",
+        refused.text
+    );
+    for (field, value) in [
+        ("subject", f.account.to_string()),
+        ("object", file.to_string()),
+    ] {
+        let mut wrong = args.clone();
+        wrong[field] = json!(value);
+        wrong["idempotency_key"] = json!(field);
+        assert_eq!(
+            confirm_member(&f, &agent, &wrong).tool_problem()["type"],
+            "urn:stube:problem:not-found"
+        );
+    }
+    let denied = confirm_member(&f, &f.token_for(member, "agent", SCOPES, "/mcp"), &args);
+    assert_eq!(denied.tool_problem()["type"], "urn:stube:problem:forbidden");
+    let promoted = confirm_member(&f, &agent, &args);
+    let after = promoted.structured();
+    assert_eq!(after["role"], "editor", "{}", promoted.text);
+    assert_ne!(before["etag"], after["etag"]);
+    for field in ["id", "subject", "expires_at"] {
+        assert_eq!(after[field], before[field]);
+    }
+    let mut stale = args.clone();
+    stale["role"] = json!("editor");
+    stale["new_role"] = json!("viewer");
+    stale["idempotency_key"] = json!("stale");
+    assert_eq!(
+        confirm_member(&f, &agent, &stale).tool_problem()["type"],
+        "urn:stube:problem:precondition-failed"
+    );
+    let path = format!("{SHARES}/{id}");
+    for _ in 0..2 {
+        let response = f.rest_with_headers(
+            &owner,
+            "PATCH",
+            &path,
+            &[
+                ("Content-Type", "application/json".to_owned()),
+                ("If-Match", after["etag"].as_str().unwrap().to_owned()),
+                ("Idempotency-Key", r#""demote""#.to_owned()),
+            ],
+            Some(r#"{"role":"viewer"}"#),
+        );
+        assert_eq!(response.status, 200, "{}", response.text);
+        assert_eq!(response.body["expires_at"], before["expires_at"]);
+    }
+    assert_eq!(f.mcp_call(&agent, tool, &args).structured(), after);
+    assert_eq!(received(&f, &viewer)[0]["role"], "viewer");
+    check_audit_and_narrow_approval(&f, &folder, member, "tuple.removed", 2).await;
+    assert_eq!(
+        f.mcp_call(&agent, tool, &args).tool_problem()["type"],
+        "urn:stube:problem:forbidden"
+    );
+    for id in [id.to_string(), format!("stube:core:share:{}", file.uuid())] {
+        stale["id"] = json!(id);
+        stale["idempotency_key"] = json!(id);
+        assert_eq!(
+            confirm_member(&f, &agent, &stale).tool_problem()["type"],
+            "urn:stube:problem:forbidden"
+        );
+    }
+    f.stop().await;
 }

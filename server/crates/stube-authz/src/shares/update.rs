@@ -16,18 +16,18 @@ use stube_sdk::openapi::openapi::{Content, Required};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
-    CoreProblem, ETag, FieldError, GlobalId, HouseholdId, IfMatch, ModuleCtx, Principal, Problem,
-    TxScope,
+    CoreProblem, ETag, FieldError, HouseholdId, IfMatch, ModuleCtx, Principal, Problem, TxScope,
 };
 use uuid::Uuid;
 
 use super::{
-    Audience, ShareItem, ShareRow, ShareSubject, audience, described, guard_object_writes,
-    is_share, member_role, module_enabled, parse_expiry, parse_share_id, reference, refuse_link,
-    share_item, validate_subject,
+    Audience, DirectGrant, ShareItem, ShareRow, ShareSubject, audience, described,
+    guard_object_writes, is_share, member_role, parse_expiry, parse_share_id, reference,
+    refuse_link, require_share, resolve_for_share, share_item, validate_subject,
 };
 use crate::http::Api;
 use crate::{events, write};
+use stube_sdk::mcp::ToolReplay;
 
 /// The body of `PATCH /shares/{id}`. What is left out stays as it is.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
@@ -154,6 +154,85 @@ pub async fn update(
     if_match: &IfMatch,
     change: &ShareUpdate,
 ) -> Result<ShareItem, Problem> {
+    update_grant(ctx, api, principal, id, Version::Rest(if_match), change).await
+}
+
+/// A confirmed change to the role of one direct Files grant.
+#[derive(Debug, Deserialize)]
+pub struct RoleChange {
+    #[serde(flatten)]
+    grant: DirectGrant,
+    new_role: String,
+}
+
+pub(crate) async fn update_role(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    request: &RoleChange,
+    replay: &ToolReplay,
+) -> Result<ShareItem, Problem> {
+    let change = ShareUpdate {
+        role: Some(request.new_role.clone()),
+        ..ShareUpdate::default()
+    };
+    update_grant(
+        ctx,
+        api,
+        principal,
+        &request.grant.id,
+        Version::Confirmed(&request.grant, replay),
+        &change,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum Version<'a> {
+    Rest(&'a IfMatch),
+    Confirmed(&'a DirectGrant, &'a ToolReplay),
+}
+
+impl Version<'_> {
+    async fn object(
+        self,
+        tx: &mut HouseholdTx,
+        api: &Api,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<ObjectRef, Problem> {
+        let household = tx.household();
+        match self {
+            Version::Rest(_) => stored(tx, api, household, id)
+                .await
+                .map(|row| row.key().object),
+            Version::Confirmed(grant, _) => {
+                let object = ObjectRef::from(&grant.object);
+                if !matches!(object.type_name.as_str(), "files/file" | "files/folder") {
+                    return Err(not_found());
+                }
+                crate::links::require_share_write(
+                    tx.conn(),
+                    household,
+                    principal,
+                    &object,
+                    "core_update_share",
+                )
+                .await?;
+                Ok(object)
+            }
+        }
+    }
+}
+
+async fn update_grant(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    id: &str,
+    version: Version<'_>,
+    change: &ShareUpdate,
+) -> Result<ShareItem, Problem> {
     refuse_link(principal)?;
     if change.role.is_none() && change.audience.is_none() && change.expires_at == Expiry::Keep {
         return Err(Problem::validation([FieldError::new(
@@ -168,39 +247,39 @@ pub async fn update(
     let scope = TxScope::from_principal(principal)?;
     // The object of a share never changes, so it can be resolved before the lock.
     let mut tx = ctx.begin(&scope).await?;
-    let object = stored(&mut tx, api, household, id).await?.key().object;
+    let object = version.object(&mut tx, api, principal, id).await?;
     tx.commit().await?;
-    if !module_enabled(ctx, household, &object).await? {
-        return Err(not_found());
-    }
-    let global = GlobalId::try_from(&object).map_err(|_| not_found())?;
-    let summary = api
-        .objects()?
-        .resolve(principal, std::slice::from_ref(&global))
-        .await?
-        .into_iter()
-        .find(|summary| summary.id == global)
-        .ok_or_else(not_found)?;
-
+    let summary = resolve_for_share(ctx, api, principal, household, &object).await?;
+    let global = summary.id.clone();
     let mut tx = ctx.begin(&scope).await?;
     guard_object_writes(&mut tx, &object);
-    api.engine()
-        .access(&mut tx, principal, "share", &object)
-        .await?
-        .require()?;
-    // From here no other share write of the household runs, so what is read holds.
     write::lock_household(tx.conn(), household).await?;
-    let before = stored(&mut tx, api, household, id).await?;
-    if_match.check(&before.etag())?;
-    let after = changed(&before, household, change)?;
-    let role = member_role(api.engine(), &object, &after.key.relation)?;
-    if !api
-        .engine()
-        .check(&mut tx, principal, &role.implies, &object)
-        .await?
-    {
-        return Err(Problem::core(CoreProblem::Forbidden));
+    if let Version::Confirmed(_, _) = version {
+        crate::links::require_share_write(
+            tx.conn(),
+            household,
+            principal,
+            &object,
+            "core_update_share",
+        )
+        .await?;
     }
+    require_share(&mut tx, api, principal, &object).await?;
+    if let Version::Confirmed(grant, ToolReplay::Stored(value)) = version {
+        let item: ShareItem =
+            serde_json::from_value(value.clone()).map_err(|error| Problem::internal(&error))?;
+        require_role(&mut tx, api, principal, &object, &item.role).await?;
+        validate_subject(&mut tx, household, &ShareSubject::Account(grant.subject)).await?;
+        tx.commit().await?;
+        return Ok(item);
+    }
+    let before = stored(&mut tx, api, household, id).await?;
+    match version {
+        Version::Rest(if_match) => if_match.check(&before.etag())?,
+        Version::Confirmed(grant, _) => grant.check(&before)?,
+    }
+    let after = changed(&before, household, change)?;
+    require_role(&mut tx, api, principal, &object, &after.key.relation).await?;
     validate_subject(&mut tx, household, &sharee(&after.key.subject)?).await?;
     let written = write::update_share(
         &mut tx,
@@ -231,8 +310,30 @@ pub async fn update(
         };
         events::publish(api.events(), &mut tx, events::SHARE_UPDATED, id, &share).await?;
     }
+    if let Version::Confirmed(_, replay) = version {
+        let value = serde_json::to_value(&item).map_err(|error| Problem::internal(&error))?;
+        replay.complete(&mut tx, &value).await?;
+    }
     tx.commit().await?;
     Ok(item)
+}
+
+async fn require_role(
+    tx: &mut HouseholdTx,
+    api: &Api,
+    principal: &Principal,
+    object: &ObjectRef,
+    relation: &str,
+) -> Result<(), Problem> {
+    let role = member_role(api.engine(), object, relation)?;
+    if !api
+        .engine()
+        .check(tx, principal, &role.implies, object)
+        .await?
+    {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    Ok(())
 }
 
 fn not_found() -> Problem {
