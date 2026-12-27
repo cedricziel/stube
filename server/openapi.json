@@ -18159,6 +18159,15 @@
             }
           },
           {
+            "description": "Live links of each of these comma-separated objects, at most 100. One the caller may not share is left out, like one that does not exist",
+            "in": "query",
+            "name": "objects",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "The previous page's cursor",
             "in": "query",
             "name": "cursor",

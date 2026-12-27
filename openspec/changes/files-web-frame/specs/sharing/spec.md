@@ -13,3 +13,12 @@
 
 - **WHEN** 101 objects are named
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation`
+
+### Requirement: List share links of several objects
+
+`GET /api/v1/share-links?objects=<id>,<id>,…` SHALL return the live links of each named object the caller holds `share` on, with the same leave-out rule and cap as for shares, and `objects` SHALL NOT go with `object` or `mine`. A revoked or expired link SHALL NOT be listed, and no token or URL SHALL be in the answer.
+
+#### Scenario: Revoked and expired links
+
+- **WHEN** a person asks for three folders, one with a live link, one with a revoked one and one with an expired one
+- **THEN** only the first folder's link is listed

@@ -481,7 +481,7 @@ async fn shares_of_object(
 }
 
 /// The `objects` parameter: comma-separated global IDs.
-fn parse_objects(raw: &str) -> Result<Vec<ObjectRef>, Problem> {
+pub(crate) fn parse_objects(raw: &str) -> Result<Vec<ObjectRef>, Problem> {
     let invalid = |message: String| Problem::validation([FieldError::new("/objects", message)]);
     if raw.split(',').count() > MAX_OBJECTS {
         return Err(invalid(format!("name at most {MAX_OBJECTS} objects")));
@@ -499,7 +499,7 @@ fn parse_objects(raw: &str) -> Result<Vec<ObjectRef>, Problem> {
 
 /// Of `asked`, the objects whose shares the caller may list, as for one object. The rest
 /// are dropped without a word, so that nothing tells them from objects that do not exist.
-async fn shareable(
+pub(crate) async fn shareable(
     ctx: &ModuleCtx,
     api: &Api,
     tx: &mut HouseholdTx,

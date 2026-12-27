@@ -14,6 +14,7 @@
 ## 3. Shares of a page of items (scope `core`)
 
 - [ ] 3.1 `GET /shares?objects=`; prove with the `many_objects_*` tests in `stube-authz`.
+- [ ] 3.2 `GET /share-links?objects=`; prove with the `many_objects_*` tests in `links.rs`.
 
 ## 4. Who can see what (scope `files`)
 
