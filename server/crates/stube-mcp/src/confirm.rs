@@ -296,7 +296,7 @@ pub(crate) fn deletes(tool: &ToolSpec) -> bool {
 /// Whether a call of `tool` needs the person's agreement, standing or for this call.
 #[must_use]
 pub fn needs_confirmation(tool: &ToolSpec) -> bool {
-    deletes(tool) || exposes(tool)
+    tool.always_confirm || deletes(tool) || exposes(tool)
 }
 
 /// The refusal for a client that cannot ask, in words the person can act on. A guest is
@@ -306,7 +306,8 @@ pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
             .to_owned()
-    } else if role == Some(Role::Guest)
+    } else if tool.always_confirm
+        || role == Some(Role::Guest)
         || matches!(
             tool.action.as_str(),
             crate::core_tools::REVOKE_SHARE_LINK
@@ -649,7 +650,8 @@ impl Confirm {
             .is_some_and(|role| role != Role::Guest);
         // A core grant alone cannot authorize an unattended change in a
         // linked module. Its identity is only known inside the transaction.
-        if !exposes(tool)
+        if !tool.always_confirm
+            && !exposes(tool)
             && !crate::core_tools::always_confirm(request.name)
             && approval.unattended_writes
             && may_leave_unwatched
