@@ -5525,6 +5525,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-image-size"
+version = "0.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "stube-jobs"
 version = "0.1.0"
 dependencies = [
@@ -5701,6 +5708,7 @@ dependencies = [
  "stube-gateway",
  "stube-geo",
  "stube-identity",
+ "stube-image-size",
  "stube-sandbox",
  "stube-sdk",
  "stube-testkit",
