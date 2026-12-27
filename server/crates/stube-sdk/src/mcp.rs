@@ -130,6 +130,8 @@ impl RouteRef {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ToolSpec {
+    /// Require confirmation for each call even when unattended writes are approved.
+    pub always_confirm: bool,
     /// Whether this write saves results atomically and reauthorizes retries.
     pub transactional_replay: bool,
     /// The action, without the module prefix (`<module>_<action>`).
@@ -163,6 +165,7 @@ impl ToolSpec {
         description: impl Into<String>,
     ) -> ToolSpecBuilder {
         ToolSpecBuilder {
+            always_confirm: false,
             transactional_replay: false,
             action: action.into(),
             title: title.into(),
@@ -194,6 +197,7 @@ impl ToolSpec {
 /// Builds a [`ToolSpec`]; the schemas and annotations are required.
 #[derive(Debug, Clone)]
 pub struct ToolSpecBuilder {
+    always_confirm: bool,
     transactional_replay: bool,
     action: String,
     title: String,
@@ -208,6 +212,14 @@ pub struct ToolSpecBuilder {
 }
 
 impl ToolSpecBuilder {
+    /// Require the person to approve each call, even with unattended writes enabled.
+    /// The host refuses the call if the client cannot ask.
+    #[must_use]
+    pub const fn always_confirm(mut self) -> Self {
+        self.always_confirm = true;
+        self
+    }
+
     /// Opt a mutation into keyed replay. Handle both states of [`ToolReplay`].
     #[must_use]
     pub fn transactional_replay(mut self) -> Self {
@@ -287,6 +299,7 @@ impl ToolSpecBuilder {
             return missing("annotations");
         };
         Ok(ToolSpec {
+            always_confirm: self.always_confirm,
             transactional_replay: self.transactional_replay,
             action: self.action,
             title: self.title,
@@ -818,6 +831,7 @@ mod tests {
         for item in [
             "interface mcp-types {",
             "record tool-spec {",
+            "always-confirm: bool,",
             "annotations: tool-annotations,",
             "enum exposure { internal, deletes-data, exposes-outside-household }",
             "interface call-context {",

@@ -38,6 +38,8 @@ pub struct ConsentTool {
     pub access: ToolAccess,
     /// Whether a call may send data outside the household.
     pub outside: bool,
+    /// Whether the module requires explicit approval for every call.
+    pub always_confirm: bool,
 }
 
 /// What a tool may do to the household's data, from least to most.
@@ -82,9 +84,14 @@ impl ConsentTool {
         } else {
             ""
         };
+        let confirmation = if self.always_confirm {
+            ". Stube always asks for confirmation."
+        } else {
+            ""
+        };
         ConsentItem::new(
             self.title.clone(),
-            format!("{access}{outside}"),
+            format!("{access}{outside}{confirmation}"),
             self.access == ToolAccess::Delete || self.outside,
         )
     }
@@ -109,7 +116,10 @@ fn area_title(owner: &str) -> String {
 fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     let has = |access| {
         exposed.iter().any(|tool| {
-            tool.access == access && !tool.outside && !crate::core_tools::always_confirm(&tool.name)
+            tool.access == access
+                && !tool.always_confirm
+                && !tool.outside
+                && !crate::core_tools::always_confirm(&tool.name)
         })
     };
     let deletes = has(ToolAccess::Delete);
@@ -225,6 +235,7 @@ impl Consent {
                         _ => ToolAccess::Delete,
                     },
                     outside: tool.is_some_and(exposes),
+                    always_confirm: tool.is_some_and(|tool| tool.always_confirm),
                 }
             })
             .collect();
@@ -408,6 +419,7 @@ mod tests {
             scopes: vec![scope.to_owned()],
             access,
             outside: false,
+            always_confirm: false,
         }
     }
 
