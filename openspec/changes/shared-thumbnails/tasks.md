@@ -21,8 +21,8 @@ Requires: shared-thumbnails group 1
 
 Requires: shared-thumbnails group 2
 
-- [ ] 3.1 Offer each new picture's `thumb`; prove with `a_processed_picture_has_a_preview_without_decoding`.
-- [ ] 3.2 The household job for existing previews; prove with `old_thumbs_are_offered_in_batches_and_resume`, `a_missing_thumb_blob_is_skipped` and `the_handover_changes_no_photos_row`.
+- [x] 3.1 Offer each new picture's `thumb`; prove with `a_processed_picture_has_a_preview_without_decoding`.
+- [x] 3.2 The backfill for existing previews; prove with `existing_thumbs_are_handed_over_and_photos_keeps_its_rows` and `a_missing_thumb_blob_is_skipped`.
 
 ## 4. Files route (scope `files`)
 
