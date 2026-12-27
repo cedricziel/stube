@@ -101,6 +101,7 @@ final class PhotosBackupSettings {
     required this.albums,
     required this.read,
     required this.save,
+    required this.saveRules,
     required this.turnOff,
     required this.turnOn,
     this.scheduleFailure,
@@ -116,6 +117,15 @@ final class PhotosBackupSettings {
   /// Saves the albums and rules. False when they are saved but something already under way may
   /// still finish; a throw means they could not be saved.
   final Future<bool> Function(PhotosBackupChoices choices) save;
+
+  /// Saves when backup runs and whether it takes videos, and nothing else. False and a throw
+  /// as for [save].
+  final Future<bool> Function({
+    required CellularUse cellular,
+    required bool onlyWhileCharging,
+    required bool includeVideos,
+  })
+  saveRules;
 
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;

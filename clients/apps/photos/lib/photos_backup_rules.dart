@@ -14,6 +14,7 @@ class PhotosBackupRules extends StatefulWidget {
   const PhotosBackupRules({
     required this.settings,
     this.folder,
+    this.onChanging,
     this.onChanged,
     super.key,
   });
@@ -24,7 +25,10 @@ class PhotosBackupRules extends StatefulWidget {
   /// The name of this phone's folder as it was set up, or null when it is not known.
   final String? folder;
 
-  /// A change was saved.
+  /// A change is about to be saved.
+  final VoidCallback? onChanging;
+
+  /// A change was saved, or failed with something of it perhaps written.
   final VoidCallback? onChanged;
 
   @override
@@ -62,34 +66,46 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   Future<void> _change(
     PhotosBackupChoices Function(PhotosBackupChoices choices) change,
   ) async {
-    final before = _choices!;
     setState(() {
-      _choices = change(before);
+      _choices = change(_choices!);
       _saving = true;
       _said = null;
       _failed = false;
     });
+    widget.onChanging?.call();
+    PhotosBackupChoices? now;
+    var settled = true;
+    var failed = false;
     try {
       // Over what is saved now, so nothing changed elsewhere is written back.
       final next = change(await widget.settings.read());
-      final settled = await widget.settings.save(next);
-      if (!mounted) return;
-      setState(() {
-        _choices = next;
-        _saving = false;
-        _said = settled
-            ? widget.settings.scheduleFailure?.call()?.message
-            : 'An upload that was already under way may still finish.';
-      });
-      widget.onChanged?.call();
+      settled = await widget.settings.saveRules(
+        cellular: next.cellular,
+        onlyWhileCharging: next.onlyWhileCharging,
+        includeVideos: next.includeVideos,
+      );
+      now = next;
     } on Object {
-      if (!mounted) return;
-      setState(() {
-        _choices = before;
-        _saving = false;
-        _failed = true;
-      });
+      failed = true;
+      try {
+        now = await widget.settings.read();
+      } on Object {
+        // Shown as unreadable.
+      }
     }
+    if (!mounted) return;
+    setState(() {
+      _choices = now;
+      _unreadable = now == null;
+      _saving = false;
+      _failed = failed;
+      _said = failed
+          ? null
+          : settled
+          ? widget.settings.scheduleFailure?.call()?.message
+          : 'An upload that was already under way may still finish.';
+    });
+    widget.onChanged?.call();
   }
 
   @override

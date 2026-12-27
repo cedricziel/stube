@@ -65,6 +65,11 @@ void main() {
                   },
               scheduleFailure: () => scheduleFailure,
               sharedWith: sharedWith,
+              saveRules: ({
+                required cellular,
+                required onlyWhileCharging,
+                required includeVideos,
+              }) async => throw StateError('not on this page'),
               turnOff: () async {
                 turned.add('off');
                 return true;

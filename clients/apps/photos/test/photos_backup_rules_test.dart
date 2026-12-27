@@ -28,6 +28,12 @@ void main() {
     tester.view.physicalSize = const Size(400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    Future<bool> keep(PhotosBackupChoices choices) async {
+      saved.add(choices);
+      stored = choices;
+      return true;
+    }
+
     final settings = PhotosBackupSettings(
       albums: BackupSetupAlbums(
         knowsEmpty: true,
@@ -35,13 +41,20 @@ void main() {
         cover: (_) async => null,
       ),
       read: read ?? () async => stored,
-      save:
-          save ??
-          (choices) async {
-            saved.add(choices);
-            stored = choices;
-            return true;
-          },
+      // The whole choice is not for this screen to write.
+      save: (_) async => throw StateError('the albums would be written'),
+      saveRules:
+          ({
+            required cellular,
+            required onlyWhileCharging,
+            required includeVideos,
+          }) => (save ?? keep)(
+            stored.copyWith(
+              cellular: cellular,
+              onlyWhileCharging: onlyWhileCharging,
+              includeVideos: includeVideos,
+            ),
+          ),
       turnOff: () async => true,
       turnOn: () async {},
     );
@@ -132,6 +145,47 @@ void main() {
 
     expect(toggle(tester, 'Only while charging').value, isFalse);
     expect(find.text('That could not be saved. Try again.'), findsOneWidget);
+  });
+
+  testWidgets('a_failed_change_shows_what_is_really_saved', (tester) async {
+    // Saved, and then something after it failed.
+    await show(
+      tester,
+      save: (choices) async {
+        stored = choices;
+        throw StateError('no');
+      },
+    );
+
+    await tester.tap(find.text('Only while charging'));
+    await tester.pumpAndSettle();
+
+    expect(toggle(tester, 'Only while charging').value, isTrue);
+    expect(find.text('That could not be saved. Try again.'), findsOneWidget);
+    expect(changes, 1);
+  });
+
+  testWidgets('a_failed_change_that_cannot_be_read_back_offers_nothing', (
+    tester,
+  ) async {
+    var broken = false;
+    await show(
+      tester,
+      read: () async => broken ? throw StateError('no') : stored,
+      save: (_) async {
+        broken = true;
+        throw StateError('no');
+      },
+    );
+
+    await tester.tap(find.text('Only while charging'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SwitchListTile), findsNothing);
+    expect(
+      find.text('Your backup settings could not be read.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an_upload_under_way_is_said', (tester) async {
