@@ -268,6 +268,42 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     expect(errors).toEqual([]);
   });
 
+  it("touch_member_role", async () => {
+    await openReports(COMPACT);
+    const subject = "stube:core:account:0190aa00-0000-7000-8000-000000000033";
+    const grant = {
+      id: "stube:core:share:0190aa00-0000-7000-8000-000000000034",
+      subject,
+      object: MINE,
+      role: "editor",
+      etag: '"1"',
+    };
+    await page.route("**/api/v1/household/members?*", (route) =>
+      route.fulfill({ json: { items: [{ id: subject, display_name: "Grace", role: "member" }], next_cursor: null } }),
+    );
+    await page.route("**/api/v1/shares?object=*", (route) =>
+      route.fulfill({ json: { items: [grant], next_cursor: null } }),
+    );
+    await page.route(`**/api/v1/shares/${grant.id}`, (route) => {
+      grant.role = "viewer";
+      grant.etag = '"2"';
+      return route.fulfill({ json: grant });
+    });
+    const sheet = await actions(MINE.name);
+    await sheet.getByRole("button", { name: "Details" }).tap();
+    const role = detailsPane().getByRole("combobox", { name: "Access for Grace" });
+    await role.tap();
+    const patch = page.waitForRequest((request) => request.method() === "PATCH");
+    await page.getByRole("option", { name: "Can view", exact: true }).tap();
+    const request = await patch;
+    expect(request.headers()["if-match"]).toBe('"1"');
+    expect(request.postDataJSON()).toEqual({ role: "viewer" });
+    await detailsPane().getByRole("button", { name: "Remove access" }).and(page.locator(":enabled")).waitFor();
+    expect(await role.innerText()).toContain("Can view");
+    expect(page.url()).toBe(`${backend.origin}/__host`);
+    expect(errors).toEqual([]);
+  });
+
   it("phone_actions_details_copy_link", async () => {
     await openReports(COMPACT);
     const sheet = await actions(MINE.name);

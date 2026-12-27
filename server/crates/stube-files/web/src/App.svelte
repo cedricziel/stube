@@ -1886,6 +1886,7 @@
       {#snippet sharing(object: string)}
         {#key object}
           <SharePanel
+            changeRoles="members"
             {ctx}
             {object}
             {formats}
