@@ -404,6 +404,42 @@ describe("New notes", () => {
     expect(await ui.findByDisplayValue("Milk")).toBeTruthy();
   });
 
+  /** A note whose upload is held while the person reopens its draft. */
+  async function reopenedWhileQueued() {
+    const win = await start("Shopping");
+    const editor = await win.ui.findByRole("textbox", {name: "Markdown"});
+    fireEvent.input(editor, {target: {value: "Milk"}});
+    uploads.pause();
+    fireEvent.click(win.ui.getByRole("button", {name: "Create note"}));
+    fireEvent.click(button(win.el, "New note"));
+    return {...win, editor: await win.ui.findByRole("textbox", {name: "Markdown"})};
+  }
+
+  it("says_a_reopened_note_was_created_and_does_not_create_it_twice", async () => {
+    const {ui, el, server} = await reopenedWhileQueued();
+    uploads.resume();
+    await uploads.idle();
+    expect(await ui.findByText("Shopping.md was created in Docs.")).toBeTruthy();
+    const create = ui.getByRole("button", {name: "Create note"});
+    expect(create.hasAttribute("disabled")).toBe(true);
+    expect(server.files).toHaveLength(1);
+    // Closing it leaves nothing to keep.
+    fireEvent.click(ui.getByRole("button", {name: "Close"}));
+    fireEvent.click(button(el, "New note"));
+    expect(await ui.findByLabelText("Name")).toBeTruthy();
+  });
+
+  it("keeps_edits_made_while_a_note_was_being_created", async () => {
+    const {ui, editor, server} = await reopenedWhileQueued();
+    fireEvent.input(editor, {target: {value: "Milk and eggs"}});
+    uploads.resume();
+    await uploads.idle();
+    expect(await ui.findByText(/The first version of Shopping\.md is already in Docs\./)).toBeTruthy();
+    expect((editor as HTMLTextAreaElement).value).toBe("Milk and eggs");
+    expect(ui.getByRole("button", {name: "Create note"}).hasAttribute("disabled")).toBe(false);
+    expect(server.files).toHaveLength(1);
+  });
+
   it("offers_no_new_note_on_an_external_disk", async () => {
     const win = open(DISK);
     await win.loaded();

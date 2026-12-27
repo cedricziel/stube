@@ -41,6 +41,8 @@
     alive = false;
   });
   let pending = $state<string>();
+  /** The text a new note was created with, once it is in the folder. */
+  let inFolder = $state<string>();
   $effect(() =>
     uploads.subscribe(() => {
       if (
@@ -146,9 +148,16 @@
   function upload(): void {
     const file = new File([text], name, { type: "text/markdown" });
     const sent = text;
-    // A new note that reached the folder leaves no draft behind, unless it was edited since.
+    // A new note that reached the folder leaves no draft behind, unless someone is looking at
+    // it or has edited it since.
     const completed = (): void => {
-      if (alive && !open && text === sent) discard();
+      if (!alive) return;
+      if (!open && text === sent) {
+        discard();
+        return;
+      }
+      inFolder = sent;
+      pending = undefined;
     };
     [pending] = uploads.add(
       [{ parent, file }],
@@ -163,7 +172,7 @@
   onclose={() => {
     confirming = false;
     if (!name && (source || !reading)) discard();
-    else if (created && !text) discard();
+    else if (created && (!text || text === inFolder)) discard();
   }}
   bind:open
   title={source?.name ?? (name || "Edit offline note")}
@@ -227,6 +236,11 @@
         {/if}
       {/await}
     {/if}
+    {#if inFolder !== undefined && pending === undefined}<p role="status">
+        {text === inFolder
+          ? `${name} was created in ${label}.`
+          : `The first version of ${name} is already in ${label}. Create note saves your changes as a separate copy.`}
+      </p>{/if}
     {#if pending !== undefined}<p role="status">
         {created ? "Note" : "Copy"} queued. Check Uploads for progress or retry.
       </p>{/if}
@@ -275,7 +289,7 @@
     </Button>
     <Button
       variant="primary"
-      disabled={busy || !name || !text || pending !== undefined}
+      disabled={busy || !name || !text || text === inFolder || pending !== undefined}
       onclick={upload}
     >
       {created ? "Create note" : "Upload copy"}
