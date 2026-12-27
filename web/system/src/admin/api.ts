@@ -115,11 +115,30 @@ export interface JoinRules {
   readonly providers: readonly TrustedProvider[];
 }
 
+/** An item of `GET /api/v1/admin/accounts`: a person, whatever their households. */
+export interface AdminAccount {
+  readonly id: string;
+  readonly username: string;
+  readonly display_name: string;
+  readonly status: "active" | "disabled";
+  readonly instance_admin: boolean;
+  /** Set while an unused recovery link still works. */
+  readonly recovery_link_expires_at: string | null;
+}
+
+/** `POST /api/v1/admin/accounts/{id}/recovery-link` answers once with the link. */
+export interface CreatedRecoveryLink {
+  /** `<public_url>/recover/<token>`; whoever has it can take over the account. */
+  readonly url: string;
+  readonly expires_at: string;
+}
+
 /** An entry of `GET /api/v1/household/audit/recoveries` (identity `core.recovery_audit`). */
 export interface RecoveryEntry {
   readonly id: string;
   /** Null once the account was deleted. */
   readonly account: Named | null;
+  /** Null for a link made on the server host, or once the issuer was deleted. */
   readonly issued_by: Named | null;
   readonly issued_at: string;
   readonly used_at: string | null;
