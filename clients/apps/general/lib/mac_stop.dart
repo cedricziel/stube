@@ -13,6 +13,16 @@ import 'mac_enrollment.dart';
 /// Neither means an ordinary folder.
 typedef PairingStatus = ({MacPairing? pairing, bool blocked});
 
+/// Why a stop left its folder paired. Nothing is lost either way.
+enum HeldStop implements Exception {
+  /// The stored bytes of an unsent draft cannot be opened, so nor can they be
+  /// kept.
+  unopenable,
+
+  /// An unsent draft could not be written to Documents.
+  unsaved,
+}
+
 /// Disconnects one Mac folder without losing an unsent draft, and finishes a
 /// disconnect that Hub could not complete before it closed.
 ///
@@ -147,34 +157,120 @@ final class MacStop {
     }
   }
 
-  /// Export every unsent draft of [binding], or throw and leave it paired.
+  // Documents is shared by every account on this Mac.
+  String get _unreadable => 'Unreadable-${_scope.substring(0, 8)}-';
+
+  /// Folders in Documents with unsent drafts of this account and household that
+  /// Hub could not read. Named until the member removes them.
+  Future<List<String>> unreadable() async => [
+    for (final kept
+        in (await _documents())
+            .listSync(followLinks: false)
+            .whereType<Directory>())
+      if (kept.path.split('/').last case final name
+          when name.startsWith(_unreadable) &&
+              OfflineDraft.setAsideData(kept).existsSync())
+        name,
+  ];
+
+  /// The draft in [base], or null when there is none. Throws a
+  /// [FormatException] for a damaged one and [HeldStop.unopenable] when its bytes
+  /// are out of reach.
+  Future<OfflineDraft?> _draft(
+    Directory base,
+    Map<String, String> binding,
+  ) async {
+    final OfflineDraft? draft;
+    try {
+      draft = await OfflineDraft.restore(base);
+    } on PathNotFoundException {
+      throw const FormatException('Missing draft');
+    } on FileSystemException {
+      throw HeldStop.unopenable;
+    }
+    if (draft == null) return null;
+    final expected = MacStop.draft(
+      _storage,
+      _scope,
+      binding,
+      draft.document.id,
+    );
+    if (draft.folder != binding['folder'] || base.path != expected.path) {
+      throw const FormatException('Unexpected draft');
+    }
+    return draft;
+  }
+
+  final _held = <String, HeldStop>{};
+
+  /// Why the last attempt to stop [binding] left it paired, if drafts did.
+  HeldStop? held(Map<String, String> binding) => _held[binding['name']];
+
+  /// Export every unsent draft of [binding], or throw and leave it paired. A
+  /// damaged one is kept as it is stored. Throws a [HeldStop] when a draft is
+  /// the reason.
   Future<void> preserve(
     Map<String, String> binding,
     MacPairing? pairing, {
     required bool Function() active,
   }) async {
-    final directory = drafts(_storage, _scope, binding);
-    if (directory.existsSync()) {
-      for (final base
-          in directory.listSync(followLinks: false).whereType<Directory>()) {
+    _held.remove(binding['name']);
+    try {
+      for (final base in _staged(binding)) {
         if (!active()) throw StateError('Stopped');
-        final draft = await OfflineDraft.restore(base);
-        if (draft == null) continue;
-        final expected = MacStop.draft(
-          _storage,
-          _scope,
-          binding,
-          draft.document.id,
-        );
-        if (draft.folder != binding['folder'] || base.path != expected.path) {
-          throw const FormatException('Unexpected draft');
-        }
-        final documents = await _documents();
-        if (!active()) throw StateError('Stopped');
-        await draft.recover(documents);
+        await _export(base, binding, active);
       }
+    } on HeldStop catch (why) {
+      _held[binding['name']!] = why;
+      rethrow;
     }
     if (pairing != null) enrollment.advance(pairing, StopStage.preserved);
+  }
+
+  List<Directory> _staged(Map<String, String> binding) {
+    final directory = drafts(_storage, _scope, binding);
+    try {
+      return directory.existsSync()
+          ? [...directory.listSync(followLinks: false).whereType<Directory>()]
+          : const [];
+    } on FileSystemException {
+      throw HeldStop.unopenable;
+    }
+  }
+
+  Future<void> _export(
+    Directory base,
+    Map<String, String> binding,
+    bool Function() active,
+  ) async {
+    OfflineDraft? draft;
+    var damaged = false;
+    try {
+      draft = await _draft(base, binding);
+    } on FormatException {
+      damaged = true;
+    }
+    if (draft == null && !damaged) return;
+    try {
+      final documents = await _documents();
+      if (!active()) throw StateError('Stopped');
+      if (draft != null) {
+        await draft.recover(documents);
+        return;
+      }
+      await OfflineDraft.setAside(
+        base,
+        documents,
+        prefix: _unreadable,
+        note:
+            'While stopping the folder “${binding['name']}”, Hub could not read one of its unsent edits.\n\n'
+            'What Hub had stored is in “Unreadable edit.data”, unchanged. An empty file means that nothing was left of it. '
+            'Stopping does not change the documents in “${binding['name']}”, so look there for your edit first.\n\n'
+            'Delete this folder when you no longer need it.\n',
+      );
+    } on FileSystemException {
+      throw HeldStop.unsaved;
+    }
   }
 
   /// Remove exactly [binding], never its replacement, and forget its history.

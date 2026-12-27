@@ -384,7 +384,7 @@ void main() {
     expect(contacts.last.body, {'kind': 'stopped'});
   });
 
-  test('one damaged draft never holds back another stop', () async {
+  test('one unopenable draft never holds back another stop', () async {
     final names = ['Stube-a', 'Stube-b'];
     final stopped = <String, String>{};
     for (final name in names) {
@@ -392,13 +392,13 @@ void main() {
       stopped[name] = (await enroll()).id;
       stops().begin(native!);
     }
-    for (final damaged in names) {
-      final intent = File(
-        '${MacStop.draft(storage(), scope(), {'folder': folder, 'name': damaged, 'identity': '1:2'}, document.id).path}/pending/intent',
+    for (final blocked in names) {
+      final intent = Directory(
+        '${MacStop.draft(storage(), scope(), {'folder': folder, 'name': blocked, 'identity': '1:2'}, document.id).path}/pending/intent',
       )..createSync(recursive: true);
       native = null;
       await restart();
-      if (damaged == names.first) {
+      if (blocked == names.first) {
         expect(contacts.map((c) => c.pairing).toSet(), {stopped['Stube-b']});
         expect(
           enrollment().stopping().pending.single.binding['name'],
@@ -408,6 +408,84 @@ void main() {
       }
     }
     expect(enrollment().stopping().pending, isEmpty);
+  });
+
+  File intent() => File(
+    '${drafts().path}/${digest(utf8.encode(document.id))}/pending/intent',
+  );
+  Iterable<Directory> unreadable() => documents()
+      .listSync()
+      .whereType<Directory>()
+      .where((d) => d.path.contains('/Unreadable-'));
+
+  test('damaged_draft_is_kept_and_the_stop_finishes_after_restart', () async {
+    final pairing = await enroll();
+    await stage('Unsent');
+    final damaged = intent().readAsBytesSync().sublist(0, 200);
+    intent().writeAsBytesSync(damaged);
+    final old = drafts();
+    stops().begin(native!);
+
+    // Without room for the bytes nothing is given up.
+    full = true;
+    await restart();
+    expect(native, isNotNull);
+    expect(contacts, isEmpty);
+    expect(intent().readAsBytesSync(), damaged);
+
+    full = false;
+    await restart();
+    expect(native, isNull);
+    expect(contacts.last.body, {'kind': 'stopped'});
+    expect(contacts.last.pairing, pairing.id);
+    final kept = unreadable().single;
+    expect(OfflineDraft.setAsideData(kept).readAsBytesSync(), damaged);
+    expect(
+      File('${kept.path}/Read me.txt').readAsStringSync(),
+      contains('Stube-old'),
+    );
+    expect(
+      old.listSync(recursive: true).whereType<File>(),
+      isEmpty,
+      reason: 'a later stop must not find it again',
+    );
+    expect(await stops().unreadable(), [
+      kept.uri.pathSegments[kept.uri.pathSegments.length - 2],
+    ]);
+
+    // Another household on this Mac is not told about it.
+    final elsewhere = MacStop(
+      storage: storage(),
+      scope: 'f' * 64,
+      documents: () async => documents(),
+    );
+    expect(await elsewhere.unreadable(), isEmpty);
+  });
+
+  test('missing_draft_data_never_blocks_the_stop', () async {
+    await enroll();
+    await stage('Unsent');
+    intent().deleteSync();
+    stops().begin(native!);
+    await restart();
+    expect(native, isNull);
+    expect(
+      OfflineDraft.setAsideData(unreadable().single).readAsBytesSync(),
+      isEmpty,
+    );
+  });
+
+  test('damaged_draft_never_holds_back_a_readable_one', () async {
+    await enroll();
+    await stage('Unsent');
+    final other = Directory('${drafts().path}/other/pending')
+      ..createSync(recursive: true);
+    File('${other.path}/intent').writeAsStringSync('{');
+    stops().begin(native!);
+    await restart();
+    expect(native, isNull);
+    expect(unreadable(), hasLength(1));
+    expect(recovered(), contains('Unsent'));
   });
 
   test('a household change during recovery keeps the folder paired', () async {

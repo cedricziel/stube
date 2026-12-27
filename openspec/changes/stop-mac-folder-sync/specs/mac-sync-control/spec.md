@@ -85,6 +85,13 @@ Files SHALL record an owner request independently of Mac acknowledgement. Enroll
 - **THEN** Hub sends and installs no further file data, retains recoverable work and offers retry without reporting a completed stop
 - **AND** local Stop remains available offline
 
+#### Scenario: An unsent draft cannot be read
+
+- **WHEN** a stop, including one continued after restart, finds a stored unsent draft that is damaged
+- **THEN** Hub keeps its stored bytes unchanged in a separate folder in Hub's Documents with a note, verifies that copy, then disconnects and reports stopped
+- **AND** the Offline folder page says that an unsent copy could not be read and names that folder until the member removes it
+- **AND** when those bytes cannot be opened or saved, the folder stays paired and Hub names that reason, suggesting free space only after a failed save
+
 #### Scenario: An uncertain registration races local Stop
 
 - **WHEN** the member stops locally before registration is confirmed, whether the server already received registration or the first message is delayed
