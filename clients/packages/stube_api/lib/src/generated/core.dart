@@ -194,6 +194,10 @@ class CoreApi {
   Future<void> deleteServiceAccount({required String id}) =>
       _client.delete<void>('/api/v1/household/service-accounts/${id}');
 
+  /// dismissNotification
+  Future<void> dismissNotification({required String id}) =>
+      _client.delete<void>('/api/v1/notifications/${id}');
+
   /// endMySession
   Future<void> endMySession({required String id}) =>
       _client.delete<void>('/api/v1/me/sessions/${id}');
@@ -518,6 +522,14 @@ class CoreApi {
   /// listStorageQuotas
   Future<void> listStorageQuotas() =>
       _client.get<void>('/api/v1/storage/quotas');
+
+  /// markNotificationsRead
+  Future<MarkedRead> markNotificationsRead({required MarkRead body}) =>
+      _client.post<MarkedRead>(
+        '/api/v1/notifications/read',
+        body: body.toJson(),
+        decode: (json) => MarkedRead.fromJson(json as Map<String, dynamic>),
+      );
 
   /// patchAccountSettings
   Future<SettingsDocument> patchAccountSettings({

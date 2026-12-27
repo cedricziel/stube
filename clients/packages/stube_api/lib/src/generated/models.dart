@@ -2426,6 +2426,45 @@ class LyricsResponse {
   };
 }
 
+/// Which notifications to mark read: exactly one of the three.
+class MarkRead {
+  const MarkRead({this.all, this.before, this.ids});
+
+  factory MarkRead.fromJson(Map<String, dynamic> json) => MarkRead(
+    all: json['all'] == null ? null : json['all'] as bool,
+    before: json['before'] == null ? null : json['before'] as String,
+    ids: json['ids'] == null
+        ? null
+        : (json['ids'] as List<dynamic>).map((item) => item as String).toList(),
+  );
+
+  final bool? all;
+  final String? before;
+  final List<String>? ids;
+  Map<String, dynamic> toJson() => {
+    if (all != null) 'all': all!,
+    if (before != null) 'before': before!,
+    if (ids != null) 'ids': ids!.map((item) => item).toList(),
+  };
+}
+
+/// What marking read did.
+class MarkedRead {
+  const MarkedRead({required this.unreadCount, required this.updated});
+
+  factory MarkedRead.fromJson(Map<String, dynamic> json) => MarkedRead(
+    unreadCount: json['unread_count'] as int,
+    updated: json['updated'] as int,
+  );
+
+  final int unreadCount;
+  final int updated;
+  Map<String, dynamic> toJson() => {
+    'unread_count': unreadCount,
+    'updated': updated,
+  };
+}
+
 class MemberSignOutRequest {
   const MemberSignOutRequest({this.revokeAppCredentials});
 

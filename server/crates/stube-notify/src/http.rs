@@ -1,4 +1,4 @@
-//! `GET /api/v1/notifications`: the caller's own inbox in the token's household, and
+//! `/api/v1/notifications`: the caller's own inbox in the token's household, and
 //! nothing of what the caller may no longer see (notifications-and-outbound design D13).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -55,10 +55,10 @@ pub trait Subjects: Send + Sync {
 #[derive(Clone, Default)]
 pub struct ApiHandle(Arc<OnceLock<Api>>);
 
-struct Api {
-    subjects: Arc<dyn Subjects>,
+pub(crate) struct Api {
+    pub(crate) subjects: Arc<dyn Subjects>,
     /// For actor names: accounts are readable in instance scope only.
-    db: Db,
+    pub(crate) db: Db,
 }
 
 impl std::fmt::Debug for ApiHandle {
@@ -73,7 +73,7 @@ impl ApiHandle {
         let _ = self.0.set(Api { subjects, db });
     }
 
-    fn get(&self) -> Result<&Api, Problem> {
+    pub(crate) fn get(&self) -> Result<&Api, Problem> {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
@@ -195,7 +195,7 @@ struct Row {
 }
 
 /// One row the walks look at.
-trait Candidate {
+pub(crate) trait Candidate {
     fn id(&self) -> Uuid;
     fn subject(&self) -> Option<&str>;
 }
@@ -227,14 +227,14 @@ fn may_read(principal: &Principal, module: &str) -> bool {
 }
 
 /// What one request has learned about subjects: each is asked about once.
-struct Seen<'a> {
+pub(crate) struct Seen<'a> {
     subjects: &'a dyn Subjects,
     principal: &'a Principal,
     answers: HashMap<String, Option<Value>>,
 }
 
 impl<'a> Seen<'a> {
-    fn new(subjects: &'a dyn Subjects, principal: &'a Principal) -> Self {
+    pub(crate) fn new(subjects: &'a dyn Subjects, principal: &'a Principal) -> Self {
         Self {
             subjects,
             principal,
@@ -242,7 +242,7 @@ impl<'a> Seen<'a> {
         }
     }
 
-    async fn ask(&mut self, rows: &[impl Candidate]) -> Result<(), Problem> {
+    pub(crate) async fn ask(&mut self, rows: &[impl Candidate]) -> Result<(), Problem> {
         let unknown: BTreeSet<&str> = rows
             .iter()
             .filter_map(Candidate::subject)
@@ -264,7 +264,7 @@ impl<'a> Seen<'a> {
         Ok(())
     }
 
-    fn visible(&self, row: &impl Candidate) -> bool {
+    pub(crate) fn visible(&self, row: &impl Candidate) -> bool {
         row.subject()
             .is_none_or(|subject| matches!(self.answers.get(subject), Some(Some(_))))
     }
@@ -272,7 +272,7 @@ impl<'a> Seen<'a> {
 
 /// Walks rows newest first until `wanted` visible ones are found or none is left.
 /// `fetch` returns the next [`BATCH`] rows older than the id it is given.
-async fn walk<'f, R: Candidate + Send>(
+pub(crate) async fn walk<'f, R: Candidate + Send>(
     seen: &mut Seen<'_>,
     wanted: usize,
     mut after: Option<Uuid>,
@@ -298,9 +298,13 @@ async fn walk<'f, R: Candidate + Send>(
     }
 }
 
-/// Where a list reads: one account in one household, of the modules that are on and
-/// that the token may read.
-struct Inbox<'a> {
+/// The rows one inbox can have: the caller's, in one household, of the modules that are
+/// on and that the token may read, and not dismissed. `$1` to `$3`.
+const OWN: &str = "household_id = $1 AND account_id = $2 \
+     AND split_part(kind, '.', 1) = ANY($3) AND dismissed_at IS NULL";
+
+/// One account's inbox in one household, as one token sees it.
+pub(crate) struct Inbox<'a> {
     ctx: &'a ModuleCtx,
     scope: TxScope,
     household: HouseholdId,
@@ -308,8 +312,46 @@ struct Inbox<'a> {
     modules: Vec<String>,
 }
 
-impl Inbox<'_> {
-    async fn rows<R>(
+impl<'a> Inbox<'a> {
+    /// The inbox of `principal`.
+    ///
+    /// # Errors
+    ///
+    /// `forbidden` for a share link or a caller without an account, `household-required`
+    /// for a token bound to no household, and `internal` when the database fails.
+    pub(crate) async fn open(ctx: &'a ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
+        if principal.kind() == PrincipalKind::Link {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let household = principal
+            .household_id()
+            .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+        let account = principal
+            .account_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        let mut modules: Vec<String> = ctx
+            .household_modules()
+            .enabled_set(household)
+            .await?
+            .into_iter()
+            .collect();
+        modules.push(CORE_ID.to_owned());
+        modules.retain(|module| may_read(principal, module));
+        Ok(Self {
+            ctx,
+            scope: TxScope::from_principal(principal)?,
+            household,
+            account,
+            modules,
+        })
+    }
+
+    pub(crate) fn household(&self) -> HouseholdId {
+        self.household
+    }
+
+    /// The [`BATCH`] rows older than `after`, newest first.
+    pub(crate) async fn rows<R>(
         &self,
         columns: &'static str,
         unread: bool,
@@ -321,9 +363,7 @@ impl Inbox<'_> {
     {
         let mut tx = self.ctx.begin(&self.scope).await?;
         let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns} FROM core.notifications \
-             WHERE household_id = $1 AND account_id = $2 \
-             AND split_part(kind, '.', 1) = ANY($3) \
+            "SELECT {columns} FROM core.notifications WHERE {OWN} \
              AND (NOT $4 OR read_at IS NULL) \
              AND ($5::text IS NULL OR category = $5) \
              AND ($6::uuid IS NULL OR id < $6) \
@@ -342,6 +382,51 @@ impl Inbox<'_> {
         tx.commit().await?;
         Ok(rows)
     }
+
+    /// Those of `ids` the inbox has, with their subjects.
+    pub(crate) async fn named(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, Option<String>)>, Problem> {
+        let mut tx = self.ctx.begin(&self.scope).await?;
+        let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT id, subject FROM core.notifications WHERE {OWN} AND id = ANY($4)"
+        )))
+        .bind(self.household.uuid())
+        .bind(self.account.uuid())
+        .bind(&self.modules)
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// Sets `column`, a timestamp, on those of `ids` that do not have it yet, and says on
+    /// how many. The caller has checked that each is visible.
+    pub(crate) async fn stamp(&self, column: &'static str, ids: &[Uuid]) -> Result<u64, Problem> {
+        let mut tx = self.ctx.begin(&self.scope).await?;
+        let stamped = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE core.notifications SET {column} = now() \
+             WHERE {OWN} AND id = ANY($4) AND {column} IS NULL"
+        )))
+        .bind(self.household.uuid())
+        .bind(self.account.uuid())
+        .bind(&self.modules)
+        .bind(ids)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        tx.commit().await?;
+        Ok(stamped.rows_affected())
+    }
+
+    /// Unread and visible, at most [`UNREAD_CAP`].
+    pub(crate) async fn unread_count(&self, seen: &mut Seen<'_>) -> Result<u32, Problem> {
+        let unread: Vec<(Uuid, Option<String>)> = walk(seen, UNREAD_CAP, None, |after| {
+            Box::pin(self.rows("id, subject", true, None, after))
+        })
+        .await?;
+        Ok(u32::try_from(unread.len()).unwrap_or(u32::MAX))
+    }
 }
 
 /// The caller's notifications, newest first; `GET /notifications` and the MCP tool
@@ -359,30 +444,7 @@ pub async fn list(
     query: &ListQuery,
 ) -> Result<NotificationList, Problem> {
     let api = handle.get()?;
-    if principal.kind() == PrincipalKind::Link {
-        return Err(Problem::core(CoreProblem::Forbidden));
-    }
-    let household = principal
-        .household_id()
-        .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
-    let account = principal
-        .account_id()
-        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-    let mut modules: Vec<String> = ctx
-        .household_modules()
-        .enabled_set(household)
-        .await?
-        .into_iter()
-        .collect();
-    modules.push(CORE_ID.to_owned());
-    modules.retain(|module| may_read(principal, module));
-    let inbox = Inbox {
-        ctx,
-        scope: TxScope::from_principal(principal)?,
-        household,
-        account,
-        modules,
-    };
+    let inbox = Inbox::open(ctx, principal).await?;
     let fingerprint = query_fingerprint(&(query.unread, &query.category))?;
     let after = query
         .cursor
@@ -418,12 +480,9 @@ pub async fn list(
             )
         })
         .transpose()?;
-    let unread: Vec<(Uuid, Option<String>)> = walk(&mut seen, UNREAD_CAP, None, |after| {
-        Box::pin(inbox.rows("id, subject", true, None, after))
-    })
-    .await?;
+    let unread_count = inbox.unread_count(&mut seen).await?;
     let actors: Vec<Uuid> = rows.iter().filter_map(|row| row.actor).collect();
-    let names = member_names(&api.db, household, &actors)
+    let names = member_names(&api.db, inbox.household(), &actors)
         .await
         .map_err(|error| Problem::internal(&error))?;
     let items = rows
@@ -433,7 +492,7 @@ pub async fn list(
     Ok(NotificationList {
         items,
         next_cursor,
-        unread_count: u32::try_from(unread.len()).unwrap_or(u32::MAX),
+        unread_count,
     })
 }
 
@@ -550,6 +609,9 @@ pub fn contribute(
     let handle = handle.clone();
     move |contributions| {
         contributions.add(route(&handle));
+        for route in crate::write::routes(&handle) {
+            contributions.add(route);
+        }
         Ok(())
     }
 }
