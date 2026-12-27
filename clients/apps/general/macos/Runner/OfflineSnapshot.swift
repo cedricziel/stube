@@ -148,3 +148,20 @@ struct OfflineSnapshot {
     return String(actual)
   }
 }
+
+/// Invoked only after opening the private destination and checking its device and inode.
+enum OfflineEnrollment {
+  enum Failure: Error { case changed }
+
+  static func mark(_ saved: [String: String], expected: String, pairing: String) throws
+    -> [String: String]
+  {
+    guard saved["identity"] == expected, saved["pairing"] == nil, saved["controlled"] == nil,
+      let id = UUID(uuidString: pairing), id.uuid.6 >> 4 == 7, id.uuid.8 >> 6 == 2
+    else { throw Failure.changed }
+    var marked = saved
+    marked["controlled"] = "1"
+    marked["pairing"] = pairing
+    return marked
+  }
+}

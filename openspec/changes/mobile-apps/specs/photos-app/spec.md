@@ -740,6 +740,40 @@ A future supported conditional page response MAY reuse only a live body matching
 - **WHEN** conditional support, a validator, or a matching live body is missing, or a 304 cannot be paired with that body while the same contents request remains active
 - **THEN** the app starts an unconditional fetch from page one and follows its fresh cursor chain without reusing the prior page
 
+### Requirement: Set a photo as album cover
+
+In an album they own, the app SHALL offer "Set as album cover" under More actions of an open photo or video. It opens a sheet that names the album and shows the cover now and after. Nothing SHALL show as changed before the server confirms. After saving, the app SHALL show "Cover changed", and the album page and album list SHALL show the new cover.
+
+#### Scenario: Choose a cover
+
+- **WHEN** the owner chooses "Set as album cover" on an open photo or video and then "Set as cover"
+- **THEN** the sheet shows Now and After side by side, adds "Everyone the album is shared with sees the new cover." when the album is shared, and saves against the revision it read
+- **AND** it closes, "Cover changed" offers Undo, and the album's cover on its page and in the list is the new one
+- **AND** nobody else is offered the entry
+
+#### Scenario: Undo a new cover
+
+- **WHEN** the person chooses Undo
+- **THEN** the app restores the previous chosen photo, or sends no photo when the previous cover was the newest one, against the revision the save answered
+- **AND** a refused Undo says the cover could not be changed back and shows nothing as changed
+
+#### Scenario: The photo is already the cover
+
+- **WHEN** the sheet opens for the photo the owner chose as cover
+- **THEN** the button says "This is the cover" and is disabled, and "Use the newest photo" returns the album to its newest photo
+- **AND** for a photo that is only the automatic cover, "Set as cover" stays enabled
+
+#### Scenario: A server that does not say whether a cover was chosen
+
+- **WHEN** the album detail carries no `cover_chosen`
+- **THEN** the app offers neither "Use the newest photo" nor Undo and never disables the button as "This is the cover"
+
+#### Scenario: Saving the cover fails
+
+- **WHEN** reading the album or saving the cover fails
+- **THEN** the sheet stays with the problem's title and "Try again", which reads the album again before saving, and the cover shown stays as it was
+- **AND** the sheet closes when the account, household or access to the album changes
+
 ### Requirement: Still preview from owner album contents
 
 The app SHALL open one still selected from album contents in the Library's full-screen viewer by fetching the existing `preview` rendition through the active `AccountSession`-bound `stube_core` SDK path with `PhotosApi.getAssetThumbnail` and the asset's current `thumb_v`. The Photos server remains authoritative for asset authorization. Preview bytes SHALL stay in memory only and clear when selection, session, access, or view lifetime ends.

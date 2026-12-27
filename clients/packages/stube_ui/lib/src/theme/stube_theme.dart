@@ -51,6 +51,10 @@ abstract final class StubeTheme {
     );
     return ThemeData(
       brightness: brightness,
+      // The accent is hard to read on a toast's inverse surface.
+      snackBarTheme: SnackBarThemeData(
+        actionTextColor: scheme.onInverseSurface,
+      ),
       // For the styles the theme does not set itself, such as a navigation label.
       fontFamily: _family(StubeFonts.sans),
       fontFamilyFallback: StubeFonts.sansFallback,

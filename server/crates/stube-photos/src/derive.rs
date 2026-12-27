@@ -486,6 +486,14 @@ async fn derive(
     tx.commit()
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
+    if row.kind == "photo"
+        && let Some(grant) = original.grant.as_ref()
+        && let Some((thumb, ..)) = stored
+            .iter()
+            .find(|(output, ..)| output.variant == "thumb" && output.format == "webp")
+    {
+        crate::thumbnails::offer(ctx, scope, grant, thumb.bytes.clone()).await;
+    }
     Ok(())
 }
 
@@ -966,6 +974,13 @@ async fn render_format(
         .read_regular_file(&file_name, OUTPUT_LIMIT)
         .await
         .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+    // `strip` does not keep every libvips from writing EXIF or XMP into a WebP.
+    let bytes = if format_name == "webp" {
+        stube_image_size::webp::without_metadata(&bytes)
+            .ok_or(DeriveFailure::Permanent("decode-failed"))?
+    } else {
+        bytes
+    };
     let thumbhash = if primary_thumb {
         Some(
             context
