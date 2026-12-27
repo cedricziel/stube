@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { albumPath } from "../src/albums.ts";
+import { albumPath, contentsLine } from "../src/albums.ts";
 import { album, detailOf, json, open, photo } from "./albums-helpers.ts";
 
 const A = album(1).id;
@@ -88,5 +88,13 @@ describe("The album's header", () => {
     expect(header()?.textContent).not.toContain("Shared with");
     expect(header()?.querySelector("[data-initial]")).toBeNull();
 
+  });
+});
+
+describe("The dates of a very large album", () => {
+  it("are_found_without_passing_every_day_as_an_argument", () => {
+    const many = Array.from({ length: 200_000 }, () => ({ kind: "photo" as const, taken_local: "2026-07-12 10:00:00.0" }));
+
+    expect(contentsLine(many, "en-US")).toBe("Jul 12, 2026 · 200,000 photos");
   });
 });

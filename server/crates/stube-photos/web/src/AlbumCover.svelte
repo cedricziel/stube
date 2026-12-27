@@ -24,6 +24,20 @@
   } = $props();
 
   const SHOWN = 4;
+  let frame: HTMLElement | undefined = $state();
+  /** A narrow window has no room for the people on the picture. */
+  let narrow = $state(false);
+  $effect(() => {
+    const node = frame;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      narrow = node.clientWidth > 0 && node.clientWidth <= 480;
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  });
   const source = $derived(cover ? coverUrl(api, cover, "preview") : null);
   /** The cover that could not be shown; another one is tried again. */
   let broken: string | null = $state(null);
@@ -37,8 +51,7 @@
   );
 </script>
 
-<!-- The container is a box of its own: on the page it would also hold what is fixed inside it. -->
-<div class="frame">
+<div class="frame" class:narrow bind:this={frame}>
 <div class="cover" data-album-header data-plain={pictured ? undefined : ""}>
   {#if pictured && source}
     <img
@@ -54,29 +67,36 @@
       <h1 tabindex="-1" data-album-heading bind:this={heading}>{title}</h1>
       {#if contents}<p>{contents}</p>{/if}
     </div>
-    {#if shared}
-      <div class="people">
-        <span class="spoken">{shared}</span>
-        {#if everyone}
-          <span class="all" aria-hidden="true">Everyone</span>
-        {:else}
-          <span class="initials" aria-hidden="true">
-            {#each people.slice(0, SHOWN) as name, index (index)}
-              <span data-initial>{String.fromCodePoint(name.codePointAt(0) ?? 63).toUpperCase()}</span>
-            {/each}
-            {#if people.length > SHOWN}<span data-initial>+{people.length - SHOWN}</span>{/if}
-          </span>
-        {/if}
-      </div>
-    {/if}
+    {#if !narrow}{@render audience()}{/if}
   </div>
 </div>
+{#if narrow}{@render audience()}{/if}
 </div>
+
+{#snippet audience()}
+  {#if shared}
+    <div class="people">
+      <span class="spoken">{shared}</span>
+      {#if everyone}
+        <span class="all" aria-hidden="true">Everyone</span>
+      {:else}
+        <span class="initials" aria-hidden="true">
+          {#each people.slice(0, SHOWN) as name, index (index)}
+            <span data-initial>{String.fromCodePoint(name.codePointAt(0) ?? 63).toUpperCase()}</span>
+          {/each}
+          {#if people.length > SHOWN}<span data-initial>+{people.length - SHOWN}</span>{/if}
+        </span>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
 
 <style>
   .frame {
+    display: flex;
     flex: none;
-    container-type: inline-size;
+    flex-direction: column;
+    gap: var(--space-2);
   }
   .cover {
     position: relative;
@@ -160,9 +180,11 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  @container (max-width: 480px) {
-    .cover {
-      min-height: calc(var(--space-10) * 4);
-    }
+  /* An edge of its own, so that a chip shows on any picture in either theme. */
+  .cover:not([data-plain]) :is(.initials > span, .all) {
+    border: 1px solid var(--on-media);
+  }
+  .narrow .cover {
+    min-height: calc(var(--space-10) * 5);
   }
 </style>

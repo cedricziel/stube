@@ -858,8 +858,8 @@ export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken
     days.length === 0
       ? ""
       : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).formatRange(
-          Math.min(...days),
-          Math.max(...days),
+          days.reduce((first, day) => Math.min(first, day)),
+          days.reduce((last, day) => Math.max(last, day)),
         );
   const videos = items.filter((item) => item.kind === "video").length;
   const counted = (count: number, one: string): string =>

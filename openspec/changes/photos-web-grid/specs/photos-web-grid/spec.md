@@ -107,7 +107,7 @@ Where Download is offered, it SHALL stay in the selection bar rather than move t
 
 ### Requirement: The top of an album
 
-The web album page SHALL open with a wide cover carrying the album's title, and one line with the date range and the number of photos and videos once all of the album is loaded. The cover is about 256 px high, 160 px in a narrow window. Text on the cover SHALL keep a contrast of at least 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
+The web album page SHALL open with a wide cover carrying the album's title, and one line with the date range and the number of photos and videos once all of the album is loaded. The cover is about 256 px high; at 480 px and below it is 200 px high and the people stand under it. Text on the cover SHALL keep a contrast of at least 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
 
 #### Scenario: A shared album
 
