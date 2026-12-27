@@ -10,9 +10,13 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 - [ ] 2.1 Fail `single_pairing_is_scoped`, `pairings_two_macs_one_home` and `pairings_hidden_from_shared_editor_and_other_home`. Prove collection and single-row reads, including files_sync_pairings parity including stale and missing rows. Update stube-module and regenerate with make api-client. This lets the owner identify separate observations.
 
+## 2a. Require confirmation even for unattended agents
+
+- [ ] 2a.1 Fail `mandatory_tool_refuses_unattended`, `mandatory_tool_consent`, `two_pairing_prompts_differ` and `mandatory_tool_preserves_existing_defaults`. Add the shared SDK flag and host checks before exposing stop. Test using synthetic tools with two global IDs, bump the SDK minor contract, update owning skills, run architecture and semver checks. This group can proceed independently from groups 1 and 2.
+
 ## 3. Record a stop for exactly one pairing
 
-- [ ] 3.1 Fail `stop_confirmation_declined_or_unavailable`, `changed_pairing_invalidates_confirmation`, `agent_rest_stop_denied`, `stop_rest_mcp_same_target`, `unapproved_stop_denied`, `stop_replay_rechecks_membership_and_edit` and `late_register_cannot_undo_stop`. Add keyed stop and approved tool replay. Race contact against stop and prove another pairing and session survive. Regenerate with make api-client, update affected consumers and run make api-check. This unblocks a durable request while a Mac is away.
+- [ ] 3.1 Fail `stop_confirmation_declined_or_unavailable`, `changed_pairing_invalidates_confirmation`, `agent_rest_stop_denied`, `stop_rest_mcp_same_target`, `unapproved_stop_denied`, `stop_replay_rechecks_membership_and_edit` and `late_register_cannot_undo_stop`. Require groups 2 and 2a. Add keyed stop and approved tool replay with both global IDs and always_confirm enabled. Race contact against stop and prove another pairing and session survive. Regenerate with make api-client, update affected consumers and run make api-check. This unblocks a durable request while a Mac is away.
 
 ## 4. Bind enrollment to the original Mac folder
 

@@ -109,3 +109,9 @@ Files SHALL record an owner request independently of Mac acknowledgement. Enroll
 - **WHEN** an agent requests a stop without current Files write approval, declines confirmation, cannot obtain confirmation or changes the folder or pairing after confirmation
 - **THEN** no pairing changes, including when the agent tries the REST write route directly
 - **AND** an approved destructive call commits the stop and its replay together and rechecks authorization before replay
+
+#### Scenario: An agent has unattended write approval
+
+- **WHEN** an agent with unattended Files writes requests a stop for one of two Macs on the same folder
+- **THEN** the host still requires explicit confirmation showing the folder and selected pairing global IDs even without resolved names, and selecting the other Mac produces a distinct prompt
+- **AND** consent never offers unattended execution for this action and the host refuses the stop when it cannot ask
