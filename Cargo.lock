@@ -5894,10 +5894,10 @@ dependencies = [
 name = "stube-zip-stream"
 version = "0.1.0"
 dependencies = [
- "astral_async_zip",
  "bytes",
- "futures-lite",
+ "crc32fast",
  "futures-util",
+ "tempfile",
  "time",
  "tokio",
 ]

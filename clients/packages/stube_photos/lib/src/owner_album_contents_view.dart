@@ -16,6 +16,7 @@ import 'photo_capture_time.dart';
 import 'photos_archive_save.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_people_initials.dart';
 import 'photos_search_albums_controller.dart' show albumCoverAssetId;
 import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
@@ -197,6 +198,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// Who can see the album, when the account may add to it.
   AlbumAudience? _audience;
+
+  /// Whether [_audience] is what the last read said. An older answer still
+  /// says whether the person may add, but not who sees the album.
+  bool _audienceCurrent = false;
+  int _audienceReads = 0;
+
+  /// Whether sharing was open, after which the list's word on it is old.
+  bool _sharingSeen = false;
 
   /// The account that added each loaded photo; empty where the server does not say.
   final _addedBy = <String, String>{};
@@ -512,8 +521,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   Future<void> _readAudience() async {
     final session = widget.session;
+    final read = ++_audienceReads;
     bool current() =>
         mounted &&
+        read == _audienceReads &&
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     AlbumAudience? audience;
@@ -528,9 +539,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         widget.album.id,
       );
     } on Object {
-      // Adding is not offered; the album's own read says what is wrong with it.
+      // Nothing is claimed about who sees it; what the person may do stays.
+      if (current()) setState(() => _audienceCurrent = false);
+      return;
     }
-    if (current()) setState(() => _audience = audience);
+    if (!current()) return;
+    setState(() {
+      _audience = audience;
+      _audienceCurrent = audience != null;
+    });
+    // They are named under the cover.
+    if (audience != null && audience.accounts.isNotEmpty) {
+      unawaited(_loadNames());
+    }
   }
 
   Future<void> _loadNames() async {
@@ -1290,7 +1311,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   void _closeSharing() {
-    setState(() => _sharing = false);
+    setState(() {
+      _sharing = false;
+      _sharingSeen = true;
+      _audienceCurrent = false;
+    });
+    // The row names who can see it now.
+    unawaited(_readAudience());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _shareButton.requestFocus();
     });
@@ -1343,15 +1370,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 : null,
           )
         : null;
+    final add = _mayAdd && !_accessLost
+        ? StubeBarAction(
+            label: 'Add photos',
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            onPressed: _hasLoadedContents && _remaining == null
+                ? () => unawaited(_openAdd())
+                : null,
+          )
+        : null;
     final actions = <StubeBarAction>[
-      if (_mayAdd && !_accessLost)
-        StubeBarAction(
-          label: 'Add photos',
-          icon: const Icon(Icons.add_photo_alternate_outlined),
-          onPressed: _hasLoadedContents && _remaining == null
-              ? () => unawaited(_openAdd())
-              : null,
-        ),
+      ?add,
       ?share,
       if (_canEdit && widget.onEdit != null)
         StubeBarAction(
@@ -1460,6 +1489,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             children: [pageBar, question],
           );
     final above = <Widget>[
+      if (phone && _hasLoadedContents && !_accessLost) _peopleRow(add),
       if (_hasLoadedContents && description.isNotEmpty) ...[
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -1539,7 +1569,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             backFocus: _albumsBack,
             onBack: widget.onBack,
             share: share,
-            menu: actions.where((action) => action != share).toList(),
+            // Add is beside the people.
+            menu: actions
+                .where((action) => action != share && action != add)
+                .toList(),
           );
     final barExtent = AlbumCoverHeader.barHeight(
       MediaQuery.paddingOf(context).top,
@@ -1661,13 +1694,77 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
+  /// Who the album is shared with, and Add where the person may.
+  Widget _peopleRow(StubeBarAction? add) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final audience = _audienceCurrent ? _audience : null;
+    final names = _names;
+    final people = [
+      if (_owned && audience != null && !audience.everyone && names != null)
+        for (final id in audience.accounts) albumPersonName(names, id),
+      if (!_owned) ?widget.ownerName,
+    ];
+    // Null where nothing is known.
+    final String? words;
+    if (!_owned) {
+      final owner = widget.ownerName;
+      words = owner == null ? 'Shared with you' : 'Shared by $owner';
+    } else if (audience == null) {
+      words = widget.album.shared && !_sharingSeen ? 'Shared' : null;
+    } else if (!audience.everyone && audience.accounts.isEmpty) {
+      // Guest links are not part of the audience.
+      words = 'Not shared with anyone at home';
+    } else {
+      words = albumSharedWith(audience, people);
+    }
+    if (words == null && add == null) return const SizedBox.shrink();
+    final who = Row(
+      spacing: tokens.space2,
+      children: [
+        if (people.isNotEmpty) PhotosPeopleInitials(people),
+        Expanded(child: Text(words ?? '')),
+      ],
+    );
+    final button = add == null
+        ? null
+        : TextButton(
+            onPressed: add.onPressed,
+            child: Text('Add', semanticsLabel: add.label),
+          );
+    // Large text leaves no room for both side by side.
+    final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    return Padding(
+      key: const ValueKey('album-people-row'),
+      padding: EdgeInsetsDirectional.only(
+        start: tokens.space5,
+        top: tokens.space2,
+        end: tokens.space2,
+        bottom: tokens.space2,
+      ),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                who,
+                if (button != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: button,
+                  ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: who),
+                ?button,
+              ],
+            ),
+    );
+  }
+
   /// The line under the title on the cover.
   String? get _coverLine {
-    final parts = [
-      if (widget.ownerName case final name? when !_owned) 'Shared by $name',
-      ?_dates,
-      ?_countLabel,
-    ];
+    final parts = [?_dates, ?_countLabel];
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
