@@ -1,3 +1,5 @@
+//! Reading what a decoder wrote, without trusting what it left in its output directory.
+
 use std::io::{self, Read as _};
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -7,13 +9,18 @@ use nix::fcntl::{OFlag, open, openat};
 use nix::sys::stat::{Mode, SFlag, fstat};
 
 /// Keeps a trusted output directory descriptor for all decoder output reads.
-#[derive(Clone)]
-pub(super) struct OutputDirectory {
+#[derive(Debug, Clone)]
+pub struct OutputDirectory {
     descriptor: Arc<OwnedFd>,
 }
 
 impl OutputDirectory {
-    pub(super) fn open(path: &Path) -> io::Result<Self> {
+    /// Opens `path`, which must be a directory and not a link.
+    ///
+    /// # Errors
+    ///
+    /// The directory cannot be opened.
+    pub fn open(path: &Path) -> io::Result<Self> {
         let descriptor = open(
             path,
             OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
@@ -26,7 +33,11 @@ impl OutputDirectory {
     }
 
     /// Reads one output relative to the retained descriptor, without following links.
-    pub(super) async fn read_regular_file(&self, name: &str, limit: u64) -> io::Result<Vec<u8>> {
+    ///
+    /// # Errors
+    ///
+    /// `name` is not a single regular file of 1 to `limit` bytes, or cannot be read.
+    pub async fn read_regular_file(&self, name: &str, limit: u64) -> io::Result<Vec<u8>> {
         let directory = Arc::clone(&self.descriptor);
         let name = name.to_owned();
         tokio::task::spawn_blocking(move || read_at(&directory, &name, limit))
