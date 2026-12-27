@@ -19,6 +19,7 @@ use axum::routing::{delete, get, patch, post};
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
 use stube_sdk::http::{HouseholdPrincipal, Json as Body};
+use stube_sdk::mcp::ToolReplay;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
@@ -394,6 +395,16 @@ pub async fn list(
     Ok(SharesPage { items, next_cursor })
 }
 
+/// The account grant named by an MCP confirmation.
+#[derive(Debug, Deserialize)]
+pub struct DirectGrant {
+    pub(crate) id: String,
+    object: GlobalId,
+    subject: AccountId,
+    role: String,
+    etag: String,
+}
+
 /// `DELETE /shares/{id}`: revokes a share.
 ///
 /// # Errors
@@ -407,6 +418,18 @@ pub async fn revoke(
     principal: &Principal,
     id: &str,
 ) -> Result<(), Problem> {
+    revoke_grant(ctx, api, principal, id, None)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn revoke_grant(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    id: &str,
+    confirmed: Option<(&DirectGrant, &ToolReplay)>,
+) -> Result<serde_json::Value, Problem> {
     refuse_link(principal)?;
     let household = principal
         .household_id()
@@ -416,16 +439,45 @@ pub async fn revoke(
     let mut tx = ctx.begin(&scope).await?;
     // Read under the lock: the tuple is removed by its role, which must be the one it has.
     write::lock_household(tx.conn(), household).await?;
+    let missing = || Problem::core(CoreProblem::NotFound);
+    // The confirmed object survives deletion in the replay-bound arguments.
+    if let Some((grant, replay)) = confirmed {
+        let object = ObjectRef::from(&grant.object);
+        if !matches!(object.type_name.as_str(), "files/file" | "files/folder")
+            || !module_enabled(ctx, household, &object).await?
+        {
+            return Err(missing());
+        }
+        guard_object_writes(&mut tx, &object);
+        require_share(&mut tx, api, principal, &object).await?;
+        crate::links::require_revoke_grant(
+            tx.conn(),
+            household,
+            principal,
+            &object,
+            "core_unshare",
+        )
+        .await?;
+        if let ToolReplay::Stored(value) = replay {
+            tx.commit().await?;
+            return Ok(value.clone());
+        }
+    }
     let row = update::stored(&mut tx, api, household, tuple).await?;
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
-    let direct = row.subject_type == "core/account"
-        && row.subject_relation.is_none()
-        && principal.account_id().map(|a| a.uuid()) == Some(row.subject_id);
-    if !direct {
-        api.engine()
-            .access(&mut tx, principal, "share", &object)
-            .await?
-            .require()?;
+    let account = row.subject_type == "core/account" && row.subject_relation.is_none();
+    if let Some((grant, _)) = confirmed {
+        if !account
+            || object != ObjectRef::from(&grant.object)
+            || row.subject_id != grant.subject.uuid()
+        {
+            return Err(missing());
+        }
+        if grant.role != row.relation || grant.etag != quoted(&row.etag()) {
+            return Err(Problem::core(CoreProblem::PreconditionFailed));
+        }
+    } else if !account || principal.account_id().map(|a| a.uuid()) != Some(row.subject_id) {
+        require_share(&mut tx, api, principal, &object).await?;
     }
     let key = row.key();
     let removed = write::write(
@@ -447,8 +499,38 @@ pub async fn revoke(
         };
         events::publish(api.events(), &mut tx, events::SHARE_DELETED, tuple, &share).await?;
     }
+    let mut result = serde_json::Value::Null;
+    if let Some((grant, replay)) = confirmed {
+        let objects = std::slice::from_ref(&object);
+        let view = api
+            .engine()
+            .check_batch_as(&mut tx, grant.subject, "view", objects)
+            .await?;
+        let edit = api
+            .engine()
+            .check_batch_as(&mut tx, grant.subject, "edit", objects)
+            .await?;
+        result = serde_json::json!({
+            "revoked": true,
+            "can_view_at_revocation": view[0],
+            "can_edit_at_revocation": edit[0],
+        });
+        replay.complete(&mut tx, &result).await?;
+    }
     tx.commit().await?;
-    Ok(())
+    Ok(result)
+}
+
+async fn require_share(
+    tx: &mut HouseholdTx,
+    api: &Api,
+    principal: &Principal,
+    object: &ObjectRef,
+) -> Result<(), Problem> {
+    api.engine()
+        .access(tx, principal, "share", object)
+        .await?
+        .require()
 }
 
 // The core tool snapshot alone cannot authorize reading Files with an old token.

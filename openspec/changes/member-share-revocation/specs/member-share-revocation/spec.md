@@ -37,3 +37,18 @@ Core SHALL require current core and Files write approval, object share authority
 
 - **WHEN** the grant version no longer matches
 - **THEN** MCP reports 412 urn:stube:problem:precondition-failed without removal
+
+#### Scenario: An app cannot ask
+
+- **WHEN** a new removal arrives without elicitation support
+- **THEN** MCP reports 403 urn:stube:problem:mcp:confirmation-required and leaves the grant intact
+
+#### Scenario: Wrong recipient
+
+- **WHEN** the confirmed account differs from the grant's direct subject
+- **THEN** MCP reports 404 urn:stube:problem:not-found without removal
+
+#### Scenario: A guest URL is pasted
+
+- **WHEN** an agent submits a guest URL as a share ID
+- **THEN** MCP reports 400 urn:stube:problem:validation without echoing the URL

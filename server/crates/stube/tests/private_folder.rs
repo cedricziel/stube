@@ -453,3 +453,215 @@ async fn files_share_listing_parity() {
     }
     f.stop().await;
 }
+
+fn confirm_member(f: &Fixture, agent: &str, args: &Value) -> Reply {
+    let forms = json!({"elicitation":{"form":{}}});
+    let asked = f.mcp_call_as(agent, "core_unshare", args, &forms);
+    let message = asked.body["result"]["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    for field in ["id", "subject", "object", "role"] {
+        assert!(message.contains(args[field].as_str().unwrap()), "{message}");
+    }
+    assert!(!message.contains("plans.txt"));
+    f.mcp_call_params(
+        agent,
+        "core_unshare",
+        json!({
+            "arguments":args,
+            "requestState":asked.body["result"]["requestState"],
+            "inputResponses":{"confirm":{"action":"accept","content":{"confirm":true}}}
+        }),
+        &forms,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_revocation_parity() {
+    let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let member = f.new_member().await;
+    let viewer = f.token_for(member, "user", SCOPES, "/api");
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let (folder, _) = home_copy(&f, &owner);
+    let children = format!("/api/files/v1/folders/{}/children", folder.uuid());
+    let file = id(&f.rest(&owner, "GET", &children, None).body["items"][0]);
+    let content = format!("/api/files/v1/files/{}/content", file.uuid());
+    let grant = |object: &GlobalId, account: stube_sdk::AccountId, role: &str, key: &str| {
+        create(
+            &f,
+            &owner,
+            SHARES,
+            json!({
+                "object":object.to_string(),
+                "subject":format!("stube:core:account:{}",account.uuid()),
+                "role":role
+            }),
+            key,
+        )
+    };
+    let parent = grant(&folder, member, "viewer", "parent");
+    grant(&folder, other, "viewer", "other");
+    let direct = grant(&file, member, "editor", "direct");
+    let listed = f.mcp_call(
+        &agent,
+        "core_list_shares",
+        &json!({"object":file.to_string()}),
+    );
+    let item = &listed.structured()["items"][0];
+    let args = json!({"id":item["id"],"object":item["object"]["id"],"subject":item["subject"],
+        "role":item["role"],"etag":item["etag"],"idempotency_key":"stop"});
+    let tool = "core_unshare";
+    denied_member_revocations(&f, &agent, &args, other, &direct);
+    assert_eq!(received(&f, &viewer).as_array().unwrap().len(), 2);
+    let result = confirm_member(&f, &agent, &args);
+    assert_eq!(
+        result.structured(),
+        &json!({"revoked":true,"can_view_at_revocation":true,"can_edit_at_revocation":false}),
+        "{}",
+        result.text
+    );
+    contents(&f, &viewer, &content, "Sunday");
+    assert_eq!(received(&f, &viewer).as_array().unwrap().len(), 1);
+    let replacement = grant(&file, member, "editor", "replacement");
+    let retried = f.mcp_call(&agent, tool, &args);
+    assert_eq!(
+        retried.structured(),
+        result.structured(),
+        "{}",
+        retried.text
+    );
+    assert_eq!(received(&f, &viewer).as_array().unwrap().len(), 2);
+    check_audit_and_narrow_approval(&f, &file, member).await;
+    assert_eq!(
+        f.mcp_call(&agent, tool, &args).tool_problem()["type"],
+        "urn:stube:problem:forbidden"
+    );
+    for _ in 0..2 {
+        let removed = f.rest_with_idempotency(
+            &owner,
+            "DELETE",
+            &format!("{SHARES}/{replacement}"),
+            None,
+            "stop-replacement",
+        );
+        assert_eq!(removed.status, 204, "{}", removed.text);
+    }
+    contents(&f, &viewer, &content, "Sunday");
+    assert_eq!(received(&f, &viewer)[0]["id"], parent.to_string());
+    {
+        let reply = f.rest_with_idempotency(
+            &owner,
+            "DELETE",
+            &format!("{SHARES}/{parent}"),
+            None,
+            "stop-parent",
+        );
+        assert_eq!(reply.status, 204, "{}", reply.text);
+    }
+    hidden(&f.rest(&viewer, "GET", &content, None));
+    f.stop().await;
+}
+
+fn denied_member_revocations(
+    f: &Fixture,
+    agent: &str,
+    args: &Value,
+    other: stube_sdk::AccountId,
+    direct: &GlobalId,
+) {
+    let tool = "core_unshare";
+    let mut invalid = args.clone();
+    invalid["id"] = json!("https://example.invalid/#synthetic-bearer");
+    invalid["idempotency_key"] = json!("invalid");
+    let rejected = f.mcp_call(agent, tool, &invalid);
+    assert_eq!(
+        rejected.tool_problem()["type"],
+        "urn:stube:problem:validation"
+    );
+    assert!(!rejected.text.contains("synthetic-bearer"));
+    let mut wrong = args.clone();
+    wrong["subject"] = json!(other.to_string());
+    wrong["idempotency_key"] = json!("wrong");
+    let mismatch = confirm_member(f, agent, &wrong);
+    assert_eq!(
+        mismatch.tool_problem()["type"],
+        "urn:stube:problem:not-found"
+    );
+    let refused = f.mcp_call(agent, tool, args);
+    assert_eq!(
+        refused.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-required",
+        "{}",
+        refused.text
+    );
+    assert!(
+        refused.tool_problem()["detail"]
+            .as_str()
+            .unwrap()
+            .contains("app that can ask")
+    );
+    let denied = f.rest_with_idempotency(
+        &f.token_for(other, "user", SCOPES, "/api"),
+        "DELETE",
+        &format!("{SHARES}/{direct}"),
+        None,
+        "denied",
+    );
+    assert_eq!(denied.status, 403);
+    for token in [
+        f.token_for(other, "agent", SCOPES, "/mcp"),
+        f.token("agent", "core:write files:read", "/mcp", f.home),
+    ] {
+        let reply = confirm_member(f, &token, args);
+        assert_eq!(
+            reply.tool_problem()["type"],
+            denied.problem(),
+            "{}",
+            reply.text
+        );
+    }
+    let mut stale = args.clone();
+    stale["etag"] = json!("\"00000000000000000000000000000000\"");
+    stale["idempotency_key"] = json!("stale");
+    let changed = confirm_member(f, agent, &stale);
+    assert_eq!(
+        changed.tool_problem()["type"],
+        "urn:stube:problem:precondition-failed",
+        "{}",
+        changed.text
+    );
+}
+
+async fn check_audit_and_narrow_approval(
+    f: &Fixture,
+    file: &GlobalId,
+    member: stube_sdk::AccountId,
+) {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "shares.test"))
+        .await
+        .unwrap();
+    let count: i64 = stube_sdk::db::sqlx::query_scalar(
+        "SELECT count(*) FROM core.authz_audit WHERE action = 'tuple.removed'
+         AND object_id = $1 AND subject_id = $2",
+    )
+    .bind(file.uuid())
+    .bind(member.uuid())
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.mcp_approvals SET scopes = ARRAY['core:write'] WHERE account_id = $1",
+    )
+    .bind(f.account.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}

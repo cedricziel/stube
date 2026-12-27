@@ -232,6 +232,28 @@ impl ApiHandle {
         crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
     }
 
+    /// Removes the exact direct grant confirmed by the agent's user.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::shares::revoke`], or precondition failed for a changed grant.
+    pub async fn unshare(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        grant: &crate::shares::DirectGrant,
+        replay: &stube_sdk::mcp::ToolReplay,
+    ) -> Result<serde_json::Value, Problem> {
+        crate::shares::revoke_grant(
+            ctx,
+            self.get()?,
+            principal,
+            &grant.id,
+            Some((grant, replay)),
+        )
+        .await
+    }
+
     /// Revokes a link for an agent within its module grant, including on replay.
     ///
     /// # Errors
