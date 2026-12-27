@@ -6,8 +6,8 @@ import 'package:stube_core/stube_core.dart'
         AccountSession,
         AlbumAssetSkip,
         HouseholdMembersClient,
-        ObjectShare,
         OwnedAlbumsPage,
+        OwnerAlbumContentsClient,
         PhotosAlbumsClient,
         PhotosAlbumsMalformed,
         RequestPastDeadline,
@@ -28,8 +28,9 @@ const _pageSize = 200;
 // does not end, is not whole.
 const _pageBound = 50;
 
-/// [AlbumAdds] and [AlbumList] over the SDK's [PhotosAlbumsClient]: the caller's OWN albums
-/// (`GET /api/photos/v1/albums?filter=owned`) and the add of one photo to one of them
+/// [AlbumAdds] and [AlbumList] over the SDK's [PhotosAlbumsClient]: the caller's albums, own
+/// and shared with them (`GET /api/photos/v1/albums?filter=all`), and the add of one photo to
+/// one of them
 /// (`POST /api/photos/v1/albums/{id}/assets`), under the item's own key.
 ///
 /// The wire (`stube-photos` `albums_rest.rs`, `albums.rs`, `album_items.rs`): a page is
@@ -39,12 +40,9 @@ const _pageBound = 50;
 /// same key is still running), `400 validation`, `403`, `404`, and from the gateway `422
 /// idempotency-key-reused` (the same key for another body) and `429` with `Retry-After`.
 ///
-/// Today's server (design D7) lists owner-only albums: `role` is `owner`, `shared` is the
-/// constant `false`, and neither is a measurement. The adapter says what the server says and
-/// reads nothing into it: an unknown role is listed and is not writable
-/// ([AlbumListing.writable] reads only `owner` and `editor`), `shared` is the server's bool and
-/// an entry without one makes the whole list incomplete, and [AlbumGuard] keeps its warning that
-/// `shared: false` is unverified. It never asks for `filter=shared` or `all`.
+/// The adapter says what the server says and reads nothing into it: an unknown role is listed
+/// and is not writable ([AlbumListing.writable]), `shared` is the server's bool and an entry
+/// without one makes the whole list incomplete.
 ///
 /// A list is whole or it is a [RemoteFailure]: every page is followed through `next_cursor`
 /// (the key must be there), and a cursor that comes back, a list past [_pageBound] pages, an
@@ -61,7 +59,13 @@ const _pageBound = 50;
 /// [SdkAlbums.forSession] is the one way to build it. It is not constructed anywhere in the
 /// app yet.
 final class SdkAlbums implements AlbumAdds, AlbumAudiences {
-  SdkAlbums._(this._client, this._sharing, this._members, this._guard);
+  SdkAlbums._(
+    this._client,
+    this._contents,
+    this._sharing,
+    this._members,
+    this._guard,
+  );
 
   /// The adapter for one run of [session]'s account.
   ///
@@ -92,6 +96,12 @@ final class SdkAlbums implements AlbumAdds, AlbumAudiences {
         isCurrent: isCurrent,
         onAuthenticationFailure: onAuthenticationFailure,
       ),
+      OwnerAlbumContentsClient(
+        session: session,
+        httpClient: guarded,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
       SharingClient.forSession(
         session,
         httpClient: guarded,
@@ -109,9 +119,13 @@ final class SdkAlbums implements AlbumAdds, AlbumAudiences {
   }
 
   final PhotosAlbumsClient _client;
+  final OwnerAlbumContentsClient _contents;
   final SharingClient _sharing;
   final HouseholdMembersClient _members;
   final LandingGuard _guard;
+
+  // The listed albums of other people, whose shares the caller may not read.
+  final _theirs = <String>{};
 
   // One call: the run is looked at before and after, and a fault is read only after that look,
   // so a run that is over reports why, never what the server said.
@@ -139,6 +153,7 @@ final class SdkAlbums implements AlbumAdds, AlbumAudiences {
       final page = await _read(cursor);
       for (final album in page.items) {
         if (!ids.add(album.id)) throw const RemoteFailure();
+        if (album.role != 'owner') _theirs.add(album.id);
         albums.add(
           AlbumListing(
             id: album.id,
@@ -160,21 +175,32 @@ final class SdkAlbums implements AlbumAdds, AlbumAudiences {
   @override
   Future<String?> audience(String albumId) async {
     try {
-      final shares = await _run(() => _sharing.shares(albumId));
-      if (shares.isEmpty) return null;
-      if (shares.any((s) => s.subject.startsWith('stube:core:household:'))) {
+      final List<String> subjects;
+      final bool everyone;
+      if (_theirs.contains(albumId)) {
+        final audience = (await _run(() => _contents.album(albumId))).audience;
+        if (audience == null) return null;
+        everyone = audience.everyone;
+        subjects = audience.accounts;
+      } else {
+        final shares = await _run(() => _sharing.shares(albumId));
+        subjects = [for (final share in shares) share.subject];
+        everyone = subjects.any((s) => s.startsWith('stube:core:household:'));
+      }
+      if (everyone) {
         return 'everyone in the household, including people who join later';
       }
+      if (subjects.isEmpty) return null;
       final members = await _run(_members.listMembers);
-      return _people(shares, {for (final m in members) m.id: m.displayName});
+      return _people(subjects, {for (final m in members) m.id: m.displayName});
     } on Object {
       return null;
     }
   }
 
-  static String _people(List<ObjectShare> shares, Map<String, String> names) {
-    final known = [for (final share in shares) ?names[share.subject]]..sort();
-    final unknown = shares.length - known.length;
+  static String _people(List<String> subjects, Map<String, String> names) {
+    final known = [for (final subject in subjects) ?names[subject]]..sort();
+    final unknown = subjects.length - known.length;
     final all = [
       ...known,
       if (unknown == 1) known.isEmpty ? 'one person' : 'one other person',
@@ -188,7 +214,7 @@ final class SdkAlbums implements AlbumAdds, AlbumAudiences {
   Future<OwnedAlbumsPage> _read(String? cursor) async {
     try {
       return await _run(
-        () => _client.listPage(cursor: cursor, limit: _pageSize),
+        () => _client.listPage(cursor: cursor, limit: _pageSize, shared: true),
       );
     } on Object catch (error) {
       throw _readFailure(error);

@@ -15,7 +15,7 @@ Require evidence for **every** other P0 outcome before approaching anyone.
       rejection of corruption and member recovery of a previous save.
 - [ ] Everyday use (#1596–1599) covers offline edits, conflicts, revocation,
       new documents and nested folders in both directions, plus interrupted
-      camera backup on physical iPhones and Android phones.
+      camera backup on physical iPhones. Android camera backup has not been checked on a physical phone, so exclude households that depend on it.
 - [ ] Moving in and out (#1600–1603) covers a private, resumable, reconciled
       copy, selective sharing and revocation, and verified export without admin help.
 - [ ] Sharing (#1605–1607) covers selected album contributions and expiring

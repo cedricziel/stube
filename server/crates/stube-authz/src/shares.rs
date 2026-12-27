@@ -8,6 +8,7 @@
 //! the subject against the household, and replaces any other share role for the same
 //! subject while keeping the share id.
 
+use crate::declines::not_left;
 use std::collections::BTreeMap;
 
 use axum::Extension;
@@ -39,7 +40,10 @@ use crate::events;
 use crate::http::Api;
 use crate::write;
 
+mod leave;
 mod update;
+
+pub use leave::leave;
 pub(crate) use update::update_role;
 pub use update::{Expiry, RoleChange, ShareUpdate, update};
 
@@ -745,7 +749,7 @@ async fn shares_for_me(
     limit: usize,
 ) -> Result<(Vec<ShareRow>, bool), Problem> {
     let (types, ids, relations) = subjects.columns();
-    let mut rows: Vec<ShareRow> = sqlx::query_as(
+    let mut rows: Vec<ShareRow> = sqlx::query_as(concat!(
         "SELECT id, object_type, object_id, relation, subject_type, subject_id, \
                 subject_relation, expires_at, created_by, created_at \
            FROM core.authz_tuples \
@@ -754,10 +758,11 @@ async fn shares_for_me(
             AND split_part(object_type, '/', 1) = ANY($4::text[]) \
             AND subject_type <> 'core/link' \
             AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
-                (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-            AND ($8::uuid IS NULL OR id > $8) \
-          ORDER BY id LIMIT $9",
-    )
+                (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[]))",
+        not_left!("$6"),
+        "AND ($8::uuid IS NULL OR id > $8) \
+          ORDER BY id LIMIT $9"
+    ))
     .bind(household)
     .bind(&pairs.0)
     .bind(&pairs.1)
@@ -1247,8 +1252,17 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
             stube_sdk::openapi::openapi::response::Response::new("The share is gone"),
         )
         .build();
+    let leave_op = leave::operation(crate::http::id_parameter("share"));
     let components = components();
     vec![
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/shares/{id}/leave",
+            post(leave::route).layer(Extension(handle.clone())),
+            leave_op,
+        )
+        .with_components(components.clone()),
         RouteSpec::new(
             1,
             Method::POST,

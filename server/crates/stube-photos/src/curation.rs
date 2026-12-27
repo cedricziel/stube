@@ -87,6 +87,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
             "dev.stube.core.share.created",
             "dev.stube.core.share.updated",
             "dev.stube.core.share.deleted",
+            "dev.stube.core.share.left",
             "dev.stube.files.file.updated",
             "dev.stube.files.file.moved",
             "dev.stube.files.file.trashed",
@@ -137,6 +138,7 @@ fn shared_album(event: &EventEnvelope) -> Option<Uuid> {
         "dev.stube.core.share.created"
             | "dev.stube.core.share.updated"
             | "dev.stube.core.share.deleted"
+            | "dev.stube.core.share.left"
     ) {
         return None;
     }
@@ -1715,6 +1717,77 @@ mod tests {
         assert_eq!(job.dedup_key, Some(format!("album:{album}")));
         let wait = job.run_at.unwrap() - OffsetDateTime::now_utc();
         assert!(wait <= Duration::from_secs(1), "{wait}");
+    }
+
+    #[tokio::test]
+    async fn left_household_contributor_loses_the_album_and_others_their_photos() {
+        let world = World::new("member").await;
+        let everyone = SubjectRef::new("core/household", world.home.uuid()).with_relation("edit");
+        let object = ObjectRef::new("photos/album", world.album);
+        let share = TupleKey::new(object.clone(), "contributor", everyone);
+        let mut tx = begin(world.db.db(), world.home).await;
+        engine()
+            .write(&mut tx, &world.alice, &[TupleWrite::permanent(share)], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [true]);
+        world
+            .sql(
+                "INSERT INTO m_photos.album_visits (household_id, album_id, account_id, looked_at) \
+                 SELECT core.current_household(), id, $1, now() FROM m_photos.albums",
+                world.carol.account_id().unwrap().uuid(),
+            )
+            .await;
+
+        // What the core's leave route records; its own tests cover the route.
+        world
+            .sql(
+                "INSERT INTO core.share_declines (household_id, tuple_id, account_id) \
+                 SELECT household_id, id, $1 FROM core.authz_tuples \
+                  WHERE subject_type = 'core/household' AND relation = 'contributor'",
+                world.carol.account_id().unwrap().uuid(),
+            )
+            .await;
+        world.check().await;
+
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+        let mut tx = begin(world.db.db(), world.home).await;
+        let carol = &world.carol;
+        assert!(
+            !engine()
+                .check(&mut tx, carol, "view", &object)
+                .await
+                .unwrap()
+        );
+        let owner = &world.alice;
+        assert!(
+            engine()
+                .check(&mut tx, owner, "view", &object)
+                .await
+                .unwrap()
+        );
+        // A later share is new to Carol again.
+        let visits: i64 = sqlx::query_scalar("SELECT count(*) FROM m_photos.album_visits")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(visits, 0);
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn left_household_share_is_checked_at_once() {
+        let world = World::new("member").await;
+        let album = format!("stube:photos:album:{}", world.album);
+
+        shared_event(&world, "dev.stube.core.share.left", &album).await;
+
+        let jobs = world.jobs.0.lock().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_at_once(&jobs[0], world.album);
     }
 
     #[tokio::test]

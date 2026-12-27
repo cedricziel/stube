@@ -1,6 +1,7 @@
 //! Listing (design D7, D8): the objects of a type on which a principal holds a
 //! permission, and the accounts and links holding a permission on an object.
 
+use crate::declines::not_left;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::consistency::{CACHE_TTL, SUBJECT_SET_ENTRY_BYTES, Snapshot, TxAuthz};
 use crate::engine::{Engine, MAX_DEPTH, SubjectSet, role_relation};
-use crate::schema::{CompiledSchema, HOUSEHOLD};
+use crate::schema::{CompiledSchema, CompiledType, HOUSEHOLD};
 use crate::write::internal;
 
 /// The largest page `list_objects` returns.
@@ -479,6 +480,82 @@ impl Expansion<'_> {
             .map_err(internal)
     }
 
+    /// Expands the tuples of `relation` on `object`.
+    async fn relation(
+        &mut self,
+        conn: &mut PgConnection,
+        ty: &CompiledType,
+        object: ObjectRef,
+        name: String,
+        depth: Depth,
+    ) -> Result<(), AuthzError> {
+        let schema = self.schema;
+        let rows: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(SUBJECTS)
+            .bind(self.household)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(&name)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(internal)?;
+        let left = if ty.def().leavable {
+            declines(conn, self.household, &object, &name).await?
+        } else {
+            Vec::new()
+        };
+        // A members-only relation counts no account that is a guest now.
+        let guests = if ty.def().members_only_relations.contains(&name) {
+            self.members_with_role(conn, "guest").await?
+        } else {
+            Vec::new()
+        };
+        for (type_name, id, relation) in rows {
+            match relation {
+                Some(relation) => {
+                    // As in the check: group nesting has its own budget, and
+                    // household audiences cost nothing.
+                    let next = if type_name == SubjectType::GROUP_MEMBERS.type_name {
+                        Depth {
+                            groups: depth.groups + 1,
+                            ..depth
+                        }
+                    } else {
+                        depth
+                    };
+                    let without: Vec<Uuid> = left
+                        .iter()
+                        .filter(|(subject, _)| type_name == HOUSEHOLD && *subject == relation)
+                        .map(|(_, account)| *account)
+                        .collect();
+                    let userset = ObjectRef::new(type_name, id);
+                    if without.is_empty() {
+                        self.expand(conn, userset, relation, next).await?;
+                        continue;
+                    }
+                    // Expanded apart, so those who left keep what else names them.
+                    let mut apart = Expansion {
+                        schema,
+                        household: self.household,
+                        visited: HashMap::new(),
+                        found: BTreeSet::new(),
+                    };
+                    apart.expand(conn, userset, relation, next).await?;
+                    self.found
+                        .extend(apart.found.into_iter().filter(|s| !without.contains(&s.id)));
+                }
+                None if type_name == SubjectType::ACCOUNT.type_name && guests.contains(&id) => {}
+                None if type_name == SubjectType::ACCOUNT.type_name
+                    || type_name == SubjectType::LINK.type_name =>
+                {
+                    self.found.insert(SubjectRef::new(type_name, id));
+                }
+                // Objects (a parent folder) hold nothing themselves.
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
     fn expand<'a>(
         &'a mut self,
         conn: &'a mut PgConnection,
@@ -511,48 +588,7 @@ impl Expansion<'_> {
                 return Ok(());
             }
             if ty.relation(&name).is_some() {
-                let rows: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(SUBJECTS)
-                    .bind(self.household)
-                    .bind(&object.type_name)
-                    .bind(object.id)
-                    .bind(&name)
-                    .fetch_all(&mut *conn)
-                    .await
-                    .map_err(internal)?;
-                // A members-only relation counts no account that is a guest now.
-                let guests = if ty.def().members_only_relations.contains(&name) {
-                    self.members_with_role(conn, "guest").await?
-                } else {
-                    Vec::new()
-                };
-                for (type_name, id, relation) in rows {
-                    match relation {
-                        Some(relation) => {
-                            // As in the check: group nesting has its own budget, and
-                            // household audiences cost nothing.
-                            let next = if type_name == SubjectType::GROUP_MEMBERS.type_name {
-                                Depth {
-                                    groups: depth.groups + 1,
-                                    ..depth
-                                }
-                            } else {
-                                depth
-                            };
-                            let userset = ObjectRef::new(type_name, id);
-                            self.expand(conn, userset, relation, next).await?;
-                        }
-                        None if type_name == SubjectType::ACCOUNT.type_name
-                            && guests.contains(&id) => {}
-                        None if type_name == SubjectType::ACCOUNT.type_name
-                            || type_name == SubjectType::LINK.type_name =>
-                        {
-                            self.found.insert(SubjectRef::new(type_name, id));
-                        }
-                        // Objects (a parent folder) hold nothing themselves.
-                        None => {}
-                    }
-                }
-                return Ok(());
+                return self.relation(conn, ty, object, name, depth).await;
             }
             let Some(permission) = ty.permission(&name) else {
                 return Ok(());
@@ -592,6 +628,29 @@ impl Expansion<'_> {
     }
 }
 
+/// The accounts that left a household share of `object#relation`, by the household
+/// audience they left.
+async fn declines(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    object: &ObjectRef,
+    relation: &str,
+) -> Result<Vec<(String, Uuid)>, AuthzError> {
+    sqlx::query_as(
+        "SELECT t.subject_relation, d.account_id FROM core.share_declines d \
+           JOIN core.authz_tuples t ON t.id = d.tuple_id \
+          WHERE d.household_id = $1 AND t.object_type = $2 AND t.object_id = $3 \
+            AND t.relation = $4 AND t.subject_type = 'core/household'",
+    )
+    .bind(household)
+    .bind(&object.type_name)
+    .bind(object.id)
+    .bind(relation)
+    .fetch_all(conn)
+    .await
+    .map_err(internal)
+}
+
 /// A node of the reverse walk: a relation or permission on a type.
 type Node = (String, String);
 
@@ -604,12 +663,15 @@ struct Holders {
 }
 
 /// Unexpired direct tuples of one relation on one type naming a subject in the set.
-const SEEDS: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
+const SEEDS: &str = concat!(
+    "SELECT DISTINCT object_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND relation = $3 \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
-          (SELECT * FROM unnest($4::text[], $5::uuid[], $6::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-      AND NOT (subject_type = 'core/account' AND relation = ANY($7))";
+          (SELECT * FROM unnest($4::text[], $5::uuid[], $6::text[]))",
+    not_left!("$5"),
+    " AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($7))"
+);
 
 /// Objects of a type whose unexpired direct tupleset tuples point at an object of the
 /// subject type with one of the given IDs, or at any (a wildcard seed) for `NULL`.

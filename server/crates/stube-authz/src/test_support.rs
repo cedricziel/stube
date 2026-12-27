@@ -115,7 +115,8 @@ pub(crate) fn test_schema() -> crate::CompiledSchema {
             .permission("share", ["owner", "parent->share", "household:manage"])
             .visibility("view")
             .share_role("viewer", "view")
-            .share_role("editor", "edit"),
+            .share_role("editor", "edit")
+            .leavable(),
         AuthzTypeDef::new("note")
             .relation("folder", [S::type_("files/folder")])
             .relation("commenter", [S::ACCOUNT])
