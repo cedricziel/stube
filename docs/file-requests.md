@@ -1,6 +1,6 @@
 # Request files from guests
 
-In Files, open a folder you can edit and share. Choose **Upload → File requests**.
+In Files, open a folder you can edit and share. Choose **Upload → File requests** (on a phone or a narrow window, **More → File requests**).
 Choose how long the request stays open, then select **Create upload link**.
 Copy the link before closing the dialog. Stube cannot show it again.
 
