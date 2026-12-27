@@ -11,14 +11,14 @@ const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
 
 void main() {
   late DesktopFolder source;
-  late bool active, denied, stop, changed;
+  late bool active, denied, stop, changed, hidden;
   late List<String> installed, reports;
   late int downloads;
   int? stopStatus;
   setUp(() {
     active = true;
     stopStatus = null;
-    denied = stop = changed = false;
+    hidden = denied = stop = changed = false;
     installed = [];
     reports = [];
     downloads = 0;
@@ -40,6 +40,7 @@ void main() {
         }
         if (path.endsWith('/content')) {
           downloads++;
+          if (hidden && downloads == 2) return http.Response('{}', 404);
           if (stop) active = false;
           return http.Response('day', 200);
         }
@@ -87,9 +88,9 @@ void main() {
     prepare: () async {
       installed.add('ready');
     },
-    install: (name, bytes) async {
+    install: (node, bytes) async {
       expect(utf8.decode(bytes), 'day');
-      installed.add(name);
+      installed.add(node.name);
       return !changed;
     },
     progress: (_, _) {},
@@ -116,6 +117,13 @@ void main() {
     await expectLater(run(), throwsA(isA<StubeProblem>()));
     expect(installed, isEmpty);
     expect(downloads, 0);
+    expect(reports, isEmpty);
+  });
+  test('hidden_remote_keeps_local', () async {
+    hidden = true;
+    await expectLater(run(), throwsA(isA<StubeProblem>()));
+    expect(downloads, 2);
+    expect(installed, ['ready']);
     expect(reports, isEmpty);
   });
   test('stop_during_download', () async {

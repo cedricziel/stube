@@ -193,13 +193,14 @@ final class DesktopFolder {
     );
   }
 
-  /// The caller must install exclusively and return false for different local bytes.
+  /// Preserve displaced local bytes and return false on unresolved differences.
   Future<CopyResult> receive(
     String folder, {
     required Future<void> Function() prepare,
-    required Future<bool> Function(String, List<int>) install,
+    required Future<bool> Function(FilesNode, List<int>) install,
     required void Function(int, int) progress,
     Future<void> Function(FilesNode, bool)? observed,
+    Future<({int pending, int review})> Function()? inspectLocal,
   }) async {
     if (!(await folders()).any((node) => node.id == folder)) {
       throw const StubeProblem(
@@ -216,14 +217,35 @@ final class DesktopFolder {
     _check();
     await prepare();
     var verified = 0, different = 0, skipped = 0;
-    for (final item in items) {
-      _check();
-      if (!eligibleDocument(item, items)) {
-        skipped++;
-      } else {
-        final bytes = await verifiedDownload(_client, item, active: _active);
+    // A later hidden document must stop the pass before any replacement.
+    // Spill earlier downloads to private temporary storage, one file at a time.
+    final eligible = items
+        .where((item) => eligibleDocument(item, items))
+        .toList();
+    skipped = items.length - eligible.length;
+    final staging = eligible.length > 1
+        ? Directory.systemTemp.createTempSync('stube-check-')
+        : null;
+    try {
+      List<int> bytes = [];
+      for (final (index, item) in eligible.indexed) {
         _check();
-        final matched = await install(item.name, bytes);
+        bytes = await verifiedDownload(_client, item, active: _active);
+        _check();
+        if (index + 1 < eligible.length) {
+          File('${staging!.path}/$index').writeAsBytesSync(bytes);
+        }
+      }
+      final last = bytes;
+      for (final (index, item) in eligible.indexed) {
+        _check();
+        final data = index + 1 == eligible.length
+            ? last
+            : File('${staging!.path}/$index').readAsBytesSync();
+        if (digest(data) != item.blake3) {
+          throw StateError('Staged content changed');
+        }
+        final matched = await install(item, data);
         _check();
         await observed?.call(item, matched);
         _check();
@@ -232,16 +254,19 @@ final class DesktopFolder {
         } else {
           different++;
         }
+        progress(verified + different + skipped, items.length);
       }
-      _check();
-      progress(verified + different + skipped, items.length);
+    } finally {
+      staging?.deleteSync(recursive: true);
     }
+    _check();
+    final counts = await inspectLocal?.call();
     _check();
     final reported = await _report(
       folder,
-      different > 0
+      (counts?.review ?? different) > 0
           ? 'conflict'
-          : skipped > 0
+          : skipped > 0 || (counts?.pending ?? 0) > 0
           ? 'pending'
           : 'checked',
     );

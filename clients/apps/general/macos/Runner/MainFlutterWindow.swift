@@ -93,7 +93,9 @@ private enum OfflineCopy {
     guard parent >= 0 else { throw Failure.unavailable }
     defer { Darwin.close(parent) }
     if creating && mkdirat(parent, name, 0o700) != 0 { throw Failure.unavailable }
-    let directory = openat(parent, name, flags)
+    let recovery = "Recovery-" + String(name.dropFirst(6))
+    let revealing = call.method == "openRecovery"
+    let directory = openat(parent, revealing ? recovery : name, flags)
     guard directory >= 0 else { throw Failure.unavailable }
     defer { Darwin.close(directory) }
     var info = stat()
@@ -106,12 +108,41 @@ private enum OfflineCopy {
       defaults.set(binding, forKey: key)
       return binding
     }
+    if revealing {
+      guard saved?["recovery"] == identity else { throw Failure.unavailable }
+      NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(recovery)])
+      return nil
+    }
     guard saved?["identity"] == identity else { throw Failure.unavailable }
     switch call.method {
     case "verify": return nil
     case "open":
       NSWorkspace.shared.activateFileViewerSelecting([documents.appendingPathComponent(name)])
       return nil
+    case "update":
+      let creatingRecovery = saved?["recovery"] == nil
+      if creatingRecovery {
+        guard mkdirat(parent, recovery, 0o700) == 0
+        else { throw Failure.unavailable }
+      }
+      let archive = openat(parent, recovery, flags)
+      guard archive >= 0 else { throw Failure.unavailable }
+      defer { Darwin.close(archive) }
+      var status = stat()
+      guard fstat(archive, &status) == 0, status.st_uid == geteuid(),
+        status.st_mode & 0o077 == 0 else { throw Failure.unavailable }
+      let archiveID = "\(status.st_dev):\(status.st_ino)"
+      if creatingRecovery {
+        guard var binding = saved else { throw Failure.unavailable }
+        binding["recovery"] = archiveID
+        defaults.set(binding, forKey: key)
+      } else if saved?["recovery"] != archiveID { throw Failure.unavailable }
+      guard args["identity"] as? String == identity, let file = args["name"] as? String,
+        let entry = args["entry"] as? String,
+        let original = args["original"] as? FlutterStandardTypedData,
+        let bytes = args["bytes"] as? FlutterStandardTypedData
+      else { throw Failure.unavailable }
+      return try OfflineSnapshot.update(directory, archive, file, entry, original.data, bytes.data)
     case "inspect", "reviewSnapshot", "install":
       guard let file = args["name"] as? String, !file.isEmpty, !file.hasPrefix("."),
         !file.contains("/"), !file.contains("\0")

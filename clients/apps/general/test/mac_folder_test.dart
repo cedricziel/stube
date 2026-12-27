@@ -41,6 +41,8 @@ void main() {
   late FakeUploadServer uploads;
   late bool refuseWrite, loseReply;
   late String remote;
+  String? recovered;
+  late bool race, opened;
   late int writes, checks;
   setUp(() async {
     phone = await Phone.create();
@@ -48,6 +50,8 @@ void main() {
     uploads = FakeUploadServer();
     refuseWrite = loseReply = false;
     remote = 'Train';
+    recovered = null;
+    race = opened = false;
     writes = checks = 0;
     denied = false;
     download = null;
@@ -84,6 +88,17 @@ void main() {
               'identity': '1:2',
               'name': 'Stube-Test',
             };
+          case 'openRecovery':
+            opened = true;
+            return null;
+          case 'update':
+            expect(args['identity'], '1:2');
+            expect(args['entry'], '1:3');
+            expect(utf8.decode(args['original'] as Uint8List), local);
+            recovered = race ? 'Racing edit' : local;
+            binding!['recovery'] = 'Recovery-Trip';
+            local = utf8.decode(args['bytes'] as Uint8List);
+            return !race;
           case 'install':
             expect(args['name'], 'Trip: notes.txt');
             if (local.isNotEmpty) {
@@ -201,7 +216,7 @@ void main() {
     expect(reports, ['checked']);
     local = 'Edit';
     await tap(t, 'Check now');
-    expect(reports.last, 'conflict');
+    expect(reports.last, 'pending');
     await tap(t, 'Stop and keep files');
     expect(binding, isNull);
     expect(local, 'Edit');
@@ -415,6 +430,41 @@ void main() {
         await open(t);
         expect(find.text('Review edit'), findsOneWidget);
       }
+    });
+  }
+
+  for (final scenario in [
+    'remote_edit_updates_unchanged_copy',
+    'editor_race_keeps_displaced_bytes',
+    'hidden_remote_keeps_local',
+    'local_change_blocks_remote_update',
+  ]) {
+    testWidgets(scenario, (t) async {
+      await open(t);
+      await tap(t, 'Trip');
+      await tap(t, 'Create private copy');
+      remote = 'Plane';
+      writes = 1;
+      race = scenario.startsWith('editor');
+      denied = scenario.startsWith('hidden');
+      if (scenario.startsWith('local')) local = 'My edit';
+      await tap(t, 'Check now');
+      expect(uploads.seen, isEmpty);
+      expect(checks, 0);
+      if (denied || scenario.startsWith('local')) {
+        expect(local, denied ? 'Train' : 'My edit');
+        expect(recovered, isNull);
+        expect(reports, denied ? ['checked'] : ['checked', 'conflict']);
+        return;
+      }
+      expect(local, 'Plane');
+      expect(recovered, race ? 'Racing edit' : 'Train');
+      expect(reports.last, race ? 'conflict' : 'checked');
+      expect(find.text('Open recovery copies'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await open(t);
+      await tap(t, 'Open recovery copies');
+      expect(opened, isTrue);
     });
   }
 }
