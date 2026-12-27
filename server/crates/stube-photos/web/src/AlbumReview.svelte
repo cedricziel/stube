@@ -127,7 +127,7 @@
 <span class="in-menu">
   <MenuButton
     label="More album actions"
-    icon="menu"
+    icon="more"
     variant="quiet"
     items={[{ id: "review", label: "Review suggestion", onselect: () => void check() }]}
   />

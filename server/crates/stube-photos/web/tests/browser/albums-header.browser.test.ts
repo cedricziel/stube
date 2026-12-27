@@ -48,7 +48,10 @@ it("a_phone_reaches_the_suggestion_through_the_menu", async () => {
   const { head } = await openAt(390);
   expect(within(head).queryByRole("button", { name: "Review suggestion" })).toBeNull();
 
-  await userEvent.click(await within(head).findByRole("button", { name: "More album actions" }));
+  const menu = await within(head).findByRole("button", { name: "More album actions" });
+  // The same three dots Files draws for more actions.
+  expect(menu.querySelector("use")?.getAttribute("href")).toMatch(/#icon-more$/);
+  await userEvent.click(menu);
   await userEvent.click(await screen.findByRole("menuitem", { name: "Review suggestion" }));
 
   await screen.findByRole("dialog", { name: "Review suggested album" });

@@ -17,6 +17,8 @@ export interface Space {
   /** The space's root folder, a global id `stube:files:folder:<uuid>`. */
   readonly root: string;
   readonly state: string;
+  /** Who a shared space is for; an older server does not say. */
+  readonly audience?: "members" | "everyone";
 }
 
 export interface FileNode {

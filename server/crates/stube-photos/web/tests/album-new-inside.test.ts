@@ -127,7 +127,7 @@ describe("What is new inside an album", () => {
 
   it("keeps_the_look_when_the_photos_are_listed_anew_in_another_order", async () => {
     const asked: (string | null)[] = [];
-    const held = { items: [photo(1)], sort: "newest", revision: 1 };
+    const held = { items: [photo(1)], sort: "taken_desc", revision: 1 };
     open(albumPath(A), {
       detail: () => json({ ...detailOf(1), sort: held.sort, revision: held.revision }),
       assets: (url) => {
@@ -137,7 +137,7 @@ describe("What is new inside an album", () => {
     });
     await screen.findByRole("listbox", { name: "Photos in this album" });
 
-    Object.assign(held, { items: [photo(2), photo(1)], sort: "oldest", revision: 2 });
+    Object.assign(held, { items: [photo(2), photo(1)], sort: "taken_asc", revision: 2 });
     reread();
 
     await waitFor(() => {

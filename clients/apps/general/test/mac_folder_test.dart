@@ -41,6 +41,8 @@ void main() {
   late FakeUploadServer uploads;
   late bool refuseWrite, loseReply;
   late String remote;
+  String? recovered;
+  late bool race, opened;
   late int writes, checks;
   setUp(() async {
     phone = await Phone.create();
@@ -48,6 +50,8 @@ void main() {
     uploads = FakeUploadServer();
     refuseWrite = loseReply = false;
     remote = 'Train';
+    recovered = null;
+    race = opened = false;
     writes = checks = 0;
     denied = false;
     download = null;
@@ -84,6 +88,41 @@ void main() {
               'identity': '1:2',
               'name': 'Stube-Test',
             };
+          case 'saveSibling':
+          case 'readSibling':
+          case 'showSibling':
+            expect(args['identity'], '1:2');
+            final sibling = File(
+              '${phone.support.path}/Files-${args['slot']}/${args['name']}',
+            );
+            if (call.method == 'saveSibling') {
+              binding!['recovery'] = 'Recovery-Trip';
+              if (!sibling.existsSync()) {
+                sibling.parent.createSync();
+                sibling.writeAsBytesSync(args['bytes'] as Uint8List);
+              }
+              return digest(sibling.readAsBytesSync()) ==
+                  digest(args['bytes'] as Uint8List);
+            }
+            if (call.method == 'showSibling') {
+              if (!sibling.existsSync()) {
+                throw PlatformException(code: 'missing');
+              }
+              opened = true;
+              return null;
+            }
+            return sibling.readAsBytesSync();
+          case 'openRecovery':
+            opened = true;
+            return null;
+          case 'update':
+            expect(args['identity'], '1:2');
+            expect(args['entry'], '1:3');
+            expect(utf8.decode(args['original'] as Uint8List), local);
+            recovered = race ? 'Racing edit' : local;
+            binding!['recovery'] = 'Recovery-Trip';
+            local = utf8.decode(args['bytes'] as Uint8List);
+            return !race;
           case 'install':
             expect(args['name'], 'Trip: notes.txt');
             if (local.isNotEmpty) {
@@ -201,7 +240,7 @@ void main() {
     expect(reports, ['checked']);
     local = 'Edit';
     await tap(t, 'Check now');
-    expect(reports.last, 'conflict');
+    expect(reports.last, 'pending');
     await tap(t, 'Stop and keep files');
     expect(binding, isNull);
     expect(local, 'Edit');
@@ -414,6 +453,170 @@ void main() {
         await t.pumpWidget(const SizedBox());
         await open(t);
         expect(find.text('Review edit'), findsOneWidget);
+      }
+    });
+  }
+
+  for (final scenario in [
+    'remote_edit_updates_unchanged_copy',
+    'editor_race_keeps_displaced_bytes',
+    'hidden_remote_keeps_local',
+    'local_change_blocks_remote_update',
+  ]) {
+    testWidgets(scenario, (t) async {
+      await open(t);
+      await tap(t, 'Trip');
+      await tap(t, 'Create private copy');
+      remote = 'Plane';
+      writes = 1;
+      race = scenario.startsWith('editor');
+      denied = scenario.startsWith('hidden');
+      if (scenario.startsWith('local')) local = 'My edit';
+      await tap(t, 'Check now');
+      expect(uploads.seen, isEmpty);
+      expect(checks, 0);
+      if (denied || scenario.startsWith('local')) {
+        expect(local, denied ? 'Train' : 'My edit');
+        expect(recovered, isNull);
+        expect(reports, denied ? ['checked'] : ['checked', 'conflict']);
+        return;
+      }
+      expect(local, 'Plane');
+      expect(recovered, race ? 'Racing edit' : 'Train');
+      expect(reports.last, race ? 'conflict' : 'checked');
+      expect(find.text('Open recovery copies'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await open(t);
+      await tap(t, 'Open recovery copies');
+      expect(opened, isTrue);
+    });
+  }
+
+  for (final scenario in [
+    'two_writers_keep_both',
+    'receive_only_conflict',
+    'receive_only_missing_saved_copy',
+    'reviewed_version_changed_again',
+    'local_digest_changed_during_review',
+    'denied_resolution_preserves_drafts',
+    'publish_reviewed_mac_edit',
+    'denied_then_remote_change',
+    'saved_sibling_changed',
+  ]) {
+    testWidgets(scenario, (t) async {
+      final readOnly = scenario.startsWith('receive_only_');
+      await pending(t, reduced: readOnly);
+      if (scenario == 'denied_then_remote_change') {
+        refuseWrite = true;
+        await tap(t, 'Review edit');
+        await t.tap(find.text('Send'));
+        await settleOrFail(
+          t,
+          done: () => find.text('Close').evaluate().isNotEmpty,
+          what: 'initial denial',
+        );
+        await tap(t, 'Close');
+        refuseWrite = false;
+      }
+      remote = 'Plane';
+      writes = 1;
+      await tap(t, 'Check now');
+      await settleOrFail(
+        t,
+        done: () => reports.length == 2,
+        what: 'initial check',
+      );
+      expect(reports.last, 'conflict');
+      expect(local, 'Draft');
+      expect(find.text('Open recovery copies'), findsOneWidget);
+      expect(find.text('Review both copies'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await open(t);
+      await tap(t, 'Check now');
+      await settleOrFail(
+        t,
+        done: () => reports.length == 3,
+        what: 'second check',
+      );
+      expect(find.text('Review both copies'), findsOneWidget);
+      expect(find.text('Review edit'), findsNothing);
+      await tap(t, 'Review both copies');
+      expect(find.text('Files version 2'), findsOneWidget);
+      await tap(t, 'Files version 2');
+      expect(opened, isTrue);
+      final sibling = phone.support
+          .listSync()
+          .whereType<Directory>()
+          .singleWhere((d) => d.path.contains('/Files-'));
+      final saved = File('${sibling.path}/Trip: notes.txt');
+      expect(saved.readAsStringSync(), 'Plane');
+      if (readOnly) expect(find.text('Send Mac copy'), findsNothing);
+      if (scenario == 'receive_only_missing_saved_copy') {
+        saved.deleteSync();
+        await tap(t, 'Files version 2');
+        expect(
+          find.text(
+            'Cannot show the saved copy in Finder. Close this review and check again.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('sending'), findsNothing);
+        expect(find.text('Send Mac copy'), findsNothing);
+        await tap(t, 'Close');
+        expect(local, 'Draft');
+        expect(remote, 'Plane');
+        expect(uploads.seen, isEmpty);
+        return;
+      }
+      if (readOnly || scenario == 'two_writers_keep_both') {
+        await tap(t, 'Keep both');
+        expect(local, 'Draft');
+        expect(remote, 'Plane');
+        expect(uploads.seen, isEmpty);
+        return;
+      }
+      if (scenario == 'reviewed_version_changed_again') {
+        remote = 'Train';
+        writes++;
+      }
+      if (scenario == 'local_digest_changed_during_review') local = 'Later';
+      refuseWrite = scenario == 'denied_resolution_preserves_drafts';
+      if (scenario == 'saved_sibling_changed') {
+        saved.writeAsStringSync('Edited');
+      }
+      final before = writes;
+      await t.tap(find.text('Send Mac copy'));
+      await settleOrFail(
+        t,
+        done: () => find.text('Close').evaluate().isNotEmpty,
+        what: 'resolution',
+      );
+      await tap(t, 'Close');
+      expect(
+        saved.readAsStringSync(),
+        scenario == 'saved_sibling_changed' ? 'Edited' : 'Plane',
+      );
+      if (scenario == 'saved_sibling_changed') {
+        await tap(t, 'Check now');
+        expect(saved.readAsStringSync(), 'Edited');
+        expect(find.text('Review both copies'), findsOneWidget);
+        await tap(t, 'Review both copies');
+        expect(find.text('Files version 2'), findsOneWidget);
+      }
+      if (scenario == 'publish_reviewed_mac_edit' ||
+          scenario == 'denied_then_remote_change') {
+        expect(writes, before + 1);
+        await settleOrFail(
+          t,
+          done: () => reports.last == 'checked',
+          what: 'confirmed report',
+        );
+        expect(remote, 'Draft');
+        expect(writes, before + 1);
+      } else {
+        expect(uploads.seen, isEmpty);
+        expect(writes, before);
+        expect(reports.last, 'conflict');
       }
     });
   }

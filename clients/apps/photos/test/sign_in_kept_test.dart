@@ -212,11 +212,8 @@ void main() {
       expect(c.selection, {'account': null, 'pendingServer': home});
 
       await tester.tap(c.signIn());
-      await settle(
-        tester,
-        done: () => signedInAs('Alex') && selectionWriteStarted.isCompleted,
-      );
-      expect(signedInAs('Alex'), isTrue);
+      await settle(tester, done: () => selectionWriteStarted.isCompleted);
+      expect(signedInAs('Alex'), isFalse, reason: 'not saved yet');
       expect(selectionWriteStarted.isCompleted, isTrue);
       expect(selectionWritten.isCompleted, isFalse);
       expect(c.selectionFile.readAsStringSync(), originalSelection);
