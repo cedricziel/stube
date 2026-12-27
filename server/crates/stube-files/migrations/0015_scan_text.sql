@@ -9,7 +9,7 @@
 CREATE TABLE scan_text (
   household_id uuid NOT NULL,
   blob_hash bytea NOT NULL CHECK (octet_length(blob_hash) = 32),
-  status text NOT NULL CHECK (status IN ('read', 'partial', 'no-words', 'failed', 'later', 'off')),
+  status text NOT NULL CHECK (status IN ('read', 'partial', 'no-words', 'protected', 'failed', 'later', 'off')),
   reader_version smallint NOT NULL CHECK (reader_version > 0),
   -- How often the text changed. It is part of the search revision of the file's document,
   -- so it never falls while the row lives.

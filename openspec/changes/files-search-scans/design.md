@@ -77,7 +77,7 @@ A new table under forced row-level security, by a schema-only migration with the
 
 `m_files.scan_text(household_id uuid, blob_hash bytea, status text, reader_version smallint, step integer, text text, read_at timestamptz, retry_after timestamptz, PRIMARY KEY (household_id, blob_hash))`
 
-`status` is `read`, `partial`, `no-words`, `failed`, `later` or `off`. Text is present only with `read` and `partial`. A separate table keeps the versions of the two readers independent: raising one does not redo the other.
+`status` is `read`, `partial`, `no-words`, `protected`, `failed`, `later` or `off`. Text is present only with `read` and `partial`. A separate table keeps the versions of the two readers independent: raising one does not redo the other.
 
 The core replaces a search document only by a higher revision, and today a node version has room for 16. Erasing words must also win, and a household may switch more than once. So `step` rises by one whenever the stored text changes or is erased, and a node version gets room for 1,024 revisions: `version * 1024 + extractor version (0 without a text layer) + step`, with removals at 1,023, the top of the range. Every new revision is above every old one of the same node, so no reindex is needed. The row stays while a live file holds the hash, so `step` never falls back.
 

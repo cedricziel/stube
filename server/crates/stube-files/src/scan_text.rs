@@ -23,6 +23,8 @@ pub enum Status {
     Partial,
     /// No words on any page read.
     NoWords,
+    /// The file is encrypted; it is never rendered or read.
+    Protected,
     /// No page could be read.
     Failed,
     /// The storage could not give the file, or the machine kept refusing to run it: it is
@@ -40,6 +42,7 @@ impl Status {
             Self::Read => "read",
             Self::Partial => "partial",
             Self::NoWords => "no-words",
+            Self::Protected => "protected",
             Self::Failed => "failed",
             Self::Later => "later",
             Self::Off => "off",
