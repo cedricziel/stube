@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 
 import 'photos_jpeg_strip.dart';
 
@@ -444,6 +445,7 @@ class PhotosSendCopyService {
   PhotosSendCopyService({
     required this.sharer,
     this.saver,
+    this.archiveDialog,
     Future<Directory> Function()? tempRoot,
     this.maxBytes = photosSendCopyMaxBytes,
     this.maxVideoBytes = photosSendCopyMaxVideoBytes,
@@ -462,6 +464,9 @@ class PhotosSendCopyService {
 
   /// The device's photo library, or null where a copy cannot be saved.
   final PhotosCopySaver? saver;
+
+  /// System file export, where the host supports saving album archives.
+  final SaveDialog? archiveDialog;
 
   final _saved = <String>{};
 

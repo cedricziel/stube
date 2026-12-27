@@ -48,6 +48,9 @@ class NativeServer extends http.BaseClient {
   String? existingAsset;
   String? unavailableAsset;
   bool secondAlbum = false;
+
+  /// Lists enough further albums for the list to have its filter.
+  bool manyAlbums = false;
   String albumDescription = '';
   String albumSort = 'taken_desc';
   String secondAlbumTitle = 'Winter';
@@ -210,6 +213,16 @@ class NativeServer extends http.BaseClient {
                     ? creates.last.body['description'] ?? ''
                     : albumDescription,
                 'count': removed ? 0 : 1,
+                'shared': false,
+                'updated_at': '2026-01-01T00:00:00Z',
+              },
+            for (var i = 10; i < 20 && manyAlbums; i++)
+              {
+                'id': 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3f0$i',
+                'role': 'owner',
+                'title': 'Zoo $i',
+                'description': '',
+                'count': 0,
                 'shared': false,
                 'updated_at': '2026-01-01T00:00:00Z',
               },

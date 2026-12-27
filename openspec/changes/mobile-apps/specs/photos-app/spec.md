@@ -464,16 +464,24 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** a nonblank description from the album list appears as a short excerpt without another request. The Add button announces the album name and any description.
 - **AND** choosing Add targets the corresponding album ID even when titles match. A denied list refresh removes the descriptions with the rows.
 
-#### Scenario: Sort loaded albums by name
+#### Scenario: Sort albums by name
 
-- **WHEN** a member chooses Sort loaded albums by name in Albums or Add to album
+- **WHEN** a member chooses Sort: Name in Albums, or Sort albums by name in Add to album
 - **THEN** the app shows matching loaded albums in ascending case-insensitive title order, including further pages as they arrive, without changing cursors or sending a sort request
-- **AND** Restore server order reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
+- **AND** Sort: Recent in Albums, or Show recent first in Add to album, reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
 
-#### Scenario: Filter loaded albums by name or description
+#### Scenario: The line above the albums
 
-- **WHEN** a member types part of a name or description in Filter loaded albums in the Albums list or Add to album picker
+- **WHEN** a member looks at the Albums list
+- **THEN** a line names it, Your albums or Shared with you, with the sort in words
+- **AND** the filter field appears from 12 loaded albums on, or when more pages remain
+- **AND** pulling the list down, or Refresh albums in its menu, reads it again from the first page
+
+#### Scenario: Find an album by name or description
+
+- **WHEN** a member types part of a name or description in Find an album in the Albums list or Add to album picker
 - **THEN** the app filters loaded titles and descriptions locally without regard to case or surrounding whitespace and keeps Load more albums available when there is another page
+- **AND** while more pages remain, the app says that the matches come from the first albums loaded, with their number
 - **AND** newly loaded pages use the same filter, clearing it reveals all loaded albums and a denied refresh clears the filter with the list
 
 #### Scenario: Open a single loaded album from the keyboard
@@ -484,7 +492,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 #### Scenario: Find a loaded album from the keyboard
 
-- **WHEN** a member presses Ctrl+F or Command+F while Filter loaded albums is available in Albums or Add to album
+- **WHEN** a member presses Ctrl+F or Command+F while Find an album is available in Albums or Add to album
 - **THEN** the field receives focus and selects the existing text without opening an album, adding photos or making a request
 
 #### Scenario: Clear an album filter from the keyboard

@@ -12,6 +12,7 @@ const section = guide.slice(
 
 describe("The guide to Download", () => {
   it("says_how_to_download_a_selection_and_an_album", () => {
+    expect(section).toContain("Photos on the web");
     expect(section).toContain(`**${messages.label}**`);
     expect(section).toContain("**Select**");
     expect(section).toContain("Open the album and choose **Download**");
@@ -20,8 +21,18 @@ describe("The guide to Download", () => {
 
   it("says_where_download_is_not_offered", () => {
     expect(section).toContain("not offered for an album that shows no photos");
-    expect(section).toContain("nor in the Stube app yet");
-    expect(section).toContain("open Photos in a web browser");
+    expect(section).toContain("Download is unavailable through a shared link");
+  });
+
+  it("explains_how_to_save_an_album_in_ios_photos", () => {
+    expect(section).toContain("iPhone or iPad");
+    expect(section).toContain("Stube Photos");
+    expect(section).toMatch(/open a nonempty album/i);
+    expect(section).toContain("More actions → Save ZIP to Files");
+    expect(section).toContain("**Prepare ZIP**");
+    expect(section).toContain("pick a folder in Files");
+    expect(section).toContain("cancel during the download or in Files");
+    expect(section).not.toContain("nor in the Stube app yet");
   });
 
   it("says_what_is_coming_in_the_numbers_of_the_pictures", () => {

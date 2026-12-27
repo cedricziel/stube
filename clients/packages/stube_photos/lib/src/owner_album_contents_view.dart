@@ -12,6 +12,7 @@ import 'album_contributions.dart';
 import 'album_page.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
+import 'photos_archive_save.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
@@ -1063,8 +1064,24 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   /// Closes what is open on this page: the share page or a question. False with neither open.
+  int? _savingGeneration;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Albums stays mounted in the tab stack. Never present Files over another tab.
+    if (!TickerMode.valuesOf(context).enabled ||
+        ModalRoute.isCurrentOf(context) == false) {
+      _savingGeneration = null;
+    }
+  }
+
+  void _closeSave() => setState(() => _savingGeneration = null);
+
   bool _closeInner() {
-    if (_sharing) {
+    if (_savingGeneration != null) {
+      _closeSave();
+    } else if (_sharing) {
       _closeSharing();
     } else if (_leaving) {
       _stay();
@@ -1209,6 +1226,25 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   Widget _buildContents(BuildContext context) {
     final generation = _generation;
+    final dialog = widget.copies?.archiveDialog;
+    bool current() =>
+        _current(generation) && !_accessLost && _savingGeneration == generation;
+    if (dialog != null && current()) {
+      return PhotosArchiveSave(
+        albumId: widget.album.id,
+        title: widget.album.title,
+        dialog: dialog,
+        client: OwnerAlbumContentsClient(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+        ),
+        isCurrent: current,
+        close: _closeSave,
+        fills: widget.fillsPage,
+      );
+    }
     final description = widget.album.description.trim();
     final error = _error;
     final matching = _assets.where(_matchesFilter);
@@ -1274,6 +1310,25 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               ? null
               : () => unawaited(_loadPage()),
         ),
+        if (dialog != null &&
+            _hasLoadedContents &&
+            !_accessLost &&
+            _assets.any(
+              (asset) => !_awaitingThumbnailAuthorization.contains(asset.id),
+            ) &&
+            !_leaving)
+          StubeBarAction(
+            label: 'Save ZIP to Files',
+            icon: const Icon(Icons.download_outlined),
+            menuOnly: true,
+            onPressed: _loading || _remaining != null
+                ? null
+                : () {
+                    if (_current(generation)) {
+                      setState(() => _savingGeneration = generation);
+                    }
+                  },
+          ),
         if (onLeft != null)
           StubeBarAction(
             label: 'Leave album',

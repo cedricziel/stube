@@ -20,7 +20,7 @@ When more than one saved account is available, choose **Switch account** on the 
 
 ## Open your albums
 
-Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. **Refresh albums** reloads it at once. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
+Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
@@ -193,7 +193,14 @@ Current `main`, unreleased: Photos on the web can download photos you can see.
 - **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
 - **An album.** Open the album and choose **Download**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
 
-Download is not offered when you open Photos through a shared link, nor in the Stube app yet. In the app, open Photos in a web browser to download.
+On iPhone or iPad in Stube Photos, choose what to save.
+
+- **Selected items.** In Library, tap **Select**, choose 2–500 photos or videos, then tap **Save ZIP to Files**. You can select across months. For a single item, open it and use its copy actions.
+- **An album.** Open a nonempty album and choose **More actions → Save ZIP to Files**. This saves the whole album, even when you are looking at favourites.
+
+Originals can include location data. Choose **Prepare ZIP**, then pick a folder in Files and save `Photos.zip`. You can cancel during the download or in Files. If saving fails, check your album access, connection and free space before trying again.
+
+Download is unavailable through a shared link. The following steps describe the web download.
 
 Photos says what is coming, below the buttons, for example "Downloading 12 items, about 31.2 MB." Your browser then saves a file called `Photos 2026-07-12.zip`, or the album's name, and shows its own progress. The size is a guess made when you chose Download. If nothing starts, choose **Didn't start? Try again**. If there is nothing to download, because the photos were removed meanwhile, Photos says so and starts nothing.
 

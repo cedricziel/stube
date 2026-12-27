@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
@@ -11,7 +12,6 @@ import 'app_root.dart';
 import 'general_browser.dart';
 import 'general_storage.dart';
 import 'incoming_links.dart';
-import 'modules/platform_save_dialog.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
 import 'sharing/share_upload.dart' show UploadFile;

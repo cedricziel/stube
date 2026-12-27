@@ -22,6 +22,7 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
     show VideoPlayerPlatform;
 import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
+import 'support/album_list_line.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
@@ -1111,6 +1112,7 @@ void main() {
 
   Future<void> openAlbums(WidgetTester tester) async {
     server.preview = preview;
+    server.manyAlbums = server.secondAlbum;
     await open(tester, nativeModules: hubModulesFor(registry));
     await openPhotos(tester);
     expect(server.albumFilter, isNull);
@@ -2069,7 +2071,7 @@ void main() {
       await idle(tester);
       expect(find.text('Hillside'), findsOneWidget);
       expect(find.text('Winter'), findsOneWidget);
-      expect(find.byTooltip('Clear album filter'), findsNothing);
+      expect(find.byTooltip('Clear search'), findsNothing);
       expect(
         tester
             .widget<EditableText>(find.byType(EditableText))
@@ -2268,7 +2270,7 @@ void main() {
     expect(find.text('Winter'), findsNothing);
     expect(find.textContaining('Summer hike'), findsOneWidget);
     server.denyAlbums = true;
-    await tester.tap(find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
     await idle(tester);
     expect(find.textContaining('Summer hike'), findsNothing);
     expect(find.text('Retry'), findsOneWidget);
@@ -2278,7 +2280,7 @@ void main() {
     server.secondAlbum = true;
     await pickAlbum(tester);
     final requests = server.requests.length;
-    await tester.tap(find.byTooltip('Sort loaded albums by name'));
+    await tester.tap(find.byTooltip('Sort albums by name'));
     await idle(tester);
     expect(server.requests, hasLength(requests));
     expect(
@@ -2317,7 +2319,12 @@ void main() {
       expect(field.focusNode.hasFocus, isTrue);
       await tester.enterText(find.byType(TextField), 'win');
       await tester.pump();
-      await tester.tap(find.byTooltip('Sort loaded albums by name'));
+      // The picker keeps its sort button.
+      if (openList == pickAlbum) {
+        await tester.tap(find.byTooltip('Sort albums by name'));
+      } else {
+        await sortAlbums(tester, 'Name');
+      }
       await idle(tester);
       await findPhotos(tester, LogicalKeyboardKey.metaLeft);
       expect(field.focusNode.hasFocus, isTrue);
@@ -2374,7 +2381,7 @@ void main() {
   testWidgets('album_filter_clears_after_denial', (tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);
-    await tester.tap(find.byTooltip('Sort loaded albums by name'));
+    await sortAlbums(tester, 'Name');
     await idle(tester);
     await tester.enterText(find.byType(TextField), 'win');
     await tester.pump();
@@ -2382,7 +2389,7 @@ void main() {
         .widget<TextField>(find.byType(TextField))
         .onSubmitted!;
     server.denyAlbums = true;
-    await tester.tap(find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
     await idle(tester);
     expect(find.text('Winter'), findsNothing);
     expect(find.byType(TextField), findsNothing);
@@ -2396,7 +2403,7 @@ void main() {
     expect(find.text('Hillside'), findsOneWidget);
     expect(find.text('Winter'), findsOneWidget);
     expect(find.text('win'), findsNothing);
-    expect(find.byTooltip('Sort loaded albums by name'), findsOneWidget);
+    expect(find.text('Sort: Recent'), findsOneWidget);
   });
 
   testWidgets('add_to_album_posts_once', (tester) async {
