@@ -4,7 +4,7 @@ One group per PR in order. Start with the named failing tests. Run focused check
 
 ## 1. Store private Mac observations
 
-- [ ] 1.1 Fail `pairing_preset_only`, `contact_replay_preserves_time` and `contact_rejects_local_details_and_agents`. Add isolated storage and user-only contact through Files. Document the observation exemption, update stube-module and regenerate with make api-client. Keep enrollment disabled.
+- [x] 1.1 Fail `pairing_preset_only`, `contact_replay_preserves_time` and `contact_rejects_local_details_and_agents`. Add isolated storage and user-only contact through Files. Document the observation exemption, update stube-module and regenerate with make api-client. Keep enrollment disabled.
 
 ## 2. Distinguish two reported Macs
 

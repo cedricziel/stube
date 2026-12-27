@@ -8,6 +8,8 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "private_import/sync_pairings.rs"]
+mod sync_pairings;
 
 use parity::Fixture;
 use serde_json::{Value, json};

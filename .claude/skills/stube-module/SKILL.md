@@ -147,6 +147,15 @@ Calendar discovery uses the same member check for GET /events and
 `calendar_list_events`. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP.
 
+### Mac pairing observations
+
+Files POST `/folders/{id}/sync-pairings/{pairing}/contact` has a documented
+`ParityExemption` as a client observation. Only a user bearer can register,
+check in or acknowledge local disconnect. Keep agents out of contact and
+recheck live managed Home ownership, membership, view and edit before replay.
+Accept only a UUIDv7 and fixed presets. Late registration must preserve the
+original label and any stop. A 204 acknowledges receipt and grants no transfer.
+
 ### Phone backup reports
 
 Photos reads the caller's latest per-enrollment summaries through GET `/api/photos/v1/phone-backups` and `photos_list_phone_backups`. POST is a device observation restricted to a user session and the ledger's household. Keep it free of names, media identifiers and permission state. An agent can read counts but cannot attest to a scan or start one.

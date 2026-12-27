@@ -24,6 +24,16 @@ class FilesApi {
   Future<void> batchStatNodes() =>
       _client.post<void>('/api/files/v1/nodes/stat');
 
+  /// contactSyncPairing
+  Future<void> contactSyncPairing({
+    required String id,
+    required String pairing,
+    required SyncPairingContact body,
+  }) => _client.post<void>(
+    '/api/files/v1/folders/${id}/sync-pairings/${pairing}/contact',
+    body: body.toJson(),
+  );
+
   /// copyNode
   Future<FilesNode> copyNode({
     required String id,
