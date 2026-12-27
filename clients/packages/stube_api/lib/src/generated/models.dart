@@ -1243,6 +1243,16 @@ class CreatedServiceAccount {
   };
 }
 
+class DeletedTaskList {
+  const DeletedTaskList({required this.id});
+
+  factory DeletedTaskList.fromJson(Map<String, dynamic> json) =>
+      DeletedTaskList(id: json['id'] as String);
+
+  final String id;
+  Map<String, dynamic> toJson() => {'id': id};
+}
+
 /// The answer of an accepted detach.
 class DetachAccepted {
   const DetachAccepted({required this.job});
@@ -4862,6 +4872,7 @@ class TaskDeletion {
 
 class TaskList {
   const TaskList({
+    this.deletable,
     required this.id,
     required this.legacy,
     required this.name,
@@ -4869,17 +4880,20 @@ class TaskList {
   });
 
   factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
+    deletable: json['deletable'] == null ? null : json['deletable'] as bool,
     id: json['id'] as String,
     legacy: json['legacy'] == null ? null : json['legacy'] as String,
     name: json['name'] as String,
     revision: json['revision'] as int,
   );
 
+  final bool? deletable;
   final String id;
   final String? legacy;
   final String name;
   final int revision;
   Map<String, dynamic> toJson() => {
+    if (deletable != null) 'deletable': deletable!,
     'id': id,
     'legacy': legacy == null ? null : legacy,
     'name': name,

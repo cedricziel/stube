@@ -97,6 +97,7 @@ pub(super) enum Write {
     Delete(Kind, Uuid, Revision),
     Clear(Clear),
     Restore(Uuid),
+    DeleteList(Uuid, Revision),
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
@@ -126,6 +127,7 @@ impl Write {
             "delete_item" => Self::Delete(Kind::Item, id, parse(args)?),
             "delete_chore" => Self::Delete(Kind::Chore, id, parse(args)?),
             "undo_delete" => Self::Restore(id),
+            "delete_list" => Self::DeleteList(id, parse(args)?),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
         })
     }
@@ -197,6 +199,11 @@ impl Write {
                 let mut tx = shop.into_transaction();
                 let cleared = deletions::clear_completed(&mut tx, input.list_id).await?;
                 return Ok((json!(cleared), tx));
+            }
+            Self::DeleteList(id, input) => {
+                let mut tx = shop.into_transaction();
+                let deleted = lists::delete(&mut tx, id, input.revision).await?;
+                return Ok((json!(deleted), tx));
             }
             Self::Restore(id) => {
                 let mut service = Chores::from(shop);
@@ -287,7 +294,8 @@ pub(super) async fn write(
         | Write::EditChore(..)
         | Write::Delete(..)
         | Write::Clear(..)
-        | Write::Restore(..) => StatusCode::OK,
+        | Write::Restore(..)
+        | Write::DeleteList(..) => StatusCode::OK,
     };
     let (item, mut tx) = input.apply(&ctx, shop).await?;
     if let Some(Extension(ticket)) = completion {
@@ -326,7 +334,7 @@ pub(super) async fn call(
         }
         "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
         | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
-        | "clear_completed" | "undo_delete" => {
+        | "clear_completed" | "undo_delete" | "delete_list" => {
             let input = Write::from_tool(action, args)?;
             let shop = Shopping::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
@@ -599,7 +607,9 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         json!({"type":"string","description":"1 to 80 characters after trimming whitespace."});
     let revision = json!({"type":"integer","format":"int64"});
     let list = json!({"type":"object","required":["id","name","revision","legacy"],"properties":{
-        "id":id,"name":name,"revision":revision,"legacy":{"type":["string","null"]}}});
+        "id":id,"name":name,"revision":revision,"legacy":{"type":["string","null"]},
+        // Optional: servers without list deletion send none.
+        "deletable":{"type":"boolean"}}});
     let create = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name}});
     let mut rename = json!({"type":"object","additionalProperties":false,"required":["name","revision"],"properties":{"name":name,"revision":revision}});
     let mut page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/TaskList"}},"next_cursor":{"type":["string","null"]}}});

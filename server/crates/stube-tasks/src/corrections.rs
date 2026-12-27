@@ -103,6 +103,19 @@ async fn delete_chore(
     remove(ctx, p, (Kind::Chore, path, seen), completion, saved).await
 }
 
+async fn delete_list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    seen: Seen,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let Query(seen) = seen.map_err(|e| api::invalid(&e))?;
+    let input = Write::DeleteList(id(path)?, seen);
+    api::write(ctx, p, completion, saved, input).await
+}
+
 async fn clear_completed(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -246,6 +259,26 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             )),
             reply: ("TaskDeletion", deletion),
             revision_query: false,
+            destructive: true,
+        },
+    )?;
+    declare(
+        out,
+        delete(delete_list),
+        Correction {
+            method: Method::DELETE,
+            path: "/lists/{id}",
+            operation_id: "deleteTaskList",
+            action: "delete_list",
+            title: "Delete a task list",
+            description: "Delete a named list that holds no open or completed tasks, using its current revision. The original lists stay.",
+            body: None,
+            reply: (
+                "DeletedTaskList",
+                json!({"type":"object","required":["id"],
+                    "properties":{"id":{"type":"string","format":"uuid"}}}),
+            ),
+            revision_query: true,
             destructive: true,
         },
     )?;

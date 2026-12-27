@@ -74,6 +74,16 @@ class TasksApi {
     decode: (json) => TaskDeletion.fromJson(json as Map<String, dynamic>),
   );
 
+  /// deleteTaskList
+  Future<DeletedTaskList> deleteTaskList({
+    required String id,
+    required int revision,
+  }) => _client.delete<DeletedTaskList>(
+    '/api/tasks/v1/lists/${id}',
+    query: {'revision': revision?.toString()},
+    decode: (json) => DeletedTaskList.fromJson(json as Map<String, dynamic>),
+  );
+
   /// editChore
   Future<WeeklyChore> editChore({
     required String id,

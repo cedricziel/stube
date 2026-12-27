@@ -390,6 +390,7 @@ done
 # Deleting, clearing and undoing need one too.
 for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE chores/0190aa00-0000-7000-8000-000000000001?revision=1' \
+  'DELETE lists/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'POST shopping/clear-completed' 'POST deletions/0190aa00-0000-7000-8000-000000000001/restore'; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' -d '{}' \
     "http://127.0.0.1:$port/api/tasks/v1/${call#* }" | grep -q '^401$'

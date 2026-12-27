@@ -120,6 +120,7 @@ pub(super) async fn restore(tx: &mut HouseholdTx, deletion_id: Uuid) -> Result<R
     if !known {
         return Err(Problem::core(CoreProblem::NotFound));
     }
+    crate::lists::revive(tx, deletion_id).await?;
     let mut restored = 0;
     for sql in [
         "UPDATE shopping_items SET deleted_at=NULL, revision=core.next_version(revision),
@@ -179,6 +180,10 @@ async fn purge(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
          WHERE deleted_at <= now() - interval '30 days' LIMIT $1)",
         "DELETE FROM chores WHERE id IN (SELECT id FROM chores
          WHERE deleted_at <= now() - interval '30 days' LIMIT $1)",
+        "DELETE FROM lists WHERE id IN (SELECT id FROM lists
+         WHERE deleted_at <= now() - interval '30 days'
+         AND NOT EXISTS (SELECT 1 FROM shopping_items WHERE list_id=lists.id)
+         AND NOT EXISTS (SELECT 1 FROM chores WHERE list_id=lists.id) LIMIT $1)",
     ] {
         loop {
             let mut tx = ctx.begin(scope).await?;

@@ -27,7 +27,7 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 ## 5. Delete an empty list
 
-- [ ] 5.1 `delete_empty_list_parity`, `delete_list_refusals` and `undo_revives_list` cover every refusal, denial, retry and the revived list. Regenerate clients. Update the stube-module skill.
+- [x] 5.1 `delete_empty_list_parity`, `delete_list_refusals` and `undo_revives_list` cover every refusal, denial, retry and the revived list. Regenerate clients. Update the stube-module skill.
 
 ## 6. Web
 

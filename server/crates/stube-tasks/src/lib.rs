@@ -104,6 +104,11 @@ impl Module for Tasks {
                 name: "deletions",
                 sql: include_str!("../migrations/0005_deletions.sql"),
             },
+            Migration {
+                version: 6,
+                name: "list_deletion",
+                sql: include_str!("../migrations/0006_list_deletion.sql"),
+            },
         ]
     }
 
@@ -197,8 +202,9 @@ impl Exporter for Tasks {
                 return Ok(());
             }
             let mut tx = ctx.begin(scope).await?;
-            // Lists cannot be deleted. Read them last so concurrent additions always
-            // have metadata for every list referenced by the exported tasks.
+            // Lists are read last and cannot be deleted meanwhile, so every exported
+            // task has its list.
+            lists::hold_for_export(&mut tx).await?;
             chores::export(ctx, &mut tx, out).await?;
             for (path, sql) in [
                 (
@@ -209,7 +215,7 @@ impl Exporter for Tasks {
                 ),
                 (
                     "tasks/lists.json",
-                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists ORDER BY id",
+                    "SELECT json_build_object('id',id,'name',name,'revision',revision,'legacy',legacy)::text FROM lists WHERE deleted_at IS NULL ORDER BY id",
                 ),
             ] {
                 let mut file = out.file(path).await?;
