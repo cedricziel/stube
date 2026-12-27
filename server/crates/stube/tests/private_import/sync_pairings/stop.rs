@@ -323,3 +323,139 @@ async fn late_register_cannot_undo_stop() {
     }
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_reaches_only_the_owners_exact_folder_pairing() {
+    let (f, _, _, _) = setup().await;
+    let owner = f.new_member().await;
+    let editor = f.new_member().await;
+    for account in [owner, editor] {
+        f.approve_account(account).await;
+    }
+    let tokens = |account| {
+        (
+            f.token_for(account, "user", SCOPES, "/api"),
+            f.token_for(account, "agent", SCOPES, "/mcp"),
+        )
+    };
+    let (user, agent) = tokens(owner);
+    let spaces = f.rest(&user, "GET", "/api/files/v1/spaces", None);
+    let root = spaces.body["items"][0]["root"].as_str().unwrap();
+    let folder = f.rest_with_idempotency(
+        &user,
+        "POST",
+        "/api/files/v1/folders",
+        Some(json!({"parent":root,"name":"Travel"})),
+        "create",
+    );
+    let gid = folder.body["id"].as_str().unwrap();
+    let share = f.rest_with_idempotency(
+        &user,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({"object":gid,"subject":format!("stube:core:account:{}",editor.uuid()),"role":"editor"})),
+        "share",
+    );
+    assert_eq!(share.status, 201, "{}", share.text);
+    let id = register(&f, &user, gid, "travel");
+    let before = row(&f, &user, gid, id);
+
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let promoted = sqlx::query(
+        "UPDATE core.memberships SET role='admin' WHERE household_id=$1 AND account_id=$2",
+    )
+    .bind(f.home)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(promoted.rows_affected(), 1);
+    tx.commit().await.unwrap();
+
+    let (editor_user, editor_agent) = tokens(editor);
+    let (admin_user, admin_agent) = tokens(f.account);
+    let children = format!(
+        "/api/files/v1/folders/{}/children",
+        gid.rsplit(':').next().unwrap()
+    );
+    assert_eq!(f.rest(&editor_user, "GET", &children, None).status, 200);
+    for (user, agent, folder) in [
+        (&user, &agent, root),
+        (&editor_user, &editor_agent, gid),
+        (&admin_user, &admin_agent, gid),
+    ] {
+        let reply = stop(&f, user, folder, id, "denied");
+        assert_eq!(reply.status, 404, "{}", reply.text);
+        assert_eq!(reply.problem(), "urn:stube:problem:not-found");
+        let args = args(folder, id);
+        let reply = answer(&f, agent, &args, &ask(&f, agent, &args), true);
+        assert_eq!(reply.tool_problem()["status"], 404, "{}", reply.text);
+    }
+    assert_eq!(row(&f, &user, gid, id), before);
+
+    let mut args = args(root, id);
+    args["idempotency_key"] = json!("moved");
+    let asked = ask(&f, &agent, &args);
+    args["id"] = json!(gid);
+    let again = answer(&f, &agent, &args, &asked, true);
+    assert_eq!(
+        again.body["result"]["resultType"], "input_required",
+        "{}",
+        again.text
+    );
+    assert_eq!(row(&f, &user, gid, id), before);
+
+    assert_eq!(
+        answer(&f, &agent, &args, &again, true).structured()["state"],
+        "stop_requested"
+    );
+    assert_eq!(stop(&f, &user, gid, id, "rest").status, 200);
+    let node = format!("/api/files/v1/nodes/{}", gid.rsplit(':').next().unwrap());
+    assert_eq!(f.rest(&user, "DELETE", &node, None).status, 204);
+    assert_eq!(stop(&f, &user, gid, id, "rest").status, 404);
+    assert_eq!(
+        f.mcp_call(&agent, TOOL, &args).tool_problem()["status"],
+        404
+    );
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_keeps_a_concurrent_acknowledgement() {
+    let (f, user, _, root) = setup().await;
+    let id = register(&f, &user, &root, "home");
+    let mut mac = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "stop.test"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE m_files.sync_pairings SET state='stopped' WHERE pairing_id=$1")
+        .bind(id)
+        .execute(mac.conn())
+        .await
+        .unwrap();
+    let request = {
+        let (f, user, root) = (f.clone(), user.clone(), root.clone());
+        tokio::task::spawn_blocking(move || stop(&f, &user, &root, id, "stop"))
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_locks
+                 WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(mac.conn())
+            .await
+            .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the stop waits for the acknowledgement");
+    mac.commit().await.unwrap();
+    assert_eq!(request.await.unwrap().body["state"], "stopped");
+    assert_eq!(row(&f, &user, &root, id)["state"], "stopped");
+    Arc::into_inner(f).unwrap().stop().await;
+}
