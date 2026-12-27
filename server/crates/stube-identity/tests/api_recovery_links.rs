@@ -194,12 +194,23 @@ async fn a_link_needs_recent_authentication() {
 async fn there_is_no_link_for_an_administrator_or_an_unknown_account() {
     let home = Home::new().await;
     let other = instance_admin(&home.f, "bea", true).await;
+    let url = home
+        .f
+        .bootstrap()
+        .issue_recovery_link("bea", home.f.now())
+        .await
+        .unwrap();
+    let link = url.strip_prefix("https://home.example").unwrap();
     for admin in [&home.ada, &other] {
         let id = admin.account_id().unwrap().to_string();
-        let refused = home.send(&home.ada, Method::POST, &id).await;
-        assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
-        assert_eq!(refused.problem(), "urn:stube:problem:conflict");
+        for method in [Method::POST, Method::DELETE] {
+            let refused = home.send(&home.ada, method, &id).await;
+            assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+            assert_eq!(refused.problem(), "urn:stube:problem:conflict");
+        }
     }
+    // Nor does anyone cancel the link the server host made for Bea.
+    assert_eq!(home.open(Method::GET, link).await, StatusCode::OK);
 
     Accounts::new(home.f.db().clone())
         .set_status(home.mia, stube_identity::accounts::AccountStatus::Disabled)
@@ -235,6 +246,14 @@ async fn an_expired_replaced_or_revoked_link_does_nothing() {
     let third = home.link().await;
     home.f.clock.advance_secs(3601);
     home.assert_dead(&third).await;
+    // A fresh sign-in, because an hour passed.
+    let ada = home.f.principal(
+        home.ada.account_id().unwrap(),
+        None,
+        &["openid", "instance:admin"],
+    );
+    let expired = home.send(&ada, Method::DELETE, &mia).await;
+    assert_eq!(expired.status, StatusCode::NOT_FOUND, "{}", expired.text);
 }
 
 #[tokio::test]

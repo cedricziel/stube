@@ -318,7 +318,7 @@ pub(crate) async fn issue_recovery_link_in(
     issued_by: Option<AccountId>,
     now: OffsetDateTime,
 ) -> Result<RecoveryLink, BootstrapError> {
-    revoke_recovery_link_in(tx, account).await?;
+    revoke_recovery_link_in(tx, account, now).await?;
     let token = OpaqueToken::generate(OpaqueKind::Bare)?;
     // The audit entry shares the link's ID, so using the link finds it.
     let id = Uuid::now_v7();
@@ -353,19 +353,23 @@ pub(crate) async fn issue_recovery_link_in(
     })
 }
 
-/// Deletes the unused recovery link of `account`; whether there was one.
+/// Deletes the unused recovery link of `account`; whether there was one that had not
+/// expired at `now`.
 pub(crate) async fn revoke_recovery_link_in(
     tx: &mut InstanceTx,
     account: AccountId,
+    now: OffsetDateTime,
 ) -> Result<bool, sqlx::Error> {
-    let deleted = sqlx::query(
+    let waiting: Vec<bool> = sqlx::query_scalar(
         "DELETE FROM core.one_time_links \
-         WHERE kind = 'recovery' AND account_id = $1 AND used_at IS NULL",
+         WHERE kind = 'recovery' AND account_id = $1 AND used_at IS NULL \
+         RETURNING expires_at > $2",
     )
     .bind(account)
-    .execute(tx.conn())
+    .bind(now)
+    .fetch_all(tx.conn())
     .await?;
-    Ok(deleted.rows_affected() > 0)
+    Ok(waiting.contains(&true))
 }
 
 impl Bootstrap {
