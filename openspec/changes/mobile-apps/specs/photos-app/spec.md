@@ -1030,7 +1030,7 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 #### Scenario: A preview carries no metadata
 
 - **WHEN** a preview is about to be shared
-- **THEN** the app drops any EXIF and XMP from the WebP file first, and shares nothing when the bytes are not a whole WebP file
+- **THEN** the app first rewrites a JPEG without its metadata, or drops any EXIF and XMP from a WebP, going by the bytes, and shares nothing when the preview is neither or cannot be checked
 
 #### Scenario: Copy cannot be prepared
 
