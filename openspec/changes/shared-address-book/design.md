@@ -32,7 +32,7 @@ roles, search index, shared calendar infrastructure or background imports.
   editor must fetch the latest copy before retrying. Protocol retries use
   HTTP conditions, independent of any Idempotency-Key header.
 - Schema-only migration. Back up the database and export cards before
-  rollback. Disable the feature and retain the schema for recovery, or
+  rollback. Turn the module off and retain the schema for recovery, or
   restore the pre-migration backup to remove it. Standard .vcf downloads
   are readable offline. No separate file tree, CloudEvents emitted or
   consumed, SDK changes or module contract change.
@@ -53,7 +53,11 @@ and a small batch because each source can contain a 1 MiB photo. Project
 only the formatted name, first telephone, resource name and revision. Use
 the same mounted module in the desktop shell and Hub's authenticated in-app
 view. Filter loaded names and numbers locally and discard them on refresh
-failure. Keep the module opt-in. The default generated API excludes it.
+failure.
+
+Ship Contacts in the default build and image, so a household can use it without
+building the server. The default generated API includes it. Like other modules
+it is on until a household owner or admin turns it off.
 
 Create only explicitly shared cards. A correction targets the first TEL,
 preserves its parameters and other physical lines and requires the observed

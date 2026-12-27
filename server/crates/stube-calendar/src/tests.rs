@@ -390,3 +390,51 @@ async fn calendar_list_parity() {
         403
     );
 }
+
+#[derive(Default)]
+struct Archive(std::collections::BTreeMap<String, Vec<u8>>);
+
+impl stube_sdk::exports::ExportSink for Archive {
+    fn file<'a>(
+        &'a mut self,
+        path: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::exports::FileWriter<'a>, stube_sdk::Problem>>
+    {
+        let file = self.0.entry(path.to_owned()).or_default();
+        Box::pin(async move { Ok(stube_sdk::exports::FileWriter::new(file)) })
+    }
+}
+
+#[tokio::test]
+async fn household_export_keeps_its_own_series_and_an_account_export_none() {
+    use stube_sdk::exports::{ExportTarget, Exporter as _};
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let mut members = Vec::new();
+    for name in ["A", "B"] {
+        let member = user(homes.create(name).await.unwrap().id, Role::Member);
+        let id = Uuid::now_v7();
+        let mut store = Store::open(&ctx, &member, true).await.unwrap();
+        store.put(id, None, PICKUP).await.unwrap();
+        store.commit().await.unwrap();
+        members.push((member, id));
+    }
+    let (member, id) = &members[0];
+    let scope = TxScope::from_principal(member).unwrap();
+    let mut archive = Archive::default();
+    Calendar::default()
+        .export(&ctx, &scope, ExportTarget::Household, &mut archive)
+        .await
+        .unwrap();
+    assert_eq!(
+        archive.0.into_iter().collect::<Vec<_>>(),
+        [(format!("calendar/{id}.ics"), PICKUP.as_bytes().to_vec())]
+    );
+    let mut own = Archive::default();
+    let account = ExportTarget::Account(member.account_id().unwrap());
+    Calendar::default()
+        .export(&ctx, &scope, account, &mut own)
+        .await
+        .unwrap();
+    assert!(own.0.is_empty());
+}

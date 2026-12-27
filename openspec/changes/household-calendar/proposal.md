@@ -30,7 +30,8 @@ None.
 
 ## Impact
 
-A new opt-in Calendar module uses SDK identity, authorization, protocol routes
+A new Calendar module ships in the default server build and image. Each
+household turns it on. It uses SDK identity, authorization, protocol routes
 and well-known discovery. No core change. Use RFC 5545, RFC 4791 and RFC 4918.
 REST PUT and GET at `/api/calendar/v1/events/{id}` and MCP
 `calendar_put_event` and `calendar_get_event` import and export the same resource.

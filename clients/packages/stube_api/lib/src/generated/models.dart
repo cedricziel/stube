@@ -1019,6 +1019,51 @@ class BlobUploadCompletion {
   };
 }
 
+class CalendarEvent {
+  const CalendarEvent({required this.etag, required this.ical});
+
+  factory CalendarEvent.fromJson(Map<String, dynamic> json) =>
+      CalendarEvent(etag: json['etag'] as String, ical: json['ical'] as String);
+
+  final String etag;
+  final String ical;
+  Map<String, dynamic> toJson() => {'etag': etag, 'ical': ical};
+}
+
+class CalendarImport {
+  const CalendarImport({required this.ical});
+
+  factory CalendarImport.fromJson(Map<String, dynamic> json) =>
+      CalendarImport(ical: json['ical'] as String);
+
+  final String ical;
+  Map<String, dynamic> toJson() => {'ical': ical};
+}
+
+class CalendarListing {
+  const CalendarListing({required this.ids});
+
+  factory CalendarListing.fromJson(Map<String, dynamic> json) =>
+      CalendarListing(
+        ids: (json['ids'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> ids;
+  Map<String, dynamic> toJson() => {'ids': ids.map((item) => item).toList()};
+}
+
+class CalendarRevision {
+  const CalendarRevision({required this.etag});
+
+  factory CalendarRevision.fromJson(Map<String, dynamic> json) =>
+      CalendarRevision(etag: json['etag'] as String);
+
+  final String etag;
+  Map<String, dynamic> toJson() => {'etag': etag};
+}
+
 /// The body of `POST /authz/check`.
 class CheckRequest {
   const CheckRequest({

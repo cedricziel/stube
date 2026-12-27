@@ -13,7 +13,7 @@ A module SHALL be able to contribute an exporter that writes a household's or on
 #### Scenario: Calendar export
 
 - **WHEN** a household export runs and `calendar` contributes an exporter
-- **THEN** the archive's `calendar/` folder holds one `.ics` file per calendar, valid per RFC 5545
+- **THEN** the archive's `calendar/` folder holds one `.ics` file per event series, valid per RFC 5545
 
 ### Requirement: Exports are requested and run as jobs
 

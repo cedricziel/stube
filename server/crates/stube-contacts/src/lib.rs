@@ -112,6 +112,7 @@ impl<'a> Card<'a> {
 
 mod api;
 mod dav;
+mod export;
 mod storage;
 pub use storage::Book;
 
@@ -156,6 +157,7 @@ impl Module for Contacts {
 
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
+        contributions.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(
             stube_sdk::surface::ClientSurface::new()

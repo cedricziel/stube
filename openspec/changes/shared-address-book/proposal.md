@@ -26,8 +26,8 @@ None.
 
 ## Impact
 
-A feature-gated Contacts module uses SDK protocol routes, gateway app passwords,
-household authorization and PostgreSQL. Follow RFC 6352, RFC 6764, RFC 4918,
+The Contacts module ships in the default server build and image. It uses SDK
+protocol routes, gateway app passwords, household authorization and PostgreSQL. Follow RFC 6352, RFC 6764, RFC 4918,
 RFC 2426 and RFC 9110. The protocol sync exemption covers native discovery,
 synchronization and vCard transfer. Keep private books outside Stube.
 
