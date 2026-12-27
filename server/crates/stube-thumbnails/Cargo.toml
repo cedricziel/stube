@@ -28,7 +28,6 @@ tokio = { workspace = true, features = ["fs", "io-util"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
-image = { workspace = true, default-features = false, features = ["jpeg"] }
 stube-blobs = { workspace = true, features = ["testing"] }
 stube-db = { workspace = true, features = ["testing"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }

@@ -1,6 +1,6 @@
 [package]
 name = "stube-image-size"
-description = "The pixel size of an image, read from its header without decoding it."
+description = "What an image's container says, read without decoding it: its pixel size and metadata."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

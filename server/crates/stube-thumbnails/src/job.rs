@@ -238,6 +238,8 @@ impl Renderer {
             .read_regular_file(OUTPUT, OUTPUT_LIMIT)
             .await
             .map_err(|_| "decode-failed")?;
+        // Whatever the installed libvips keeps of the picture's metadata, none is stored.
+        let bytes = stube_image_size::webp::without_metadata(&bytes).ok_or("decode-failed")?;
         let (width, height) = stube_image_size::size(&bytes).ok_or("decode-failed")?;
         Ok(Some((bytes, width, height)))
     }

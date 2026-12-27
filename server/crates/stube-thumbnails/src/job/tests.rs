@@ -21,8 +21,12 @@ use crate::ModuleThumbnails;
 
 /// A 4 by 3 picture, as far as its header says.
 const PICTURE: &str = "GIF89a\x04\x00\x03\x00 a picture";
-/// What the fake decoder writes.
-const PREVIEW: &[u8] = b"GIF89a\x02\x00\x01\x00 small";
+/// What the fake decoder writes: a 2 by 1 WebP that announces and carries EXIF.
+const WRITTEN: &[u8] = b"RIFF\x32\0\0\0WEBPVP8X\x0a\0\0\0\x08\0\0\0\x01\0\0\0\0\0\
+VP8 \x06\0\0\0small!EXIF\x06\0\0\0where!";
+/// What is stored of it.
+const PREVIEW: &[u8] = b"RIFF\x24\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x01\0\0\0\0\0\
+VP8 \x06\0\0\0small!";
 
 #[derive(Default)]
 struct Writes(AtomicUsize);
@@ -36,7 +40,7 @@ impl Decode for Writes {
     ) -> BoxFuture<'a, Result<(), Failure>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
-            tokio::fs::write(output_dir.join(OUTPUT), PREVIEW)
+            tokio::fs::write(output_dir.join(OUTPUT), WRITTEN)
                 .await
                 .map_err(|_| Failure::Retry("write"))
         })

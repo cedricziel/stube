@@ -1,6 +1,8 @@
-//! The pixel size of an image, read from its header without decoding it.
+//! What an image's container says, read without decoding it: its pixel size, and the
+//! metadata a preview must not carry.
 
 pub mod heif;
+pub mod webp;
 
 /// The pixel size of a JPEG, PNG, WebP, GIF, AVIF or HEIF image, or `None` when its header
 /// does not say. A GIF says the size of its canvas.

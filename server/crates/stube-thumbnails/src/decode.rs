@@ -84,7 +84,8 @@ impl Decode for Vips {
             ) else {
                 return Err(Failure::Retry("decoder-unavailable"));
             };
-            // Auto-orientation is `thumbnail`'s own; `strip` drops all metadata.
+            // Auto-orientation is `thumbnail`'s own. `strip` asks for no metadata, which
+            // older libvips ignores for WebP: the job drops it before storing.
             let output = format!("{}[Q=75,strip]", output_dir.join(OUTPUT).display());
             stube_sandbox::run(
                 &runner,
@@ -127,43 +128,64 @@ impl Decode for Vips {
 mod tests {
     use super::*;
 
-    /// A 40 by 20 JPEG whose EXIF says to turn it a quarter.
-    fn sideways_jpeg() -> Result<Vec<u8>, image::ImageError> {
-        let mut jpeg = std::io::Cursor::new(Vec::new());
-        image::RgbImage::new(40, 20).write_to(&mut jpeg, image::ImageFormat::Jpeg)?;
-        let jpeg = jpeg.into_inner();
-        // One IFD entry: orientation (0x0112), a short, value 6.
-        let exif: &[u8] =
-            b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
-        let length = u16::try_from(exif.len() + 2).unwrap_or_default();
-        Ok([
-            &jpeg[..2],
-            &[0xff, 0xe1],
-            &length.to_be_bytes(),
-            exif,
-            &jpeg[2..],
-        ]
-        .concat())
+    /// Every source was made from one 40 by 20 picture whose EXIF names a camera and a
+    /// place and says to turn it a quarter, with the size its preview has. A HEIF file
+    /// says how to turn it in its container, not its EXIF, and these say nothing there.
+    const SOURCES: [(&str, &[u8], (u32, u32)); 3] = [
+        ("jpeg", include_bytes!("../testdata/gps.jpg"), (20, 40)),
+        ("heic", include_bytes!("../testdata/gps.heic"), (40, 20)),
+        ("avif", include_bytes!("../testdata/gps.avif"), (40, 20)),
+    ];
+
+    /// The camera, and the latitude as EXIF writes it in either byte order.
+    fn says_where(bytes: &[u8]) -> bool {
+        let latitude = [48_u32, 1, 8, 1];
+        let little: Vec<u8> = latitude
+            .iter()
+            .flat_map(|part| part.to_le_bytes())
+            .collect();
+        let big: Vec<u8> = latitude
+            .iter()
+            .flat_map(|part| part.to_be_bytes())
+            .collect();
+        [&b"SECRETCAM"[..], &little, &big]
+            .iter()
+            .any(|sign| bytes.windows(sign.len()).any(|window| window == *sign))
+    }
+
+    #[test]
+    fn the_sources_say_where_they_were_taken() {
+        for (format, source, _) in SOURCES {
+            assert!(says_where(source), "{format}");
+        }
     }
 
     #[tokio::test]
     #[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
-    async fn real_preview_is_upright_and_has_no_metadata() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let work = tempfile::tempdir()?;
-        let input = work.path().canonicalize()?.join("input");
-        let output = work.path().canonicalize()?.join("out");
-        std::fs::write(&input, sideways_jpeg()?)?;
-        std::fs::create_dir(&output)?;
+    async fn real_previews_are_upright_and_say_nothing_about_the_picture()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (format, source, size) in SOURCES {
+            let work = tempfile::tempdir()?;
+            let input = work.path().canonicalize()?.join("input");
+            let output = work.path().canonicalize()?.join("out");
+            std::fs::write(&input, source)?;
+            std::fs::create_dir(&output)?;
 
-        Vips(DecoderSettings::default())
-            .preview(&input, &output, Box::pin(std::future::pending()))
-            .await
-            .map_err(|failure| format!("{failure:?}"))?;
+            Vips(DecoderSettings::default())
+                .preview(&input, &output, Box::pin(std::future::pending()))
+                .await
+                .map_err(|failure| format!("{format}: {failure:?}"))?;
 
-        let preview = std::fs::read(output.join(OUTPUT))?;
-        assert_eq!(stube_image_size::size(&preview), Some((20, 40)));
-        assert!(!preview.windows(4).any(|window| window == b"Exif"));
+            let written = std::fs::read(output.join(OUTPUT))?;
+            let stored =
+                stube_image_size::webp::without_metadata(&written).ok_or("not a WebP file")?;
+            assert_eq!(stube_image_size::size(&stored), Some(size), "{format}");
+            assert!(!says_where(&stored), "{format}");
+            assert!(
+                !stored.windows(4).any(|window| window == b"Exif"),
+                "{format}"
+            );
+        }
         Ok(())
     }
 }
