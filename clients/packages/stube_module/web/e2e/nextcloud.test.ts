@@ -88,7 +88,8 @@ it("copies a local ZIP inside the verified Files host", async () => {
       await page.getByText("Holiday", { exact: true }).waitFor();
     }
     await select();
-    expect(server.requests.some((r) => r.method === "POST")).toBe(false);
+    // The list's permission check is a POST that sends nothing from the archive.
+    expect(server.requests.some((r) => r.method === "POST" && r.path !== "/api/v1/authz/check")).toBe(false);
     await button("Copy to private Home").tap();
     await button("Retry copy").waitFor();
     await page.reload();

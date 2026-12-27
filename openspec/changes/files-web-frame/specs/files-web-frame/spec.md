@@ -110,3 +110,65 @@ F6 and Shift+F6 SHALL move between the parts of the window that are shown, and S
 
 - **WHEN** a person presses F6 in a 600 px window with Details open
 - **THEN** focus goes from the list to Details, the path and the list again
+
+### Requirement: The list says who else can see an item
+
+Where the caller holds `share` on the root of the space, and the folder's path reaches that root, a wide list SHALL have a Shared column. A row SHALL show initials for up to three of those the item itself is shared with, a count of the rest, and a link mark spoken and titled "Anyone with the link" for a live link that lets someone view or edit. Anywhere else there SHALL be no column, and a list narrower than 560 px SHALL have none.
+
+#### Scenario: A shared file with a link
+
+- **WHEN** a person opens a folder of their home holding a file shared with Mila that also has a view link
+- **THEN** its row shows Mila's initial and the link mark, and a screen reader hears both
+
+#### Scenario: An upload link
+
+- **WHEN** a folder has only a link that takes uploads
+- **THEN** it has no link mark, because the link shows nothing
+
+#### Scenario: Sharing a subfolder but not its parent
+
+- **WHEN** a person may share a subfolder but not the space's root, or their path to it stops short of the root
+- **THEN** there is no column, because a share further up could not be seen
+
+### Requirement: Access from above is said once
+
+The folder and its ancestors SHALL be asked together. When any of them is shared or has such a link, one line above the list SHALL say so, naming the first of those shared with and counting the others, and rows SHALL show only what an item adds. In a shared space the line SHALL say "Everyone at home can see what's in here", whether or not the caller may share there, but only once it is known that the caller may not share, or the first read of the folder and its ancestors has answered.
+
+#### Scenario: A shared parent
+
+- **WHEN** a person opens a folder inside one shared with Mila and Ben
+- **THEN** the line says "Everything in here is shared with Mila and 1 other"
+
+#### Scenario: A link on a parent
+
+- **WHEN** an ancestor has a view link
+- **THEN** the line says that anyone with the link can see what is in the folder
+
+#### Scenario: Family
+
+- **WHEN** a person who may not share opens the Family space
+- **THEN** the line says "Everyone at home can see what's in here" and there is no column
+
+### Requirement: Never an empty cell for an unknown answer
+
+Rows SHALL be asked about at most 100 at a time, those in view first, following each answer to its last page. A row not answered yet SHALL say it is loading. If the permission check or a read fails there SHALL be no column and no line at all, in a shared space too. A change of sharing in Details SHALL be reflected without reloading the window.
+
+#### Scenario: A long folder
+
+- **WHEN** a folder holds 250 items
+- **THEN** only the rows in view and their hundred are asked about, and the rest when scrolled to
+
+#### Scenario: Family while still reading
+
+- **WHEN** a person who may share opens the Family space and the first read has not answered
+- **THEN** there is no line yet
+
+#### Scenario: A failed request
+
+- **WHEN** a request for shares or links fails
+- **THEN** the column and the line are not shown
+
+#### Scenario: Sharing changes
+
+- **WHEN** a person shares a file or makes a link for it in Details
+- **THEN** its row shows it
