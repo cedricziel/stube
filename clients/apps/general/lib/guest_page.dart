@@ -69,6 +69,7 @@ class _GuestPageState extends State<GuestPage> {
   String? _error;
   bool _received = false;
   bool _busy = false;
+  int _actionId = 0;
 
   @override
   void dispose() {
@@ -76,8 +77,10 @@ class _GuestPageState extends State<GuestPage> {
     super.dispose();
   }
 
-  Future<void> _advance() async {
-    if (_busy) return;
+  Future<void> _advance(int displayedId) async {
+    if (!mounted || _busy || displayedId != _actionId) return;
+    // Consume this action before an async result can change the next prompt.
+    _actionId++;
     setState(() {
       _busy = true;
       _error = null;
@@ -129,6 +132,7 @@ class _GuestPageState extends State<GuestPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final gap = SizedBox(height: theme.extension<StubeTokens>()!.space4);
+    final displayedId = _actionId;
     final action = switch ((_send, _grant, _request)) {
       (Object(), _, _) => _error == null ? 'Send file' : 'Retry send',
       (_, _, Object()) => 'Confirm server',
@@ -187,7 +191,7 @@ class _GuestPageState extends State<GuestPage> {
           actions: [
             if (!_received)
               FilledButton(
-                onPressed: _busy ? null : _advance,
+                onPressed: _busy ? null : () => _advance(displayedId),
                 child: Text(_busy ? 'Working…' : action),
               ),
             TextButton(

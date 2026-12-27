@@ -48,7 +48,17 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap('Paste request link');
+      Future<void> replayBeforeRedraw(String label) async {
+        final callback = tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, label))
+            .onPressed!;
+        callback();
+        await tester.idle();
+        callback();
+        await tester.pumpAndSettle();
+      }
+
+      await replayBeforeRedraw('Paste request link');
       expect(find.textContaining(_secret), findsNothing);
       expect(find.text('https://home.test'), findsOneWidget);
       expect(calls, isEmpty);
@@ -56,7 +66,7 @@ void main() {
       expect(find.textContaining(_folder), findsOneWidget);
       await tap('Choose file');
       expect(find.text('Send file'), findsNothing);
-      await tap('Choose file');
+      await replayBeforeRedraw('Choose file');
       expect(find.textContaining('form.pdf'), findsOneWidget);
       expect(calls, hasLength(1));
       await tap('Send file');
