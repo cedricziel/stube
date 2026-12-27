@@ -191,6 +191,7 @@ class _GuestPageState extends State<GuestPage> {
           actions: [
             if (!_received)
               FilledButton(
+                key: ValueKey(displayedId),
                 onPressed: _busy ? null : () => _advance(displayedId),
                 child: Text(_busy ? 'Working…' : action),
               ),

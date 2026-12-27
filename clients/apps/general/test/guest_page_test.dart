@@ -11,6 +11,51 @@ const _secret = 'abcdefghijklmnopqrstuvwxyz0123456789_abcdef';
 const _folder = '0190aa00-0000-7000-8000-000000000002';
 
 void main() {
+  for (final paste in [true, false]) {
+    final action = paste ? 'Paste request link' : 'Choose file';
+    testWidgets('a press started on $action cannot confirm the next step', (
+      tester,
+    ) async {
+      final calls = <http.Request>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: GuestPage(
+            client: MockClient((request) async {
+              calls.add(request);
+              return http.Response(
+                jsonEncode({
+                  'submission_url': '/api/files/v1/submissions/$_folder',
+                  'access_token': 'guest',
+                }),
+                200,
+              );
+            }),
+            paste: () async => 'https://home.test/s/#$_secret',
+            pick: () async => (name: 'form.pdf', bytes: [1, 2]),
+          ),
+        ),
+      );
+      if (!paste) {
+        await tester.tap(find.text('Paste request link'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Confirm server'));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+      }
+      final target = find.text(action);
+      await tester.tap(target);
+      await tester.idle();
+      final press = await tester.startGesture(tester.getCenter(target));
+      await tester.pump();
+      await press.up();
+      await tester.pumpAndSettle();
+      expect(calls, hasLength(paste ? 0 : 1));
+      expect(find.text(paste ? 'Confirm server' : 'Send file'), findsOneWidget);
+    });
+  }
+
   for (final status in [204, 401, 403, 404, 503]) {
     testWidgets('review before sending, receipt only on success ($status)', (
       tester,
