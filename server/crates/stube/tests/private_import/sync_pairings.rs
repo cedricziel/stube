@@ -362,3 +362,6 @@ async fn pairings_reject_former_member() {
     }
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[path = "sync_pairings/stop.rs"]
+mod stop;

@@ -176,6 +176,14 @@ IDs for `files_sync_pairings` (`id` and optional `pairing`). The tool always
 returns `items` with global pairing IDs. A missing target is a 404. Treat
 `received_at` as contact time and mark contacts stale at two minutes.
 
+Only the signed-in owner can POST `/{pairing}/stop` under that collection.
+Send an empty body and a quoted `Idempotency-Key`. Agents use
+`files_stop_sync_pairing` with global `id` and `pairing` plus `idempotency_key`.
+Require `always_confirm` and current Files write approval. Lock just the target
+pairing and preserve its contact time. Return `state` as `stop_requested` until
+the Mac reports `stopped`. Recheck membership, ownership, view, edit and the
+pairing on replay. Refresh with GET for current state after a retry.
+
 ### Phone backup reports
 
 Photos reads the caller's latest per-enrollment summaries through GET `/api/photos/v1/phone-backups` and `photos_list_phone_backups`. POST is a device observation restricted to a user session and the ledger's household. Keep it free of names, media identifiers and permission state. An agent can read counts but cannot attest to a scan or start one.
