@@ -1,6 +1,6 @@
 import { waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { mount } from "../../src/index.ts";
@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 describe("The Files frame on a phone", () => {
-  it.each([320, 390, 520])("fits_%i_px_with_the_date_and_size_under_the_name", async (width) => {
+  it.each([320, 390])("fits_%i_px_with_the_date_and_size_under_the_name", async (width) => {
     await page.viewport(width, 844);
     const el = document.createElement("div");
     el.style.height = "600px";
@@ -39,13 +39,46 @@ describe("The Files frame on a phone", () => {
     expect(row.querySelector("[data-tile]")?.getBoundingClientRect().width).toBe(32);
     const under = row.querySelector<HTMLElement>(".under");
     expect(under?.getBoundingClientRect().height).toBeGreaterThan(0);
-    // Sorting by size stays, though the size moves under the name.
-    const bySize = el.querySelector('button[aria-label="Sort by size"]');
-    expect(bySize?.getBoundingClientRect().width).toBeGreaterThan(0);
+    // The narrow header names the active sort, and only that one.
+    const header = (): string[] =>
+      [...el.querySelectorAll<HTMLElement>(".header button")]
+        .filter((button) => button.checkVisibility())
+        .map((button) => button.textContent.trim());
+    expect(header()).toEqual(["Name"]);
+    const more = el.querySelector<HTMLElement>('button[aria-label="More"]');
+    if (!more) throw new Error("no More");
+    await userEvent.click(more);
+    await userEvent.click(page.getByRole("menuitem", { name: "Sort by date modified" }));
+    await waitFor(() => {
+      expect(header()).toEqual(["Modified"]);
+    });
     for (const label of ["Add", "More"]) {
       const button = el.querySelector(`button[aria-label="${label}"]`)?.getBoundingClientRect();
       expect(button?.width, label).toBeGreaterThan(0);
       expect(button?.right, label).toBeLessThanOrEqual(width);
     }
+  });
+
+  it("keeps_every_sort_in_a_links_header_which_has_no_menu", async () => {
+    await page.viewport(390, 844);
+    const el = document.createElement("div");
+    el.style.height = "600px";
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link" },
+      intent: { kind: "open", objects: [{ id: DOCS.id, type: "files/folder" }] },
+      api: folder(DOCS, [SCAN]),
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+    await waitFor(() => {
+      if (!el.querySelector(`[data-node="${SCAN.id}"]`)) throw new Error("no rows");
+    });
+
+    const shown = [...el.querySelectorAll<HTMLElement>(".header button")].filter((button) =>
+      button.checkVisibility(),
+    );
+    expect(shown.map((button) => button.textContent.trim())).toEqual(["Name", "Modified", "Size"]);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 });
