@@ -87,7 +87,7 @@
 </script>
 
 {#if rows.length > 0}
-  <section class="uploads" class:collapsible aria-label="Uploads">
+  <section class="uploads" class:collapsible class:sending aria-label="Uploads">
     <header>
       {#if collapsible}
         <h2>
@@ -255,6 +255,17 @@
   .overall {
     flex: 0 1 12rem;
     display: grid;
+  }
+
+  /* How many and how far stay on one line; the bar takes what is left. */
+  .sending header h2 {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .sending .overall {
+    flex: 1 1 0;
+    min-inline-size: var(--space-8);
   }
 
   .percent {

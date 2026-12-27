@@ -1528,17 +1528,6 @@
         {#if view.kind === "folder"}
           <MenuButton label="Add" icon="plus" items={[newFolderItem, ...uploadItems]} />
         {/if}
-        <!-- A window that cannot drag still moves what is selected, in one press. -->
-        {#if view.kind === "folder" && movable.length > 0}
-          <Button
-            variant="quiet"
-            onclick={() => {
-              startMove(movable);
-            }}
-          >
-            Move to…
-          </Button>
-        {/if}
         <MenuButton label="More" icon="more" items={moreItems} />
       {:else}
         {#if view.kind === "folder"}
@@ -1699,6 +1688,18 @@
     <div class="status">
       {#if view.kind === "folder" && searching === null}
         <p data-summary>{summary}</p>
+        <!-- A window that cannot drag still moves what is selected, in one press. -->
+        {#if compact && movable.length > 0}
+          <Button
+            variant="quiet"
+            size="sm"
+            onclick={() => {
+              startMove(movable);
+            }}
+          >
+            Move to…
+          </Button>
+        {/if}
       {/if}
       <UploadPanel queue={uploads} />
     </div>
@@ -1948,6 +1949,11 @@
     justify-content: space-between;
   }
 
+  .status :global(.button) {
+    margin-block: var(--space-1);
+    margin-inline-end: var(--space-2);
+  }
+
   .status p {
     margin: 0;
     padding: var(--space-2) var(--space-3);
@@ -1955,8 +1961,12 @@
     font: var(--type-meta);
   }
 
+  /* On the right of the count, on a line of its own where there is no room beside it. */
   .status :global(.uploads) {
     flex: 1 1 18rem;
+    max-inline-size: 28rem;
+    max-block-size: 12rem;
+    margin-inline-start: auto;
   }
 
   .content {
@@ -2002,13 +2012,9 @@
       display: none;
     }
 
-    .bar {
-      flex-wrap: wrap;
-    }
-
     .location {
       display: flex;
-      flex: 1 1 10rem;
+      flex: 1;
       min-inline-size: 0;
       align-items: center;
       gap: var(--space-1);
