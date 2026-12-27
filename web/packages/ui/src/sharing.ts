@@ -172,6 +172,33 @@ export const objectLinks = (
 ): Promise<ShareLink[]> =>
   about<ShareLink>(api, "/api/v1/share-links", object, signal);
 
+const several = <T>(
+  api: ApiAccess,
+  path: string,
+  objects: readonly string[],
+  signal: AbortSignal,
+): Promise<T[]> =>
+  listAll<T>(
+    api,
+    `${path}?objects=${objects.map(encodeURIComponent).join(",")}`,
+    signal,
+  );
+
+/** The shares of at most 100 objects; those the caller may not share are left out. */
+export const sharesOfObjects = (
+  api: ApiAccess,
+  objects: readonly string[],
+  signal: AbortSignal,
+): Promise<Share[]> => several<Share>(api, "/api/v1/shares", objects, signal);
+
+/** The live links of at most 100 objects, with the same leave-out rule. */
+export const linksOfObjects = (
+  api: ApiAccess,
+  objects: readonly string[],
+  signal: AbortSignal,
+): Promise<ShareLink[]> =>
+  several<ShareLink>(api, "/api/v1/share-links", objects, signal);
+
 /** Creates a link; its `url` carries the token, which no later answer shows again. */
 export async function createLink(
   api: ApiAccess,

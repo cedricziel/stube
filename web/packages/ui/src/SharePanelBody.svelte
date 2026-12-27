@@ -59,7 +59,8 @@
     /** Lets the role of a share be changed on its row, when there is more than one role. */
     changeRoles?: boolean;
     /**
-     * Called after a share was added, changed or removed and the list was read again. When the panel
+     * Called after a share was added, changed or removed, or a link made or revoked, and the list
+     * was read again. When the panel
      * was left meanwhile, it is called once the server answered, also with a failure: a lost answer
      * says nothing of what the server did.
      */
@@ -292,6 +293,7 @@
       busy = false;
     }
     await reload("share-links");
+    onchange?.();
   }
 
   async function shareWith(subject: string): Promise<void> {
@@ -435,13 +437,13 @@
       if (created?.id === id) created = null;
     } catch (error) {
       failed(error, "Access could not be removed");
-      if (kind === "shares" && leave.signal.aborted) onchange?.();
+      if (leave.signal.aborted) onchange?.();
       return;
     } finally {
       removing = new Set([...removing].filter((r) => r !== id));
     }
     await reload(kind);
-    if (kind === "shares") onchange?.();
+    onchange?.();
   }
 
   /**

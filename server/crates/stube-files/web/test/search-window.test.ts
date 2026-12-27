@@ -457,7 +457,8 @@ function clipboard(data: Record<string, string> = {}, files: File[] = []) {
 
 /** What the window sent besides reads. */
 const writes = (ctx: ReturnType<typeof open>["ctx"]): string[] =>
-  ctx.calls.api.filter((key) => !key.startsWith("GET "));
+  // A permission check is a POST that changes nothing.
+  ctx.calls.api.filter((key) => !key.startsWith("GET ") && !key.endsWith("/authz/check"));
 
 /** The window on Docs with `tax.pdf` selected and the search open on "tax", its hit shown. */
 async function searchingFromDocs() {

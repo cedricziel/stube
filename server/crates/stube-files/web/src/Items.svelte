@@ -1,6 +1,8 @@
 <script lang="ts">
   import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
   import type { FileNode } from "./api.ts";
+  import SharedCell from "./SharedCell.svelte";
+  import type { RowSharing } from "./shared-column.ts";
   import { type SortKey, type Formats, iconOf, kindOf } from "./format.ts";
 
   let {
@@ -21,6 +23,8 @@
     sortInMenu = false,
     attach,
     emptyHint = "Files you add here appear in this list.",
+    sharing,
+    onvisible,
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -51,7 +55,25 @@
     attach?: ((el: HTMLElement, item: FileNode) => unknown) | undefined;
     /** Below "This folder is empty". */
     emptyHint?: string;
+    /** With it the list has a Shared column; a row it leaves out is still loading. */
+    sharing?: ReadonlyMap<string, RowSharing> | undefined;
+    /** The rows in view, within all of them in the order shown. */
+    onvisible?:
+      | ((visible: readonly string[], order: readonly string[]) => void)
+      | undefined;
   } = $props();
+
+  const ROW = 48;
+  /** Rows asked about beyond those in view, so a short scroll finds them known. */
+  const AHEAD = 10;
+  let height = $state(0);
+  $effect(() => {
+    if (view !== "list" || !onvisible) return;
+    const order = items.map((item) => item.id);
+    const first = Math.max(0, Math.floor(scrollTop / ROW) - AHEAD);
+    const last = Math.ceil((scrollTop + height) / ROW) + AHEAD;
+    onvisible(order.slice(first, last), order);
+  });
 
   const COLUMNS: readonly [SortKey, string][] = [
     ["name", "Name"],
@@ -148,6 +170,7 @@
 <div
   class="items {view}"
   class:headed={view === "list" && items.length > 0}
+  class:sharing={view === "list" && sharing !== undefined}
   onclick={ontap}
   onpointerdown={press}
   onpointerup={letGo}
@@ -158,6 +181,9 @@
     {#if items.length > 0}
       <div class="header" class:in-menu={sortInMenu} role="presentation">
         {#each COLUMNS as [key, name] (key)}
+          {#if key === "modified" && sharing}
+            <span class="column shared">Shared</span>
+          {/if}
           <button
             type="button"
             class="column {key}"
@@ -178,12 +204,12 @@
         {/each}
       </div>
     {/if}
-    <div class="body">
+    <div class="body" bind:clientHeight={height}>
       <ListView
         {...common}
         bind:selected
         bind:scrollTop
-        rowHeight={48}
+        rowHeight={ROW}
         {empty}
       >
         {#snippet row(item: FileNode)}
@@ -201,6 +227,9 @@
                 </span>
               </span>
             </span>
+            {#if sharing}
+              <SharedCell sharing={sharing.get(item.id)} />
+            {/if}
             <span class="meta modified">
               {formats.date(item.modified_at)}
             </span>
@@ -256,6 +285,11 @@
     gap: var(--space-3);
     align-items: center;
     padding-inline: var(--space-3);
+  }
+
+  .sharing .header,
+  .sharing .row {
+    grid-template-columns: minmax(0, 1fr) 6rem 11rem 6rem;
   }
 
   .header {
@@ -399,10 +433,13 @@
       display: none;
     }
 
-    .row {
+    .row,
+    .sharing .row {
       grid-template-columns: minmax(0, 1fr);
     }
 
+    .header .shared,
+    .row > :global(.shared),
     .row .modified,
     .row .size {
       display: none;

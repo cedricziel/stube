@@ -57,10 +57,12 @@ async function preview(
   fireEvent.click(ui.getByRole("button", { name: "Upload" }));
   fireEvent.click(await ui.findByText("Preview Nextcloud folder"));
   const choose = await ui.findByRole("button", { name: "Choose folder" });
-  const calls = [...ctx.calls.api];
+  // The list asks on its own whether it may say who sees its items.
+  const asked = () => ctx.calls.api.filter((call) => !call.includes("/authz/check"));
+  const calls = asked();
   fireEvent.click(choose);
   return () => {
-    expect(ctx.calls.api).toEqual(calls);
+    expect(asked()).toEqual(calls);
   };
 }
 

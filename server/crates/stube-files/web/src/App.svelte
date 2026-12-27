@@ -56,6 +56,11 @@
     sortNodes,
   } from "./format.ts";
   import Items from "./Items.svelte";
+  import {
+    NOTHING_SHARED,
+    SharedColumn,
+    type SharedColumnState,
+  } from "./shared-column.ts";
   import SearchHeader from "./SearchHeader.svelte";
   import SearchPane from "./SearchPane.svelte";
   import {
@@ -505,6 +510,24 @@
   const trail = $derived(
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
+  let shared = $state.raw<SharedColumnState>(NOTHING_SHARED);
+  const sharedColumn = untrack(
+    () =>
+      new SharedColumn(ctx, (state) => {
+        shared = state;
+      }),
+  );
+  $effect(() => () => {
+    sharedColumn.close();
+  });
+  // Each listing asks again, as it may hold new items.
+  $effect(() => {
+    const path = trail;
+    const space = spaces.find((s) => s.root === path[0]?.id);
+    untrack(() => {
+      sharedColumn.open(path, space);
+    });
+  });
   const parent = $derived(trail.at(-2));
   /** On one pane the header offers Back, to the parent or out of the details. */
   const canGoBack = $derived(details || parent !== undefined);
@@ -1698,6 +1721,7 @@
       class="content"
       hidden={searching !== null}
       class:dropping
+      class:lined={view.kind === "folder" && shared.line !== ""}
       {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
     >
       {#if view.kind === "loading"}
@@ -1712,7 +1736,14 @@
         <PlaceList place={view} onopen={openEntry} />
       {:else}
         {@const folder = view.folder.id}
+        {#if shared.line}
+          <p class="shared-line" data-shared-line>{shared.line}</p>
+        {/if}
         <Items
+          sharing={shared.column ? shared.rows : undefined}
+          onvisible={(visible: readonly string[], order: readonly string[]) => {
+            sharedColumn.need(visible, order);
+          }}
           items={shown}
           label={labelOf(view.folder)}
           view={mode}
@@ -1851,7 +1882,14 @@
       {/snippet}
       {#snippet sharing(object: string)}
         {#key object}
-          <SharePanel {ctx} {object} {formats} />
+          <SharePanel
+            {ctx}
+            {object}
+            {formats}
+            onchange={() => {
+              sharedColumn.refresh(trail);
+            }}
+          />
         {/key}
       {/snippet}
     </Details>
@@ -2029,6 +2067,18 @@
 
   .content {
     min-block-size: 0;
+  }
+
+  .content.lined {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .shared-line {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    color: var(--ink-muted);
+    font: var(--type-meta);
   }
 
   /* A class' display would win over `hidden`; the search stands in for the folder. */
