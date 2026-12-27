@@ -14,7 +14,6 @@ use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
 use uuid::Uuid;
 
-mod output;
 mod sandbox;
 
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
@@ -249,7 +248,7 @@ async fn derive(
         let output_dir = output_dir
             .canonicalize()
             .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
-        let output_directory = output::OutputDirectory::open(&output_dir)
+        let output_directory = stube_sandbox::output::OutputDirectory::open(&output_dir)
             .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
         process_outputs(ProcessContext {
             ctx,
@@ -681,7 +680,7 @@ struct ProcessContext<'a> {
     row: &'a AssetRow,
     input: &'a Path,
     output_dir: &'a Path,
-    output_directory: &'a output::OutputDirectory,
+    output_directory: &'a stube_sandbox::output::OutputDirectory,
     scratch: &'a dyn stube_sdk::scratch::Scratch,
     verified_poster_rel: &'a str,
 }
@@ -866,7 +865,7 @@ struct RenderContext<'a> {
     vips: &'a Path,
     source: &'a Path,
     output_dir: &'a Path,
-    output_directory: &'a output::OutputDirectory,
+    output_directory: &'a stube_sandbox::output::OutputDirectory,
     displayed: (u32, u32),
 }
 
