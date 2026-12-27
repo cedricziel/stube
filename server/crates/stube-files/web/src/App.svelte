@@ -1287,6 +1287,7 @@
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
     if (inspecting || naming || renameOpen || previewing) return;
+    if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
       event.preventDefault();

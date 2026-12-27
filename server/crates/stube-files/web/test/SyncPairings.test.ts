@@ -413,6 +413,20 @@ describe("Mac pairings in folder details", () => {
     });
   });
 
+  it("keeps Files shortcuts out of an open confirmation", async () => {
+    const { el, ui } = await check({ [LIST]: () => list(WORK_MAC) });
+    fireEvent.click(await stopButton(ui, "Work Mac · DEF456"));
+    const confirm = await asked(el);
+    const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+    // `fireEvent` answers false when a shortcut took the key.
+    expect(fireEvent.keyDown(cancel, { key: "/" })).toBe(true);
+    expect(fireEvent.keyDown(cancel, { key: "F6" })).toBe(true);
+    expect(
+      fireEvent.keyDown(cancel, { key: "N", ctrlKey: true, shiftKey: true }),
+    ).toBe(true);
+    expect(dialog(el)).toBe(confirm);
+  });
+
   it("keeps a key per Mac, and through a conflict", async () => {
     const home: (string | null)[] = [];
     const work: (string | null)[] = [];
