@@ -30,6 +30,7 @@
     type FilesSettings,
     type Space,
     clientProblem,
+    allowed,
     createFolder,
     getNode,
     getPath,
@@ -659,10 +660,34 @@
   type UploadTarget =
     | { readonly folder: string; readonly refusal: null }
     | { readonly folder: null; readonly refusal: string };
+  /** Whether the person may add to each folder asked about; unasked and unanswered ones may. */
+  let editable = $state<Record<string, boolean>>({});
+  $effect(() => {
+    if (view.kind !== "folder") return;
+    const id = view.folder.id;
+    const leave = new AbortController();
+    const stop = AbortSignal.any([ctx.signal, leave.signal]);
+    allowed(ctx.api, "edit", id, stop).then(
+      (yes) => {
+        if (!stop.aborted) editable = { ...editable, [id]: yes };
+      },
+      // The server still refuses what it must.
+      () => undefined,
+    );
+    return () => {
+      leave.abort();
+    };
+  });
+  const viewOnly = $derived(
+    view.kind === "folder" && editable[view.folder.id] === false,
+  );
+
   const uploadTarget: UploadTarget = $derived(
     view.kind !== "folder"
       ? { folder: null, refusal: "Open a folder to upload into it." }
-      : view.folder.origin === "external"
+      : viewOnly
+        ? { folder: null, refusal: `You can only view ${labelOf(view.folder)}.` }
+        : view.folder.origin === "external"
         ? {
             folder: null,
             refusal: `${labelOf(view.folder)} is on an external disk, which is read-only here.`,
@@ -1617,12 +1642,14 @@
         </div>
       </div>
       {#if menus}
-        {#if view.kind === "folder"}
+        {#if view.kind === "folder" && !viewOnly}
           <MenuButton label="Add" icon="plus" items={[newFolderItem, ...uploadItems]} />
         {/if}
         <MenuButton label="More" icon="more" items={moreItems} />
       {:else}
-        {#if view.kind === "folder"}
+        {#if viewOnly}
+          <MenuButton label="More" items={toolItems} />
+        {:else if view.kind === "folder"}
           <Button disabled={!canCreate} onclick={startNaming}>
             <Icon name="folder" size="sm" />
             New folder
@@ -1742,6 +1769,7 @@
           <p class="shared-line" data-shared-line>{shared.line}</p>
         {/if}
         <Items
+          {...viewOnly ? { emptyHint: "" } : {}}
           sharing={shared.column ? shared.rows : undefined}
           onvisible={(visible: readonly string[], order: readonly string[]) => {
             sharedColumn.need(visible, order);
