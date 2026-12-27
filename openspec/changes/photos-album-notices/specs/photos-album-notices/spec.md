@@ -64,6 +64,20 @@ The recipients SHALL be the household's accounts that can view the album when th
 - **WHEN** the household turned Photos off, or the recipient turned the category off
 - **THEN** no notification is stored for them
 
+### Requirement: Looking at the album reads its notices
+
+When Photos records a member's visit to an album, it SHALL mark that member's notifications about the album read, in the same transaction.
+
+#### Scenario: Opened the album
+
+- **WHEN** B has an unread "12 new photos" notice about album A and B's visit to A is recorded
+- **THEN** the notice is read and `unread_count` does not count it
+
+#### Scenario: Somebody else looked
+
+- **WHEN** the owner visits A
+- **THEN** B's notice stays unread
+
 ### Requirement: The notice names nothing by itself
 
 The notification SHALL be of kind `photos.album-photos` in category `photos-albums` ("New photos in shared albums", in-app on by default), with the album as subject, the title "1 new photo" or "N new photos" and an empty body. `actor` SHALL be the adder when exactly one account added the counted photos, and `null` otherwise. No stored text SHALL contain an album's or a person's name.

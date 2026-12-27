@@ -461,6 +461,8 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 **Surface.** REST: `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `DELETE /api/v1/notifications/{id}`, `GET|PATCH /api/v1/notifications/preferences`. MCP: `core_list_notifications`, which returns what the REST list returns. There is no detail route yet: the list carries all the web list shows. Marking read, dismissal and preferences have no tool yet; each records a `ParityExemption` saying it waits for a later slice.
 
+**A module marks its own notices read.** `Notify::mark_subject_read(tx, recipient, subject)` marks that recipient's unread notifications of the calling module's kinds about `subject` read, in the producing transaction, so looking at the object clears its notice. There is no read event yet (below); the web list shows it at its next load.
+
 **The web list fetches.** It loads when the desktop loads, when it is opened and when the page becomes visible. It publishes and subscribes to no notification event, so there is no `core/notification` authorization type yet. Live updates follow with the shell's shared event stream (client-architecture group 22).
 
 **The Files folder notice.** On `dev.stube.core.share.created` for `files/folder`, Files notifies the account, or the members of the group (at most 200), who can now view the folder, never the sharer. A share with the whole household tells nobody. Kind `files.folder-shared`, category `sharing` ("Shared with you"), title "A folder was shared with you", the folder as subject, the sharer as actor, `dedup_key` the share id. The event gains `actor` (additive). This replaces the core kind `core.share-received`; another module that wants such a notice adds its own kind to `sharing`.

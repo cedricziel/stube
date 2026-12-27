@@ -40,6 +40,25 @@ A module SHALL send notifications only through `ctx.notify()`, which SHALL fail 
 - **WHEN** a module sends a 121-character title
 - **THEN** `send` fails with `Invalid` and nothing is stored
 
+### Requirement: A module marks its notices about an object read
+
+A module SHALL be able to mark, through `ctx.notify()` and in its own `HouseholdTx`, the unread notifications of one recipient about one subject read. Only notifications of the calling module's kinds SHALL change. Marking again SHALL change nothing. Once notification events exist, it SHALL publish the read event that marking over REST publishes.
+
+#### Scenario: The subject was looked at
+
+- **WHEN** module `photos` marks account B's notices about album A read
+- **THEN** B's unread `photos.*` notifications about A are read and `unread_count` no longer counts them
+
+#### Scenario: Nothing else changes
+
+- **WHEN** the same call runs while B also has an unread notice of another module about A, one about another album, and account C has one about A
+- **THEN** all three stay unread
+
+#### Scenario: Rolled-back transaction
+
+- **WHEN** the transaction rolls back after marking
+- **THEN** the notifications are still unread
+
 ### Requirement: Stored text names nothing
 
 A notification's title and body SHALL be plain text that names neither an object nor a person, because a stored name outlives the access to it.

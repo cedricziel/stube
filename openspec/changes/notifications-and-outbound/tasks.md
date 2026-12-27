@@ -26,6 +26,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-
 - [ ] 3.3 Add the `NotificationKind` validator (module prefix, category agreement on title and defaults); prove with failing tests `contributions::tests::notification_kind_with_foreign_prefix_fails_startup` and `contributions::tests::category_with_disagreeing_defaults_fails_startup`
 - [ ] 3.4 Reserve the module id `notify`, declare `Notify` on `CoreModule` and mark the capability as provided; prove with failing tests `registry::tests::reserved_notify_namespace_is_rejected_as_module_id` and `registry::tests::declared_notify_has_a_provider`
 - [ ] 3.5 Move `MODULE_CONTRACT_VERSION` and the WIT package to the next minor version; prove with failing test `registry::tests::contract_one_zero_module_still_resolves` and the `cargo semver-checks` job (additive only)
+- [ ] 3.6 Add `Notify::mark_subject_read` and `SubjectRead`, bound to the calling module; prove with failing test `ctx::tests::subject_read_is_bound_to_module_id`
 
 ## 15. `stube-notify`: crate, configuration and schema
 
@@ -40,6 +41,7 @@ Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events grou
 - [ ] 16.1 Collect the modules' `NotificationKind`s; prove with failing test `kinds::tests::categories_come_from_enabled_modules`
 - [ ] 16.2 Implement effective-channel resolution (override, else default); prove with failing tests `prefs::tests::default_channels_apply_without_override`, `prefs::tests::override_wins_over_default`, `prefs::tests::unknown_category_is_ignored_at_resolution`
 - [ ] 16.3 Implement `Notify::send` (validation, membership check, dedup, suppressed, row); prove with failing tests `send::tests::recipient_outside_household_is_refused`, `send::tests::all_channels_off_is_suppressed_and_writes_nothing`, `send::tests::duplicate_dedup_key_returns_existing_id`, `send::tests::same_key_other_recipient_is_stored`, `send::tests::rolled_back_transaction_leaves_no_row`, `send::tests::module_disabled_is_refused`
+- [ ] 16.5 Implement `mark_subject_read`; prove with failing tests `send::tests::subject_read_marks_only_that_recipient_subject_and_module`, `send::tests::rolled_back_subject_read_leaves_it_unread`
 
 ## 17. `stube-notify`: list and detail over REST
 
