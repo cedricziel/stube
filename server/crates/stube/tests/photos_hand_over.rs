@@ -239,6 +239,8 @@ impl Library {
         self.running.take().unwrap().shutdown().await.unwrap();
         for sql in [
             "DELETE FROM core.thumbnails",
+            // Or a job of the first run would satisfy the check for this one.
+            "DELETE FROM core.jobs WHERE kind = 'photos.hand-over'",
             "DELETE FROM core.event_lanes WHERE subscriber = 'photos.preview-handover'",
             "DELETE FROM core.event_subscriptions WHERE subscriber = 'photos.preview-handover'",
             change,
