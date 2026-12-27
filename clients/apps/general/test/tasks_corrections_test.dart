@@ -15,7 +15,7 @@ import 'support/native_server.dart';
 
 typedef _Row = Map<String, Object?>;
 
-/// A Tasks server with one item and one chore.
+/// A Tasks server with one item, one chore and an empty second list.
 class _Server extends NativeServer {
   _Server(super.households);
 
@@ -43,16 +43,49 @@ class _Server extends NativeServer {
   ];
   final lists = <_Row>[
     {'id': 'home', 'name': 'Shopping', 'legacy': 'shopping', 'revision': 1},
+    {'id': 'trip', 'name': 'Trip', 'legacy': null, 'revision': 1},
   ];
   final writes = <String>[];
   final bodies = <Object?>[];
+  final _deletions = <List<void Function()>>[];
   final _replies = <String, Object>{};
 
-  Object? _apply(List<String> path, _Row body) {
-    final rows = path.first == 'chores' ? chores : items;
+  Object _deletion(List<_Row> rows, bool Function(_Row) gone) {
+    final restore = <void Function()>[
+      for (final (i, row) in rows.indexed)
+        if (gone(row)) () => rows.insert(i, row),
+    ];
+    rows.removeWhere(gone);
+    _deletions.add(restore);
+    return {'deletion_id': '${_deletions.length - 1}', 'count': restore.length};
+  }
+
+  Object? _apply(String method, List<String> path, _Row body) {
+    if (path case ['deletions', final id, 'restore']) {
+      final restore = _deletions[int.parse(id)];
+      for (final back in restore) {
+        back();
+      }
+      return {'restored': restore.length};
+    }
+    if (path case ['shopping', 'clear-completed']) {
+      return _deletion(items, (row) => row['checked'] == true);
+    }
+    final rows = switch (path.first) {
+      'lists' => lists,
+      'chores' => chores,
+      _ => items,
+    };
     final row = rows.where((row) => row['id'] == path[1]).firstOrNull;
     if (row == null) {
       return null;
+    }
+    if (method == 'DELETE') {
+      if (path.first != 'lists') {
+        return _deletion(rows, (other) => other == row);
+      }
+      rows.remove(row);
+      return {'id': path[1]};
     }
     return row
       ..addAll(body)
@@ -115,9 +148,13 @@ class _Server extends NativeServer {
       final body = text.isEmpty
           ? <String, Object?>{}
           : jsonDecode(text) as _Row;
-      writes.add('${request.method} ${parts.join('/')}');
+      final query = request.url.query;
+      writes.add(
+        '${request.method} ${parts.join('/')}'
+        '${query.isEmpty ? '' : '?$query'}',
+      );
       bodies.add(body);
-      reply = _apply(parts, body);
+      reply = _apply(request.method, parts, body);
       if (reply == null) {
         return _json({'type': 'urn:stube:problem:not-found'}, 404);
       }
@@ -196,6 +233,11 @@ void main() {
       press(t, find.byTooltip('Edit $name'));
   Future<void> name(WidgetTester t, String value) =>
       t.enterText(find.widgetWithText(TextField, 'Name'), value);
+  Future<void> select(WidgetTester t, String list) async {
+    await press(t, find.byType(DropdownButton<String>).first);
+    await press(t, find.text(list).last);
+  }
+
   testWidgets('correct an item and a chore', (t) async {
     await open(t);
     await edit(t, 'Mlik');
@@ -248,6 +290,75 @@ void main() {
     await tap(t, 'Save');
     expect(find.text('Tasks unavailable'), findsOneWidget);
     expect(find.text('Recycling'), findsNothing);
+  });
+
+  testWidgets('delete, undo and clear', (t) async {
+    server.items.add({
+      'id': 'eggs',
+      'label': 'Eggs',
+      'checked': true,
+      'revision': 2,
+    });
+    await open(t);
+    await edit(t, 'Mlik');
+    server.lose = true;
+    await tap(t, 'Delete');
+    server.lose = false;
+    await tap(t, 'Retry');
+    expect(find.text('Deleted “Mlik”.'), findsOneWidget);
+    expect(find.text('Mlik'), findsNothing);
+    await tap(t, 'Undo delete');
+    expect(find.text('Mlik'), findsOneWidget);
+    expect(find.text('Undo delete'), findsNothing);
+    expect(server.writes, [
+      'DELETE shopping/milk?revision=1',
+      'POST deletions/0/restore',
+    ]);
+
+    await tap(t, 'Clear completed');
+    expect(find.text('Cleared 1 completed task.'), findsOneWidget);
+    expect(find.text('Eggs'), findsNothing);
+    expect(server.bodies.last, {'list_id': 'home'});
+    await tap(t, 'Undo clear');
+    expect(find.text('Eggs'), findsOneWidget);
+
+    await edit(t, 'Bins');
+    await tap(t, 'Delete');
+    server
+      ..status = 404
+      ..problem = 'not-found';
+    await tap(t, 'Undo delete');
+    expect(find.text('Undo is no longer possible.'), findsOneWidget);
+  });
+
+  testWidgets('delete a list', (t) async {
+    await open(t);
+    await tap(t, 'Edit list');
+    expect(find.text('Delete list'), findsNothing);
+    await tap(t, 'Cancel');
+    await select(t, 'Trip');
+    await tap(t, 'Edit list');
+    server
+      ..status = 409
+      ..problem = 'tasks:list-not-empty';
+    await tap(t, 'Delete list');
+    server.status = 200;
+    expect(find.textContaining('still has tasks'), findsOneWidget);
+    await tap(t, 'Edit list');
+    await tap(t, 'Delete list');
+    expect(server.writes.last, 'DELETE lists/trip?revision=1');
+    expect(find.text('Deleted the list “Trip”.'), findsOneWidget);
+    expect(find.text('Mlik'), findsOneWidget);
+    expect(find.text('Trip'), findsNothing);
+  });
+
+  testWidgets('a list removed elsewhere gives way to another', (t) async {
+    await open(t);
+    await select(t, 'Trip');
+    server.lists.removeLast();
+    await tap(t, 'Refresh');
+    expect(find.text('That list was removed.'), findsOneWidget);
+    expect(find.text('Mlik'), findsOneWidget);
   });
 
   testWidgets('older server hides corrections', (t) async {
