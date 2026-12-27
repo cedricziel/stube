@@ -15,13 +15,12 @@ kind = "core"
 axum = { workspace = true, default-features = false }
 serde = { workspace = true }
 serde_json.workspace = true
-sqlx = { workspace = true, features = ["json", "postgres", "time", "uuid"] }
+sqlx = { workspace = true, features = ["derive", "json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-time = { workspace = true }
 url = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
-uuid = { workspace = true, features = ["v7"] }
+uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "uuid"] }

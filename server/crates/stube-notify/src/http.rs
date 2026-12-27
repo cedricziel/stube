@@ -1,7 +1,7 @@
 //! `GET /api/v1/notifications`: the caller's own inbox in the token's household, and
 //! nothing of what the caller may no longer see (notifications-and-outbound design D13).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::FromRow;
 use stube_db::Db;
+use stube_db::households::member_names;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::response::Response;
@@ -329,29 +330,6 @@ impl Inbox<'_> {
         tx.commit().await?;
         Ok(rows)
     }
-
-    /// The names of those `rows`' actors who are still members.
-    async fn names(&self, db: &Db, rows: &[Row]) -> Result<HashMap<Uuid, String>, Problem> {
-        let actors: Vec<Uuid> = rows.iter().filter_map(|row| row.actor).collect();
-        let mut tx = db
-            .instance_tx()
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-        let names: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT a.id, a.display_name FROM core.accounts a \
-             JOIN core.memberships m ON m.account_id = a.id \
-             WHERE m.household_id = $1 AND a.id = ANY($2)",
-        )
-        .bind(self.household.uuid())
-        .bind(actors)
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-        tx.commit()
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-        Ok(names.into_iter().collect())
-    }
 }
 
 /// The caller's notifications, newest first; `GET /notifications` and the MCP tool
@@ -431,7 +409,10 @@ pub async fn list(
         Box::pin(inbox.rows("id, subject", true, None, after))
     })
     .await?;
-    let names = inbox.names(&api.db, &rows).await?;
+    let actors: Vec<Uuid> = rows.iter().filter_map(|row| row.actor).collect();
+    let names = member_names(&api.db, household, &actors)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     let items = rows
         .into_iter()
         .map(|row| item(row, &seen, &names))
@@ -446,7 +427,7 @@ pub async fn list(
 fn item(
     row: Row,
     seen: &Seen<'_>,
-    names: &HashMap<Uuid, String>,
+    names: &BTreeMap<Uuid, String>,
 ) -> Result<NotificationItem, Problem> {
     let time = |at: OffsetDateTime| {
         at.format(&Rfc3339)
