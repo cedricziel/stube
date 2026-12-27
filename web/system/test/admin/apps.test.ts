@@ -6,6 +6,7 @@ import { json, openAdmin, problem } from "./fixtures.ts";
 
 const files = {
   id: "files",
+  name: "Files",
   version: "0.1.0",
   enabled: true,
   protocols: ["webdav"],
@@ -14,6 +15,7 @@ const files = {
 };
 const photos = {
   id: "photos",
+  name: "Photos",
   version: "0.2.0",
   enabled: true,
   protocols: [],
@@ -22,15 +24,17 @@ const photos = {
 };
 const music = {
   id: "music",
+  name: "Music",
   version: "0.1.0",
   enabled: true,
   protocols: [],
   surface: { nav: { name: "Music", icon: "music" } },
   content_reads: [],
 };
-/** Disabled modules come without a surface, so the row names them by id. */
+/** A disabled module comes without a surface; `name` still names it. */
 const notes = {
   id: "notes",
+  name: "Notes",
   version: "0.1.0",
   enabled: false,
   protocols: [],
@@ -66,7 +70,7 @@ describe("Admin: apps", () => {
     expect(screen.getByRole("switch", { name: "Photos" }).ariaChecked).toBe(
       "true",
     );
-    expect(screen.getByRole("switch", { name: "notes" }).ariaChecked).toBe(
+    expect(screen.getByRole("switch", { name: "Notes" }).ariaChecked).toBe(
       "false",
     );
   });
@@ -92,26 +96,23 @@ describe("Admin: apps", () => {
         }),
       },
     });
-    await user.click(await screen.findByRole("switch", { name: "notes" }));
+    await user.click(await screen.findByRole("switch", { name: "Notes" }));
     await screen.findByRole("switch", { name: "Notes" });
     expect(ctx.calls.toast.map((t) => t.message)).toEqual([
       "Notes is on. Members' docks update when they next load Stube.",
     ]);
   });
 
-  it("content_reads_follow_a_renamed_app", async () => {
-    const user = userEvent.setup();
-    const filesOff = { ...files, enabled: false, surface: undefined };
+  it("names_a_switched_off_app_properly", async () => {
     openAdmin({
       route: "/apps",
-      api: {
-        "GET /api/v1/household/modules": { items: [filesOff, photos] },
-        "PUT /api/v1/household/modules/files": json(files),
-      },
+      session: { role: "owner" },
+      api: { "GET /api/v1/household/modules": { items: [notes] } },
     });
-    expect((await row("Photos")).getByText("Can read: files")).toBeTruthy();
-    await user.click(screen.getByRole("switch", { name: "files" }));
-    expect(await screen.findByText("Can read: Files")).toBeTruthy();
+    expect(await screen.findByRole("switch", { name: "Notes" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Delete data of Notes" }),
+    ).toBeTruthy();
   });
 
   it("turning_off_puts_enabled_false", async () => {
@@ -155,7 +156,7 @@ describe("Admin: apps", () => {
         ),
       },
     });
-    const toggle = await screen.findByRole("switch", { name: "notes" });
+    const toggle = await screen.findByRole("switch", { name: "Notes" });
     await user.click(toggle);
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Its data is still being deleted",
@@ -220,7 +221,7 @@ describe("Admin: apps", () => {
       api: { "GET /api/v1/household/modules": modules },
     });
     expect(
-      (await row("notes")).queryByRole("button", { name: /Delete/ }),
+      (await row("Notes")).queryByRole("button", { name: /Delete/ }),
     ).toBeNull();
   });
 
@@ -242,14 +243,14 @@ describe("Admin: apps", () => {
       },
     });
     await user.click(
-      (await row("notes")).getByRole("button", {
-        name: "Delete data of notes",
+      (await row("Notes")).getByRole("button", {
+        name: "Delete data of Notes",
       }),
     );
     const dialog = within(screen.getByRole("dialog"));
     await user.type(
-      dialog.getByRole("textbox", { name: "Type notes to confirm" }),
-      "notes",
+      dialog.getByRole("textbox", { name: "Type Notes to confirm" }),
+      "Notes",
     );
     await user.click(dialog.getByRole("button", { name: "Delete data" }));
     expect((await dialog.findByRole("alert")).textContent).toContain(

@@ -64,6 +64,49 @@ The recipients SHALL be the household's accounts that can view the album when th
 - **WHEN** the household turned Photos off, or the recipient turned the category off
 - **THEN** no notification is stored for them
 
+### Requirement: Being given an album tells the person
+
+On `dev.stube.core.share.created` for a `photos/album`, Photos SHALL notify, with kind `photos.album-shared` in category `sharing`, each account in the event's `newly_viewing` that can view the album, except the sharer. The title SHALL be "An album was shared with you", the subject the album, the actor the sharer and `dedup_key` the share id.
+
+#### Scenario: Shared with one person
+
+- **WHEN** A shares album X with B
+- **THEN** B has one notice with subject X and actor A, whose stored text names neither
+
+#### Scenario: Shared with everyone
+
+- **WHEN** A shares X with the whole household, which B could already view and C could not
+- **THEN** C has one notice, and A and B have none
+
+#### Scenario: Role changed
+
+- **WHEN** A changes B's share of X from viewer to contributor
+- **THEN** nobody is told
+
+#### Scenario: Joins later
+
+- **WHEN** somebody joins the household after X was shared with it
+- **THEN** they have no notice about that share
+
+#### Scenario: Redelivered event
+
+- **WHEN** the same `share.created` event is delivered twice
+- **THEN** each recipient has one notice
+
+### Requirement: Looking at the album reads its notices
+
+When Photos records a member's visit to an album, it SHALL mark that member's notifications about the album read, in the same transaction.
+
+#### Scenario: Opened the album
+
+- **WHEN** B has an unread "12 new photos" notice about album A and B's visit to A is recorded
+- **THEN** the notice is read and `unread_count` does not count it
+
+#### Scenario: Somebody else looked
+
+- **WHEN** the owner visits A
+- **THEN** B's notice stays unread
+
 ### Requirement: The notice names nothing by itself
 
 The notification SHALL be of kind `photos.album-photos` in category `photos-albums` ("New photos in shared albums", in-app on by default), with the album as subject, the title "1 new photo" or "N new photos" and an empty body. `actor` SHALL be the adder when exactly one account added the counted photos, and `null` otherwise. No stored text SHALL contain an album's or a person's name.

@@ -327,7 +327,7 @@ The row `prefs` holds overrides only: `{"push_preview": false, "categories": {"s
 | `files.folder-shared` (sent by Files, D13) | `sharing` | on / on / on | `dev.stube.core.share.created`                |
 | `core.member-joined`      | `household` | on / off / off                   | `dev.stube.core.membership.created`             |
 
-**One setting per category.** A person has exactly one setting per channel per category, whichever module's kind produced the notification: kinds of one category share its title and defaults (startup refuses disagreement, D4), so there is one email switch for `sharing`, not one per module. A "shared with you" notice is its module's own kind in `sharing` (D13 names the first, for Files folders); the core derives none, so one share never gives two notices.
+**One setting per category.** A person has exactly one setting per channel per category, whichever module's kind produced the notification: kinds of one category share its title and defaults (startup refuses disagreement, D4), so there is one email switch for `sharing`, not one per module. A "shared with you" notice is its module's own kind in `sharing` (D13 names the first two, for albums and Files folders); the core derives none, so one share never gives two notices.
 
 `push_preview` defaults to `true` (the notification reaches only the registered device); people who do not want content on a lock screen turn it off. Email defaults to on for sharing because a family member who rarely opens the web desktop otherwise never sees a share; it is rate limited (D3) and one switch away from off.
 
@@ -453,7 +453,7 @@ Unknown keys fail startup. `mail.password` is a registered secret key (core-foun
 
 Where D1 to D12 and this section differ, this section holds until a later slice needs more.
 
-**In.** The `notify` part of the SDK contract, `stube-notify` with the notification and preference tables, `Notify::send`, list, mark read, dismiss, preferences, the MCP tool `core_list_notifications`, retention and lifecycle, the web list behind the bell, and the Photos album notice (`photos-album-notices`). Then, as a second sender, the Files folder notice.
+**In.** The `notify` part of the SDK contract, `stube-notify` with the notification and preference tables, `Notify::send`, list, mark read, dismiss, preferences, the MCP tool `core_list_notifications`, retention and lifecycle, the web list behind the bell, and the Photos album notices (`photos-album-notices`). Then, as a second sender, the Files folder notice.
 
 **Why core.** Two modules send: Photos (new photos in a shared album) and Files (a folder was shared with you). The inbox, the switches, the access check and the lifecycle are written once.
 
@@ -463,11 +463,17 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 **Surface.** REST: `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `DELETE /api/v1/notifications/{id}`, `GET|PATCH /api/v1/notifications/preferences`. MCP: `core_list_notifications`, which returns what the REST list returns. There is no detail route yet: the list carries all the web list shows. Marking read, dismissal and preferences have no tool yet; each records a `ParityExemption` saying it waits for a later slice.
 
+**A module marks its own notices read.** `Notify::mark_subject_read(tx, SubjectRead)`, whose module `ctx.notify()` fills in, marks that recipient's unread notifications of the calling module's kinds about `subject` read, in the producing transaction, so looking at the object clears its notice. There is no read event yet (below); the web list shows it at its next load.
+
 **The web list fetches.** It loads when the desktop loads, when it is opened and when the page becomes visible. It publishes and subscribes to no notification event, so there is no `core/notification` authorization type yet. Live updates follow with the shell's shared event stream (client-architecture group 22).
 
-**The Files folder notice.** On `dev.stube.core.share.created` for `files/folder`, Files notifies the account, or the members of the group (at most 200), who can now view the folder, never the sharer. A share with the whole household tells nobody. Kind `files.folder-shared`, category `sharing` ("Shared with you"), title "A folder was shared with you", the folder as subject, the sharer as actor, `dedup_key` the share id. The event gains `actor` (additive). This replaces the core kind `core.share-received`; another module that wants such a notice adds its own kind to `sharing`.
+**Shared with you.** Two module kinds in category `sharing` ("Shared with you"), built in this order after the first album notice: `photos.album-shared` ("An album was shared with you", change `photos-album-notices`) and `files.folder-shared` ("A folder was shared with you"). The subject is the album or folder, the actor the sharer, the `dedup_key` the share id. This replaces the core kind `core.share-received`; another module that wants such a notice adds its own kind to `sharing`.
+
+**Who is told about a share.** Every account that can view the object because of it, and could not before, except the sharer: the person, the members of a group, or every member of the household. So a change of role tells nobody, and people who join the household later are not told. Only the share's own transaction knows who had access before, so `dev.stube.core.share.created` gains `actor` and `newly_viewing`, the accounts that gained `view` through this share (both additive). The sending module still checks `view` when it sends.
 
 **Access is checked when the list is read.** A notification with a `subject` exists for its recipient only while the recipient can `view` that subject and the subject's module is on. Otherwise it is absent from the list, `unread_count`, marking read and dismissal. It is kept, and shows again if access returns. This holds for notices written before access ended. It replaces D5's `subject: null`.
+
+**Pages do not tell what is hidden.** The list walks on past hidden rows until the page holds `limit` visible ones or no row is left, and sets `next_cursor` only when a further visible row exists. A short page or a cursor to nothing would tell a former viewer that the subject still exists. Each distinct subject is checked once per request.
 
 **The count stays cheap.** `unread_count` walks the unread rows newest first, asks about each distinct subject once per request, remembers the answer, and stops at 100. The field is capped at 100 and clients show "99+". This holds for the list and for the answer to marking read.
 

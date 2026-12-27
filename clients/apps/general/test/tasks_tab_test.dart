@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
@@ -28,7 +30,9 @@ class _Server extends NativeServer {
     'revision': listRevision,
     'legacy': id == 'home' ? 'shopping' : null,
   };
-  bool denyRoster = false, left = false;
+  bool denyRoster = false, left = false, offline = false;
+  int many = 0;
+  Completer<void>? gate;
   int status = 200, discovery = 200;
   final queries = <String?>[];
   final writes = <(String?, String)>[];
@@ -41,6 +45,8 @@ class _Server extends NativeServer {
       return super.send(request);
     }
     expect(request.headers['authorization'], 'Bearer ${accessFor(homeId)}');
+    if (request.method == 'GET') await gate?.future;
+    if (offline) throw http.ClientException('offline');
     http.StreamedResponse reply(Object data) => http.StreamedResponse(
       Stream.value(utf8.encode(jsonEncode(data))),
       request.method == 'GET' ? 200 : status,
@@ -138,6 +144,14 @@ class _Server extends NativeServer {
             },
           if (includeEggs && id == 'home')
             {'id': 'eggs', 'label': 'Eggs', 'checked': true, 'revision': 2},
+          if (id == 'home')
+            for (var i = 0; i < many; i++)
+              {
+                'id': 'n$i',
+                'label': 'Item $i',
+                'checked': false,
+                'revision': 1,
+              },
           if (added && addedTo == id)
             {'id': 'rice', 'label': 'Rice', 'checked': false, 'revision': 1},
         ],
@@ -160,6 +174,9 @@ class _Server extends NativeServer {
     });
   }
 }
+
+const picked = 'Tuesday, December 29, 2026';
+const stale = 'Could not refresh. These tasks may be out of date.';
 
 void main() {
   late Phone phone;
@@ -224,10 +241,20 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  Future<void> pickDate(WidgetTester t, String typed) async {
+    await t.ensureVisible(find.textContaining('first due date'));
+    await t.tap(find.textContaining('first due date'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Switch to input'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, typed);
+    await tap(t, 'OK');
+  }
+
   Future<void> assign(WidgetTester t) async {
     await tap(t, 'Repeat weekly');
     await t.enterText(find.byType(TextField).first, 'Bins');
-    await t.enterText(find.byType(TextField).last, '2026-12-29');
+    await pickDate(t, '12/29/2026');
     await t.tap(find.byType(DropdownButton<String>).last);
     await t.pumpAndSettle();
     expect(find.text('Guest'), findsNothing);
@@ -368,7 +395,7 @@ void main() {
     server.status = 503;
     await assign(t);
     expect(find.text('Bins'), findsOneWidget);
-    expect(find.text('2026-12-29'), findsOneWidget);
+    expect(find.text('First due date: $picked'), findsOneWidget);
     expect(find.text('Sam'), findsOneWidget);
     server.status = 200;
     await tap(t, 'Retry');
@@ -437,5 +464,159 @@ void main() {
     expect(find.textContaining('Sam'), findsNothing);
     expect(find.text('Retry'), findsNothing);
     expect(find.text('Tasks unavailable'), findsOneWidget);
+  });
+
+  double offset(WidgetTester t) => t
+      .state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      )
+      .position
+      .pixels;
+
+  void resume(WidgetTester t) {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(state);
+    }
+  }
+
+  testWidgets('rows and scroll stay during a change and a refresh', (t) async {
+    server.many = 30;
+    await open(t);
+    await t.drag(find.byType(ListView), const Offset(0, -600));
+    await t.pumpAndSettle();
+    final before = offset(t);
+    expect(before, greaterThan(0));
+    for (final act in [
+      () => resume(t),
+      () => t
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Done').first)
+          .onPressed!(),
+    ]) {
+      server.gate = Completer<void>();
+      act();
+      await t.pump();
+      await t.pump();
+      expect(find.text('Loading tasks…'), findsNothing);
+      expect(find.text('Item 10'), findsOneWidget);
+      expect(offset(t), before);
+      server.gate!.complete();
+      server.gate = null;
+      await t.pumpAndSettle();
+      expect(offset(t), before);
+    }
+  });
+
+  testWidgets('failed refresh keeps rows marked stale', (t) async {
+    await open(t);
+    server.offline = true;
+    await tap(t, 'Refresh');
+    expect(find.text('Milk'), findsOneWidget);
+    expect(find.text(stale), findsOneWidget);
+    server.offline = false;
+    await tap(t, 'Retry');
+    expect(find.text('Milk'), findsOneWidget);
+    expect(find.text(stale), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets('denial removes stale rows', (t) async {
+    server.due = '2026-12-29';
+    await open(t);
+    server.offline = true;
+    await tap(t, 'Refresh');
+    server.offline = false;
+    server.denyRoster = true;
+    await tap(t, 'Retry');
+    expect(find.text('Milk'), findsNothing);
+    expect(find.textContaining('Sam'), findsNothing);
+    expect(find.text(stale), findsNothing);
+    expect(find.text('Tasks unavailable'), findsOneWidget);
+  });
+
+  testWidgets('lost change offline keeps one Retry', (t) async {
+    await open(t);
+    server.offline = true;
+    await tap(t, 'Done');
+    expect(find.text('Milk'), findsOneWidget);
+    expect(find.text('Change unconfirmed.'), findsOneWidget);
+    expect(find.text(stale), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    server.offline = false;
+    await tap(t, 'Retry');
+    expect(find.text('Undo'), findsOneWidget);
+    expect(find.text(stale), findsNothing);
+  });
+
+  testWidgets('another list never shows the previous rows', (t) async {
+    await open(t);
+    await newList(t);
+    await select(t, 'Shopping');
+    server.offline = true;
+    await select(t, 'Garden');
+    expect(find.text('Milk'), findsNothing);
+  });
+
+  testWidgets('household switch drops stale rows', (t) async {
+    await open(t);
+    server.offline = true;
+    await tap(t, 'Refresh');
+    server.offline = false;
+    await t.tap(find.text('Settings').last);
+    await t.pumpAndSettle();
+    await tap(t, 'Household');
+    await t.tap(
+      find.descendant(
+        of: find.byType(StubeSheet),
+        matching: find.text('Cabin'),
+      ),
+    );
+    await settleOrFail(
+      t,
+      done: () => find.text('Music').evaluate().isNotEmpty,
+      what: 'the Cabin household',
+    );
+    expect(find.text('Milk', skipOffstage: false), findsNothing);
+    expect(find.text(stale, skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('first due date picker: locale, keyboard, large text', (t) async {
+    t.platformDispatcher.localeTestValue = const Locale('de', 'DE');
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.platformDispatcher.clearAllTestValues);
+    final semantics = t.ensureSemantics();
+    await open(t);
+    await tap(t, 'Repeat weekly');
+    final button = find.widgetWithText(OutlinedButton, 'Choose first due date');
+    await t.ensureVisible(button);
+    expect(
+      t.getSemantics(button),
+      isSemantics(label: 'Choose first due date', isButton: true),
+    );
+    Focus.of(t.element(find.text('Choose first due date'))).requestFocus();
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.tap(find.byTooltip('Zur Texteingabe wechseln'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, '29.12.2026');
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    expect(
+      find.text('First due date: Dienstag, 29. Dezember 2026'),
+      findsOneWidget,
+    );
+    semantics.dispose();
   });
 }

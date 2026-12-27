@@ -607,3 +607,10 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 
 - [x] 54.1 Press and hold a photo to start selection, in the Library and an album, with a named screen-reader action. Failing tests `a long press starts choosing with that photo`, `a_long_press_starts_choosing`.
 - [x] 54.2 Set status bar icons that contrast with what is behind them on the album page. Failing test `the_status_bar_stays_readable_in_the_light`.
+
+## 55. Photos app: leave an album shared with everyone (scope `app-photos`)
+
+Requires: photos-album-leave-household group 1
+
+- [x] 55.1 "Leave album" leaves the household share and ends the shares by name, warns for a left-behind album, and says an older server cannot. Failing tests `an_album_for_everyone_can_be_left`, `leaving_ends_both_ways_the_album_reaches`, `a_failed_leave_can_be_tried_again`, `an_older_server_says_the_album_cannot_be_left`, `an_older_server_says_when_the_album_stays`, `a_left_behind_album_cannot_be_given_back`, `leaving_a_household_share_names_it`.
+

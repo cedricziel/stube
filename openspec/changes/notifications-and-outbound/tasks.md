@@ -13,7 +13,8 @@ One pull request each, stacked, under about 500 changed lines, in the order of t
 5. Group 19: switching off.
 6. Group 32: the web list.
 7. Change `photos-album-notices`, which turns the bell on.
-8. Group 33: the Files folder notice.
+8. Change `photos-album-notices` group 2: "An album was shared with you".
+9. Group 33: the Files folder notice.
 
 Each REST pull request regenerates the OpenAPI document and Dart client. The group that changes the SDK updates the `stube-module` skill, and each pull request runs the `verify` skill. Group 34 is the open next slice. The groups after it are later work and keep their numbers.
 
@@ -26,6 +27,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-
 - [x] 3.3 Add the `NotificationKind` validator (module prefix, category agreement on title and defaults); prove with failing tests `contributions::tests::notification_kind_with_foreign_prefix_fails_startup` and `contributions::tests::category_with_disagreeing_defaults_fails_startup`
 - [x] 3.4 Reserve the module id `notify`; prove with failing test `registry::tests::reserved_notify_namespace_is_rejected_as_module_id` (amended: the host marks the capability as provided only with the service, task 16.4; no core kind needs `CoreModule` to declare it yet)
 - [x] 3.5 Move `MODULE_CONTRACT_VERSION` and the WIT package to the next minor version; prove with failing test `registry::tests::contract_one_zero_module_still_resolves` and the `cargo semver-checks` job (additive only)
+- [x] 3.6 Add `Notify::mark_subject_read` and `SubjectRead`, bound to the calling module; prove with failing test `ctx::tests::subject_read_is_bound_to_module_id`
 
 ## 15. `stube-notify`: crate, configuration and schema
 
@@ -40,14 +42,15 @@ Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events grou
 - [ ] 16.1 Collect the modules' `NotificationKind`s; prove with failing test `kinds::tests::categories_come_from_enabled_modules`
 - [ ] 16.2 Implement effective-channel resolution (override, else default); prove with failing tests `prefs::tests::default_channels_apply_without_override`, `prefs::tests::override_wins_over_default`, `prefs::tests::unknown_category_is_ignored_at_resolution`
 - [ ] 16.3 Implement `Notify::send` (validation, membership check, dedup, suppressed, row); prove with failing tests `send::tests::recipient_outside_household_is_refused`, `send::tests::all_channels_off_is_suppressed_and_writes_nothing`, `send::tests::duplicate_dedup_key_returns_existing_id`, `send::tests::same_key_other_recipient_is_stored`, `send::tests::rolled_back_transaction_leaves_no_row`, `send::tests::module_disabled_is_refused`
-- [ ] 16.4 Register the service in the server: provide `notify` and give each declaring module its bound handle, leaving `features.notifications` false (D13); prove with failing tests `declared_notify_has_a_provider` and `web_manifest_reports_no_notifications_yet`
+- [ ] 16.4 Register the service in the server: provide `notify` and give each declaring module its bound handle, leaving `features.notifications` false (D13); prove with failing test `ctx::tests::declared_notify_has_a_provider`
+- [ ] 16.5 Implement `mark_subject_read`; prove with failing tests `send::tests::subject_read_marks_only_that_recipient_subject_and_module`, `send::tests::rolled_back_subject_read_leaves_it_unread`
 
 ## 17. `stube-notify`: list and detail over REST
 
 Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)")
 
 - [ ] 17.1 Register `GET /api/v1/notifications` (own rows only, sealed cursors, `unread_count`, live subject summary, actor name rule) and regenerate the OpenAPI document and Dart client; prove with failing tests `http::tests::member_lists_only_own_notifications`, `http::tests::other_household_notifications_are_excluded`, `http::tests::former_member_actor_has_no_name`, `http::tests::cursor_of_other_caller_is_validation_problem`, `http::tests::share_link_principal_is_403_forbidden`, `http::tests::instance_admin_token_is_household_required`, `http::tests::unauthenticated_is_401_problem`
-- [ ] 17.2 Hide a notification whose subject the caller cannot view or whose module is off, in the list and `unread_count` (D13); prove with failing tests `http::tests::unshared_subject_hides_an_earlier_item_its_title_and_its_count`, `http::tests::reshared_subject_shows_the_item_again`, `http::tests::disabled_module_hides_its_items`, `http::tests::unread_count_checks_each_subject_once_and_stops_at_100`
+- [ ] 17.2 Hide a notification whose subject the caller cannot view or whose module is off, in the list and `unread_count` (D13); prove with failing tests `http::tests::unshared_subject_hides_an_earlier_item_its_title_and_its_count`, `http::tests::reshared_subject_shows_the_item_again`, `http::tests::disabled_module_hides_its_items`, `http::tests::hidden_rows_neither_shorten_a_page_nor_leave_a_cursor`, `http::tests::unread_count_checks_each_subject_once_and_stops_at_100`
 - [ ] 17.3 Register the MCP tool `core_list_notifications` (read-only, output untrusted) with its `ParityCase`, and the `ParityExemption`s of D13; prove with failing tests `parity::core_list_notifications_matches_rest`, `mcp::tests::agent_sees_only_its_accounts_notifications`, `mcp::tests::agent_does_not_see_a_hidden_item`
 
 ## 18. `stube-notify`: read and dismiss over REST
@@ -79,16 +82,17 @@ The part of client-architecture group 35 that slice 1 needs.
 
 ## 33. Files: a folder was shared with you
 
-The second sender. After the album notice.
+The second sender. After both album notices.
 
-- [ ] 33.1 Add `actor` to the `dev.stube.core.share.created` event data (additive); prove with failing test `tests/sharing_events.rs::share_created_event_carries_actor`
-- [ ] 33.2 Files declares `notify` and the kind `files.folder-shared` and subscribes to `share.created` for folders (D13); prove with failing tests `notices::tests::share_with_account_notifies_that_account`, `group_share_notifies_others_not_the_sharer`, `recipient_who_cannot_view_gets_nothing`, `household_share_notifies_nobody`, `stored_text_has_no_names`, `redelivered_event_yields_one_notification`
+Requires: photos-album-notices group 2.
 
-## 34. The inbox on the phone and in the Hub app
+- [ ] 33.1 Files declares `notify` and the kind `files.folder-shared` and subscribes to `share.created` for folders (D13); prove with failing tests `notices::tests::share_with_account_notifies_that_account`, `group_share_notifies_others_not_the_sharer`, `recipient_who_cannot_view_gets_nothing`, `household_share_notifies_every_new_viewer`, `earlier_viewers_are_not_told`, `stored_text_has_no_names`, `redelivered_event_yields_one_notification`
+
+## 34. The inbox in the Hub app
 
 Open: the next slice, not started. Core workflows require the same outcome inside a Stube app.
 
-- [ ] 34.1 Publish the `notifications` discovery object, extend `ServerInfo` with it, and add the list to the Photos and Hub apps with the same open, read and category switch; prove with failing Dart tests named when the slice is planned
+- [ ] 34.1 Publish the `notifications` discovery object, extend `ServerInfo` with it, and add the list to the Hub app (the Photos app gets none) with the same open, read and category switch; prove with failing Dart tests named when the slice is planned
 
 ## 1. `http_outbound` contract in stube-sdk
 

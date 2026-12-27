@@ -24,6 +24,7 @@ ModuleItem _module(
 }) => ModuleItem(
   enabled: enabled,
   id: id,
+  name: nav ? name : null,
   protocols: protocols,
   surface: enabled && nav && name != null
       ? <String, Object?>{
@@ -94,6 +95,20 @@ void main() {
     answer.complete();
     await tester.pumpAndSettle();
     expect(find.textContaining("couldn't"), findsNothing);
+  });
+
+  testWidgets('a_switched_off_module_is_called_by_its_own_name', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      modules: [_module('music', name: 'Records', enabled: false)],
+      turnOn: (module) async {},
+    );
+
+    expect(find.text('Records'), findsOneWidget);
+    expect(_turnOn('Records'), findsOneWidget);
+    expect(find.text('Music'), findsNothing);
   });
 
   testWidgets('a_refused_turn_on_is_explained', (tester) async {

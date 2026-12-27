@@ -31,8 +31,9 @@ On a server with named lists, choose a list at the top. Existing shopping items 
 
 - Tap **New list**, enter up to 80 characters and tap **Create**. Use **Rename** and **Save** to change the selected list’s name.
 - Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
-- For a weekly task, enter the task, select **Repeat weekly**, enter the first due date (YYYY-MM-DD) and choose **Assigned to**. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
+- For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
+- If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.
 
 For a device check, use distinct members on two phones. Create a list called Home, add Milk, then select Home on the other phone and mark Milk done. Refresh the first and confirm **Undo**. Assign Bins to Sam for 2026-12-29 in Home. Rename Home to Household, refresh the second phone and complete Bins there. Check that both show Sam and 2027-01-05 after refresh. Remove the second account’s access and refresh there. Check that names and items disappear. Compare with the web list and authorized Tasks tools for the first member. Record the device versions and results separately.
 

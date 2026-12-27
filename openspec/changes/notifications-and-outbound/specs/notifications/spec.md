@@ -40,6 +40,25 @@ A module SHALL send notifications only through `ctx.notify()`, which SHALL fail 
 - **WHEN** a module sends a 121-character title
 - **THEN** `send` fails with `Invalid` and nothing is stored
 
+### Requirement: A module marks its notices about an object read
+
+A module SHALL be able to mark, through `ctx.notify()` and in its own `HouseholdTx`, the unread notifications of one recipient about one subject read. Only notifications of the calling module's kinds SHALL change. Marking again SHALL change nothing. Once notification events exist, it SHALL publish the read event that marking over REST publishes.
+
+#### Scenario: The subject was looked at
+
+- **WHEN** module `photos` marks account B's notices about album A read
+- **THEN** B's unread `photos.*` notifications about A are read and `unread_count` no longer counts them
+
+#### Scenario: Nothing else changes
+
+- **WHEN** the same call runs while B also has an unread notice of another module about A, one about another album, and account C has one about A
+- **THEN** all three stay unread
+
+#### Scenario: Rolled-back transaction
+
+- **WHEN** the transaction rolls back after marking
+- **THEN** the notifications are still unread
+
 ### Requirement: Stored text names nothing
 
 A notification's title and body SHALL be plain text that names neither an object nor a person, because a stored name outlives the access to it.
@@ -131,6 +150,20 @@ A `NotificationKind` contribution SHALL carry `kind` (`<module>.<name>`, with th
 - **WHEN** an `instance:admin` token without a household calls `GET /api/v1/notifications`
 - **THEN** the response is 403 with problem type `urn:stube:problem:household-required`
 
+### Requirement: Pages show nothing of hidden notifications
+
+A page of the list SHALL be filled with visible notifications only: hidden ones SHALL NOT shorten it, and `next_cursor` SHALL be set only when another visible notification follows. The same holds for the MCP list.
+
+#### Scenario: Hidden notice between two visible ones
+
+- **WHEN** a caller's notices are visible, hidden and visible, and it lists with `limit=1`
+- **THEN** the pages are the same as if the hidden one did not exist: the newer visible one with a `next_cursor`, then the older one with none
+
+#### Scenario: Only hidden notices remain
+
+- **WHEN** every notification older than the page is hidden
+- **THEN** `next_cursor` is absent, as if they had been deleted
+
 ### Requirement: Bounded unread count
 
 `unread_count` SHALL count only unread notifications the caller may see, and SHALL be at most 100, where 100 means 100 or more; a client SHALL show it as "99+". The system SHALL check each distinct subject at most once per request and SHALL stop counting at 100.
@@ -160,7 +193,7 @@ A notification SHALL be written, listed, counted and changed only in the househo
 
 ### Requirement: Access is checked when notifications are read
 
-A notification with a subject SHALL exist for its recipient only while the recipient can view the subject and the subject's module is on for the household. Otherwise it SHALL be absent from the list and from `unread_count`, answer 404 `urn:stube:problem:not-found` on the detail route and on dismissal, and be skipped by marking read. It SHALL be kept until another rule deletes it. A page MAY therefore hold fewer than `limit` items while `next_cursor` is set.
+A notification with a subject SHALL exist for its recipient only while the recipient can view the subject and the subject's module is on for the household. Otherwise it SHALL be absent from the list and from `unread_count`, answer 404 `urn:stube:problem:not-found` on the detail route and on dismissal, and be skipped by marking read, each exactly as for an id that does not exist. It SHALL be kept until another rule deletes it.
 
 #### Scenario: Access removed after the notice was written
 
@@ -280,7 +313,7 @@ For each in-app notification the system SHALL publish in the producing transacti
 
 ### Requirement: Folder-shared notifications
 
-On `dev.stube.core.share.created` for a `files/folder`, Files SHALL notify, with kind `files.folder-shared`, each account the share newly grants access to (the account subject, or the members of a group subject, at most 200) except the sharer, and only if it can view the folder. The title SHALL be "A folder was shared with you", the subject the folder, the actor the sharer and `dedup_key` the share id. A whole-household share SHALL notify nobody.
+On `dev.stube.core.share.created` for a `files/folder`, Files SHALL notify, with kind `files.folder-shared`, each account in the event's `newly_viewing` that can view the folder, except the sharer. The title SHALL be "A folder was shared with you", the subject the folder, the actor the sharer and `dedup_key` the share id.
 
 #### Scenario: Share with an account
 
@@ -304,8 +337,18 @@ On `dev.stube.core.share.created` for a `files/folder`, Files SHALL notify, with
 
 #### Scenario: Household-wide share
 
-- **WHEN** X shares F with the whole household
+- **WHEN** X shares F with the whole household, which Y could already view and Z could not
+- **THEN** Z has one notification, and Y and X have none
+
+#### Scenario: Role changed
+
+- **WHEN** X changes Y's share of F from viewer to editor
 - **THEN** no notification is created
+
+#### Scenario: Joins later
+
+- **WHEN** an account joins the household after F was shared with it
+- **THEN** it has no notification about that share
 
 #### Scenario: Redelivered event
 

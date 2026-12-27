@@ -47,6 +47,38 @@ final class HouseholdMembersClient {
   Future<List<FormerHouseholdMember>> listFormerMembers() =>
       _api.listFormerHouseholdMembersAll().toList();
 
+  /// The household's unused, unexpired and unrevoked invitations, newest first. Their links are
+  /// never read. Needs the right to manage members.
+  Future<List<PendingInvitation>> listInvitations() =>
+      _client(httpClient)
+          .pages(
+            '/api/v1/household/invitations',
+            item: (json) {
+              if (json case {
+                'id': final String id,
+                'role': final String role,
+                'expires_at': final String expires,
+                'uses': final int uses,
+                'max_uses': final int maxUses,
+              }) {
+                return (
+                  id: id,
+                  role: role,
+                  expiresAt: DateTime.parse(expires),
+                  uses: uses,
+                  maxUses: maxUses,
+                );
+              }
+              throw const FormatException('Unexpected invitation');
+            },
+          )
+          .toList();
+
+  /// Ends an invitation's link. The server also answers this for a used or revoked invitation,
+  /// so it does not prove that nobody joined.
+  Future<void> revokeInvitation(String id) => _client(httpClient)
+      .delete<void>('/api/v1/household/invitations/${Uri.encodeComponent(id)}');
+
   /// Starts one single-use member invitation. Reuse it for retries.
   MemberInvitation inviteMember({DateTime Function()? now}) =>
       MemberInvitation._(this, now ?? DateTime.now);
@@ -63,6 +95,15 @@ final class HouseholdMembersClient {
     ),
   );
 }
+
+/// An invitation that can still be accepted.
+typedef PendingInvitation = ({
+  String id,
+  String role,
+  DateTime expiresAt,
+  int uses,
+  int maxUses,
+});
 
 /// A confirmed member invitation bound to its original household and retry key.
 final class MemberInvitation {

@@ -796,7 +796,7 @@ void main() {
     expect(find.text(gone), findsOneWidget);
   });
 
-  testWidgets('leaving_loses_nothing_while_the_household_still_covers', (
+  testWidgets('leaving_an_album_for_everyone_counts_what_others_lose', (
     tester,
   ) async {
     home.subjects = [
@@ -808,8 +808,8 @@ void main() {
     await leave(tester);
     expect(
       find.text(
-        'Leave “Hillside”? It is also shared with everyone in the household, '
-        'so you will still see it.',
+        '$gone Others will no longer see the photo you added, until the '
+        'album is shared with you again.',
       ),
       findsOneWidget,
     );
