@@ -327,6 +327,17 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/files/v1/files/0190aa00-0000-7000-8000-000000000001/thumbnail" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Pairing lists and transfer checks both require authentication.
+for suffix in "" "/0190aa00-0000-7000-8000-000000000002"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings$suffix" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# Only a signed-in user can report a Mac pairing.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'content-type: application/json' -d '{"kind":"check"}' \
+  "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/contact" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Copying a node requires an authenticated household principal.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'content-type: application/json' -H 'idempotency-key: "verify-copy"' \

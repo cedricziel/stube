@@ -4602,6 +4602,115 @@ class SummaryDto {
   };
 }
 
+class SyncPairing {
+  const SyncPairing({
+    required this.label,
+    required this.pairingId,
+    required this.receivedAt,
+    required this.stale,
+    required this.state,
+  });
+
+  factory SyncPairing.fromJson(Map<String, dynamic> json) => SyncPairing(
+    label: json['label'] as String,
+    pairingId: json['pairing_id'] as String,
+    receivedAt: json['received_at'] as String,
+    stale: json['stale'] as bool,
+    state: json['state'] as String,
+  );
+
+  final String label;
+  final String pairingId;
+  final String receivedAt;
+  final bool stale;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'pairing_id': pairingId,
+    'received_at': receivedAt,
+    'stale': stale,
+    'state': state,
+  };
+}
+
+sealed class SyncPairingContact {
+  const SyncPairingContact();
+
+  factory SyncPairingContact.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw FormatException('Expected an object of SyncPairingContact');
+    }
+    final tag = json['kind'];
+    return switch (tag) {
+      'register' => SyncPairingContactRegister.fromJson(json),
+      'check' => SyncPairingContactCheck.fromJson(json),
+      'stopped' => SyncPairingContactStopped.fromJson(json),
+      _ => throw FormatException('Unknown SyncPairingContact kind $tag'),
+    };
+  }
+
+  /// The discriminant of this variant.
+  String get kind;
+
+  Map<String, dynamic> toJson();
+}
+
+final class SyncPairingContactRegister extends SyncPairingContact {
+  const SyncPairingContactRegister({required this.label});
+
+  factory SyncPairingContactRegister.fromJson(Map<String, dynamic> json) =>
+      SyncPairingContactRegister(label: json['label'] as String);
+
+  final String label;
+
+  @override
+  String get kind => 'register';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'register', 'label': label};
+}
+
+final class SyncPairingContactCheck extends SyncPairingContact {
+  const SyncPairingContactCheck();
+
+  factory SyncPairingContactCheck.fromJson(Map<String, dynamic> json) =>
+      const SyncPairingContactCheck();
+
+  @override
+  String get kind => 'check';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'check'};
+}
+
+final class SyncPairingContactStopped extends SyncPairingContact {
+  const SyncPairingContactStopped();
+
+  factory SyncPairingContactStopped.fromJson(Map<String, dynamic> json) =>
+      const SyncPairingContactStopped();
+
+  @override
+  String get kind => 'stopped';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'stopped'};
+}
+
+class SyncPairings {
+  const SyncPairings({required this.items});
+
+  factory SyncPairings.fromJson(Map<String, dynamic> json) => SyncPairings(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => SyncPairing.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<SyncPairing> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// One synchronized lyric line.
 class SyncedLyric {
   const SyncedLyric({required this.startMs, required this.text});

@@ -100,6 +100,21 @@ fn spec(action: &str, title: &str, exposure: Exposure) -> ToolSpec {
     tool
 }
 
+fn disconnect_spec() -> ToolSpec {
+    ToolSpec::builder("disconnect", "Disconnect device", "Keep local copies")
+        .input_schema(json!({
+            "type": "object",
+            "properties": {"folder": {"type": "string"}, "pairing": {"type": "string"}},
+            "required": ["folder", "pairing"],
+            "additionalProperties": false
+        }))
+        .output_schema(json!({"type": "object"}))
+        .annotations(ToolAnnotations::new(false, true, true, false))
+        .always_confirm()
+        .build()
+        .unwrap()
+}
+
 struct Harness {
     test_db: TestDb,
     app: axum::Router,
@@ -177,7 +192,11 @@ fn seen(id: &str, title: &str) -> ObjectSummary {
 
 fn approval(unattended_writes: bool) -> Approval {
     Approval {
-        tool_snapshot: vec!["demo_delete".to_owned(), "demo_publish".to_owned()],
+        tool_snapshot: vec![
+            "demo_delete".to_owned(),
+            "demo_publish".to_owned(),
+            "demo_disconnect".to_owned(),
+        ],
         scopes: vec!["demo:write".to_owned()],
         unattended_writes,
         version: 1,
@@ -230,6 +249,7 @@ impl Harness {
             &McpConfig::default(),
             ORIGIN,
             Arc::new(Catalog::new([
+                ("demo_disconnect".to_owned(), disconnect_spec()),
                 (
                     "demo_delete".to_owned(),
                     spec("delete", "Delete item", Exposure::DeletesData),
@@ -268,6 +288,15 @@ impl Harness {
             role: Some(Role::Member),
             capabilities: json!({"elicitation": {}}),
             answer: None,
+        }
+    }
+
+    fn disconnect(&self, folder: &str, pairing: &str) -> Call<'static> {
+        Call {
+            tool: "demo_disconnect",
+            args: json!({"folder": folder, "pairing": pairing}),
+            unattended: true,
+            ..self.delete()
         }
     }
 
@@ -667,6 +696,83 @@ async fn message_falls_back_to_the_id() {
             format!("Delete item: {kind} {id}")
         );
     }
+}
+
+const FOLDER: &str = "stube:demo:folder:0190aa00-0000-7000-8000-000000000001";
+const PAIRING: &str = "stube:demo:pairing:0190aa00-0000-7000-8000-000000000002";
+
+#[tokio::test]
+async fn mandatory_tool_refuses_unattended() {
+    let harness = Harness::new().await;
+    let refused = harness
+        .send(Call {
+            capabilities: json!({}),
+            ..harness.disconnect(FOLDER, PAIRING)
+        })
+        .await;
+    let error = problem(&refused);
+    assert_eq!(error["type"], "urn:stube:problem:mcp:confirmation-required");
+    assert_eq!(error["status"], 403);
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("It needs an app that can ask.")
+    );
+    assert_eq!(harness.runs(), 0);
+
+    let token = state(&harness.send(harness.disconnect(FOLDER, PAIRING)).await);
+    let result = harness
+        .send(Call {
+            answer: Some((&token, accept())),
+            ..harness.disconnect(FOLDER, PAIRING)
+        })
+        .await;
+    assert_eq!(result["structuredContent"], json!({"done": true}));
+    assert_eq!(harness.runs(), 1);
+}
+
+#[tokio::test]
+async fn two_pairing_prompts_differ() {
+    const OTHER: &str = "stube:demo:pairing:0190aa00-0000-7000-8000-000000000003";
+    const SECOND: &str = "stube:demo:folder:0190aa00-0000-7000-8000-000000000004";
+    let harness = Harness::new().await;
+    *harness.seen.0.lock().unwrap() = None;
+    for (folder, pairing) in [(FOLDER, OTHER), (SECOND, PAIRING)] {
+        let first = harness.send(harness.disconnect(FOLDER, PAIRING)).await;
+        let token = state(&first);
+        let changed = harness
+            .send(Call {
+                answer: Some((&token, accept())),
+                ..harness.disconnect(folder, pairing)
+            })
+            .await;
+        state(&changed);
+        let message = |result: &Value| {
+            result["inputRequests"]["confirm"]["params"]["message"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert!(message(&first).contains(FOLDER) && message(&first).contains(PAIRING));
+        assert!(message(&changed).contains(folder) && message(&changed).contains(pairing));
+        assert_ne!(message(&first), message(&changed));
+        assert_eq!(harness.runs(), 0);
+    }
+}
+
+#[test]
+fn mandatory_tool_preserves_existing_defaults() {
+    let builder = ToolSpec::builder("edit", "Edit", "Edit item")
+        .input_schema(json!({"type": "object"}))
+        .output_schema(json!({"type": "object"}))
+        .annotations(ToolAnnotations::new(false, false, true, false));
+    let ordinary = builder.clone().build().unwrap();
+    assert!(!stube_mcp::confirm::needs_confirmation(&ordinary));
+    let mandatory = builder.always_confirm().build().unwrap();
+    assert!(stube_mcp::confirm::needs_confirmation(&mandatory));
+    assert_eq!(mandatory.exposure, Exposure::Internal);
+    assert_eq!(mandatory.annotations, ordinary.annotations);
 }
 
 #[tokio::test]

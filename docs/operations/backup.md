@@ -2,7 +2,8 @@
 
 Use a server image built from this revision for all commands. Run them in
 `deploy/compose` on a host with Docker Compose. This procedure covers the
-standard local blob store. It does not back up an S3 backend.
+standard local blob store. It does not back up an S3 backend. Host commands such
+as `findmnt` and `sudo install` are written for a Linux host.
 
 ## Prepare a separate copy
 
@@ -53,6 +54,8 @@ standard local blob store. It does not back up an S3 backend.
    copies logs --tail 20 backup
    ```
 
+The first copy starts at once and takes seconds for a small library; run
+`copies logs` again if it is not there yet.
 Look for **verified scheduled backup** and a path. Confirm the same directory
 exists on the other device. Substitute its name for SET below. A directory
 without a complete manifest is unusable. Both manual and scheduled runs check file hashes and
@@ -61,6 +64,10 @@ archive readability before publishing the manifest. Only a separate restore prov
 ```sh
 copies exec -T backup stube backup verify /backups/scheduled/SET
 ```
+
+On success it prints only the set's path and exits with status 0.
+Before you unmount or unplug the drive, stop the scheduler with
+`copies stop backup`. After you reconnect it, run `copies up -d --no-deps backup`.
 
 For an immediate
 additional set run `copies exec -T backup stube backup create --with-blobs`.
@@ -121,8 +128,19 @@ and redo those changes before you let others in.
    public origin, tested image and backup path, and mount the saved sets.
    Leave optional profiles off. Set `STUBE_DB_VOLUME_NAME` to a new unused
    name. Start only PostgreSQL, then provision the application login.
+
+   Set the other values as in the saved `.env`, including `STUBE_PORT` if the
+   public origin contains a port, except three for now: leave
+   `COMPOSE_PROFILES` empty and leave out the `COMPOSE_FILE` line, so that no
+   scheduler starts, and keep `STUBE_BIND` at `127.0.0.1`, so that the port is
+   not open to your network. The container user (UID/GID 10001 by default)
+   must be able to read the set, or verify and restore refuse it. Moving the
+   drive keeps the owners. If you copy the set instead, use `sudo cp -a`, or
+   afterwards run `sudo chown -R 10001:10001 /mnt/offsite/stube`.
 2. Run deep verification and restore with the separate offline key. Replace
    SET with the verified directory name, or replace the whole `scheduled/SET` suffix with `manual/SET` for a manual copy.
+   Set names are timestamps, newest last: `sudo ls /mnt/offsite/stube/scheduled`.
+   `verify` and `restore` each print the set's path and exit with status 0 on success.
 
    ```sh
    docker compose up -d --wait db
@@ -140,7 +158,9 @@ and redo those changes before you let others in.
    A restore that failed after it loaded the database, placed files or wrote the
    key cannot simply be run again. The next try says that this server already
    holds data; your saved key is not the problem. The backup set is untouched:
-   restore only reads it, through a read-only mount.
+   restore only reads it, through a read-only mount. If the server is still
+   running, restore refuses earlier, tells you to stop Stube and its workers, and
+   changes nothing.
 
    To start over with empty volumes, run this in `deploy/compose` **on the
    replacement host only, never on the host that holds your live data**:
@@ -154,10 +174,58 @@ and redo those changes before you let others in.
    backup directory is a host directory, not a volume, so it stays. Then repeat
    the commands above from `docker compose up -d --wait db`. Do not delete
    anything in the backup directory, and keep your offline master key.
-3. Only after successful restore, run `docker compose up -d --wait`. Sign in as
+3. A restore brings back access that you ended after the backup. Before you
+   start the server, make sure that only your own device can reach it: if a
+   reverse proxy or DNS name leads to this host, block everyone else there. Keep
+   it that way until you have finished the first list below.
+
+   Only after successful restore, run `docker compose up -d --wait`. Sign in as
    each person. Compare downloaded bytes with your originals, check the album
    contents and shared file, and confirm the private document remains hidden.
    Record the date and set you restored separately from the last backup time.
+
+   Web sign-ins that were live at the backup work again unless they have
+   expired, even ones signed out later; newer ones do not. Apps may ask you to
+   sign in again. Removed members, ended shares, lowered roles, revoked
+   invitations, and changed passwords and passkeys are as they were at the
+   backup.
+
+   Before you let others in:
+
+   - For yourself, open **Settings → Sessions and devices** on the web and choose
+     **Sign out everywhere**.
+   - For each other person, choose **Sign out** under **Admin → Members**. An
+     owner can do this for everyone else, an admin only for members and guests.
+     It covers that household only.
+   - In both dialogs, tick the box that also revokes app passwords and access
+     tokens if any were deleted after the backup: those work again too.
+   - Remove members, end shares, lower roles and revoke invitations again.
+
+   If someone changed a password because another person knew it, have them
+   change it again from your device first. Then let the others in: set
+   `STUBE_BIND` back to its saved value, run `docker compose up -d --wait` and
+   remove the block in the proxy. Ask each person to choose **Sign out
+   everywhere** and to change passwords or remove passkeys again where they had
+   done so.
+
+4. Turn backups back on. Nothing backs up the replacement until you do. Set up
+   the marked destination as in step 4 of [Prepare a separate
+   copy](#prepare-a-separate-copy); the same drive works. Define `copies` and
+   run `copies up -d --no-deps backup` as in step 6 there. On the same destination
+   a recent scheduled set, such as the one you restored from, counts: the
+   scheduler makes no copy and logs nothing until that set is as old as the
+   schedule, 24 hours by default. So take one now. The command prints a path under
+   `manual`. On a new destination the scheduler starts a copy at once instead, so
+   wait for that one. On the old destination its later runs remove old scheduled
+   sets beyond `STUBE_BACKUP_KEEP`, including the old server's: copy elsewhere any
+   set you want to keep.
+
+   ```sh
+   copies exec -T backup stube backup create --with-blobs
+   ```
+
+   Then put `COMPOSE_FILE` and `COMPOSE_PROFILES` back as in the saved `.env`,
+   so that [updates](#what-an-update-does) make their copy again.
 
 ## Going back to an older version
 
@@ -338,6 +406,8 @@ supported PostgreSQL major change.
 Developers can repeat the synthetic local drill from the repository root
 with `bash deploy/tests/recovery.sh` after building the server and Photos
 sandbox, with PostgreSQL tools, pgvector and the server's media tools installed.
+For a drill across two machines, `deploy/tests/replacement_drill.py` creates the
+household on the first and checks it on the second; its header says how.
 CI runs it in the release's PostgreSQL image through
 `deploy/tests/recovery_ci.sh`, which says how to do the same.
 

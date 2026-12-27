@@ -121,6 +121,16 @@ returns the assigned name. Keep the same `idempotency_key` for retries.
 Omitting the policy means `fail`. Keep `private_home_only` on `fail` and
 exclude `replace` from both the tool schema and its input type.
 
+### Requiring confirmation for each MCP call
+
+Use `ToolSpecBuilder::always_confirm()` (module contract 1.22) when a person
+must approve the exact arguments even after allowing unattended writes.
+Stube refuses the call if the client cannot ask. Keep annotations and
+exposure accurate. Supply each target as a separate required scalar global
+ID so the prompt identifies every target even if names cannot be resolved.
+Test a changed target with the previous answer and check that the host
+asks again before dispatch. The service still checks live access.
+
 ### Retrying MCP writes
 
 Opt in with `ToolSpecBuilder::transactional_replay()` only when the mutation
@@ -146,6 +156,24 @@ guests. Keep the token scope check separate and reauthorize before replay.
 Calendar discovery uses the same member check for GET /events and
 `calendar_list_events`. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP.
+
+### Mac pairing observations
+
+Files POST `/folders/{id}/sync-pairings/{pairing}/contact` has a documented
+`ParityExemption` as a client observation. Only a user bearer can register,
+check in or acknowledge local disconnect. Keep agents out of contact and
+recheck live managed Home ownership, membership, view and edit before replay.
+Accept only a UUIDv7 and fixed presets. Late registration must preserve the
+original label and any stop. A 204 acknowledges receipt and grants no transfer.
+
+GET `/folders/{id}/sync-pairings` returns the owner’s `items` for a live managed
+Home folder. GET `/{pairing}` under it returns one row and also checks live edit
+permission. A stopped pairing is still a 200: a client may transfer only while
+`state` is `reported`, and must block on any other or unknown value and on any
+error. Keep both reads `no-store`. Use local UUIDs for REST and global Files
+IDs for `files_sync_pairings` (`id` and optional `pairing`). The tool always
+returns `items` with global pairing IDs. A missing target is a 404. Treat
+`received_at` as contact time and mark contacts stale at two minutes.
 
 ### Phone backup reports
 
