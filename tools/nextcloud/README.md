@@ -37,7 +37,8 @@ creates a new folder and compares each uploaded file with its BLAKE3 digest
 in Files. The receipt covers the entries observed during this copy. It cannot
 certify hidden remote entries or later changes. Keep both versions.
 
-Choose **Stop** to pause. Use **Retry copy** after a disconnection. To resume
+Open **Progress by item** to see where each file stands, and **Excluded** for
+what was left out. Choose **Stop** to pause. Use **Retry copy** after a disconnection. To resume
 after closing Files, use the same private browser profile, Stube account and
 household. Pick the original folder, enter the same destination, select
 **Copy to private Home**, then **Resume copy**. Files compares the listing and

@@ -282,7 +282,7 @@ extension MainFlutterWindow {
       let panel = NSSavePanel()
       panel.allowedContentTypes = [.zip]
       panel.message = "Choose a new ZIP filename. Hub keeps existing files."
-      panel.nameFieldStringValue = "Photos.zip"
+      panel.nameFieldStringValue = URL(fileURLWithPath: path).lastPathComponent
       panel.canCreateDirectories = true
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let destination = panel.url else {

@@ -23,6 +23,7 @@
     Toolbar,
   } from "@stube/ui";
   import { onDestroy, tick, untrack } from "svelte";
+  import { createPreviews } from "./previews.ts";
   import { MediaQuery } from "svelte/reactivity";
   import {
     DEFAULT_SETTINGS,
@@ -512,6 +513,10 @@
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
   let shared = $state.raw<SharedColumnState>(NOTHING_SHARED);
+  const previews = untrack(() => createPreviews(ctx.api));
+  onDestroy(() => {
+    previews.destroy();
+  });
   const sharedColumn = untrack(
     () =>
       new SharedColumn(ctx, (state) => {
@@ -1619,8 +1624,14 @@
     <header class="bar" hidden={searching !== null}>
       <div class="location">
         {#if canGoBack}
+          <!-- The app's bar has its own Back, so here the way to the parent says where it goes. -->
+          {@const up = !details && typeof ctx.objects.save === "function"}
           <span class="back">
-            <IconButton label="Back" icon="chevron-left" onclick={back} />
+            <IconButton
+              label={up ? "Up a folder" : "Back"}
+              icon={up ? "chevron-up" : "chevron-left"}
+              onclick={back}
+            />
           </span>
         {/if}
         <div class="trail">
@@ -1770,6 +1781,7 @@
         {/if}
         <Items
           {...viewOnly ? { emptyHint: "" } : {}}
+          {previews}
           sharing={shared.column ? shared.rows : undefined}
           onvisible={(visible: readonly string[], order: readonly string[]) => {
             sharedColumn.need(visible, order);

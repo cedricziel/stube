@@ -3,9 +3,9 @@ import { expect, it } from "vitest";
 import { SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost } from "./files-host.ts";
 
-// Deflated ZIP with a single Holiday/One.txt containing "abc".
+// Deflated ZIP with Holiday/One.txt containing "abc" and a name Files refuses, "Holiday/ Two.txt".
 const archive = Buffer.from(
-  "UEsDBBQAAAAIAAAAIVrCQSQ1BQAAAAMAAAAPAAAASG9saWRheS9PbmUudHh0S0xKBgBQSwECFAMUAAAACAAAACFawkEkNQUAAAADAAAADwAAAAAAAAAAAAAAgAEAAAAASG9saWRheS9PbmUudHh0UEsFBgAAAAABAAEAPQAAADIAAAAAAA==",
+  "UEsDBBQAAAAIAAAAIQDCQSQ1BQAAAAMAAAAPAAAASG9saWRheS9PbmUudHh0S0xKBgBQSwMEFAAAAAgAAAAhAIspkH0EAAAAAgAAABAAAABIb2xpZGF5LyBUd28udHh0S0kFAFBLAQIUAxQAAAAIAAAAIQDCQSQ1BQAAAAMAAAAPAAAAAAAAAAAAAACAAQAAAABIb2xpZGF5L09uZS50eHRQSwECFAMUAAAACAAAACEAiymQfQQAAAACAAAAEAAAAAAAAAAAAAAAgAEyAAAASG9saWRheS8gVHdvLnR4dFBLBQYAAAAAAgACAHsAAABkAAAAAAA=",
   "base64",
 );
 
@@ -92,6 +92,16 @@ it("copies a local ZIP inside the verified Files host", async () => {
     expect(server.requests.some((r) => r.method === "POST" && r.path !== "/api/v1/authz/check")).toBe(false);
     await button("Copy to private Home").tap();
     await button("Retry copy").waitFor();
+    // A large folder has hundreds of rows: folded, they leave Stop and Retry in view.
+    const row = page.getByRole("listitem").filter({ hasText: "One.txt" });
+    expect(await row.isVisible()).toBe(false);
+    await page.getByText("Progress by item").tap();
+    await row.waitFor();
+    // What was left out has its own name, not a place at the end of those rows.
+    const excluded = page.getByText("Two.txt — unsupported name or depth");
+    expect(await excluded.isVisible()).toBe(false);
+    await page.getByText("Excluded (1)", { exact: true }).last().tap();
+    await excluded.waitFor();
     await page.reload();
     await select();
     await button("Copy to private Home").tap();

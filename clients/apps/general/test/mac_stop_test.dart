@@ -568,6 +568,36 @@ void main() {
     expect(native, isNull);
   });
 
+  test(
+    'a reported folder that returns marked stops without a report',
+    () async {
+      await enroll();
+      final marked = native!;
+      stops().begin(marked);
+      await restart();
+      native = marked;
+      contacts.clear();
+      final again = stops().begin(marked)!;
+      await stops().preserve(marked, again, active: () => true);
+      await stops().detach(marked, again);
+      expect(native, isNull);
+      await enrollment().acknowledge(again, (_) async => fail('sent twice'));
+    },
+  );
+
+  test('a stop needs the exact folder and pairing of its record', () async {
+    await enroll();
+    for (final (key, value) in [
+      ('identity', '1:9'),
+      ('folder', '$folder-other'),
+      ('pairing', '019b0000-0000-7000-8000-000000abc123'),
+    ]) {
+      expect(stops().begin({...native!, key: value}), isNull);
+      expect(enrollment().stopping().pending, isEmpty, reason: key);
+    }
+    expect(stops().begin(native!), isNotNull);
+  });
+
   test('acknowledgement needs a finished, registered disconnect', () async {
     await enroll();
     final stopping = stops().begin(native!)!;

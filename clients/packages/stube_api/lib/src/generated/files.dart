@@ -82,6 +82,10 @@ class FilesApi {
         decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
       );
 
+  /// fileThumbnail
+  Future<void> fileThumbnail({required String id}) =>
+      _client.get<void>('/api/files/v1/files/${id}/thumbnail');
+
   /// getFolderSyncReport
   Future<FolderSyncReport> getFolderSyncReport({required String id}) =>
       _client.get<FolderSyncReport>(

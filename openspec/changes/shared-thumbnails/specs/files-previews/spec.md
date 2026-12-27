@@ -32,7 +32,7 @@ The route SHALL answer `404` `urn:stube:problem:files:no-preview` for a type wit
 
 ### Requirement: The web asks gently
 
-The web client SHALL have at most 12 pictures waiting for a preview, top of the view first, ask again only after `Retry-After`, and pause previews on `429` without showing an error.
+The web client SHALL have at most 12 pictures waiting for a preview, top of the view first, ask again only after `Retry-After`, and pause previews on `429` without showing an error. Only `404` and `507` are final for a picture. Any other failure, a lost connection included, SHALL pause previews for 30 seconds, or for `Retry-After` when named, and a picture SHALL be tried at most 3 times while it stays in view.
 
 #### Scenario: A screen of new pictures
 
@@ -43,6 +43,11 @@ The web client SHALL have at most 12 pictures waiting for a preview, top of the 
 
 - **WHEN** a preview request answers `429`
 - **THEN** previews pause for `Retry-After`, the icons stay and no error is shown
+
+#### Scenario: A request fails
+
+- **WHEN** a preview request fails on a dropped connection or a server error, and the next one succeeds
+- **THEN** the picture is shown without reopening Files
 
 ### Requirement: Pictures in the web list and grid
 

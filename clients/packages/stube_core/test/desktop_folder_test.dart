@@ -10,6 +10,8 @@ import 'package:test/test.dart';
 const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
 
+const pairing = '019b0000-0000-7000-8000-000000abc123';
+
 void main() {
   group('every file request asks for permission', () {
     late List<String> sent;
@@ -83,6 +85,58 @@ void main() {
       await expectLater(sending, throwsA(isA<http.RequestAbortedException>()));
       expect(sent, isEmpty);
     });
+
+    for (final (status, row, expected) in [
+      (
+        200,
+        {'pairing_id': pairing, 'state': 'reported'},
+        PairingState.reported,
+      ),
+      (
+        200,
+        {'pairing_id': pairing, 'state': 'stop_requested'},
+        PairingState.stopRequested,
+      ),
+      (200, {'pairing_id': pairing, 'state': 'paused'}, PairingState.unknown),
+      (200, {'pairing_id': pairing, 'state': 'stopped'}, PairingState.stopped),
+      (200, {'pairing_id': 'other', 'state': 'reported'}, PairingState.unknown),
+      (404, <String, String>{}, PairingState.unknown),
+      (503, <String, String>{}, PairingState.unknown),
+    ]) {
+      test('pairing state is $expected for $status $row', () async {
+        final source = DesktopFolder(
+          baseUrl: Uri.https('example.org'),
+          httpClient: MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'label': 'work',
+                'received_at': '2026-12-27T12:00:00Z',
+                'stale': false,
+                ...row,
+              }),
+              status,
+            ),
+          ),
+          isCurrent: () => true,
+        );
+        expect(await source.pairingState(folder, pairing), expected);
+      });
+    }
+
+    for (final (status, body) in [
+      (404, '{}'),
+      (200, '{}'),
+      (200, '{"items":[{"pairing_id":"short"}]}'),
+    ]) {
+      test('a listing of $status $body does not offer pairing', () async {
+        final source = DesktopFolder(
+          baseUrl: Uri.https('example.org'),
+          httpClient: MockClient((_) async => http.Response(body, status)),
+          isCurrent: () => true,
+        );
+        await expectLater(source.pairings(folder), throwsA(anything));
+      });
+    }
 
     test('a household change during the check wins', () async {
       await expectLater(

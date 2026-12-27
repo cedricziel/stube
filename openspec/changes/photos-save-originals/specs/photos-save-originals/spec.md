@@ -61,3 +61,16 @@ Hub on macOS SHALL offer the same confirmed album and 2–500 item Library expor
 #### Scenario: The signed installer lacks permission to save
 - **WHEN** the release lane inspects the signed Hub app inside the exported Mac installer containing this panel
 - **THEN** it rejects a missing or false `com.apple.security.files.user-selected.read-write` entitlement before upload and retains the sandbox, network client, identity and debugger checks
+
+### Requirement: Each export has its own name
+
+Every ZIP the app offers, to Files on iPhone and iPad or to the save panel on Mac, SHALL be named after the album, or "Photos" for a selection, followed by the phone's local date and time, so that saving one export does not replace an earlier one. The title SHALL be cleared of path separators, control characters, names Windows reserves and a leading dot, and cut between characters to fit a file system; a title with nothing left SHALL give "Photos".
+
+#### Scenario: Two exports to the same folder
+- **WHEN** a person saves an album and later saves it again to the same folder
+- **THEN** the two ZIPs have different names, such as `Hillside 2026-12-27 15.12.40.zip`
+
+#### Scenario: A title that cannot be a file name
+- **WHEN** an album is titled `../..` or `CON`
+- **THEN** its ZIP is named `Photos` with the date and time
+

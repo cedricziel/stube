@@ -210,7 +210,7 @@ On iPhone or iPad in Stube Photos or **Hub → Photos**, choose what to save.
 - **Selected items.** In Library, tap **Select**, choose 2–500 photos or videos, then tap **Save ZIP to Files**. You can select across months. For a single item, open it and use its copy actions.
 - **An album.** Open a nonempty album and choose **More actions → Save ZIP to Files**. This saves the whole album, even when you are looking at favourites.
 
-Originals can include location data. Choose **Prepare ZIP**, then pick a folder in Files and save `Photos.zip`. You can cancel during the download or in Files. If saving fails, check your album access, connection and free space before trying again.
+Originals can include location data. Choose **Prepare ZIP**, then pick a folder in Files and save it. Each export has its own name, with the phone's date and time: `Hillside 2026-12-27 15.12.40.zip` for an album, `Photos 2026-12-27 15.12.40.zip` for a selection. You can cancel during the download or in Files. If saving fails, check your album access, connection and free space before trying again.
 
 On Mac, open **Hub → Photos**. Select 2–500 items in Library and choose **Save ZIP…**, or open an album and choose **More actions → Save ZIP…**. Check the location warning, choose **Prepare ZIP**, then choose a new ZIP filename in the Mac save panel. Hub leaves existing files in place. Cancelling leaves the destination unchanged.
 

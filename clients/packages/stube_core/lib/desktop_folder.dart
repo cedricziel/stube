@@ -118,6 +118,34 @@ final class TransferBlocked implements Exception {
   const TransferBlocked();
 }
 
+/// What the server holds for one pairing. Only [reported] permits a transfer.
+enum PairingState {
+  /// Syncing.
+  reported,
+
+  /// Another device asked this Mac to stop.
+  stopRequested,
+
+  /// This Mac confirmed that it disconnected.
+  stopped,
+
+  /// No answer, another pairing or a state this version does not know.
+  unknown;
+
+  static PairingState _parse(String state) => switch (state) {
+    'reported' => reported,
+    'stop_requested' => stopRequested,
+    'stopped' => stopped,
+    _ => unknown,
+  };
+}
+
+/// One of the member's Macs that reported for a folder. [label] is its preset.
+typedef ReportedPairing = ({String id, String label, PairingState state});
+
+/// Short display code from the random tail, never used to address requests.
+String pairingCode(String id) => id.substring(30).toUpperCase();
+
 /// Counts from one receive-only pass. No local edit is sent to Files.
 typedef CopyResult = ({
   int verified,
@@ -372,16 +400,37 @@ final class DesktopFolder {
   Future<void> pairingSeen(String folder, String pairing) =>
       _contact(folder, pairing, const SyncPairingContactCheck());
 
-  /// Whether the server still lets [pairing] transfer, read fresh each time.
-  /// Any other state, another pairing or a failed read means no.
-  Future<bool> pairingReported(String folder, String pairing) async {
-    if (!_active() || !_folderId.hasMatch(folder)) return false;
+  /// The member's Macs that reported for [folder]. Throws when the server has
+  /// no pairing support, so an answer proves that it does.
+  Future<List<ReportedPairing>> pairings(String folder) async {
+    _check();
+    if (!_folderId.hasMatch(folder)) throw const FormatException('Folder');
+    final answer = await FilesApi(_client)
+        .listSyncPairings(id: folder.split(':').last);
+    _check();
+    return [
+      for (final row in answer.items)
+        row.pairingId.length == 36
+            ? (
+                id: row.pairingId,
+                label: row.label,
+                state: PairingState._parse(row.state),
+              )
+            : throw const FormatException('Pairing'),
+    ];
+  }
+
+  /// The state the server holds for exactly [pairing], read fresh each time.
+  Future<PairingState> pairingState(String folder, String pairing) async {
+    if (!_active() || !_folderId.hasMatch(folder)) return PairingState.unknown;
     try {
       final row = await FilesApi(_client)
           .getSyncPairing(id: folder.split(':').last, pairing: pairing);
-      return _active() && row.pairingId == pairing && row.state == 'reported';
+      return _active() && row.pairingId == pairing
+          ? PairingState._parse(row.state)
+          : PairingState.unknown;
     } on Object {
-      return false;
+      return PairingState.unknown;
     }
   }
 

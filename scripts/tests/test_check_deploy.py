@@ -325,6 +325,16 @@ class ComposeTest(unittest.TestCase):
         self.assertNotRegex(text.lower(), r"password[^_\"]*\"?\s*:\s*\"[^/\"]")
         self.assertNotRegex(text, r"postgres://[^\s\"]*:[^\s\"]*@")
 
+    def test_agent_access_is_off_until_env_turns_it_on(self) -> None:
+        def setting(config: dict) -> str | None:
+            return config["services"]["stube"]["environment"].get("STUBE_MCP__ENABLED")
+
+        self.assertEqual(setting(self.config), "false")
+        enabled = check_deploy.render_compose(
+            {"STUBE_SERVER__PUBLIC_URL": PUBLIC_URL, "STUBE_MCP__ENABLED": "true"}
+        )
+        self.assertEqual(setting(enabled), "true")
+
     def test_published_port_binds_loopback_by_default(self) -> None:
         self.assertEqual([port["host_ip"] for port in self.config["services"]["stube"]["ports"]], ["127.0.0.1"])
 

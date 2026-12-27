@@ -25,7 +25,7 @@ A person looking for a picture in Files sees a row of identical image icons and 
 
 | Method | Path | MCP |
 | ------ | ---- | --- |
-| GET | `/api/files/v1/files/{id}/thumbnail?v=<content version>` | none, with a `ParityExemption`: a small picture for a screen. An agent reads the file with `files_read`. |
+| GET | `/api/files/v1/files/{id}/thumbnail?v=<content version>` | none: a small picture for a screen, while an agent reads the file with `files_read`. The exemption is written in the route's module documentation, because a `ParityExemption` can only name a tool. |
 
 The route follows HTTP semantics (RFC 9110: `ETag`, `304`, `Retry-After`) and RFC 9457 problems. No standard covers preview images as such; Nextcloud's preview API is a vendor dialect and is left out.
 

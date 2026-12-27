@@ -35,6 +35,7 @@
             ? "active"
             : item.state,
         error: item.error,
+        retryable: item.retryable,
       }),
     ),
   );

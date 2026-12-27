@@ -6,7 +6,7 @@ rust-check:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
-	cargo test --workspace --locked
+	cargo test --workspace --locked --no-fail-fast
 
 # Unused dependencies (CI runs this in its own job; needs `cargo install cargo-machete`).
 machete:

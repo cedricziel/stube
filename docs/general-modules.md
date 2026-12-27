@@ -54,7 +54,7 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
-After you open a folder or a file, the back arrow at the top of Hub returns to the previous view.
+After you open a folder or a file, the back arrow at the top of Hub returns to the previous view. To go to the parent folder instead, tap **Up a folder** beside the folder name.
 
 To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
 
@@ -340,6 +340,10 @@ In Hub, go to **Settings → Offline folder**. Choose a folder directly in Files
 When Hub is in front, it checks the paired folder on launch, when you return to Hub and when the Mac regains a network connection. You can stay in another Hub screen. Checks pause while you review an edit. Hub never sends your edits automatically. If only the server was offline, choose **Check now** when it returns.
 
 Choose **Check now** to receive missing documents up to 16 MiB. Hub skips subfolders. When only Files changed, Hub updates your unchanged copy and keeps the previous file in a separate **Recovery-** folder in Hub’s Documents. Choose **Open recovery copies** to find earlier versions and any edits saved during an update. Each update keeps a separate copy until you remove it. If both sides changed before the check, Hub leaves your edited file untouched. New files stay local. Save them separately before removing Hub. To end the pairing, note the folder location in Finder and choose **Stop and keep files**. This works even if Files denies access. Hub saves interrupted sends in separate **Unsent-** folders in Hub’s Documents before disconnecting or sending a newer edit.
+
+To stop this folder later without going to the Mac, choose **Stop from another device** in **Offline folder**. Hub checks that your server supports it, then asks which Mac this is. Choose **Home Mac**, **Work Mac**, **Travel Mac**, **Shared Mac** or **Other Mac**, then **Allow remote stop**. Your server stores that choice, a random code and when this Mac last checked, never the name of your computer. Until you do this, the folder can only be stopped on the Mac itself.
+
+After you allow it, Hub asks your server before every transfer. If the server does not confirm this Mac, syncing waits, your files stay where they are and **Stop and keep files** still works. When another device asks this Mac to stop, Hub does so the next time it checks. It keeps the paired files, saves unsent edits in **Unsent-** folders and disconnects. A Mac that is closed or offline stops when Hub next opens and reaches the server. To sync the folder again, create a new private copy.
 
 Reopen **Offline folder** to see edits since the last check, even without Wi-Fi. **Pending** counts local changes to previously verified documents. **Need review** includes unavailable files and differences with no trusted baseline. Neither count means Hub has uploaded anything.
 

@@ -21,7 +21,16 @@ enum MacLabel {
   shared,
 
   /// Other Mac.
-  other,
+  other;
+
+  /// The words a member sees.
+  String get title => switch (this) {
+    home => 'Home Mac',
+    work => 'Work Mac',
+    travel => 'Travel Mac',
+    shared => 'Shared Mac',
+    other => 'Other Mac',
+  };
 }
 
 /// The last proven step of a stop. A restart resumes at the next one.
@@ -80,8 +89,8 @@ final class MacPairing {
   /// Null until a stop begins.
   final StopStage? stage;
 
-  /// Short display code from the random tail, never used to address requests.
-  String get code => id.substring(30).toUpperCase();
+  /// The code that other devices show for this pairing.
+  String get code => pairingCode(id);
 
   /// Absent once the original registration has been confirmed.
   MacRegistration? get registration => _registered
@@ -89,8 +98,7 @@ final class MacPairing {
       : (folder: binding['folder']!, id: id, label: label, key: _key);
 }
 
-/// Call under MacFolder's per-account and household lock. No product caller
-/// until transfer checks and detach recovery are available.
+/// Call under MacFolder's per-account and household lock.
 final class MacEnrollment {
   /// [scope] is the same account and household digest as the native channel.
   MacEnrollment(Directory storage, this.scope)
@@ -163,8 +171,16 @@ final class MacEnrollment {
   }
 
   /// Preserve the original registration before local recovery or offline detach.
-  MacPairing beginStop(Map<String, String> native) =>
-      _begin(read(native) ?? (throw _blocked()));
+  /// The record alone decides, because opt-in saves it before the native mark
+  /// and a stop can arrive in between.
+  MacPairing beginStop(Map<String, String> native) {
+    final saved = _load(_file(native['name'] ?? (throw _blocked())));
+    if (saved.binding.entries.any((e) => native[e.key] != e.value) ||
+        (native['pairing'] ?? saved.id) != saved.id) {
+      throw _blocked();
+    }
+    return _begin(saved);
+  }
 
   MacPairing _begin(MacPairing saved) {
     if (!saved.stopRequested) _save(saved, stage: StopStage.requested);
@@ -198,6 +214,8 @@ final class MacEnrollment {
     Future<void> Function(String key) send,
   ) async {
     final value = reload(saved);
+    // The folder can return after a crash and be stopped again.
+    if (value.stage == StopStage.acknowledged) return;
     if (value.stage != StopStage.detached || value.registration != null) {
       throw _blocked();
     }

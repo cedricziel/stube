@@ -17,7 +17,7 @@ final class PhotosExport {
   init(source: URL, destination: URL) throws {
     let manager = FileManager.default
     let folder = source.deletingLastPathComponent()
-    guard source.isFileURL, source.lastPathComponent == "Photos.zip",
+    guard source.isFileURL, source.pathExtension == "zip",
       folder.lastPathComponent.hasPrefix("stube-photos-"),
       folder.resolvingSymlinksInPath().deletingLastPathComponent().path
         == manager.temporaryDirectory.resolvingSymlinksInPath().path,
@@ -32,7 +32,7 @@ final class PhotosExport {
     directory = try manager.url(
       for: .itemReplacementDirectory, in: .userDomainMask,
       appropriateFor: destination, create: true)
-    staged = directory.appendingPathComponent("Photos.zip")
+    staged = directory.appendingPathComponent(source.lastPathComponent)
     do {
       try manager.copyItem(at: source, to: staged)
     } catch {
