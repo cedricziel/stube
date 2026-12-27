@@ -370,6 +370,16 @@ class ModuleList {
   final requests = <http.Request>[];
 
   http.Client get client => MockClient((request) async {
+    // Hub's own count of new albums, the only read that asks for 100 to a page:
+    // it stays out of [requests], which follow the module list.
+    if (request.url.path == '/api/photos/v1/albums' &&
+        request.url.queryParameters['limit'] == '100') {
+      return http.Response(
+        '{"items":[],"next_cursor":null}',
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
     requests.add(request);
     if (request.url.path == '/api/v1/me') {
       return http.Response(

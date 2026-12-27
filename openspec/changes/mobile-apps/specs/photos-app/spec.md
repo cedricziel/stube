@@ -1323,3 +1323,21 @@ The app SHALL show light status bar icons while an album's cover lies behind the
 - **WHEN** leaving the household share is answered with not found while the share still reaches the account
 - **THEN** nothing is reported as left; the app says the album is shared with everyone in the household, and Leave then ends only the shares by name, saying that the member will still see the album
 
+### Requirement: Hub shows what is new in Photos on its tab
+
+While Photos is on for the household, Hub SHALL show on the Photos destination how many albums have something new, the count of the Albums button in Photos, in the bar, the rail and behind More, and a screen reader SHALL hear "2 new". It SHALL read the count at start and when it comes back to the front, at most once a minute, and take what open Photos pages report in between.
+
+#### Scenario: Before Photos was opened
+
+- **WHEN** Hub starts and two shared albums have something new
+- **THEN** the Photos destination shows 2 without opening Photos
+
+#### Scenario: The count cannot be read
+
+- **WHEN** the read fails and no count was read before
+- **THEN** no count is shown
+
+#### Scenario: A later read fails
+
+- **WHEN** a read fails after a count of 2 was read
+- **THEN** the destination still shows 2, and the next return reads again without waiting for the minute
