@@ -237,7 +237,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         if (!_active(run)) return '';
         final saved = await _stops.current();
         if (!_active(run)) return '';
-        setState(() => _binding = saved);
+        _show(saved);
         if (saved != null) {
           try {
             await _inspect(_journal(), run);
@@ -269,6 +269,18 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   Future<void> Function(AccountSession) get _failure =>
       widget.onAuthenticationFailure;
 
+  /// Read once per change, never while building.
+  PairingStatus? _status;
+  void _readStatus() => _status = switch (_binding) {
+    null => null,
+    final binding => _stops.status(binding),
+  };
+
+  void _show(Map<String, String>? binding) => setState(() {
+    _binding = binding;
+    _readStatus();
+  });
+
   Future<void> _run(
     String message,
     Future<String> Function(DesktopFolder, int) task,
@@ -290,9 +302,10 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
         if (_active(run)) {
           final refused =
               error is StubeProblem && [401, 403, 404].contains(error.status);
-          _message =
-              error is TransferBlocked ||
-                  refused && _binding?['controlled'] != null
+          _message = error is TransferBlocked && !_stops.permits(_binding!)
+              ? _paused
+              : error is TransferBlocked ||
+                    refused && _binding?['controlled'] != null
               ? _unconfirmed
               : refused
               ? 'Access denied or folder unavailable. Your local files remain here.'
@@ -304,6 +317,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
             if (!_active(run)) _message = 'Check paused. Your files are safe.';
             _busy = false;
             _stopping = false;
+            _readStatus();
           });
         }
       }
@@ -314,21 +328,9 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   Future<void> _resume() => _binding != null
       ? _receive()
       : _run('Reporting the last stop…', (source, run) async {
-          await _stops.resume(active: () => _active(run));
-          await _stops.report(source, active: () => _active(run));
+          await _finishStops(source, run);
           return _choice == null && _active(run) ? _list(source) : '';
         });
-
-  /// Finish recorded stops. Returns whether that ended the shown folder.
-  Future<bool> _finishStops(DesktopFolder source, int run) async {
-    if (!await _stops.resume(active: () => _active(run))) return false;
-    final gone = _binding != null && await _stops.current() == null;
-    if (!_active(run)) return true;
-    if (gone) _forget();
-    await _stops.report(source, active: () => _active(run));
-    if (gone && _active(run) && _stops.waiting) _message = _unshared;
-    return gone;
-  }
 
   /// What the server listed, while the member decides on remote stop.
   List<ReportedPairing>? _offer;
@@ -356,39 +358,33 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       final saved = await _stops.current();
       if (!_active(run)) return '';
       if (saved == null) throw StateError('No folder');
-      setState(() => _binding = saved);
-      if (!_stops.permits(saved)) return _paused;
-      return _stops.pairing(saved) == null
+      _show(saved);
+      final (:pairing, :blocked) = _stops.status(saved);
+      if (blocked) return _paused;
+      return pairing == null
           ? 'Could not set up remote stop. This folder keeps syncing as before.'
           : _pass(source, run);
     }),
   );
 
-  void _forget() => setState(() {
+  @override
+  void _forget() {
     _conflicts.clear();
     _pending = [];
     _summary = null;
-    _binding = null;
     _choices = [];
-    _message = 'Stopped. Files kept on this Mac.';
-  });
+    _message = _ended;
+    _show(null);
+  }
 
   Future<void> _receive() => _run('Checking access…', _pass);
 
   Future<String> _pass(DesktopFolder source, int run) async {
-    if (await _finishStops(source, run)) return _message;
+    if (await _finishStops(source, run)) {
+      return _stops.waiting ? _unshared : _ended;
+    }
     if (!_active(run)) return '';
     if (_binding != null && !_stops.permits(_binding!)) return _paused;
-    try {
-      return await _check(source, run);
-    } on Object {
-      // Another device can ask for a stop during any step.
-      if (_binding == null || _stops.permits(_binding!)) rethrow;
-      return await _finishStops(source, run) ? _message : _paused;
-    }
-  }
-
-  Future<String> _check(DesktopFolder source, int run) async {
     final folder = _binding?['folder'] ?? _choice!.id;
     final result = await _checkFolder(
       source,
@@ -403,15 +399,14 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
               );
               if (saved == null) throw StateError('No destination');
               if (_active(run)) {
-                setState(() {
-                  _binding = saved;
-                  _choice = null;
-                });
+                _choice = null;
+                _show(saved);
               }
             },
       progress: (done, total) =>
           setState(() => _message = 'Checked $done of $total items.'),
     );
+    if (result == null) return _stops.waiting ? _unshared : _ended;
     if (!_active(run)) return '';
     return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
         '${result.different > 0 ? "Local and server copies kept. " : ""}'
@@ -464,11 +459,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
           shared = false;
         }
         try {
-          shared =
-              await source
-                  .disconnected(binding['folder']!)
-                  .timeout(const Duration(seconds: 15)) &&
-              shared;
+          shared = await _stops.disconnected(binding, source) && shared;
         } on Object {
           shared = false;
         }
@@ -509,8 +500,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
 
   /// How this folder can be stopped. A damaged pairing shows its advice in the
   /// message instead.
-  Widget? _control(Map<String, String> binding) {
-    if (_stops.pairing(binding) case final pairing?) {
+  Widget? _control(PairingStatus status) {
+    if (status.pairing case final pairing?) {
       return StubeValueTile(
         title: '${pairing.label.title} · ${pairing.code}',
         value: pairing.stopRequested
@@ -520,7 +511,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
             : 'Your other devices can ask this Mac to stop this folder.',
       );
     }
-    if (!_stops.permits(binding)) return null;
+    if (status.blocked) return null;
     final allowed = widget.session.tokens.hasScope('files:write');
     return StubeValueTile(
       title: 'Stop from another device',
@@ -579,7 +570,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
                       }),
                     ),
             ),
-          if (_binding case final binding?) ?_control(binding),
+          if (_status case final status?) ?_control(status),
           if (_message.isNotEmpty)
             Semantics(liveRegion: true, child: Text(_message)),
           if (!_busy && _binding == null && _choice == null)
@@ -639,6 +630,7 @@ const _paused =
 const _unconfirmed =
     'Your server did not confirm this Mac, so nothing was synced. Your files are safe. '
     'Check now to try again. If this continues, choose Stop and keep files, then create a new private copy.';
+const _ended = 'Stopped. Files kept on this Mac.';
 const _unshared =
     'Stopped. Files kept on this Mac. Status could not be shared.';
 
@@ -762,7 +754,44 @@ mixin _MacReceive {
     return counts;
   }
 
-  Future<CopyResult> _checkFolder(
+  /// The paired folder is disconnected. Runs before any slow report.
+  void _forget() {}
+
+  /// Finish recorded stops. Returns whether that ended the paired folder.
+  Future<bool> _finishStops(DesktopFolder source, int run) async {
+    if (!await _stops.resume(active: () => _active(run))) return false;
+    final gone = _binding != null && await _stops.current() == null;
+    if (!_active(run)) return false;
+    if (gone) _forget();
+    await _stops.report(source, active: () => _active(run));
+    return gone;
+  }
+
+  /// One pass over [folder]. Null when another device stopped it meanwhile, so
+  /// every kind of check ends such a pass the same way.
+  Future<CopyResult?> _checkFolder(
+    DesktopFolder source,
+    int run,
+    String folder, {
+    Future<void> Function()? create,
+    required void Function(int, int) progress,
+  }) async {
+    try {
+      return await _transfer(
+        source,
+        run,
+        folder,
+        create: create,
+        progress: progress,
+      );
+    } on Object {
+      if (_binding == null || _stops.permits(_binding!)) rethrow;
+      if (await _finishStops(source, run)) return null;
+      throw const TransferBlocked();
+    }
+  }
+
+  Future<CopyResult> _transfer(
     DesktopFolder source,
     int run,
     String folder, {
@@ -985,14 +1014,7 @@ final class MacReconnect with _MacReceive {
       await _stops.report(source, active: () => _active(0));
       if (!_active(0) || saved == null) return;
       _binding = saved;
-      try {
-        await _checkFolder(source, 0, saved['folder']!, progress: (_, _) {});
-      } on Object {
-        // Another device can ask for a stop during any step.
-        if (!_active(0) || _stops.permits(saved)) rethrow;
-        await _stops.resume(active: () => _active(0));
-        await _stops.report(source, active: () => _active(0));
-      }
+      await _checkFolder(source, 0, saved['folder']!, progress: (_, _) {});
     } on Exception {
       // Preserve the last completed observation until another explicit signal.
     } on StateError {

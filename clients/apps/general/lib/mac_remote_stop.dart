@@ -45,13 +45,15 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
     return [
       label.title,
       shared > 1 ? mac.id : code,
-      if (mac.state == 'stop_requested') 'Stop requested',
+      if (mac.state == PairingState.stopRequested) 'Stop requested',
     ].join(' · ');
   }
 
   @override
   Widget build(BuildContext context) {
-    final others = widget.others.where((mac) => mac.state != 'stopped');
+    final others = widget.others.where(
+      (mac) => mac.state != PairingState.stopped,
+    );
     final heading = Theme.of(context).textTheme.titleMedium;
     return Scaffold(
       appBar: AppBar(title: const Text('Stop from another device')),

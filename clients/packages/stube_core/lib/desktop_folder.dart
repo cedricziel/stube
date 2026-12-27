@@ -118,8 +118,30 @@ final class TransferBlocked implements Exception {
   const TransferBlocked();
 }
 
+/// What the server holds for one pairing. Only [reported] permits a transfer.
+enum PairingState {
+  /// Syncing.
+  reported,
+
+  /// Another device asked this Mac to stop.
+  stopRequested,
+
+  /// This Mac confirmed that it disconnected.
+  stopped,
+
+  /// No answer, another pairing or a state this version does not know.
+  unknown;
+
+  static PairingState _parse(String state) => switch (state) {
+    'reported' => reported,
+    'stop_requested' => stopRequested,
+    'stopped' => stopped,
+    _ => unknown,
+  };
+}
+
 /// One of the member's Macs that reported for a folder. [label] is its preset.
-typedef ReportedPairing = ({String id, String label, String state});
+typedef ReportedPairing = ({String id, String label, PairingState state});
 
 /// Short display code from the random tail, never used to address requests.
 String pairingCode(String id) => id.substring(30).toUpperCase();
@@ -389,21 +411,26 @@ final class DesktopFolder {
     return [
       for (final row in answer.items)
         row.pairingId.length == 36
-            ? (id: row.pairingId, label: row.label, state: row.state)
+            ? (
+                id: row.pairingId,
+                label: row.label,
+                state: PairingState._parse(row.state),
+              )
             : throw const FormatException('Pairing'),
     ];
   }
 
   /// The state the server holds for exactly [pairing], read fresh each time.
-  /// Null when it did not answer. Only `reported` permits a transfer.
-  Future<String?> pairingState(String folder, String pairing) async {
-    if (!_active() || !_folderId.hasMatch(folder)) return null;
+  Future<PairingState> pairingState(String folder, String pairing) async {
+    if (!_active() || !_folderId.hasMatch(folder)) return PairingState.unknown;
     try {
       final row = await FilesApi(_client)
           .getSyncPairing(id: folder.split(':').last, pairing: pairing);
-      return _active() && row.pairingId == pairing ? row.state : null;
+      return _active() && row.pairingId == pairing
+          ? PairingState._parse(row.state)
+          : PairingState.unknown;
     } on Object {
-      return null;
+      return PairingState.unknown;
     }
   }
 

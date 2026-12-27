@@ -87,11 +87,21 @@ void main() {
     });
 
     for (final (status, row, expected) in [
-      (200, {'pairing_id': pairing, 'state': 'reported'}, 'reported'),
-      (200, {'pairing_id': pairing, 'state': 'stopped'}, 'stopped'),
-      (200, {'pairing_id': 'other', 'state': 'reported'}, null),
-      (404, <String, String>{}, null),
-      (503, <String, String>{}, null),
+      (
+        200,
+        {'pairing_id': pairing, 'state': 'reported'},
+        PairingState.reported,
+      ),
+      (
+        200,
+        {'pairing_id': pairing, 'state': 'stop_requested'},
+        PairingState.stopRequested,
+      ),
+      (200, {'pairing_id': pairing, 'state': 'paused'}, PairingState.unknown),
+      (200, {'pairing_id': pairing, 'state': 'stopped'}, PairingState.stopped),
+      (200, {'pairing_id': 'other', 'state': 'reported'}, PairingState.unknown),
+      (404, <String, String>{}, PairingState.unknown),
+      (503, <String, String>{}, PairingState.unknown),
     ]) {
       test('pairing state is $expected for $status $row', () async {
         final source = DesktopFolder(

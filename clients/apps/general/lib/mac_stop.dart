@@ -9,6 +9,10 @@ import 'package:stube_core/stube_core.dart' show StubeProblem;
 
 import 'mac_enrollment.dart';
 
+/// [blocked] without a pairing means that its record is damaged or unreadable.
+/// Neither means an ordinary folder.
+typedef PairingStatus = ({MacPairing? pairing, bool blocked});
+
 /// Disconnects one Mac folder without losing an unsent draft, and finishes a
 /// disconnect that Hub could not complete before it closed.
 ///
@@ -59,40 +63,27 @@ final class MacStop {
     '${drafts(storage, scope, binding).path}/${digest(utf8.encode(document))}',
   );
 
-  /// Whether nothing on this Mac forbids moving files for [binding]. An
-  /// enrolled binding also needs [permit] before every step.
-  bool permits(Map<String, String> binding) {
+  /// What this Mac knows about [binding] without asking the server.
+  PairingStatus status(Map<String, String> binding) {
     try {
-      _unstopped(binding);
-      return true;
-    } on TransferBlocked {
-      return false;
+      final pairing = enrollment.read(binding);
+      return (pairing: pairing, blocked: pairing?.stopRequested ?? false);
+    } on StateError {
+      return (pairing: null, blocked: true);
+    } on FileSystemException {
+      return (pairing: null, blocked: true);
     }
   }
+
+  /// Whether nothing on this Mac forbids moving files for [binding]. An
+  /// enrolled binding also needs [permit] before every step.
+  bool permits(Map<String, String> binding) => !status(binding).blocked;
 
   /// The usable pairing of [binding], or null for an ordinary folder.
   MacPairing? _unstopped(Map<String, String> binding) {
-    final MacPairing? pairing;
-    try {
-      pairing = enrollment.read(binding);
-    } on StateError {
-      throw const TransferBlocked();
-    } on FileSystemException {
-      throw const TransferBlocked();
-    }
-    if (pairing?.stopRequested ?? false) throw const TransferBlocked();
+    final (:pairing, :blocked) = status(binding);
+    if (blocked) throw const TransferBlocked();
     return pairing;
-  }
-
-  /// The intact pairing of [binding], or null when there is none to show.
-  MacPairing? pairing(Map<String, String> binding) {
-    try {
-      return enrollment.read(binding);
-    } on StateError {
-      return null;
-    } on FileSystemException {
-      return null;
-    }
   }
 
   /// Macs already set up for this folder. Offer enrollment only after this
@@ -141,8 +132,8 @@ final class MacStop {
     if (pairing.registration != null) throw const TransferBlocked();
     final state = await source
         .pairingState(binding['folder']!, pairing.id)
-        .timeout(_wait, onTimeout: () => null);
-    if (state == 'stop_requested' || state == 'stopped') {
+        .timeout(_wait, onTimeout: () => PairingState.unknown);
+    if (state == PairingState.stopRequested || state == PairingState.stopped) {
       try {
         enrollment.beginStop(binding);
       } on Object {
@@ -151,7 +142,9 @@ final class MacStop {
       throw const TransferBlocked();
     }
     // Stop can begin on this Mac while the server answers.
-    if (state != 'reported' || !permits(binding)) throw const TransferBlocked();
+    if (state != PairingState.reported || !permits(binding)) {
+      throw const TransferBlocked();
+    }
   }
 
   /// Export every unsent draft of [binding], or throw and leave it paired.
@@ -239,6 +232,12 @@ final class MacStop {
           .timeout(_wait),
     );
   }
+
+  /// Tell the folder's shared status that this Mac left. True when it arrived.
+  Future<bool> disconnected(
+    Map<String, String> binding,
+    DesktopFolder source,
+  ) => source.disconnected(binding['folder']!).timeout(_wait);
 
   static const _wait = Duration(seconds: 15);
   Future<void> _register(MacPairing pairing, DesktopFolder source) =>

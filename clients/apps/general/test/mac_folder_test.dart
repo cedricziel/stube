@@ -316,7 +316,7 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Future<void> pending(WidgetTester t, {bool reduced = false}) async {
+  Future<void> uploader(WidgetTester t, {bool reduced = false}) async {
     final auth = signedIn();
     final adoption = await real(
       t,
@@ -340,6 +340,10 @@ void main() {
       ),
     );
     session = (adoption as SessionAdopted).session;
+  }
+
+  Future<void> pending(WidgetTester t, {bool reduced = false}) async {
+    await uploader(t, reduced: reduced);
     await open(t);
     await tap(t, 'Trip');
     await tap(t, 'Create private copy');
@@ -350,6 +354,35 @@ void main() {
     expect(find.textContaining('1 pending'), findsOneWidget);
     expect(uploads.seen, isEmpty);
     expect(writes, 0);
+  }
+
+  Future<void> create(WidgetTester t) async {
+    await uploader(t);
+    await open(t);
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    expect(local, 'Train');
+  }
+
+  Future<void> unsent(WidgetTester t) async {
+    await pending(t);
+    refuseWrite = true;
+    await tap(t, 'Review edit');
+    await t.tap(find.text('Send'));
+    await settleOrFail(
+      t,
+      done: () => find.text('Close').evaluate().isNotEmpty,
+      what: 'denied send that leaves an unsent draft',
+    );
+    await tap(t, 'Close');
+    refuseWrite = false;
+  }
+
+  String recoveredDraft() {
+    final saved = phone.support.listSync().whereType<Directory>().singleWhere(
+      (d) => d.path.contains('/Unsent-'),
+    );
+    return File('${saved.path}/Trip: notes.txt').readAsStringSync();
   }
 
   testWidgets('mac_confirm_receive_and_stop', (t) async {
@@ -506,10 +539,7 @@ void main() {
         what: 'acknowledged stop',
       );
       expect(binding, isNull);
-      final saved = phone.support.listSync().whereType<Directory>().singleWhere(
-        (d) => d.path.contains('/Unsent-'),
-      );
-      expect(File('${saved.path}/Trip: notes.txt').readAsStringSync(), 'Draft');
+      expect(recoveredDraft(), 'Draft');
     });
   }
 
@@ -582,12 +612,6 @@ void main() {
     isCurrent: () => true,
     onAuthenticationFailure: (_) async {},
   );
-
-  Future<void> create(WidgetTester t) async {
-    await pending(t);
-    local = remote;
-    await check(t);
-  }
 
   const remoteStop = 'Stop from another device';
 
@@ -768,12 +792,12 @@ void main() {
             (
               id: '019b0000-0000-7000-8000-000000$same',
               label: 'home',
-              state: 'reported',
+              state: PairingState.reported,
             ),
             (
               id: '019b0000-0000-7000-8000-111111$same',
               label: 'home',
-              state: 'reported',
+              state: PairingState.reported,
             ),
           ],
           allow: (_) {},
@@ -829,27 +853,6 @@ void main() {
     await settleOrFail(t, done: () => binding == null, what: 'local stop');
     expect(local, 'Train');
   });
-
-  Future<void> unsent(WidgetTester t) async {
-    await pending(t);
-    refuseWrite = true;
-    await tap(t, 'Review edit');
-    await t.tap(find.text('Send'));
-    await settleOrFail(
-      t,
-      done: () => find.text('Close').evaluate().isNotEmpty,
-      what: 'denied send that leaves an unsent draft',
-    );
-    await tap(t, 'Close');
-    refuseWrite = false;
-  }
-
-  String recoveredDraft() {
-    final saved = phone.support.listSync().whereType<Directory>().singleWhere(
-      (d) => d.path.contains('/Unsent-'),
-    );
-    return File('${saved.path}/Trip: notes.txt').readAsStringSync();
-  }
 
   for (final state in ['stop_requested', 'stopped']) {
     testWidgets('mac_reconnect_stop_before_download $state', (t) async {
@@ -919,17 +922,7 @@ void main() {
   });
 
   testWidgets('blocked_stop_pauses_page_and_retries', (t) async {
-    await pending(t);
-    refuseWrite = true;
-    await tap(t, 'Review edit');
-    await t.tap(find.text('Send'));
-    await settleOrFail(
-      t,
-      done: () => find.text('Close').evaluate().isNotEmpty,
-      what: 'denied send that leaves an unsent draft',
-    );
-    await tap(t, 'Close');
-    refuseWrite = false;
+    await unsent(t);
     await real(t, () => enrollment().enroll(binding!, MacLabel.work));
     await t.pumpWidget(const SizedBox());
     await open(t);
