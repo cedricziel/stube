@@ -103,8 +103,8 @@ export async function listEvery(
  * The thumbnail of an album's cover. A summary carries no `thumb_v`, so the URL has no version and
  * the browser revalidates it by its ETag.
  */
-export const coverUrl = (api: ApiAccess, cover: string): string =>
-  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/thumb`);
+export const coverUrl = (api: ApiAccess, cover: string, variant: "thumb" | "preview" = "thumb"): string =>
+  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/${variant}`);
 
 /** The module-relative route of the Albums screen. */
 export const ALBUMS_PATH = "/albums";
@@ -849,3 +849,24 @@ export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
   ...LOOKING,
   contributor: "Can view and add",
 };
+
+/** The dates and counts of a whole album, from all of its items: "Jul 12 – 14, 2026 · 2 photos, 1 video". */
+export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken_local">[], locale: string): string {
+  if (items.length === 0) return "";
+  const days = items.map((item) => Date.parse(`${item.taken_local.slice(0, 10)}T00:00:00Z`)).filter(Number.isFinite);
+  const dates =
+    days.length === 0
+      ? ""
+      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).formatRange(
+          Math.min(...days),
+          Math.max(...days),
+        );
+  const videos = items.filter((item) => item.kind === "video").length;
+  const counted = (count: number, one: string): string =>
+    `${count.toLocaleString(locale)} ${one}${count === 1 ? "" : "s"}`;
+  const counts = [
+    ...(items.length > videos ? [counted(items.length - videos, "photo")] : []),
+    ...(videos > 0 ? [counted(videos, "video")] : []),
+  ].join(", ");
+  return dates ? `${dates} · ${counts}` : counts;
+}

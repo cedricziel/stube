@@ -18,3 +18,8 @@
 
 - [x] 3.1 One bar while selecting; prove with `tests/browser/selection-bar.browser.test.ts`.
 - [ ] 3.2 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
+
+## 5. The top of an album (scope `photos`)
+
+- [x] 5.1 Cover, title, contents and audience; prove with `tests/album-header.test.ts`.
+- [ ] 5.2 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
