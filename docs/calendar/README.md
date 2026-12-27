@@ -67,8 +67,8 @@ original and avoid deleting fields to force an import.
 
 ## Import and export
 
-Calendar is off until a household owner or admin turns it on in
-**Admin → Apps**. GET `/api/calendar/v1/events` or call
+Calendar is off until a household owner or admin turns it on, in
+**Admin → Apps** on the web or **Settings → Modules** in Hub. GET `/api/calendar/v1/events` or call
 `calendar_list_events` with `{}` to find shared series with calendar:read.
 Both return `ids` in ascending UUID order. Use the full global ID for MCP
 and its last UUID segment for REST. Guests cannot list or open series.

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -199,6 +200,41 @@ void main() {
       reason: 'Photos stays open',
     );
   });
+
+  for (final refreshFails in [false, true]) {
+    testWidgets('turn_on_writes_the_choice refresh_fails=$refreshFails', (
+      tester,
+    ) async {
+      list.items = [
+        module('files', name: 'Files'),
+        module('calendar', enabled: false),
+      ];
+      if (refreshFails) {
+        list
+          ..statusAfterTurnOn = 503
+          ..problem = 'unavailable';
+      }
+      await open(tester);
+      await tester.tap(inBar('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Modules'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Turn on Calendar'));
+      await tester.pumpAndSettle();
+
+      final write = list.requests.singleWhere((r) => r.method == 'PUT');
+      expect(write.url.path, '/api/v1/household/modules/calendar');
+      expect(jsonDecode(write.body), {'enabled': true});
+      expect(write.headers['idempotency-key'], isNotEmpty);
+      expect(list.requests.last.method, 'GET', reason: 'the list is reread');
+      expect(find.bySemanticsLabel('Turn on Calendar'), findsNothing);
+      expect(find.bySemanticsLabel('Open Calendar in browser'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(inBar('Calendar'), findsOneWidget);
+    });
+  }
 
   testWidgets('module_list_forbidden_restarts_sign_in', (tester) async {
     list.status = 403;

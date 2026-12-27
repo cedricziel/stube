@@ -363,6 +363,9 @@ class ModuleList {
   Map<String, Object?>? backupReport;
   List<Map<String, Object?>> items = [];
   int status = 200;
+
+  /// What [status] becomes once a module was turned on.
+  int statusAfterTurnOn = 200;
   String problem = 'forbidden';
   final requests = <http.Request>[];
 
@@ -391,6 +394,19 @@ class ModuleList {
               ? 'application/problem+json'
               : 'application/json',
         },
+      );
+    }
+    // Turning a module on answers with the module as it is now.
+    const toggle = '/api/v1/household/modules/';
+    if (request.method == 'PUT' && request.url.path.startsWith(toggle)) {
+      final id = request.url.path.substring(toggle.length);
+      final on = module(id, name: '${id[0].toUpperCase()}${id.substring(1)}');
+      items = [for (final item in items) item['id'] == id ? on : item];
+      status = statusAfterTurnOn;
+      return http.Response(
+        jsonEncode(on),
+        200,
+        headers: {'content-type': 'application/json'},
       );
     }
     if (status != 200) {

@@ -221,25 +221,23 @@ class ModuleBrowserRow extends StatelessWidget {
   static String nameOf(ModuleItem module) =>
       moduleDestination(module)?.name ?? module.id;
 
+  static String _iconOf(ModuleItem module) =>
+      moduleDestination(module)?.icon ??
+      switch (module.protocols) {
+        ['caldav'] => 'calendar',
+        ['carddav'] => 'contacts',
+        _ => StubeIcon.fallback,
+      };
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = theme.extension<StubeTokens>()!;
-    final quiet = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final destination = moduleDestination(module);
-    final icon =
-        destination?.icon ??
-        switch (module.protocols) {
-          ['caldav'] => 'calendar',
-          ['carddav'] => 'contacts',
-          _ => StubeIcon.fallback,
-        };
     final url = moduleAppUrl(serverOrigin, module.id);
+    final platform = Theme.of(context).platform;
     final shortcut =
-        (theme.platform == TargetPlatform.iOS ||
-                theme.platform == TargetPlatform.android) &&
+        (platform == TargetPlatform.iOS ||
+                platform == TargetPlatform.android) &&
             module.enabled &&
             destination != null &&
             url != null
@@ -253,27 +251,13 @@ class ModuleBrowserRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          MergeSemantics(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                StubeIcon(icon),
-                SizedBox(width: tokens.space3),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(nameOf(module), style: theme.textTheme.titleMedium),
-                      Text(
-                        '${mode.label} · Version ${module.version}',
-                        style: quiet,
-                      ),
-                      if (url != null) Text(url.toString(), style: quiet),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          _ModuleRowHeader(
+            icon: _iconOf(module),
+            name: nameOf(module),
+            details: <String>[
+              '${mode.label} · Version ${module.version}',
+              if (url != null) url.toString(),
+            ],
           ),
           Wrap(
             children: [
@@ -430,11 +414,132 @@ class _ModuleBrowserLandingState extends State<ModuleBrowserLanding>
   }
 }
 
+/// The icon, name and quiet detail lines that head a module's row.
+class _ModuleRowHeader extends StatelessWidget {
+  const _ModuleRowHeader({
+    required this.icon,
+    required this.name,
+    required this.details,
+  });
+
+  final String icon;
+  final String name;
+  final List<String> details;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final quiet = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return MergeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          StubeIcon(icon),
+          SizedBox(width: theme.extension<StubeTokens>()!.space3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(name, style: theme.textTheme.titleMedium),
+                for (final detail in details) Text(detail, style: quiet),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A module the household has off, with the action that turns it on. It has no surface yet, so
+/// its id stands in for its name. Needs the Stube theme above it.
+class _OffModuleRow extends StatefulWidget {
+  const _OffModuleRow({required this.module, required this.turnOn, super.key});
+
+  final ModuleItem module;
+  final Future<void> Function(ModuleItem module) turnOn;
+
+  @override
+  State<_OffModuleRow> createState() => _OffModuleRowState();
+}
+
+class _OffModuleRowState extends State<_OffModuleRow> {
+  bool _busy = false;
+  String? _error;
+
+  String get _name {
+    final id = widget.module.id;
+    return '${id[0].toUpperCase()}${id.substring(1)}';
+  }
+
+  Future<void> _turnOn() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      await widget.turnOn(widget.module);
+    } on Object catch (problem) {
+      error = switch (problem is StubeProblem ? problem.status : null) {
+        403 => "You can't turn $_name on. Ask a household owner or admin.",
+        409 =>
+          "$_name's data is still being deleted. Turn it on when that has "
+              'finished.',
+        _ => "$_name couldn't be turned on. Try again.",
+      };
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final error = _error;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space4,
+        vertical: tokens.space2,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          _ModuleRowHeader(
+            icon: ModuleBrowserRow._iconOf(widget.module),
+            name: _name,
+            details: const <String>['Off for this household'],
+          ),
+          TextButton(
+            onPressed: _busy ? null : _turnOn,
+            child: Semantics(
+              label: 'Turn on $_name',
+              excludeSemantics: true,
+              child: const Text('Turn on'),
+            ),
+          ),
+          if (error != null)
+            Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.error(message: error),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Settings → Modules (mobile-apps design D10, guideline 4.7.4): every enabled module, as a
-/// [ModuleBrowserRow].
+/// [ModuleBrowserRow], and for a person who may manage them the modules that are off.
 ///
-/// [modules] is the household's module list from `GET /household/modules`; a module that is not
-/// enabled is not listed, one without a navigation entry is listed by its id. [hostModeOf] states
+/// [modules] is the household's module list from `GET /household/modules`, which names a module
+/// that is off only to such a person. It is listed when [turnOn] is given. An enabled module
+/// without a navigation entry is listed by its id. [hostModeOf] states
 /// what the app can actually do for each module, so the index never claims native or web support
 /// the app lacks. Needs the Stube theme above it.
 class ModulesIndex extends StatefulWidget {
@@ -445,6 +550,7 @@ class ModulesIndex extends StatefulWidget {
     required this.hostModeOf,
     this.openInHub,
     this.openInBrowser = openInPlatformBrowser,
+    this.turnOn,
     super.key,
   });
 
@@ -462,6 +568,9 @@ class ModulesIndex extends StatefulWidget {
 
   /// Opens a link in the platform browser; a test passes a fake.
   final ModuleBrowserLauncher openInBrowser;
+
+  /// Turns a module on for the household, throwing a [StubeProblem] when it cannot.
+  final Future<void> Function(ModuleItem module)? turnOn;
 
   @override
   State<ModulesIndex> createState() => _ModulesIndexState();
@@ -489,13 +598,18 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
 
   @override
   Widget build(BuildContext context) {
-    final rows = widget.modules.where((module) => module.enabled).toList()
-      ..sort((a, b) {
-        final byName = ModuleBrowserRow.nameOf(a)
-            .toLowerCase()
-            .compareTo(ModuleBrowserRow.nameOf(b).toLowerCase());
-        return byName != 0 ? byName : a.id.compareTo(b.id);
-      });
+    final turnOn = widget.turnOn;
+    final rows =
+        widget.modules
+            .where((module) => module.enabled || turnOn != null)
+            .toList()
+          ..sort((a, b) {
+            if (a.enabled != b.enabled) return a.enabled ? -1 : 1;
+            final byName = ModuleBrowserRow.nameOf(a)
+                .toLowerCase()
+                .compareTo(ModuleBrowserRow.nameOf(b).toLowerCase());
+            return byName != 0 ? byName : a.id.compareTo(b.id);
+          });
     if (rows.isEmpty) {
       return const StubeEmptyState(
         title: 'No modules are turned on',
@@ -517,6 +631,7 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
         : null;
     final canSubmit =
         target != null &&
+        target.enabled &&
         ModuleBrowserRow._canOpenInHub(target, widget.hostModeOf(target));
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return StubeFilterField.withEscape(
@@ -548,17 +663,24 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
               ),
             ),
           for (final module in matches)
-            ModuleBrowserRow(
-              key: ValueKey<String>(module.id),
-              module: module,
-              serverOrigin: widget.serverOrigin,
-              shareAction: (url) => _shareAction(url, module),
-              mode: widget.hostModeOf(module),
-              openInHub: widget.openInHub == null
-                  ? null
-                  : () => widget.openInHub!(module),
-              openInBrowser: widget.openInBrowser,
-            ),
+            if (!module.enabled)
+              _OffModuleRow(
+                key: ValueKey<String>(module.id),
+                module: module,
+                turnOn: turnOn!,
+              )
+            else
+              ModuleBrowserRow(
+                key: ValueKey<String>(module.id),
+                module: module,
+                serverOrigin: widget.serverOrigin,
+                shareAction: (url) => _shareAction(url, module),
+                mode: widget.hostModeOf(module),
+                openInHub: widget.openInHub == null
+                    ? null
+                    : () => widget.openInHub!(module),
+                openInBrowser: widget.openInBrowser,
+              ),
         ],
       ),
     );
