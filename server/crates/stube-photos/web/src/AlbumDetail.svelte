@@ -382,6 +382,7 @@
         id={album.id}
         title={album.title}
         notShown={album.not_shown_to_others}
+        behind={!!album.owner && !!names?.size && !names.has(album.owner)}
         onleft={() => {
           onannounce(`You left “${album?.title ?? "the album"}”`);
           onback();

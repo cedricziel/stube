@@ -9,5 +9,5 @@
 
 Requires: photos-album-leave-household group 1
 
-- [ ] 2.1 `photos/album` allows leaving and hides the leaver's added photos; prove with `left_household_*` tests in `stube-photos`.
-- [ ] 2.2 "Leave album" and its dialog; prove with `album-leave.test.ts`.
+- [x] 2.1 `photos/album` allows leaving and hides the leaver's added photos; prove with `left_household_*` tests in `stube-photos`.
+- [x] 2.2 "Leave album" and its dialog; prove with `viewer-album.test.ts` and `contributor-album.test.ts`.

@@ -49,7 +49,8 @@ pub fn types() -> [AuthzTypeDef; 2] {
             .visibility("view")
             // No `editor` share role: nobody but the owner edits an album yet.
             .share_role("viewer", "view")
-            .share_role("contributor", "add"),
+            .share_role("contributor", "add")
+            .leavable(),
     ]
 }
 
@@ -62,6 +63,16 @@ mod tests {
 
     use super::*;
     use crate::test_support::{begin, engine, household, member, migrated};
+
+    #[test]
+    fn left_household_shares_are_an_albums_alone() {
+        let leavable: Vec<String> = types()
+            .into_iter()
+            .filter(|def| def.leavable)
+            .map(|def| def.name)
+            .collect();
+        assert_eq!(leavable, ["album"]);
+    }
 
     fn asset(id: Uuid) -> ObjectRef {
         ObjectRef::new("photos/asset", id)

@@ -42,7 +42,7 @@ The web app SHALL ask before leaving, naming the album and how many of the membe
 #### Scenario: The household share
 
 - **WHEN** B chooses "Leave album" on an album shared with everyone
-- **THEN** the dialog says B will no longer see it says how many photos B added that others will no longer see, and offers "Leave", not only "Close"
+- **THEN** the dialog says B will no longer see it, says how many photos B added that others will no longer see, and offers "Leave", not only "Close"
 
 #### Scenario: A left-behind album
 
