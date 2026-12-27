@@ -46,6 +46,10 @@ online. Open `directions.md` and choose **Download**, then do the same for
 `map.png`. Save both on the device where you can find them without network
 access. Keep the originals together so relative links still work.
 
+The steps below name the buttons of a wide window. On a phone or in a narrow
+window, choose **More** for **Edit offline note**, **Resume note** and
+**Details**, and **Add** (the plus button) for **Upload files**.
+
 1. Leave **Trip** open and turn on airplane mode. Choose **Upload → Edit
    offline note**. Choose the local Markdown file (UTF-8, up to 1 MiB).
 2. Choose **Map or photo** to see a local image up to 16 MiB. Edit the
