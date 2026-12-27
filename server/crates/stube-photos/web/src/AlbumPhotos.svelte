@@ -438,7 +438,7 @@
     pending.delete(assetId);
     settled?.(album, changed);
     if (left()) return;
-    if (answer.kind === "failed") say(answer.message);
+    if (answer.kind === "failed") shout(answer.message);
     else await removed(assetId, answer.message);
   }
 
@@ -497,6 +497,12 @@
   function say(message: string): void {
     if (viewerOpen) notice = { message, serial: (noticeSerial += 1) };
     else onannounce(message);
+  }
+
+  /** As `say`, for what nothing on the page shows: the host's notice, unless a viewer is up. */
+  function shout(message: string): void {
+    if (viewerOpen) say(message);
+    else ontoast(message);
   }
 
   /** The screen was left, or a viewer is on screen again: neither is for this screen to move focus in. */
@@ -594,6 +600,7 @@
     const key = bulkKeys.keyFor(id, covered);
     const own = items.every((item) => !selection.ids.has(item.id) || isOwn(item));
     bulkBusy = true;
+    unfinished = null;
     for (const asset of covered) pending.add(asset);
     let message: string;
     let gone: Set<string> | null = null;
@@ -619,7 +626,11 @@
     if (gone) drop(gone);
     if (selecting && selection.ids.size === 0) leaveSelecting(false);
     else announcedCount = selection.ids.size;
-    say(message);
+    if (gone) shout(message);
+    else {
+      unfinished = { of: selection, message };
+      say(message);
+    }
     await settleFocus();
   }
 
@@ -627,7 +638,7 @@
   let adding = $state(false);
   let addIds: readonly string[] = $state.raw([]);
 
-  /** A partly failed add, shown while the choice is still the one it left. */
+  /** Why an action on the choice did not work, shown while the choice is still the one it left. */
   let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
 
   /** What could not be added stays picked. */
@@ -802,7 +813,7 @@
     favouriting = false;
     if (left()) return;
     if ("failed" in done) {
-      say(done.failed);
+      shout(done.failed);
       return;
     }
     say(bulkSummary("favourite", value, done.updated, done.missing));

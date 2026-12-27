@@ -98,6 +98,7 @@ function start(items: Tile[], route = "/") {
   mounted.push(() => {
     void handle.unmount();
   });
+  return ctx;
 }
 
 const options = () => document.querySelectorAll('[role="option"]');
@@ -112,7 +113,7 @@ describe("Photos refresh in a real browser", () => {
   it("bulk_favourite_keeps_tiles_during_refresh", async () => {
     // Wide enough that the bar keeps Favourite out of "More".
     await page.viewport(1280, 844);
-    start([tile(1), tile(2), tile(3)]);
+    const ctx = start([tile(1), tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -143,7 +144,7 @@ describe("Photos refresh in a real browser", () => {
     try {
       await userEvent.keyboard("{Enter}");
       await waitFor(() => {
-        expect(pageStatus().textContent).toBe("Favourited 1 photo");
+        expect(ctx.calls.toast.at(-1)?.message).toBe("Favourited 1 photo");
       });
       await waitFor(() => {
         expect(sawBusy).toBe(true);

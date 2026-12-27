@@ -93,6 +93,7 @@ function start(items: Tile[], route = "/") {
   mounted.push(() => {
     void handle.unmount();
   });
+  return ctx;
 }
 
 const options = () => document.querySelectorAll('[role="option"]');
@@ -107,7 +108,7 @@ describe("Photos bulk state in a real browser", () => {
   it("bulk_favourite_by_keyboard", async () => {
     // Wide enough that the bar keeps Favourite out of "More".
     await page.viewport(1280, 844);
-    start([tile(1), tile(2), tile(3)]);
+    const ctx = start([tile(1), tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -131,7 +132,7 @@ describe("Photos bulk state in a real browser", () => {
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Favourited 2 photos");
+      expect(ctx.calls.toast.at(-1)?.message).toBe("Favourited 2 photos");
     });
     // Every selected photo was sent, so select mode ended and the grid has the focus.
     await waitFor(() => {
@@ -150,7 +151,7 @@ describe("Photos bulk state in a real browser", () => {
   it("bulk_archive_by_keyboard_focus_and_status", async () => {
     const first = tile(1);
     await page.viewport(1280, 800);
-    start([first, tile(2), tile(3)]);
+    const ctx = start([first, tile(2), tile(3)]);
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -178,7 +179,7 @@ describe("Photos bulk state in a real browser", () => {
     await userEvent.keyboard(" ");
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Archived 2 photos");
+      expect(ctx.calls.toast.at(-1)?.message).toBe("Archived 2 photos");
     });
     await waitFor(() => {
       expect(options()).toHaveLength(1);
@@ -197,7 +198,7 @@ describe("Photos bulk state in a real browser", () => {
   });
 
   it("bulk_unfavourite_all_focuses_view_radio", async () => {
-    start([tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })), "/?view=favourites");
+    const ctx = start([tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })), "/?view=favourites");
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -222,7 +223,7 @@ describe("Photos bulk state in a real browser", () => {
     }
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Unfavourited 3 photos");
+      expect(ctx.calls.toast.at(-1)?.message).toBe("Unfavourited 3 photos");
     });
     // Nothing is left in the view, so the focus goes to the view's own radio.
     await waitFor(() => {

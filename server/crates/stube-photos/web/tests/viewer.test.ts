@@ -3929,6 +3929,9 @@ describe("Photos preview viewer", () => {
     const tile = (n: number) => document.getElementById(`asset-${assetId(n)}`);
     const picked = (n: number) => tile(n)?.getAttribute("aria-selected");
     const status = () => pageStatus().textContent;
+    /** What the host's notice was last asked to show: a write of the selection that was answered. */
+    let opened: ReturnType<typeof open>;
+    const told = () => opened.ctx.calls.toast.at(-1)?.message;
     const toolbar = () => screen.queryByRole("toolbar", { name: "Selection" });
     const listReads = (app: ReturnType<typeof open>) =>
       app.ctx.calls.api.filter((call) => call.startsWith("GET /api/photos/v1/timeline/buckets?")).length;
@@ -3939,6 +3942,7 @@ describe("Photos preview viewer", () => {
       route = "/",
     ) {
       const app = open(items, gone, { kind: "user" }, route);
+      opened = app;
       await tiles();
       await fireEvent.click(screen.getByRole("button", { name: "Select" }));
       for (const n of pick) await fireEvent.click(present(tile(n)));
@@ -3979,7 +3983,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Favourite")));
 
       await waitFor(() => {
-        expect(status()).toBe("Favourited 2 photos");
+        expect(told()).toBe("Favourited 2 photos");
       });
       expect(app.writes).toHaveLength(1);
       expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(3).id], favourite: true });
@@ -4000,7 +4004,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Unfavourite")));
 
       await waitFor(() => {
-        expect(status()).toBe("Unfavourited 2 photos");
+        expect(told()).toBe("Unfavourited 2 photos");
       });
       expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], favourite: false });
     });
@@ -4012,7 +4016,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Favourite")));
 
       await waitFor(() => {
-        expect(status()).toBe("Favourited 1 photo; 1 is no longer available");
+        expect(told()).toBe("Favourited 1 photo; 1 is no longer available");
       });
     });
 
@@ -4121,7 +4125,7 @@ describe("Photos preview viewer", () => {
 
       present(answers[0])(updated([asset(1).id, asset(2).id]));
       await waitFor(() => {
-        expect(status()).toBe("Favourited 2 photos");
+        expect(told()).toBe("Favourited 2 photos");
       });
       expect(app.writes).toHaveLength(1);
     });
@@ -4160,7 +4164,7 @@ describe("Photos preview viewer", () => {
       present(answers[0])(updated([asset(1).id, asset(2).id]));
 
       await waitFor(() => {
-        expect(status()).toBe("Favourited 2 photos");
+        expect(told()).toBe("Favourited 2 photos");
       });
       // Only what was sent left the selection: tile 3 was chosen meanwhile and stays, tile 2 was
       // let go meanwhile and is not chosen again.
@@ -4188,7 +4192,7 @@ describe("Photos preview viewer", () => {
 
       // The write happened, so it is said and the list is read again; the mode stays left.
       await waitFor(() => {
-        expect(status()).toBe("Favourited 2 photos");
+        expect(told()).toBe("Favourited 2 photos");
       });
       await waitFor(() => {
         expect(listReads(app)).toBeGreaterThan(reads);
@@ -4203,7 +4207,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Favourite")));
 
       await waitFor(() => {
-        expect(status()).toBe("Favourited 2 photos");
+        expect(told()).toBe("Favourited 2 photos");
       });
       expect(toolbar()).toBeNull();
       expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
@@ -4227,12 +4231,12 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Favourite")));
 
       await waitFor(() => {
-        expect(status()).toBe("Favourited 2 photos");
+        expect(told()).toBe("Favourited 2 photos");
       });
       await new Promise((resolve) => setTimeout(resolve, 30));
       // The summary is the one thing said: neither "0 selected" nor a count follows it.
-      expect(record.stop().filter((text) => text !== "")).toEqual(["Favourited 2 photos"]);
-      expect(status()).toBe("Favourited 2 photos");
+      expect(record.stop().filter((text) => text !== "")).toEqual([]);
+      expect(told()).toBe("Favourited 2 photos");
     });
 
     it("bulk_archive_label_and_value", async () => {
@@ -4243,7 +4247,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Archive")));
 
       await waitFor(() => {
-        expect(status()).toBe("Archived 2 photos");
+        expect(told()).toBe("Archived 2 photos");
       });
       expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], archived: true });
     });
@@ -4259,7 +4263,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Unarchive")));
 
       await waitFor(() => {
-        expect(status()).toBe("Unarchived 2 photos");
+        expect(told()).toBe("Unarchived 2 photos");
       });
       expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], archived: false });
     });
@@ -4290,7 +4294,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Archive")));
 
       await waitFor(() => {
-        expect(status()).toBe("Archived 2 photos");
+        expect(told()).toBe("Archived 2 photos");
       });
       await waitFor(() => {
         expect(tile(2)).toBeNull();
@@ -4332,7 +4336,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Unfavourite")));
 
       await waitFor(() => {
-        expect(status()).toBe("Unfavourited 2 photos");
+        expect(told()).toBe("Unfavourited 2 photos");
       });
       await waitFor(() => {
         expect(tile(1)).toBeNull();
@@ -4380,7 +4384,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(document.activeElement).toBe(radio("Favourites"));
       });
-      expect(status()).toBe("Unfavourited 2 photos");
+      expect(told()).toBe("Unfavourited 2 photos");
     });
 
     it("bulk_unarchive_last_items_focuses_view_radio", async () => {
@@ -4398,7 +4402,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(document.activeElement).toBe(radio("Archive"));
       });
-      expect(status()).toBe("Unarchived 2 photos");
+      expect(told()).toBe("Unarchived 2 photos");
     });
 
     it("bulk_removing_all_focuses_view_radio", async () => {
@@ -4412,7 +4416,7 @@ describe("Photos preview viewer", () => {
       await waitFor(() => {
         expect(document.activeElement).toBe(radio("Timeline"));
       });
-      expect(status()).toBe("Archived 2 photos");
+      expect(told()).toBe("Archived 2 photos");
     });
 
     it("archive_in_favourites_keeps_tiles_and_focus", async () => {
@@ -4425,7 +4429,7 @@ describe("Photos preview viewer", () => {
       await fireEvent.click(present(action("Archive")));
 
       await waitFor(() => {
-        expect(status()).toBe("Archived 2 photos");
+        expect(told()).toBe("Archived 2 photos");
       });
       expect(app.writes[0]?.body).toEqual({ assets: [asset(1).id, asset(2).id], archived: true });
       await waitFor(() => {
@@ -4469,7 +4473,7 @@ describe("Photos preview viewer", () => {
           expect(app.writes).toHaveLength(1);
         });
         await waitFor(() => {
-          expect(status()).toBe("Archived 2 photos");
+          expect(told()).toBe("Archived 2 photos");
         });
         return { app, release };
       }
@@ -4494,7 +4498,7 @@ describe("Photos preview viewer", () => {
         expect(second.getAttribute("aria-busy")).toBe("true");
         present(answers[0])(updated([asset(3).id]));
         await waitFor(() => {
-          expect(status()).toBe("Archived 1 photo");
+          expect(told()).toBe("Archived 1 photo");
         });
       });
 
@@ -4555,7 +4559,7 @@ describe("Photos preview viewer", () => {
         await fireEvent.click(present(action("Archive")));
 
         await waitFor(() => {
-          expect(status()).toBe("Archived 2 photos");
+          expect(told()).toBe("Archived 2 photos");
         });
         await waitFor(() => {
           expect(screen.queryAllByRole("option")).toHaveLength(0);
@@ -4662,7 +4666,7 @@ describe("Photos preview viewer", () => {
           expect(app.writes).toHaveLength(1);
         });
         await waitFor(() => {
-          expect(status()).toBe("Archived 2 photos");
+          expect(told()).toBe("Archived 2 photos");
         });
 
         release(json({ items: plain(3, 4, 5).map((item) => ({ ...item, archived: false })) }, '"c3"'));
@@ -4755,7 +4759,7 @@ describe("Photos preview viewer", () => {
           expect(app.writes).toHaveLength(1);
         });
         await waitFor(() => {
-          expect(status()).toBe("Archived 2 photos");
+          expect(told()).toBe("Archived 2 photos");
         });
         // Select mode is over; the member arrows back to the other tile they submitted.
         grid().focus();
@@ -6958,7 +6962,7 @@ describe("Photos preview viewer", () => {
       const release = app.hold();
       await fireEvent.click(present(action("Archive") ?? undefined));
       await waitFor(() => {
-        expect(pageStatus().textContent).toBe("Archived 2 photos");
+        expect(app.ctx.calls.toast.at(-1)?.message).toBe("Archived 2 photos");
       });
       await waitFor(() => {
         expect(month().getAttribute("aria-busy")).toBe("true");

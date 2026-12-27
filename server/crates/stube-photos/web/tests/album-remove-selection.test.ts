@@ -65,7 +65,6 @@ describe("Removing the selection", () => {
   it("sends_one_keyed_request_with_the_ids_sorted_and_the_photos_leave", async () => {
     const s = server([1, 2, 3, 4]);
     await picked(3, 1);
-    const status = recordStatus(pageStatus());
 
     await fireEvent.click(removeSelected());
 
@@ -78,9 +77,9 @@ describe("Removing the selection", () => {
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
     expect(select().getAttribute("aria-pressed")).toBe("false");
     await settle();
-    expect(said(status)).toContain(
+    expect(s.app.ctx.calls.toast.map((toast) => toast.message)).toEqual([
       "Removed 2 photos from this album. They're still in your library.",
-    );
+    ]);
   });
 
   it("removing_every_photo_shows_the_empty_state_and_puts_focus_on_the_title", async () => {
@@ -102,7 +101,6 @@ describe("Removing the selection", () => {
       [() => json({ removed: [asset(1)], skipped: [{ id: asset(2), reason: "not-found" }] })],
     );
     await picked(1, 2);
-    const status = recordStatus(pageStatus());
 
     await fireEvent.click(removeSelected());
 
@@ -110,9 +108,9 @@ describe("Removing the selection", () => {
       expect(options()).toHaveLength(1);
     });
     await settle();
-    expect(said(status)).toContain(
+    expect(s.app.ctx.calls.toast.map((toast) => toast.message)).toEqual([
       "Removed 1 photo from this album. 1 photo was no longer in it. It's still in your library.",
-    );
+    ]);
     expect(s.sent).toHaveLength(1);
   });
 
@@ -173,11 +171,10 @@ describe("Removing the selection while viewers write", () => {
     await settle();
 
     expect(JSON.parse(s.sent[1]?.raw ?? "{}")).toEqual({ assets: [asset(1), asset(3)] });
-    expect(said(status)).toEqual([
+    expect(s.app.ctx.calls.toast.map((toast) => toast.message)).toEqual([
       "Removed 2 photos from this album. 1 photo already being removed was left out. They're still in your library.",
-      "Removed from this album. It's still in your library.",
-      "0 selected",
     ]);
+    expect(said(status)).toEqual(["Removed from this album. It's still in your library.", "0 selected"]);
   });
 
   it("a_viewer_remove_on_a_photo_the_request_covers_is_busy_and_sends_nothing", async () => {
