@@ -23,6 +23,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
 import '../checked_copy.dart';
+import '../connect_phone_page.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../household_members_page.dart';
@@ -367,6 +368,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onAuthenticationFailure: _endSession,
       openProgress: _openProgress,
       saveDialog: widget.saveDialog,
+      onConnectPhone: () => _connectPhone(id),
       isBusy: () => _hasRunningTask(id),
     )..addListener(_mountChanged);
   }
@@ -579,7 +581,15 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
+  void _connectPhone(String id) {
+    if (!mounted || _open != id || _signingOut || _switching != null) return;
+    final module = _modules.value?.where((m) => m.id == id).firstOrNull;
+    final app = module == null ? null : moduleDestination(module);
+    if (app != null) _openAccountPage(phone: app);
+  }
+
   void _openAccountPage({
+    ModuleDestination? phone,
     MyHousehold? household,
     bool offline = false,
     bool copy = false,
@@ -588,6 +598,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final confirmed = widget.session.tokens.household;
     final home = confirmed ?? paired;
     if (_accountRoute != null) return;
+    if (phone != null && home == null) return;
     if (household != null && !_isCurrentHousehold(household.id)) return;
     final session = widget.session;
     final navigator = _navigator = Navigator.of(context);
@@ -630,6 +641,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                   (widget.session.tokens.household ?? paired) == home,
               onAuthenticationFailure: _endSession,
               unconfirmed: confirmed == null,
+            )
+          : phone != null
+          ? ConnectPhonePage(
+              appName: phone.name,
+              client: AppPasswordsClient(
+                session: session,
+                household: home!,
+                app: phone.id,
+                httpClient: widget.httpClient,
+                isCurrent: () => current() && _isCurrentHousehold(home),
+                onAuthenticationFailure: _endSession,
+              ),
             )
           : household == null
           ? SessionsPage(

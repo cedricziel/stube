@@ -69,6 +69,22 @@ Map<String, Object?> rosterMember(
   'role': role,
 };
 
+/// One row of `GET /me/app-passwords`.
+Map<String, Object?> appPassword(
+  String id,
+  String name,
+  String app, {
+  String household = homeId,
+  String? used,
+}) => {
+  'id': id,
+  'name': name,
+  'household_id': household,
+  'scopes': ['$app:read', '$app:write'],
+  'created_at': '2026-11-02T08:00:00Z',
+  'last_used_at': used,
+};
+
 /// A Stube server for an account that belongs to several households: it answers every request
 /// for the household its bearer token is bound to, and moves the token with `token-exchange`.
 class HouseholdServer {
@@ -147,6 +163,12 @@ class HouseholdServer {
   JsonWebKey? key;
   FakeBrowser? browser;
   String freshAccount = subject;
+
+  /// The account's app passwords.
+  final appPasswords = <Map<String, Object?>>[];
+
+  /// Optional refusal of an app password's revocation.
+  int? revokePasswordStatus;
 
   /// Answers a revocation only once this completes.
   Completer<void>? holdRevocation;
@@ -384,6 +406,36 @@ class HouseholdServer {
           lostSignOuts--;
           throw http.ClientException('Lost reply');
         }
+        return http.Response('', 204);
+      case '/.well-known/stube':
+        return _json({
+          'name': 'stube',
+          'version': '1',
+          'public_url': home,
+          'modules': [
+            for (final (id, protocol) in [
+              ('calendar', 'caldav'),
+              ('contacts', 'carddav'),
+            ])
+              {
+                'id': id,
+                'version': '1',
+                'api': '/api/$id/v1',
+                'protocols': [protocol],
+              },
+          ],
+        });
+      case '/api/v1/me':
+        return _json({'username': 'alex'});
+      case '/api/v1/me/app-passwords' when request.method == 'GET':
+        return _json({'items': appPasswords, 'next_cursor': null});
+      case final path
+          when request.method == 'DELETE' &&
+              path.startsWith('/api/v1/me/app-passwords/'):
+        if (revokePasswordStatus case final status?) return _problem(status);
+        appPasswords.removeWhere(
+          (row) => row['id'] == request.url.pathSegments.last,
+        );
         return http.Response('', 204);
       case '/api/v1/me/sessions':
         if (household != homeId || request.method != 'GET') {
