@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/desktop_folder.dart' show DesktopFolder;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart' show accountUploader, uploadHttpClient;
 import 'package:stube_module/module_web_view.dart'
@@ -19,6 +20,7 @@ import 'package:stube_module/stube_module.dart'
 import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
+import '../checked_copy.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../household_members_page.dart';
@@ -453,7 +455,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return true;
   }
 
-  void _openAccountPage({MyHousehold? household, bool offline = false}) {
+  void _openAccountPage({
+    MyHousehold? household,
+    bool offline = false,
+    bool copy = false,
+  }) {
     final home = widget.session.tokens.household;
     if (_accountRoute != null) return;
     if (household != null && !_isCurrentHousehold(household.id)) return;
@@ -468,8 +474,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         !_signingOut &&
         _switching == null &&
         (household == null || _isCurrentHousehold(household.id));
+    bool copying() => current() && home != null && _isCurrentHousehold(home);
     route = MaterialPageRoute<void>(
-      builder: (context) => offline && home != null
+      builder: (context) => copy
+          ? CheckedCopyPage(
+              source: DesktopFolder.forSession(
+                session,
+                httpClient: widget.httpClient,
+                isCurrent: copying,
+                onAuthenticationFailure: _endSession,
+              ),
+              active: copying,
+            )
+          : offline && home != null
           ? MacFolderPage(
               storage: widget.sessions.durableFor(session),
               session: session,
@@ -1418,6 +1435,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               title: 'Offline folder',
               value: 'Keep a private copy on this Mac',
               onTap: () => _openAccountPage(offline: true),
+            ),
+          if (hostsFiles &&
+              defaultTargetPlatform == TargetPlatform.macOS &&
+              widget.session.tokens.household != null)
+            StubeValueTile(
+              title: 'Checked folder copy',
+              value: 'Save and verify a new copy from Home',
+              onTap: () => _openAccountPage(copy: true),
             ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(

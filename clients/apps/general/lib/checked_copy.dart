@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 const _disk = MethodChannel('dev.stube.general/checked');
 
@@ -112,4 +114,84 @@ Future<String> checkedCopy(
     if (warnings.isNotEmpty) 'Incomplete',
     ...warnings,
   ].join('\n');
+}
+
+/// A one-time export scoped to this Settings route.
+class CheckedCopyPage extends StatefulWidget {
+  /// Use the signed-in member's Files client.
+  const CheckedCopyPage({
+    required this.source,
+    required this.active,
+    super.key,
+  });
+
+  /// Bound to the current account and household.
+  final DesktopFolder source;
+
+  /// Whether this route can still access that household.
+  final bool Function() active;
+
+  @override
+  State<CheckedCopyPage> createState() => _CheckedCopyPageState();
+}
+
+class _CheckedCopyPageState extends State<CheckedCopyPage> {
+  late final _folders = widget.source.folders();
+  String? _report;
+  bool _busy = false;
+  bool _active() => mounted && widget.active();
+
+  Future<void> _copy(FilesNode folder) async {
+    if (_busy || !_active()) return;
+    setState(() => _busy = true);
+    try {
+      _report = await checkedCopy(widget.source, folder, _active);
+    } on Object {
+      _report = 'Copy interrupted. Check the destination for partial files.';
+    }
+    if (_active()) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Checked folder copy')),
+    body: FutureBuilder(
+      future: _folders,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(
+            child: Text('Could not read Home. Reopen to retry.'),
+          );
+        }
+        final folders = snapshot.data;
+        if (folders == null) return const StubeLoading(label: 'Reading Home…');
+        if (folders.isEmpty) {
+          return const Center(child: Text('No managed folders in Home.'));
+        }
+        if (_busy) {
+          return const StubeLoading(
+            label: 'Copying and checking files… Go back to stop. Partial files may remain.',
+          );
+        }
+        return ListView(
+          padding: EdgeInsets.all(
+            Theme.of(context).extension<StubeTokens>()!.space6,
+          ),
+          children: [
+            if (_report case final report?)
+              Semantics(liveRegion: true, child: SelectableText(report)),
+            const Text(
+              'Choose a folder in Home, then a private destination outside synced folders. Each copy includes hidden files and stays on this Mac even if access ends. Edits won’t sync.',
+            ),
+            for (final folder in folders)
+              StubeValueTile(
+                title: folder.name,
+                value: 'Choose destination…',
+                onTap: () => _copy(folder),
+              ),
+          ],
+        );
+      },
+    ),
+  );
 }

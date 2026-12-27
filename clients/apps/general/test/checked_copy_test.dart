@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/checked_copy.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
@@ -135,5 +137,19 @@ void main() {
   test('reports a changed listing', () async {
     changed = true;
     expect(await run(), contains('Incomplete'));
+  });
+  testWidgets('chooses a destination explicitly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: CheckedCopyPage(source: source, active: () => active),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('hidden'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tester.tap(find.text('Trip'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 verified'), findsOneWidget);
   });
 }

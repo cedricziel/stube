@@ -10,6 +10,12 @@ Use your own account in Files on a desktop browser with folder write access, suc
 
 Each run copies the current visible tree, including unchanged files. Files reopens each local file and compares its BLAKE3 checksum with the one listed by Stube. Existing copies stay separate. If two names collide on disk, look for the replacement name in the report.
 
+## In Hub on Mac
+
+Open **Settings → Checked folder copy**. Pick a managed folder directly under Home, such as **Photos**, then choose a private destination outside synced folders. Hub makes a new **Stube-…** directory there. It includes readable hidden items and never sends edits back. The files remain readable after access ends.
+
+Keep Hub open and leave the folders alone. Going back stops the copy and may leave partial files. Review the verified count and any **Incomplete** warnings, then open files offline as in step 5. Hub skips occupied or unsafe paths. Use the browser for Home itself or a folder deeper in the tree. Download ZIP does not check the saved contents.
+
 ## If something is missing
 
 A folder warning can cover an entire subtree. Check access, free space and local filename restrictions. A checksum mismatch means the saved copy is unreliable. If the space changed during export, let edits finish and repeat. If Files couldn't check for changes, compare against the folder listing and repeat while the folder is idle. Stopping or closing can leave partial files. Retry into a fresh copy and keep the originals.
