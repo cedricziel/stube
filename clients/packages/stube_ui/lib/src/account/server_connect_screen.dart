@@ -26,6 +26,7 @@ class ServerConnectScreen extends StatefulWidget {
     this.notice,
     this.onAdded,
     this.onBack,
+    this.onGuestUpload,
     this.holdBack = false,
     this.showSavedServers = false,
     this.onCopySavedServer,
@@ -63,6 +64,9 @@ class ServerConnectScreen extends StatefulWidget {
   /// While a server is being added, neither the button nor the system's back leaves: the save
   /// cannot be called off once it is sent, so leaving would drop its result.
   final VoidCallback? onBack;
+
+  /// Opens a guest request without registering a server.
+  final VoidCallback? onGuestUpload;
 
   /// Whether something that cannot be called off is running on the page, such as a sign-in being
   /// kept: neither the button nor the system's back leaves until it is done.
@@ -300,6 +304,11 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           onPressed: _canSubmit ? _connect : null,
           child: Text(_busy ? 'Connecting…' : 'Connect'),
         ),
+        if (widget.onGuestUpload case final open?)
+          TextButton(
+            onPressed: _busy || widget.holdBack ? null : open,
+            child: const Text('Send a file as a guest'),
+          ),
       ],
     );
   }

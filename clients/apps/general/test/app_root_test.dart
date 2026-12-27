@@ -87,6 +87,11 @@ void main() {
       what: 'the macOS Hub connect page',
     );
 
+    await tester.tap(find.text('Send a file as a guest'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paste request link'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
     expect(checks(), 1);
     expect(find.text('Find your Stube'), findsOneWidget);
     expect(

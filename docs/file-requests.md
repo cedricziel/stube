@@ -10,6 +10,20 @@ destination folder can see submissions, so choose a private folder for forms.
 
 ## Send a file
 
+### In Hub on iPhone, iPad or Mac
+
+Copy the HTTPS link. In signed-out Hub, go to **Find your Stube → Send a file as a guest → Paste request link**.
+Check the full server address with the sender before choosing **Confirm server**.
+Hub sends the private link to that server only after you confirm.
+
+Check the folder ID with the sender if unsure. Tap **Choose file**, select one file up to 1 MiB,
+review its name and destination, then tap **Send file**. **Cancel** leaves without sending.
+Wait for **File received**. If the receipt is missing, use **Retry send** before leaving
+so Hub can reuse the same submission. If the request is unavailable, ask the sender for a fresh link.
+Hub accepts requests without a password. Clear the private link from your clipboard when finished.
+
+### In a browser
+
 Open the link in a browser. Choose one file up to 1 MiB and select **Send file**.
 Wait for **File received**. To send another, choose **Send another file**.
 The link does not let you browse the folder or download a submission.

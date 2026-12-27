@@ -145,3 +145,5 @@ A screen never forks `Table` to change one behaviour; it passes a variant or a c
 - A stat tile built from styled divs with a hard-coded trend colour.
 - Patching keyboard or focus behaviour at the call site.
 - Adding a component to the package but not to this inventory, or to this inventory but not the export.
+
+Use `ServerConnectScreen.onGuestUpload` for the optional signed-out guest action. Keep the link outside the server address field and registry.

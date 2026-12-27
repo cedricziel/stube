@@ -5,5 +5,5 @@
 
 ## 2. Submit from Apple Hub
 
-- [ ] 2.1 Prove review, cancellation, receipt and refusal in guest_page_test.dart before adding the signed-out action, picker and instructions.
+- [x] 2.1 Prove review, cancellation, receipt and refusal in guest_page_test.dart before adding the signed-out action, picker and instructions.
 - [ ] 2.2 Run widget tests, visual review, Dart checks, spec-check and verify before PR and check required CI.

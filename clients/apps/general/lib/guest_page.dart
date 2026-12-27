@@ -1,0 +1,209 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'guest_request.dart';
+
+/// A single document snapshot for review.
+typedef GuestSelection = ({String name, List<int> bytes});
+
+Future<String?> _paste() async =>
+    (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+
+Future<GuestSelection?> _pick() async {
+  final path = Platform.isMacOS
+      ? await const MethodChannel('dev.stube.general/guest')
+            .invokeMethod<String>('pick')
+      : await FlutterFileDialog.pickFile(params: const OpenFileDialogParams());
+  if (path == null) return null;
+  final file = File(path);
+  try {
+    const limit = 1024 * 1024;
+    final bytes = <int>[];
+    await for (final chunk in file.openRead(0, limit + 1)) {
+      bytes.addAll(chunk);
+    }
+    if (bytes.length > limit) throw GuestFailure.refused;
+    return (name: file.uri.pathSegments.last, bytes: bytes);
+  } finally {
+    // The iOS dialog imports a disposable copy. The Mac panel returns the original.
+    if (Platform.isIOS) await file.delete();
+  }
+}
+
+/// One guest visit, independent of Hub's registry, browser and member client.
+class GuestPage extends StatefulWidget {
+  /// Creates a signed-out request form.
+  const GuestPage({
+    super.key,
+    this.paste = _paste,
+    this.pick = _pick,
+    this.client,
+  });
+
+  /// Explicit clipboard read.
+  final Future<String?> Function() paste;
+
+  /// Single document selected by the guest.
+  final Future<GuestSelection?> Function() pick;
+
+  /// Anonymous transport owned by this visit.
+  final http.Client? client;
+
+  @override
+  State<GuestPage> createState() => _GuestPageState();
+}
+
+class _GuestPageState extends State<GuestPage> {
+  late final _client = widget.client ?? IOClient();
+  GuestRequest? _request;
+  GuestGrant? _grant;
+  String? _origin;
+  String? _name;
+  Future<void> Function()? _send;
+  String? _error;
+  bool _received = false;
+  bool _busy = false;
+  int _actionId = 0;
+
+  @override
+  void dispose() {
+    _client.close();
+    super.dispose();
+  }
+
+  Future<void> _advance(int displayedId) async {
+    if (!mounted || _busy || displayedId != _actionId) return;
+    // Consume this action before an async result can change the next prompt.
+    _actionId++;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (_send case final send?) {
+        await send();
+        _received = true;
+        _send = null;
+        _grant = null;
+      } else if (_grant case final grant?) {
+        final file = await widget.pick();
+        if (file != null && mounted) {
+          _name = file.name;
+          _send = grant.prepare(file.name, file.bytes);
+        }
+      } else if (_request case final request?) {
+        _grant = await request.open(_client);
+        _request = null;
+      } else {
+        _request = GuestRequest.parse((await widget.paste() ?? '').trim());
+        _origin = _request?.origin;
+        if (_request == null) _error = 'Copy an HTTPS file request link first.';
+      }
+    } on GuestFailure catch (failure) {
+      switch (failure) {
+        case GuestFailure.closed:
+          _request = null;
+          _grant = null;
+          _send = null;
+          _name = null;
+          _origin = null;
+          _error = 'Request unavailable. Check the link with the sender.';
+        case GuestFailure.uncertain:
+          _error = 'No receipt yet. Retry here to avoid sending a duplicate.';
+        case GuestFailure.refused:
+          _send = null;
+          _name = null;
+          _error = 'File not accepted. Choose a file up to 1 MiB.';
+      }
+    } catch (_) {
+      _error = 'Could not read the link or file. Try again.';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final gap = SizedBox(height: theme.extension<StubeTokens>()!.space4);
+    final displayedId = _actionId;
+    final action = switch ((_send, _grant, _request)) {
+      (Object(), _, _) => _error == null ? 'Send file' : 'Retry send',
+      (_, _, Object()) => 'Confirm server',
+      (_, Object(), _) => 'Choose file',
+      _ => 'Paste request link',
+    };
+    return PopScope(
+      canPop: !_busy || _send == null,
+      child: Scaffold(
+        body: StubeActionPage(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                liveRegion: true,
+                child: Text(
+                  _received ? 'File received' : 'Send a file as a guest',
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+              gap,
+              if (_origin == null)
+                const Text(
+                  'Copy the private link from the person requesting a file.',
+                ),
+              if (_request != null) ...[
+                const Text(
+                  'Check this server with the sender before sharing your link with it.',
+                ),
+                gap,
+              ],
+              if (_origin case final origin?)
+                Text(origin, style: theme.textTheme.titleMedium),
+              if (_grant case final grant?) ...[
+                gap,
+                Text('Folder ID\n${grant.folder}'),
+                if (_name == null) ...[
+                  gap,
+                  const Text('Choose one file up to 1 MiB.'),
+                ],
+              ],
+              if (_name case final name?) ...[
+                gap,
+                Text(name, style: theme.textTheme.titleMedium),
+              ],
+              if (_error case final error?) ...[
+                gap,
+                Semantics(
+                  liveRegion: true,
+                  child: StubeMessageBlock.error(message: error),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            if (!_received)
+              FilledButton(
+                key: ValueKey(displayedId),
+                onPressed: _busy ? null : () => _advance(displayedId),
+                child: Text(_busy ? 'Working…' : action),
+              ),
+            TextButton(
+              onPressed: _busy && _send != null
+                  ? null
+                  : () => Navigator.pop(context),
+              child: Text(_received ? 'Done' : 'Cancel'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

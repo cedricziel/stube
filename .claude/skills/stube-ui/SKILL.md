@@ -235,3 +235,7 @@ On the web, Photos → Phone backups opens the same account reports in a dialog.
 For a native Files export, inject `SaveDialog` from the host. General and iOS Photos share `package:stube_module/platform_save_dialog.dart`. Stage a complete file in its private scratch directory, recheck the session before opening the picker and clean up on every outcome. Only a confirmed save counts as success.
 
 Web Photos keeps assistant suggestions behind **Albums → Review suggestion**. Use the shared Dialog, show the full album ID and signed-in context, and recheck the suggestion before local navigation. Opening an album never starts Download.
+
+## Guest Files requests
+
+Apple Hub opens `GuestPage` from `ServerConnectScreen.onGuestUpload`. Use a fresh anonymous client and require origin confirmation before redemption. Keep links out of navigation, server history, diagnostics and member clients. Exercise `guest_page_test.dart` and `guest_request_test.dart` in General.
