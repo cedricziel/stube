@@ -157,7 +157,7 @@ A page of the list SHALL be filled with visible notifications only: hidden ones 
 #### Scenario: Hidden notice between two visible ones
 
 - **WHEN** a caller's notices are visible, hidden and visible, and it lists with `limit=1`
-- **THEN** the first page holds the newer visible one and the second the older one, with no `next_cursor` after it
+- **THEN** the pages are the same as if the hidden one did not exist: the newer visible one with a `next_cursor`, then the older one with none
 
 #### Scenario: Only hidden notices remain
 
@@ -193,7 +193,7 @@ A notification SHALL be written, listed, counted and changed only in the househo
 
 ### Requirement: Access is checked when notifications are read
 
-A notification with a subject SHALL exist for its recipient only while the recipient can view the subject and the subject's module is on for the household. Otherwise it SHALL be absent from the list and from `unread_count`, answer 404 `urn:stube:problem:not-found` on the detail route and on dismissal, and be skipped by marking read. It SHALL be kept until another rule deletes it. A page MAY therefore hold fewer than `limit` items while `next_cursor` is set.
+A notification with a subject SHALL exist for its recipient only while the recipient can view the subject and the subject's module is on for the household. Otherwise it SHALL be absent from the list and from `unread_count`, answer 404 `urn:stube:problem:not-found` on the detail route and on dismissal, and be skipped by marking read, each exactly as for an id that does not exist. It SHALL be kept until another rule deletes it.
 
 #### Scenario: Access removed after the notice was written
 
