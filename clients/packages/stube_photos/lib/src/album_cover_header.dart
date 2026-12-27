@@ -111,17 +111,31 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
     final gone = (shrinkOffset / (maxExtent - minExtent)).clamp(0.0, 1.0);
     final collapsed = gone >= 1;
     final picture = collapsed ? null : header.cover;
-    final colour = collapsed
-        ? theme.colorScheme.onSurface
-        : picture != null
+    // The bar comes in over the second half of the way.
+    final bar = (gone * 2 - 1).clamp(0.0, 1.0);
+    // The buttons change once the surface behind them is nearly there, so
+    // they are readable all the way.
+    final onBar = bar >= 0.75;
+    final onPicture = picture != null
         ? Color(tokens.colors.onMedia)
         : theme.colorScheme.onPrimaryContainer;
-    Widget words(String value, TextStyle? style, int lines) => Text(
-      value,
-      maxLines: lines,
-      overflow: TextOverflow.ellipsis,
-      style: style?.copyWith(color: colour),
+    final colour = onBar ? theme.colorScheme.onSurface : onPicture;
+    final backing = shade.withValues(
+      alpha: picture != null && !onBar ? 0.6 : 0,
     );
+    final button = IconButton.styleFrom(
+      foregroundColor: colour,
+      disabledForegroundColor: colour.withValues(alpha: 0.6),
+      backgroundColor: backing,
+      disabledBackgroundColor: backing,
+    );
+    Widget words(String value, TextStyle? style, int lines, Color colour) =>
+        Text(
+          value,
+          maxLines: lines,
+          overflow: TextOverflow.ellipsis,
+          style: style?.copyWith(color: colour),
+        );
     BoxDecoration fade(double from, double to) => BoxDecoration(
       gradient: LinearGradient(
         begin: Alignment.topCenter,
@@ -148,26 +162,15 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                 gaplessPlayback: true,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
-              // Dark down to the foot of the buttons, then gone.
+              // Only the status bar lies on a band; each button has a disc.
               Positioned(
                 left: 0,
                 top: 0,
                 right: 0,
-                height: minExtent + tokens.space8,
+                height: top + tokens.space2,
                 child: DecoratedBox(
                   key: const ValueKey('album-cover-top-shade'),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: [0, minExtent / (minExtent + tokens.space8), 1],
-                      colors: [
-                        shade.withValues(alpha: 0.65),
-                        shade.withValues(alpha: 0.55),
-                        shade.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
+                  decoration: fade(0.45, 0),
                 ),
               ),
             ],
@@ -207,16 +210,28 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                                   header.title,
                                   theme.textTheme.headlineSmall,
                                   2,
+                                  onPicture,
                                 ),
                               ),
                               if (header.line case final line?)
-                                words(line, theme.textTheme.bodyMedium, 3),
+                                words(
+                                  line,
+                                  theme.textTheme.bodyMedium,
+                                  3,
+                                  onPicture,
+                                ),
                             ],
                           ),
                         ),
                       ),
                     ],
                   ),
+                ),
+              ),
+            if (bar > 0)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: theme.colorScheme.surface.withValues(alpha: bar),
                 ),
               ),
             Positioned(
@@ -229,18 +244,23 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                   IconButton(
                     focusNode: header.backFocus,
                     tooltip: header.backLabel,
-                    color: colour,
+                    style: button,
                     onPressed: header.onBack,
                     icon: const Icon(Icons.arrow_back),
                   ),
                   Expanded(
-                    child: collapsed
-                        ? Semantics(
-                            header: true,
-                            child: words(
-                              header.title,
-                              theme.textTheme.titleLarge,
-                              1,
+                    child: bar > 0
+                        ? Opacity(
+                            key: const ValueKey('album-cover-bar-title'),
+                            opacity: bar,
+                            child: Semantics(
+                              header: true,
+                              child: words(
+                                header.title,
+                                theme.textTheme.titleLarge,
+                                1,
+                                theme.colorScheme.onSurface,
+                              ),
                             ),
                           )
                         : const SizedBox.shrink(),
@@ -249,7 +269,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                     IconButton(
                       focusNode: share.focusNode,
                       tooltip: share.label,
-                      color: colour,
+                      style: button,
                       onPressed: share.onPressed,
                       icon: share.icon,
                     ),
@@ -257,6 +277,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                     PopupMenuButton<VoidCallback>(
                       tooltip: 'More actions',
                       iconColor: colour,
+                      style: button,
                       onSelected: (run) => run(),
                       itemBuilder: (context) => [
                         for (final action in header.menu)
@@ -277,7 +298,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
     return KeyedSubtree(
       key: const ValueKey('album-cover-header'),
       // Light status bar icons while the picture is behind them.
-      child: picture == null
+      child: picture == null || bar >= 0.5
           ? content
           : AnnotatedRegion<SystemUiOverlayStyle>(
               value: SystemUiOverlayStyle.light,

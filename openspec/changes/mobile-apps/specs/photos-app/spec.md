@@ -655,7 +655,7 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 - **WHEN** a person opens an album in Photos or Hub in a window narrower than 600
 - **THEN** its cover, read as the preview, reaches from the top of the window under the status bar to about 250 down, with the album's name and, once all items are loaded, the days they were taken and their number on a shade that keeps white words readable over a white picture
-- **AND** Back, Share where the person owns the album, and More actions lie on the cover; every other action of the album is in More actions
+- **AND** Back, Share where the person owns the album, and More actions lie on the cover, each on its own dark disc that keeps its icon at 3:1 over a white picture, with only a short shade behind the status bar; every other action of the album is in More actions
 - **AND** scrolling shrinks the cover into a bar with Back, the name, Share and More actions
 - **AND** an album without a cover, or whose cover cannot be read, shows the same on the accent surface, and large text makes the cover taller instead of cutting words
 

@@ -481,8 +481,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       session: session,
       httpClient: widget.httpClient,
       isCurrent: current,
-      // The pictures below answer for the session.
-      onAuthenticationFailure: (_) async {},
+      // An album without loaded pictures has nothing else to report it.
+      onAuthenticationFailure: widget.onAuthenticationFailure,
     );
     return PhotosLibraryThumbnailLoader(
       accountKey: session.record.accountId,

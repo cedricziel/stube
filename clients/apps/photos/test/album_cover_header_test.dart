@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -45,6 +46,8 @@ void main() {
     List<String> days = const ['2026-07-12', '2026-07-19'],
     String? nextCursor,
     String title = 'Summer by the lake',
+    bool coverRefused = false,
+    List<String>? signedOut,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -62,6 +65,17 @@ void main() {
       final path = request.url.path;
       if (path.contains('/thumbnail/')) {
         variants.add(path.split('/').last);
+        if (coverRefused) {
+          return http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:unauthenticated',
+              'title': 'Sign in required',
+              'status': 401,
+            }),
+            401,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
         return http.Response.bytes(jpegBaseline420, 200);
       }
       if (path.endsWith('/assets')) {
@@ -103,6 +117,7 @@ void main() {
       tester,
       accountId: 'stube:identity:account:alex',
       locks: locks,
+      revoked: coverRefused,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -124,7 +139,8 @@ void main() {
             session: session,
             httpClient: client,
             isSessionActive: (_) => true,
-            onAuthenticationFailure: (_) async {},
+            onAuthenticationFailure: (session) async =>
+                signedOut?.add(session.record.accountId),
             retryDeadline: (_) => null,
             onRetryAfter: (_, _) {},
             onBack: () {},
@@ -173,26 +189,107 @@ void main() {
     }
   });
 
-  testWidgets('the_buttons_stay_readable_on_a_white_picture', (tester) async {
+  /// The dark disc painted behind the button [tooltip], if any.
+  Color? backing(WidgetTester tester, String tooltip) {
+    final button = find.ancestor(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(IconButton),
+    );
+    return tester
+        .widget<IconButton>(button)
+        .style
+        ?.backgroundColor
+        ?.resolve({});
+  }
+
+  double contrast(Color a, Color b) {
+    final high = math.max(a.computeLuminance(), b.computeLuminance());
+    final low = math.min(a.computeLuminance(), b.computeLuminance());
+    return (high + 0.05) / (low + 0.05);
+  }
+
+  const buttons = [
+    'Back to Albums',
+    'Share album Summer by the lake',
+    'More actions',
+  ];
+
+  testWidgets('each_button_has_its_own_dark_disc', (tester) async {
     await open(tester);
-    final shade = find.byKey(const ValueKey('album-cover-top-shade'));
-    final bar = tester.getRect(find.byTooltip('More actions'));
-    final box = tester.getRect(shade);
-    final gradient =
-        (tester.widget<DecoratedBox>(shade).decoration as BoxDecoration)
-                .gradient!
-            as LinearGradient;
-    // How dark it is at the lower edge of the buttons.
-    final at = (bar.bottom - box.top) / box.height;
-    final stops = gradient.stops!;
-    final after = stops.indexWhere((stop) => stop >= at);
-    final a = gradient.colors[after - 1].a, b = gradient.colors[after].a;
-    final there =
-        a +
-        (b - a) * (at - stops[after - 1]) / (stops[after] - stops[after - 1]);
-    // White on this over white is at least 3:1.
-    expect(there, greaterThanOrEqualTo(0.55));
-    expect(gradient.colors.first.a, greaterThanOrEqualTo(0.55));
+    for (final tooltip in buttons) {
+      final disc = backing(tester, tooltip)!;
+      // The icon over the disc over a white picture.
+      final behind = Color.alphaBlend(
+        disc,
+        StubeTheme.light().colorScheme.surfaceBright,
+      );
+      expect(contrast(white, behind), greaterThanOrEqualTo(3));
+      final ink = find.descendant(
+        of: find.ancestor(
+          of: find.byTooltip(tooltip),
+          matching: find.byType(IconButton),
+        ),
+        matching: find.byType(Material),
+      );
+      expect(tester.getSize(ink.first), const Size(40, 40));
+    }
+  });
+
+  testWidgets('only_the_status_bar_has_a_band_at_the_top', (tester) async {
+    await open(tester);
+    final band = find.byKey(const ValueKey('album-cover-top-shade'));
+    expect(tester.getTopLeft(band), Offset.zero);
+    expect(tester.getSize(band).height, lessThanOrEqualTo(24 + 8));
+  });
+
+  testWidgets('without_a_cover_the_buttons_have_no_disc', (tester) async {
+    await open(tester, cover: false);
+    for (final tooltip in buttons) {
+      expect(backing(tester, tooltip)?.a ?? 0, 0);
+    }
+  });
+
+  testWidgets('the_bar_title_fades_in_as_the_cover_shrinks', (tester) async {
+    await open(
+      tester,
+      days: [for (var i = 1; i <= 28; i++) '2026-07-${10 + i % 9}'],
+    );
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    // The bar is 24 + 56 high, so the cover shrinks over 170.
+    double barTitle(double gone) {
+      final opacity = find.byKey(const ValueKey('album-cover-bar-title'));
+      return opacity.evaluate().isEmpty
+          ? 0
+          : tester.widget<Opacity>(opacity).opacity;
+    }
+
+    scroll.position.jumpTo(170 * 0.4);
+    await tester.pump();
+    expect(barTitle(0.4), 0);
+    scroll.position.jumpTo(170 * 0.75);
+    await tester.pump();
+    expect(barTitle(0.75), closeTo(0.5, 0.01));
+    scroll.position.jumpTo(170);
+    await tester.pump();
+    expect(barTitle(1), 1);
+    for (final tooltip in buttons) {
+      expect(backing(tester, tooltip)?.a ?? 0, 0);
+    }
+  });
+
+  testWidgets('a_refused_cover_ends_an_empty_album_in_sign_in', (tester) async {
+    final signedOut = <String>[];
+    await open(
+      tester,
+      days: const [],
+      coverRefused: true,
+      signedOut: signedOut,
+    );
+    // Refreshing the session takes several turns of real file access.
+    for (var i = 0; i < 10 && signedOut.isEmpty; i++) {
+      await settle(tester);
+    }
+    expect(signedOut, contains('stube:identity:account:alex'));
   });
 
   testWidgets('the_other_actions_are_in_the_menu', (tester) async {
