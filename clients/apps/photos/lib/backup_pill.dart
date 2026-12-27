@@ -183,6 +183,7 @@ class BackupPill extends StatefulWidget {
     required this.read,
     required this.running,
     required this.onOpen,
+    this.changes,
     this.now = DateTime.now,
     super.key,
   });
@@ -192,6 +193,9 @@ class BackupPill extends StatefulWidget {
 
   /// Whether a run goes, which is read more often.
   final bool Function() running;
+
+  /// Tells when a run started or ended, to read again at once.
+  final Listenable? changes;
 
   /// Opens the Backup screen.
   final VoidCallback onOpen;
@@ -211,11 +215,28 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
   Timer? _next;
   var _inFront = false;
   var _reading = false;
+  var _again = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.changes?.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(BackupPill old) {
+    super.didUpdateWidget(old);
+    if (identical(old.changes, widget.changes)) return;
+    old.changes?.removeListener(_changed);
+    widget.changes?.addListener(_changed);
+  }
+
+  void _changed() {
+    if (!_inFront) return;
+    // A read that is under way may have looked before the change.
+    _again = _reading;
+    unawaited(_read());
   }
 
   @override
@@ -248,6 +269,11 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
     _reading = false;
     if (!mounted) return;
     setState(() => _summary = summary);
+    if (_again) {
+      _again = false;
+      unawaited(_read());
+      return;
+    }
     if (_inFront) {
       _next = Timer(widget.running() ? _while : _otherwise, _read);
     }
@@ -255,6 +281,7 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.changes?.removeListener(_changed);
     _next?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

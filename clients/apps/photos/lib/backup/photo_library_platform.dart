@@ -113,3 +113,10 @@ abstract interface class SharedAlbumPhotoLibraryPlatform
     required int size,
   });
 }
+
+/// A platform that can tell from a few calls whether the library changed.
+abstract interface class StampingPhotoLibraryPlatform
+    implements PhotoLibraryPlatform {
+  /// The number of items with the id and time of the one changed last.
+  Future<String> newestChange();
+}

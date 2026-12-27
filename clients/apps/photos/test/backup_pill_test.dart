@@ -121,7 +121,11 @@ void main() {
     });
 
     // The test font is twice as wide as the app's, hence the wide default.
-    Future<void> show(WidgetTester tester, {double width = 700}) async {
+    Future<void> show(
+      WidgetTester tester, {
+      double width = 700,
+      Listenable? changes,
+    }) async {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -135,6 +139,7 @@ void main() {
                 BackupPill(
                   read: () async => answer,
                   running: () => running,
+                  changes: changes,
                   onOpen: () => opened++,
                   now: () => ran.add(const Duration(minutes: 4)),
                 ),
@@ -153,6 +158,21 @@ void main() {
       await tester.tap(find.byType(BackupPill));
       expect(opened, 1);
       expect(tester.getSize(find.byType(InkWell)).height, greaterThan(47));
+    });
+
+    testWidgets('reads again at once when a run starts or ends', (
+      tester,
+    ) async {
+      final changes = ValueNotifier(false);
+      addTearDown(changes.dispose);
+      await show(tester, changes: changes);
+      answer = BackupSummary(BackupPillKind.backedUp, at: ran);
+
+      changes.value = true;
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Backed up 4 min ago'), findsOneWidget);
     });
 
     testWidgets('reads again while the app stays open', (tester) async {

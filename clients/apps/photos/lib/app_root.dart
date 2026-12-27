@@ -20,7 +20,6 @@ import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_news.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
-import 'backup/first_run_launcher.dart' show FirstRunPhase;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/native_account_cleanup.dart';
 import 'backup/native_uploads.dart';
@@ -1339,6 +1338,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_imports?.dispose());
     _imports = null;
     _retireBackup();
+    _openRunChanges.dispose();
     _importsOffer.dispose();
     _recoveryOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
@@ -1351,8 +1351,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Unless the phone holds the run (Android), going to the background ends it, and nothing
-    // resumes it by itself when the app comes back (the person presses "Back up now").
+    // Unless the phone holds the run (Android), going to the background ends it. Coming back
+    // does not resume it: the person presses "Back up now", or automatic backup is on.
     if (state == AppLifecycleState.paused && !(_backup?.keptAlive ?? false)) {
       _backup?.stop();
     }
@@ -1372,6 +1372,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _reevaluateShareImport(poll: true);
       _publishShareSnapshot();
       _lookAgainAtOwedImport();
+      if (_page case _SignedIn(:final session)) _backUpOnOpen(session);
       unawaited(_foregroundReturn());
     }
   }
@@ -1598,6 +1599,32 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _scheduledFor = null;
       unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
     }
+  }
+
+  // The account whose opening was already backed up for.
+  AccountSession? _openedFor;
+
+  /// Opening backs up once the first screen is drawn; a return to the front does at once.
+  void _backUpAfterFirstFrame(_Page page) {
+    if (page is! _SignedIn || identical(_openedFor, page.session)) return;
+    final session = _openedFor = page.session;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _backUpOnOpen(session));
+  }
+
+  /// On an iPhone the system decides when an automatic backup runs, so opening the app makes the
+  /// same run ([PhotosBackup.backUpOnOpen]). An Android phone runs it when a photo is added.
+  void _backUpOnOpen(AccountSession session) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    final directories = _services?.directories;
+    if (!mounted || directories == null || !_isActiveSession(session)) return;
+    // The system also starts the app out of sight; nobody opened it then.
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null &&
+        state != AppLifecycleState.resumed &&
+        state != AppLifecycleState.inactive) {
+      return;
+    }
+    unawaited(_backupFor(session, directories).backUpOnOpen());
   }
 
   NativeUploads? get _uploads =>
@@ -3382,6 +3409,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           tasks: _tasks,
           offerAutomatic: widget.offerAutomaticBackup,
         );
+    made.openRunning.addListener(_openRunChanged);
     _backup = made;
     _backupSession = session;
     return made;
@@ -3400,6 +3428,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final old = _backup;
     _backup = null;
     _backupSession = null;
+    old?.openRunning.removeListener(_openRunChanged);
     if (old != null) unawaited(old.close());
   }
 
@@ -3609,9 +3638,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         backup: backup,
         overdueNotice: OverdueBackupNotice(
           read: () => _readOverdueBackup(session),
-          changes: backup?.launcher.states.where(
-            (state) => state.phase == FirstRunPhase.ended,
-          ),
+          changes: backup?.runEnds,
           choice: backup?.automatic?.on,
         ),
       ),
@@ -3644,7 +3671,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   bool _backupRunning(AccountSession session) =>
       identical(_backupSession, session) &&
-      (_backup?.launcher.running ?? false);
+      ((_backup?.launcher.running ?? false) ||
+          (_backup?.openRunning.value ?? false));
+
+  // Counts the starts and ends of the runs that opening makes, for the pill to read again.
+  final _openRunChanges = ValueNotifier<int>(0);
+
+  void _openRunChanged() => _openRunChanges.value++;
 
   Future<BackupSummary?> _readBackupSummary(AccountSession session) async {
     final services = _services;
@@ -4257,6 +4290,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _closeBackupRouteIfSessionEnded();
     _retireBackupIfStale();
     _keepSchedule(page);
+    _backUpAfterFirstFrame(page);
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(
@@ -4349,6 +4383,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                   key: ObjectKey(session),
                   read: () => _readBackupSummary(session),
                   running: () => _backupRunning(session),
+                  changes: _openRunChanges,
                   onOpen: () => _openBackup(session),
                   now: widget.now ?? DateTime.now,
                 ),

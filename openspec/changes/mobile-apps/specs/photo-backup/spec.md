@@ -193,10 +193,10 @@ Backup SHALL follow the person's policy: network (Wi-Fi only by default; optiona
 
 On Android the app SHALL schedule periodic backup with WorkManager under constraints from the policy, SHALL enqueue a run when MediaStore reports new images or videos, SHALL run "Back up now" as a user-initiated data transfer job with a progress notification on Android 14 and later (an expedited job promoted to a `dataSync` foreground service on earlier versions), and SHALL stop cleanly when the system stops the work.
 
-#### Scenario: New photo while the app is closed
+#### Scenario: New photo, whether or not the app is open
 
-- **WHEN** the person takes a photo with the camera app and the phone is on Wi-Fi
-- **THEN** a backup run starts within the WorkManager content trigger delay and uploads it, without the Photos app being opened
+- **WHEN** the person takes a photo with the camera app and the phone is on Wi-Fi, whether or not the Photos app is open
+- **THEN** a backup run starts within the WorkManager content trigger delay and uploads it, without a press
 
 #### Scenario: System stops the work
 
@@ -260,6 +260,55 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 
 - **WHEN** an original is only in iCloud and the policy is Wi-Fi only while the phone is on cellular
 - **THEN** the app does not download it from iCloud and the item waits with "Waiting for Wi-Fi"
+
+### Requirement: Opening the app backs up on an iPhone
+
+With automatic backup on, the app on an iPhone SHALL start the run an automatic backup makes when it is opened and when it returns to the front, under the same rules, after the first frame and without asking the person for anything. The open app SHALL send this run's uploads itself, SHALL leave an item the system is sending to the system, and SHALL say that a backup is going while it goes.
+
+#### Scenario: Opening with automatic backup on
+
+- **WHEN** the person opens Photos, or returns to it, with automatic backup on and new photos on the phone
+- **THEN** the new photos are sent and added to Files without a press
+
+#### Scenario: Automatic backup that is off stays off
+
+- **WHEN** the person opens Photos with automatic backup off, or with no backup set up
+- **THEN** no run starts and nothing is asked of the phone or the server
+
+#### Scenario: A rule holds the run
+
+- **WHEN** the person opens Photos while a backup rule holds automatic runs, such as Wi-Fi only on cellular or battery saver
+- **THEN** nothing is sent, opening does not override the rule, and Backup says why it waits
+
+#### Scenario: Not too often, and never beside another run
+
+- **WHEN** Photos returns to the front less than a minute after such a run started, or while any backup run goes
+- **THEN** no further run starts
+
+#### Scenario: "Back up now" goes first
+
+- **WHEN** the person presses "Back up now" while the run that opening started goes
+- **THEN** that run ends and the person's run starts
+
+#### Scenario: A transfer the system has is left alone
+
+- **WHEN** the person opens Photos while iOS is sending an item an earlier run handed over, and leaves again
+- **THEN** that transfer was never cancelled, other items are sent, and one the system has finished is added to Files
+
+#### Scenario: The run is seen
+
+- **WHEN** the run that opening started is sending
+- **THEN** the pill and the Backup screen say it is backing up, and show what came of it when it ends, without a press
+
+#### Scenario: Nothing new
+
+- **WHEN** Photos is opened with nothing waiting and nothing added, removed or edited since the last such run
+- **THEN** the app asks the library only for its size and its latest change, and sends nothing to the server
+
+#### Scenario: The run ends with what allowed it
+
+- **WHEN** the person leaves Photos, signs out, changes a backup setting or turns automatic backup off while the run goes
+- **THEN** the run ends and sends nothing more under what no longer holds
 
 ### Requirement: Progress and errors are visible
 

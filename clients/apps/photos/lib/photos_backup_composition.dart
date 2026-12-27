@@ -35,10 +35,12 @@ import 'backup/foreground_backup.dart'
         backupLockFile,
         backupStagingDirectory,
         deviceLibrarySource;
+import 'backup/foreground_run.dart';
 import 'backup/ledger_file.dart';
 import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
 import 'backup/native_uploads.dart';
+import 'backup/open_check.dart';
 import 'backup/pending_continue.dart';
 import 'backup/phone_albums.dart';
 import 'backup/phone_albums_run.dart';
@@ -166,6 +168,9 @@ base class PhotosBackup {
        _httpClient = httpClient,
        _onAuthenticationFailure = onAuthenticationFailure,
        _isCurrent = isCurrent,
+       _openLedger = openLedger,
+       _stagingSpace =
+           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
        _clock = clock ?? DateTime.now,
        _sleep = sleep ?? Future<void>.delayed,
        _conditions = device.conditions ?? deviceConditionsFrom(),
@@ -208,8 +213,7 @@ base class PhotosBackup {
       offerContinue: true,
       admitFirstRun: _admitSetupLaunch,
       openLedger: openLedger,
-      stagingSpace:
-          device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
+      stagingSpace: _stagingSpace,
       nativeUploads: native,
       clock: clock,
       sleep: sleep,
@@ -223,6 +227,7 @@ base class PhotosBackup {
         _endedByTurnOff = false;
       }
       last = state.phase;
+      if (state.phase == FirstRunPhase.ended) _runEnded.add(null);
       _keep();
     });
     _startWait.addListener(_keep);
@@ -252,6 +257,14 @@ base class PhotosBackup {
   AutomaticBackupControl? _automatic;
   final RunKeeper _keeper;
   StreamSubscription<FirstRunState>? _runs;
+  final _runEnded = StreamController<void>.broadcast();
+  final _openRunning = ValueNotifier<bool>(false);
+
+  /// Whether the run that opening started goes. It reports to what [attach] was given.
+  ValueListenable<bool> get openRunning => _openRunning;
+
+  /// One event for each backup run that ended, whoever started it.
+  Stream<void> get runEnds => _runEnded.stream;
   var _holding = false;
   var _kept = false;
   (int, int?, int, int?)? _shown;
@@ -320,6 +333,8 @@ base class PhotosBackup {
   }
 
   final bool Function() _isCurrent;
+  final OpenBackupLedger _openLedger;
+  final StagingSpaceBridge _stagingSpace;
   final http.Client _httpClient;
   final Future<void> Function(AccountSession session) _onAuthenticationFailure;
   Future<void>? _looking;
@@ -335,6 +350,10 @@ base class PhotosBackup {
   var _closed = false;
   Future<PhotosBackUpNow>? _starting;
   var _stopping = false;
+  // The run that opening started, while it goes, and when the last one did.
+  Completer<void>? _openCancel;
+  Future<void>? _openOver;
+  DateTime? _openedAt;
 
   // Counts the stops. A launch that began before a stop is refused instead of started after it.
   var _epoch = 0;
@@ -623,6 +642,7 @@ base class PhotosBackup {
 
     // Whether a run was going; it is over when this completes.
     Future<bool> endRun() async {
+      await _endOpenRun();
       final running = busy;
       if (running) {
         _endedByChoice = true;
@@ -1136,6 +1156,8 @@ base class PhotosBackup {
     void Function() refuseIfStopped,
   ) async {
     await launcher.settled;
+    // The person's press goes first.
+    await _endOpenRun();
     if (_closed || !_isCurrent()) {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
     }
@@ -1224,8 +1246,133 @@ base class PhotosBackup {
   /// What the phone's network and power are now.
   Future<DeviceConditions> conditions() => _conditions();
 
+  /// What opening the app backs up: with automatic backup on, the run the schedule would make,
+  /// under all its rules, sent by the open app so that leaving ends it and the schedule takes up
+  /// the rest. Nothing starts beside a run that goes, nor within [_openEvery] of the last one.
+  /// With nothing new and nothing waiting it does not read the library. Never fails: what keeps
+  /// it from running is on the Backup screen.
+  Future<void> backUpOnOpen() async {
+    if (!_mayBackUpOnOpen) return;
+    final cancel = Completer<void>();
+    final over = Completer<void>();
+    _openCancel = cancel;
+    _openOver = over.future;
+    void endIfTurnedOff() {
+      if (_control.on.value == false) _complete(cancel);
+    }
+
+    _control.on.addListener(endIfTurnedOff);
+    try {
+      await _runOnOpen(cancel.future);
+    } on Object {
+      // See above.
+    } finally {
+      _control.on.removeListener(endIfTurnedOff);
+      _openCancel = null;
+      over.complete();
+    }
+  }
+
+  static const _openEvery = Duration(minutes: 1);
+
+  bool get _mayBackUpOnOpen {
+    if (_closed || !_isCurrent() || !_offered || busy) return false;
+    if (_openCancel != null) return false;
+    final last = _openedAt;
+    return last == null || _clock().difference(last) >= _openEvery;
+  }
+
+  Future<void> _runOnOpen(Future<void> cancel) async {
+    if (!await AutomaticBackupSwitch(_durable, scope).isOn()) return;
+    // Asks nothing: a run that opening started must not bring up the system's question.
+    final access = (await _library.readAccess(scope)).media;
+    if (access != LibraryAccess.full && access != LibraryAccess.limited) return;
+    final setup = await readBackupSetup(_durable, scope);
+    if (setup == null) return;
+    final started = _openedAt = _clock();
+    final source = _source;
+    final library = source is ChangeStampSource
+        ? await source.changeStamp({...?setup.albums, ...?setup.sharedAlbums})
+        : null;
+    final stamp = library == null ? null : OpenCheck.stampOf(setup, library);
+    final check = OpenCheck(_durable);
+    if (stamp != null &&
+        await check.covers(stamp, started) &&
+        await _nothingWaits()) {
+      return;
+    }
+    final run = BackupRunStart(
+      session: session,
+      directories: directories,
+      source: _source,
+      conditions: _conditions,
+      isCurrent: () => !_closed && _isCurrent(),
+      sessionEnded: _ended.future,
+      onAuthenticationFailure: _onAuthenticationFailure,
+      httpClient: _httpClient,
+      uploadClient: _httpClient,
+      currentHousehold: host.currentHousehold,
+      openLedger: _openLedger,
+      stagingSpace: _stagingSpace,
+      nativeUploads: _nativeUploads,
+      handOver: false,
+      clock: _clock,
+      sleep: _sleep,
+    );
+    final ForegroundRunResult result;
+    _openRunning.value = true;
+    try {
+      result = await run.run(
+        origin: RunOrigin.scheduled,
+        observer: _relay,
+        cancel: cancel,
+      );
+    } finally {
+      _openRunning.value = false;
+      _runEnded.add(null);
+    }
+    if (stamp != null &&
+        result is RunEnded &&
+        result.stopReason == null &&
+        await _nothingWaits()) {
+      await check.remember(stamp, started);
+    }
+  }
+
+  // Whether the ledger holds nothing that a run still has to send or add to Files.
+  Future<bool> _nothingWaits() async {
+    final found = await resolveBackupEnrollment(
+      durable: _durable,
+      scope: scope,
+      openLedger: _openLedger,
+    );
+    if (found is! BackupEnrolled) return false;
+    try {
+      final status = await found.ledger.readStatus(
+        found.deviceId,
+        listLimit: 0,
+      );
+      return status.queued == 0;
+    } finally {
+      await found.ledger.close();
+    }
+  }
+
+  // Ends the run that opening started, and waits until it has let the backup lock go.
+  Future<void> _endOpenRun() async {
+    final cancel = _openCancel;
+    if (cancel == null) return;
+    _complete(cancel);
+    await _openOver;
+  }
+
+  static void _complete(Completer<void> completer) {
+    if (!completer.isCompleted) completer.complete();
+  }
+
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
   void stop() {
+    if (_openCancel case final open?) _complete(open);
     _epoch++;
     if (!_calledOff.isCompleted) _calledOff.complete();
     if (launcher.running) {
@@ -1246,6 +1393,7 @@ base class PhotosBackup {
       _letGo();
       _keeper.onLost = null;
     }
-    return host.close();
+    if (_openCancel == null) return host.close();
+    return _endOpenRun().then((_) => host.close());
   }
 }

@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart' show CellularUse, NetworkLink;
@@ -1272,6 +1273,31 @@ void main() {
       );
 
       expect(w.filed(), isEmpty);
+    });
+  });
+
+  group('a run that opening started', () {
+    pageTest('is shown as going, and its end by itself', (tester) async {
+      final backup = w.makeBackup(
+        offerAutomatic: true,
+        tasks: BackgroundTasks(),
+      );
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'Back up now');
+      final held = w.source.enumerationGate = Completer<void>();
+
+      unawaited(backup.backUpOnOpen());
+      await untilShown(
+        tester,
+        find.text('Looking through your photos'),
+        'the run that goes',
+      );
+
+      held.complete();
+      await until(tester, () => !backup.openRunning.value, 'the run to end');
+      await tester.pumpAndSettle();
+      expect(find.text('Looking through your photos'), findsNothing);
     });
   });
 
