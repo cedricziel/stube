@@ -332,10 +332,22 @@ void main() {
   });
 
   test('scopes_fall_back_to_the_saved_modules', () async {
-    final flow = _flow(key: key);
+    final flow = _flow(
+      key: key,
+      app: const OAuthApp(
+        callbackPath: '/oauth/app-callback/general',
+        modules: ['files', 'photos'],
+        refreshesModules: true,
+      ),
+    );
 
     await flow.client.signIn();
 
+    expect(
+      flow.server.requests.map((r) => r.url.path),
+      contains('/.well-known/stube'),
+      reason: 'the current document was asked for',
+    );
     final scope = flow.browser.opened!.queryParameters['scope']!.split(' ');
     expect(scope, containsAll(['files:read', 'photos:read']));
   });
