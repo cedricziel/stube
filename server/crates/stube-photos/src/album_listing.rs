@@ -321,7 +321,7 @@ impl Opened {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use stube_sdk::PageRequest;
+    use stube_sdk::{Page, PageRequest};
 
     use stube_sdk::principal::{Jti, PrincipalKind, Role};
 
