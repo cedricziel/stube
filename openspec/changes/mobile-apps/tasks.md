@@ -596,8 +596,9 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 ## 52. Photos app: share several photos (scope `app-photos`)
 
 - [x] 52.1 Offer several temporary copies to one share sheet, within the limits, and delete them afterwards. Failing tests `apps/photos/test/photos_send_several_test.dart`.
-- [ ] 52.2 Offer Share in the Library and album selections, with the choices, progress and Cancel. Failing test `several_chosen_photos_are_shared`.
+- [x] 52.2 Offer Share in the Library and album selections, with the choices, progress and Cancel. Failing tests `several_chosen_photos_are_shared`, `chosen_library_photos_are_shared`.
 
 ## 53. Photos app: clean a preview before sharing (scope `app-photos`)
 
 - [x] 53.1 Drop EXIF and XMP from a WebP preview before it is shared, and refuse anything else. Failing tests `apps/photos/test/photos_preview_metadata_test.dart`.
+- [x] 53.2 Share the JPEG previews a server makes, rewritten without metadata. Failing tests `a server preview is shared as it is`, `several server previews are shared together`, against real server output in `apps/photos/test/fixtures/`.

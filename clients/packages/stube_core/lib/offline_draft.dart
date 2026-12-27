@@ -129,7 +129,7 @@ final class OfflineDraft {
     final dir = Directory('${base.path}/pending');
     if (!await dir.exists()) return null;
     final Object? data = jsonDecode(
-      await File('${dir.path}/intent').readAsString(),
+      utf8.decode(await File('${dir.path}/intent').readAsBytes()),
     );
     if (data case {
       'folder': final String folder,
@@ -226,23 +226,69 @@ final class OfflineDraft {
 
   /// Export to a fresh private directory before forgetting an unsent edit.
   Future<File> recover(Directory base) async {
-    final destination = await base.createTemp('Unsent-');
-    final File file;
+    final file = await _export(base, 'Unsent-', document.name, _bytes);
+    await finish();
+    return file;
+  }
+
+  /// The unchanged bytes inside a directory from [setAside].
+  static File setAsideData(Directory kept) => File('${kept.path}/$_unreadable');
+  static const _unreadable = 'Unreadable edit.data';
+
+  /// Forget a draft that [restore] rejects, but only after its stored bytes are
+  /// safe in a fresh directory below [documents], beside a [note] about them.
+  static Future<Directory> setAside(
+    Directory base,
+    Directory documents, {
+    required String prefix,
+    required String note,
+  }) async {
+    final pending = Directory('${base.path}/pending');
+    final intent = File('${pending.path}/intent');
+    // An empty copy records that nothing was stored.
+    final bytes = await intent.exists()
+        ? await intent.readAsBytes()
+        : Uint8List(0);
+    final file = await _export(
+      documents,
+      prefix,
+      _unreadable,
+      bytes,
+      note: note,
+    );
+    final finished = await pending.rename(
+      '${pending.path}.finished-${digest(utf8.encode(file.path))}',
+    );
+    await finished.delete(recursive: true);
+    return file.parent;
+  }
+
+  static Future<File> _export(
+    Directory base,
+    String prefix,
+    String name,
+    Uint8List bytes, {
+    String? note,
+  }) async {
+    final destination = await base.createTemp(prefix);
     try {
       final temp = await File('${destination.path}/.saving')
           .create(exclusive: true);
-      await temp.writeAsBytes(_bytes, flush: true);
-      file = await temp.rename('${destination.path}/${document.name}');
-      if (!matches(await file.readAsBytes())) {
+      await temp.writeAsBytes(bytes, flush: true);
+      final file = await temp.rename('${destination.path}/$name');
+      if (digest(await file.readAsBytes()) != digest(bytes)) {
         throw const FileSystemException('Recovery copy differs');
       }
+      if (note != null) {
+        await File('${destination.path}/Read me.txt')
+            .writeAsString(note, flush: true);
+      }
+      return file;
     } on Object {
       // A full disk is retried. Leave no partial copy behind each time.
       await destination.delete(recursive: true);
       rethrow;
     }
-    await finish();
-    return file;
   }
 
   /// Only after recovery or fresh confirmation. Never discard a newer intent.

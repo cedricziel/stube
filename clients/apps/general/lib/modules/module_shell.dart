@@ -276,6 +276,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _copyLifetime?.stop();
       _stopChecks();
       _ended = false;
+      _paired = null;
     }
   }
 
@@ -541,8 +542,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     MyHousehold? household,
     bool offline = false,
     bool copy = false,
+    String? paired,
   }) {
-    final home = widget.session.tokens.household;
+    final confirmed = widget.session.tokens.household;
+    final home = confirmed ?? paired;
     if (_accountRoute != null) return;
     if (household != null && !_isCurrentHousehold(household.id)) return;
     final session = widget.session;
@@ -581,8 +584,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               session: session,
               household: home,
               httpClient: widget.httpClient,
-              isCurrent: () => current() && _isCurrentHousehold(home),
+              isCurrent: () =>
+                  current() &&
+                  (widget.session.tokens.household ?? paired) == home,
               onAuthenticationFailure: _endSession,
+              unconfirmed: confirmed == null,
             )
           : household == null
           ? SessionsPage(
@@ -610,6 +616,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (_accountRoute == route) {
           _accountRoute = null;
           _copyLifetime = null;
+          if (paired != null && mounted) {
+            unawaited(
+              session.tokens.household == null ? _findPaired() : _refresh(),
+            );
+          }
         }
       }),
     );
@@ -1369,6 +1380,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     widget.sharedLinks?.clear();
     switch (outcome) {
       case HouseholdSwitch.switched:
+        _rememberHousehold();
         setState(() {
           _switching = null;
           _modules.value = null;
@@ -1404,6 +1416,26 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   bool _mustSignInAgain(StubeProblem problem) =>
       problem.status == 401 || problem.type == 'urn:stube:problem:forbidden';
 
+  /// The paired household, for the local Stop while the apps cannot load.
+  String? _paired;
+
+  Future<void> _findPaired() async {
+    if (!_mac || !mounted) return;
+    final session = widget.session;
+    String? found;
+    try {
+      found = await pairedHousehold(
+        session,
+        widget.sessions.durableFor(session),
+      );
+    } on Exception {
+      // Nothing to offer.
+    }
+    if (mounted && identical(widget.session, session)) {
+      setState(() => _paired = found);
+    }
+  }
+
   void _failed(StubeProblem problem) {
     final keep = _modules.value != null && !_mustSignInAgain(problem);
     if (keep) {
@@ -1412,15 +1444,24 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       );
       return;
     }
-    _closeModules();
+    // Only the paired folder opens over this screen, and it needs no server.
+    if (_problem == null || _mustSignInAgain(problem)) _closeModules();
     _retireMounts(notify: false);
     _modules.value = null;
     _sharedText = null;
     _dropShares();
     setState(() => _problem = problem);
+    unawaited(_findPaired());
+  }
+
+  void _rememberHousehold() {
+    if (widget.session.tokens.household case final home? when _mac) {
+      rememberHousehold(widget.sessions.durableFor(widget.session), home);
+    }
   }
 
   void _loaded(List<ModuleItem> items) {
+    _rememberHousehold();
     final found = moduleDestinations(items);
     final before = _modules.value == null
         ? null
@@ -1480,6 +1521,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                   child: FilledButton(
                     onPressed: widget.onSignInAgain,
                     child: const Text('Sign in again'),
+                  ),
+                ),
+              if (_paired case final paired?)
+                Padding(
+                  padding: EdgeInsets.all(
+                    Theme.of(context).extension<StubeTokens>()!.space4,
+                  ),
+                  child: TextButton(
+                    onPressed: () =>
+                        _openAccountPage(offline: true, paired: paired),
+                    child: const Text('Open offline folder'),
                   ),
                 ),
             ],

@@ -18,6 +18,8 @@ class AlbumSelectionBar extends StatelessWidget {
     this.onAdd,
     this.onRemove,
     this.onSave,
+    this.shares = false,
+    this.onShare,
     this.saveLabel,
     this.question,
     this.onConfirm,
@@ -41,6 +43,12 @@ class AlbumSelectionBar extends StatelessWidget {
 
   /// Asks to take them out of this album.
   final VoidCallback? onRemove;
+
+  /// Whether this device shares copies.
+  final bool shares;
+
+  /// Shares them; without it a shown action is disabled.
+  final VoidCallback? onShare;
 
   /// Saves them as a ZIP, under [saveLabel].
   final VoidCallback? onSave;
@@ -103,6 +111,8 @@ class AlbumSelectionBar extends StatelessWidget {
                       : '$count selected',
                 ),
               ),
+              if (shares)
+                TextButton(onPressed: onShare, child: const Text('Share')),
               TextButton(onPressed: onAdd, child: const Text('Add to album')),
               TextButton(
                 onPressed: onRemove,

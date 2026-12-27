@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,21 @@ import 'package:stube_core/mac_journal.dart';
 import 'package:stube_core/offline_draft.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
+
+/// Accepts the new file, then has no room for its bytes.
+final class _FullDisk implements File {
+  @override
+  Future<File> create({bool recursive = false, bool exclusive = false}) async =>
+      this;
+  @override
+  Future<File> writeAsBytes(
+    List<int> bytes, {
+    FileMode mode = FileMode.write,
+    bool flush = false,
+  }) => throw const FileSystemException('No space left');
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   const parent = '00000000-0000-4000-8000-000000000001';
@@ -178,6 +194,55 @@ void main() {
       ),
     );
     await expectLater(OfflineDraft.restore(temp), throwsFormatException);
+  });
+  test('unreadable_draft_is_set_aside_byte_for_byte', () async {
+    final damaged = [0xff, 0xfe, 0x7b, 0x00];
+    await File('${temp.path}/pending/intent').writeAsBytes(damaged);
+    await expectLater(OfflineDraft.restore(temp), throwsFormatException);
+    final kept = await OfflineDraft.setAside(
+      temp,
+      temp,
+      prefix: 'Unreadable-',
+      note: 'Why',
+    );
+    expect(await OfflineDraft.setAsideData(kept).readAsBytes(), damaged);
+    expect(await File('${kept.path}/Read me.txt').readAsString(), 'Why');
+    expect(await OfflineDraft.restore(temp), isNull);
+    expect(temp.listSync(), hasLength(1));
+  });
+  test('draft_that_cannot_be_set_aside_stays', () async {
+    final intent = File('${temp.path}/pending/intent');
+    await intent.writeAsString('{');
+    await expectLater(
+      OfflineDraft.setAside(
+        temp,
+        Directory('${temp.path}/missing'),
+        prefix: 'Unreadable-',
+        note: 'Why',
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await intent.readAsString(), '{');
+  });
+  test('failed_write_keeps_the_draft_and_no_partial_copy', () async {
+    final intent = File('${temp.path}/pending/intent');
+    await intent.writeAsString('{');
+    await expectLater(
+      IOOverrides.runZoned(
+        () => OfflineDraft.setAside(
+          temp,
+          temp,
+          prefix: 'Unreadable-',
+          note: 'Why',
+        ),
+        createFile: (path) => path.endsWith('/.saving')
+            ? _FullDisk()
+            : Zone.root.run(() => File(path)),
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await intent.readAsString(), '{');
+    expect(temp.listSync(), hasLength(1));
   });
   test('stop_during_preflight', () async {
     var calls = 0;

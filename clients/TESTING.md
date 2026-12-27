@@ -12,6 +12,14 @@ Everything below needs a person with a device.
 
 **Prerequisite:** the checks under "Sign-in" need a sign-in entrypoint: General's connect page (mobile-apps group 40) or Photos' onboarding (group 17). The automated tests cover the client and the platform declarations.
 
+## Release build (Android)
+
+- [ ] **A release build starts** — tests and debug builds are not shrunk, so only a release
+      build shows a class or constructor that shrinking removed. Run
+      `flutter build apk --release --target-platform android-arm64` in `clients/apps/photos`,
+      install it, clear old entries with `adb logcat -b crash -c` and open it: the app starts,
+      and `adb logcat -b crash -d` names no `dev.stube.photos`.
+
 ## App storage and backups (mobile-apps design D3)
 
 The Photos and General apps each keep their server list and the accounts' records in the

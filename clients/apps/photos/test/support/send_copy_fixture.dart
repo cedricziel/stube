@@ -23,6 +23,9 @@ class FakeSharer implements PhotosCopySharer {
   /// Holds the sheet open until completed, when set.
   Completer<void>? gate;
 
+  /// Where a test keeps the temporary copies, when it needs to say.
+  Directory? root;
+
   /// What each sheet for several copies was offered.
   final sheets = <List<({PhotosCopyFile file, List<int> bytes})>>[];
 
