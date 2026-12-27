@@ -4,7 +4,7 @@
 
 ### Requirement: Preview route checks access by file
 
-`GET /api/files/v1/files/{id}/thumbnail` SHALL require a signed-in member and the same `view` permission as the content route on every request. It SHALL answer `200` with `image/webp`, `ETag` and `Cache-Control: private, no-cache`, or `202` with `Retry-After` while the preview is being made.
+`GET /api/files/v1/files/{id}/thumbnail` SHALL require a signed-in member and the same `view` permission as the content route on every request. It SHALL answer `200` with `image/webp`, `ETag` and `Cache-Control: private, no-cache`, or `202` with `Retry-After: 3` while the preview is being made.
 
 #### Scenario: A viewer
 
@@ -29,6 +29,20 @@ The route SHALL answer `404` `urn:stube:problem:files:no-preview` for a type wit
 
 - **WHEN** a viewer asks for the preview of a video
 - **THEN** the answer is `no-preview` and nothing is queued
+
+### Requirement: The web asks gently
+
+The web client SHALL have at most 12 pictures waiting for a preview, top of the view first, ask again only after `Retry-After`, and pause previews on `429` without showing an error.
+
+#### Scenario: A screen of new pictures
+
+- **WHEN** 60 pictures without previews are in view
+- **THEN** 12 are asked about, and the next ones follow as these are answered
+
+#### Scenario: Too many requests
+
+- **WHEN** a preview request answers `429`
+- **THEN** previews pause for `Retry-After`, the icons stay and no error is shown
 
 ### Requirement: Pictures in the web list and grid
 

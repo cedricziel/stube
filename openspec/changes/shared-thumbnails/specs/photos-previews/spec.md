@@ -25,6 +25,11 @@ A household job SHALL offer existing previews in batches. It SHALL only insert, 
 - **WHEN** the server stops during the handover and starts again
 - **THEN** the job continues and no preview is recorded twice
 
+#### Scenario: A missing blob
+
+- **WHEN** an old `thumb` is recorded but its blob is not there
+- **THEN** it is skipped and no preview is recorded as ready
+
 #### Scenario: Existing data
 
 - **WHEN** the handover has run

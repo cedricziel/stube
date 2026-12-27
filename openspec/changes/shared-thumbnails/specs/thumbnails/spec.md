@@ -41,7 +41,7 @@ A preview SHALL be made only after a person looks at a picture, or be offered by
 
 ### Requirement: Asking is bounded
 
-A queued preview that nobody asked for during the last 10 seconds SHALL be dropped before it starts, and a household SHALL have at most 200 previews pending.
+A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and a household SHALL have at most 200 previews pending.
 
 #### Scenario: Scrolling through 10,000 pictures
 
@@ -53,9 +53,9 @@ A queued preview that nobody asked for during the last 10 seconds SHALL be dropp
 - **WHEN** a member scrolls back to a picture whose job was dropped
 - **THEN** it is queued again and its preview appears
 
-### Requirement: A failure is remembered
+### Requirement: A picture that cannot be decoded is remembered
 
-A picture that cannot be decoded, exceeds the pixel limit or fails three times SHALL be remembered for that content with the decoder's version, and SHALL NOT be tried again until that version, the recipe or the limit changes.
+A picture the decoder rejects, or one over the pixel limit, SHALL be remembered for that content with the decoder's version, and SHALL NOT be tried again until that version, the recipe or the limit changes.
 
 #### Scenario: A broken file
 
@@ -66,6 +66,34 @@ A picture that cannot be decoded, exceeds the pixel limit or fails three times S
 
 - **WHEN** the decoder version changed since the failure
 - **THEN** the next look tries once more
+
+### Requirement: A server's failure is temporary
+
+A timeout, a memory limit, a killed sandbox or an I/O error SHALL be remembered for 24 hours only, after which the next request tries again.
+
+#### Scenario: A busy server
+
+- **WHEN** a preview timed out three times and a member opens the folder a day later
+- **THEN** the preview is tried again and appears
+
+#### Scenario: Within the day
+
+- **WHEN** the folder is opened again an hour later
+- **THEN** no decoder runs and the icon stays
+
+### Requirement: No preview waits for ever
+
+A request that finds a preview pending without a waiting or running job SHALL queue it again. A ready preview whose blob cannot be read SHALL be removed and made again.
+
+#### Scenario: The server was killed
+
+- **WHEN** the server restarts after losing the job of a pending preview and a member looks at the picture
+- **THEN** the preview is queued again and appears
+
+#### Scenario: A lost blob
+
+- **WHEN** the blob of a ready preview cannot be read
+- **THEN** the picture is decoded again
 
 ### Requirement: Uploads come before previews
 
