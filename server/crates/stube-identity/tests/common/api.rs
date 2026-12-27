@@ -267,3 +267,18 @@ impl Cursors for NoCursors {
         Err(Problem::core(CoreProblem::Validation))
     }
 }
+
+/// An account with the instance-admin flag set to `flag`, holding an
+/// `instance:admin` token.
+pub async fn instance_admin(f: &Fixture, username: &str, flag: bool) -> Principal {
+    let account = f.account(username).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET instance_admin = $2 WHERE id = $1")
+        .bind(account)
+        .bind(flag)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    f.principal(account, None, &["openid", "instance:admin"])
+}

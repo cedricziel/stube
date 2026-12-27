@@ -15,7 +15,7 @@ use stube_sdk::{CoreProblem, Principal, Problem};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{ApiHandle, ApiServices, Route, account_of, account_problem, internal, json};
+use super::{ApiHandle, ApiServices, Route, internal, json};
 use crate::federation::flow::Federation;
 use crate::federation::providers::{
     NewProvider, Provider, ProviderChange, ProviderError, ProviderSettings, Providers,
@@ -144,24 +144,12 @@ struct ProviderChangeBody {
     trusted_for_auto_join: bool,
 }
 
-/// The provider service, once `principal` is an instance admin: an
-/// `instance:admin` token of an account that still has the flag.
+/// The provider service, once `principal` is an instance admin.
 async fn admin<'a>(
     services: &'a ApiServices,
     principal: &Principal,
 ) -> Result<&'a Providers, Problem> {
-    let forbidden = || Problem::core(CoreProblem::Forbidden);
-    if principal.household_id().is_some() || !principal.is_instance_admin() {
-        return Err(forbidden());
-    }
-    let account = services
-        .accounts
-        .get(account_of(principal)?)
-        .await
-        .map_err(account_problem)?;
-    if !account.is_some_and(|account| account.instance_admin) {
-        return Err(forbidden());
-    }
+    services.instance_admin(principal).await?;
     services.federation().map(Federation::providers)
 }
 
@@ -170,9 +158,8 @@ async fn stepped_up_admin<'a>(
     services: &'a ApiServices,
     principal: &Principal,
 ) -> Result<&'a Providers, Problem> {
-    let providers = admin(services, principal).await?;
-    services.stepped_up(principal).await?;
-    Ok(providers)
+    services.stepped_up_admin(principal).await?;
+    services.federation().map(Federation::providers)
 }
 
 async fn list(

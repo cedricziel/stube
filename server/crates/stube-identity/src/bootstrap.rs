@@ -15,7 +15,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use time::OffsetDateTime;
 
-use stube_db::{Db, DbError};
+use stube_db::{Db, DbError, InstanceTx};
 use stube_sdk::AccountId;
 use uuid::Uuid;
 use webauthn_rs::prelude::Url;
@@ -287,8 +287,74 @@ impl Bootstrap {
     }
 }
 
-/// How long a recovery link made on the server host works.
+/// How long a recovery link works.
 const RECOVERY_LINK_LIFE: time::Duration = time::Duration::HOUR;
+
+/// Whether the recovery link `l` of the account `a` works at `$1`. One an instance admin
+/// made ends with that admin's rights, and never opens another administrator's account.
+macro_rules! live_link {
+    () => {
+        "l.kind = 'recovery' AND l.used_at IS NULL AND l.expires_at > $1 \
+         AND a.status = 'active' AND (l.issued_by IS NULL OR (NOT a.instance_admin \
+           AND EXISTS (SELECT 1 FROM core.accounts i WHERE i.id = l.issued_by \
+                       AND i.instance_admin AND i.status = 'active')))"
+    };
+}
+
+/// Makes the `/recover/{token}` URL for the active person `account`, whose row `tx` has locked, and
+/// records it in the audit; `issued_by` is `None` for one made on the server host.
+pub(crate) async fn issue_recovery_link_in(
+    tx: &mut InstanceTx,
+    public_url: &Url,
+    account: AccountId,
+    issued_by: Option<AccountId>,
+    now: OffsetDateTime,
+) -> Result<String, BootstrapError> {
+    revoke_recovery_link_in(tx, account).await?;
+    let token = OpaqueToken::generate(OpaqueKind::Bare)?;
+    // The audit entry shares the link's ID, so using the link finds it.
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.one_time_links (id, kind, token_hash, account_id, issued_by, expires_at) \
+         VALUES ($1, 'recovery', $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(token.hash().as_bytes().as_slice())
+    .bind(account)
+    .bind(issued_by)
+    .bind(now + RECOVERY_LINK_LIFE)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query(
+        "INSERT INTO core.recovery_audit (id, account_id, issued_by, issued_at) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(issued_by)
+    .bind(now)
+    .execute(tx.conn())
+    .await?;
+    let url = public_url
+        .join(&format!("/recover/{}", token.expose()))
+        .map_err(std::io::Error::other)?;
+    Ok(url.into())
+}
+
+/// Deletes the unused recovery link of `account`; whether there was one.
+pub(crate) async fn revoke_recovery_link_in(
+    tx: &mut InstanceTx,
+    account: AccountId,
+) -> Result<bool, sqlx::Error> {
+    let deleted = sqlx::query(
+        "DELETE FROM core.one_time_links \
+         WHERE kind = 'recovery' AND account_id = $1 AND used_at IS NULL",
+    )
+    .bind(account)
+    .execute(tx.conn())
+    .await?;
+    Ok(deleted.rows_affected() > 0)
+}
 
 impl Bootstrap {
     /// A `/recover/{token}` URL that lets the person `username` add a sign-in method,
@@ -314,38 +380,9 @@ impl Bootstrap {
         .fetch_optional(tx.conn())
         .await?;
         let account = account.ok_or(BootstrapError::Unavailable)?;
-        sqlx::query(
-            "DELETE FROM core.one_time_links \
-             WHERE kind = 'recovery' AND account_id = $1 AND used_at IS NULL",
-        )
-        .bind(account)
-        .execute(tx.conn())
-        .await?;
-        let token = OpaqueToken::generate(OpaqueKind::Bare)?;
-        sqlx::query(
-            "INSERT INTO core.one_time_links (id, kind, token_hash, account_id, expires_at) \
-             VALUES ($1, 'recovery', $2, $3, $4)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(token.hash().as_bytes().as_slice())
-        .bind(account)
-        .bind(now + RECOVERY_LINK_LIFE)
-        .execute(tx.conn())
-        .await?;
-        sqlx::query(
-            "INSERT INTO core.recovery_audit (id, account_id, issued_at) VALUES ($1, $2, $3)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(account)
-        .bind(now)
-        .execute(tx.conn())
-        .await?;
+        let url = issue_recovery_link_in(&mut tx, &self.public_url, account, None, now).await?;
         tx.commit().await?;
-        let url = self
-            .public_url
-            .join(&format!("/recover/{}", token.expose()))
-            .map_err(std::io::Error::other)?;
-        Ok(url.to_string())
+        Ok(url)
     }
 
     /// Whether `token` is an unused recovery link that still works at `now`.
@@ -362,24 +399,24 @@ impl Bootstrap {
             return Ok(false);
         };
         let mut tx = self.db.instance_tx().await?;
-        let valid = sqlx::query_scalar(
+        let valid = sqlx::query_scalar(concat!(
             "SELECT EXISTS (SELECT 1 FROM core.one_time_links l \
                             JOIN core.accounts a ON a.id = l.account_id \
-                            WHERE l.kind = 'recovery' AND l.token_hash = $1 \
-                              AND l.used_at IS NULL AND l.expires_at > $2 \
-                              AND a.status = 'active')",
-        )
-        .bind(token.hash().as_bytes().as_slice())
+                            WHERE l.token_hash = $2 AND ",
+            live_link!(),
+            ")"
+        ))
         .bind(now)
+        .bind(token.hash().as_bytes().as_slice())
         .fetch_one(tx.conn())
         .await?;
         tx.commit().await?;
         Ok(valid)
     }
 
-    /// Uses up the recovery link `token`, ends every sign-in of its account and returns
-    /// the account; `None` when the link no longer works. Passkeys, the password and app
-    /// passwords stay.
+    /// Uses up the recovery link `token`, ends the browser sessions and refresh families of
+    /// its account and returns the account; `None` when the link no longer works. Every
+    /// credential stays.
     ///
     /// # Errors
     ///
@@ -393,37 +430,41 @@ impl Bootstrap {
             return Ok(None);
         };
         let mut tx = self.db.instance_tx().await?;
-        let account: Option<AccountId> = sqlx::query_scalar(
-            "UPDATE core.one_time_links l SET used_at = $2 FROM core.accounts a \
-             WHERE l.kind = 'recovery' AND l.token_hash = $1 AND l.used_at IS NULL \
-               AND l.expires_at > $2 AND a.id = l.account_id AND a.status = 'active' \
-             RETURNING a.id",
-        )
-        .bind(token.hash().as_bytes().as_slice())
+        let used: Option<(AccountId, Uuid, OffsetDateTime)> = sqlx::query_as(concat!(
+            "UPDATE core.one_time_links l SET used_at = $1 FROM core.accounts a \
+             WHERE l.token_hash = $2 AND a.id = l.account_id AND ",
+            live_link!(),
+            " RETURNING a.id, l.id, l.expires_at"
+        ))
         .bind(now)
+        .bind(token.hash().as_bytes().as_slice())
         .fetch_optional(tx.conn())
         .await?;
-        if let Some(account) = account {
+        if let Some((account, link, expires_at)) = used {
+            // An entry from an older version has an ID of its own; its time finds it.
             sqlx::query(
                 "UPDATE core.recovery_audit SET used_at = $2 \
                  WHERE id = (SELECT id FROM core.recovery_audit \
-                             WHERE account_id = $1 AND issued_by IS NULL AND used_at IS NULL \
-                             ORDER BY issued_at DESC, id DESC LIMIT 1)",
+                             WHERE account_id = $1 AND used_at IS NULL \
+                               AND (id = $3 OR issued_at = $4) \
+                             ORDER BY id = $3 DESC, id DESC LIMIT 1)",
             )
             .bind(account)
             .bind(now)
+            .bind(link)
+            .bind(expires_at - RECOVERY_LINK_LIFE)
             .execute(tx.conn())
             .await?;
             end_sign_ins(&mut tx, account, None).await?;
         }
         tx.commit().await?;
-        Ok(account)
+        Ok(used.map(|(account, ..)| account))
     }
 }
 
 /// Whether setup is done: an active instance admin with a sign-in method
 /// (an unflagged passkey or a password) exists.
-async fn setup_done(tx: &mut stube_db::InstanceTx) -> Result<bool, BootstrapError> {
+async fn setup_done(tx: &mut InstanceTx) -> Result<bool, BootstrapError> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core.accounts a \
                         WHERE a.instance_admin AND a.status = 'active' AND ( \
@@ -438,7 +479,7 @@ async fn setup_done(tx: &mut stube_db::InstanceTx) -> Result<bool, BootstrapErro
 
 /// The active instance admin a used setup token created, while it has no
 /// sign-in method.
-async fn pending_admin(tx: &mut stube_db::InstanceTx) -> Result<Option<AccountId>, BootstrapError> {
+async fn pending_admin(tx: &mut InstanceTx) -> Result<Option<AccountId>, BootstrapError> {
     Ok(sqlx::query_scalar(
         "SELECT a.id FROM core.one_time_links l JOIN core.accounts a ON a.id = l.account_id \
          WHERE l.kind = 'setup' AND l.used_at IS NOT NULL \
