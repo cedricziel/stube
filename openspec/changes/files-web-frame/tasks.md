@@ -4,6 +4,7 @@
 
 - [ ] 1.1 The wide toolbar, the rows and the footer; prove with `frame.test.ts`.
 - [ ] 1.2 The phone layout at 390 and 320 px, light and dark; prove with `frame.test.ts` and `browser/files-frame.browser.test.ts`.
+- [ ] 1.3 The widths between, with Details closed and open; prove with `browser/files-widths.test.ts`.
 
 ## 2. Previews and folder item counts (scope `files`)
 

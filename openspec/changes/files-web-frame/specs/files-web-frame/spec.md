@@ -37,6 +37,20 @@ Under a folder the window SHALL say how many items it shows and, when some are s
 - **WHEN** one of nine items is selected while three files upload
 - **THEN** the footer says "9 items · 1 selected" and "Uploading 3 files" with the percentage
 
+### Requirement: Between a phone and a desktop
+
+The toolbar SHALL be laid out by the room its own pane has, not the window's. Every toolbar button SHALL be inside the window and the current folder's name readable at any width. Where the selection's actions do not fit beside the folder's, they SHALL be in the footer; where named buttons do not fit, the toolbar SHALL offer "+" and "More". Where Details leave no room for the sidebar, its places SHALL be in "More".
+
+#### Scenario: The default window
+
+- **WHEN** a person selects a note in an 880 px window
+- **THEN** "New folder" and "Upload" stay named and the footer offers the note's actions
+
+#### Scenario: Details in a narrow window
+
+- **WHEN** a person opens Details in a 600 px window
+- **THEN** the sidebar gives way, its places are in "More" and the folder's name can be read
+
 ### Requirement: The phone layout
 
 Below 560 px a row SHALL show the date and size under the name, the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.

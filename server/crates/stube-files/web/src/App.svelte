@@ -771,18 +771,32 @@
     view.kind === "folder" && uploadTarget.refusal === null,
   );
 
-  /** A window too narrow for a row of buttons offers menus. */
   let filesWidth = $state(0);
+  /** The pane the toolbar gets: the window less the sidebar and the details. */
+  let paneWidth = $state(0);
+  let paneEl: HTMLElement | undefined = $state();
+  /** A window too narrow for two panes shows one, with phone rows and Back. */
   const compact = $derived(filesWidth > 0 && filesWidth < 560);
+  /** Details leave no room for the sidebar here, so its places move to More. */
+  const alone = $derived(
+    compact || (details && focus !== null && filesWidth > 0 && filesWidth < 720),
+  );
+  /** No room for named buttons beside the path: "+" and More. */
+  const menus = $derived(compact || (paneWidth > 0 && paneWidth < 600));
+  /** Room for the folder's own buttons, not for the selection's too: those sit in the footer. */
+  const tight = $derived(!menus && paneWidth > 0 && paneWidth < 920);
   $effect(() => {
-    const node = filesEl;
-    if (!node) return;
+    const files = filesEl;
+    const pane = paneEl;
+    if (!files || !pane) return;
     const measure = () => {
-      filesWidth = node.clientWidth;
+      filesWidth = files.clientWidth;
+      paneWidth = pane.clientWidth;
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(node);
+    observer.observe(files);
+    observer.observe(pane);
     return () => {
       observer.disconnect();
     };
@@ -1401,7 +1415,7 @@
   /** The one file "Open with" acts on. */
   const opened = $derived(focus?.kind === "file" ? focus : null);
   const moreItems = $derived<MenuItem[]>([
-    ...places.map((place) => ({
+    ...(alone ? places : []).map((place) => ({
       id: `place-${place.key}`,
       label: place.label,
       icon: place.key === currentPlace ? ("check" as const) : place.icon,
@@ -1488,7 +1502,43 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-<div class="layout" class:details={details && focus !== null} inert={previewing !== null}>
+{#snippet selectionActions(size: "sm" | "md")}
+  {#if view.kind === "folder" && movable.length > 0}
+    <Button
+      variant="quiet"
+      {size}
+      onclick={() => {
+        startMove(movable);
+      }}
+    >
+      Move to…
+    </Button>
+  {/if}
+  {#if editAction}
+    <Button {size} onclick={editAction.onselect}>{editAction.label}</Button>
+  {/if}
+  {#if focus?.kind === "file" && openWith.length > 0}
+    {@const file = focus}
+    <MenuButton
+      label="Open with"
+      {size}
+      items={openWith.map((opener) => ({
+        id: opener.module,
+        label: opener.name,
+        onselect: () => {
+          openIn(opener, file);
+        },
+      }))}
+    />
+  {/if}
+{/snippet}
+
+<div
+  class="layout"
+  class:details={details && focus !== null}
+  class:alone={alone && !compact}
+  inert={previewing !== null}
+>
   <Sidebar
     {places}
     attach={(el: HTMLElement, place: Place) =>
@@ -1498,7 +1548,7 @@
       ctx.navigate(place.path);
     }}
   />
-  <section class="main">
+  <section class="main" bind:this={paneEl}>
     <header class="bar" hidden={searching !== null}>
       <div class="location">
         {#if canGoBack}
@@ -1524,7 +1574,7 @@
           {/if}
         </div>
       </div>
-      {#if compact}
+      {#if menus}
         {#if view.kind === "folder"}
           <MenuButton label="Add" icon="plus" items={[newFolderItem, ...uploadItems]} />
         {/if}
@@ -1536,34 +1586,18 @@
             New folder
           </Button>
           <MenuButton label="Upload" variant="primary" items={[...uploadItems, ...toolItems]} />
-          {#if movable.length > 0}
-            <Button
-              variant="quiet"
-              onclick={() => {
-                startMove(movable);
-              }}
-            >
-              Move to…
-            </Button>
-          {/if}
         {/if}
-        {#if editAction}
-          <Button onclick={editAction.onselect}>{editAction.label}</Button>
-        {:else if note && view.kind !== "folder"}
-          <Button onclick={() => { editing = true; }}>Resume note</Button>
+        {#if !tight}
+          {@render selectionActions("md")}
         {/if}
-        {#if focus?.kind === "file" && openWith.length > 0}
-          {@const file = focus}
-          <MenuButton
-            label="Open with"
-            items={openWith.map((opener) => ({
-              id: opener.module,
-              label: opener.name,
-              onselect: () => {
-                openIn(opener, file);
-              },
-            }))}
-          />
+        {#if view.kind !== "folder" && note}
+          <Button
+            onclick={() => {
+              editing = true;
+            }}
+          >
+            Resume note
+          </Button>
         {/if}
         <Toolbar label="View">
           <span class="switch">
@@ -1688,8 +1722,7 @@
     <div class="status">
       {#if view.kind === "folder" && searching === null}
         <p data-summary>{summary}</p>
-        <!-- A window that cannot drag still moves what is selected, in one press. -->
-        {#if compact && movable.length > 0}
+        {#if menus && movable.length > 0}
           <Button
             variant="quiet"
             size="sm"
@@ -1699,6 +1732,8 @@
           >
             Move to…
           </Button>
+        {:else if tight}
+          <span class="actions">{@render selectionActions("sm")}</span>
         {/if}
       {/if}
       <UploadPanel queue={uploads} />
@@ -1949,6 +1984,11 @@
     justify-content: space-between;
   }
 
+  .actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+  }
+
   .status :global(.button) {
     margin-block: var(--space-1);
     margin-inline-end: var(--space-2);
@@ -1998,6 +2038,14 @@
     display: grid;
     place-items: center;
     block-size: 100%;
+  }
+
+  .layout.alone {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+  }
+
+  .layout.alone > :global(.sidebar) {
+    display: none;
   }
 
   /* A narrow window or a phone shows one pane: the folder, or its details. */
