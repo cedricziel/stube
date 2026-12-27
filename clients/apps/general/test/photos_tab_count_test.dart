@@ -6,7 +6,7 @@ import 'package:general/modules/photos_tab_count.dart';
 void main() {
   var now = DateTime(2026);
   var reads = 0;
-  late Completer<int> answer;
+  late Completer<int?> answer;
   late PhotosTabCount count;
 
   setUp(() {
@@ -17,7 +17,7 @@ void main() {
 
   Future<void> refresh() => count.refresh(() {
     reads++;
-    answer = Completer<int>();
+    answer = Completer<int?>();
     return answer.future;
   });
 
@@ -33,6 +33,22 @@ void main() {
     unawaited(refresh());
     expect(reads, 2);
   });
+
+  test(
+    'a failed read keeps the count and does not use up the minute',
+    () async {
+      unawaited(refresh());
+      answer.complete(2);
+      await pumpEventQueue();
+      now = now.add(const Duration(minutes: 1));
+      unawaited(refresh());
+      answer.complete(null);
+      await pumpEventQueue();
+      expect(count.value, 2);
+      unawaited(refresh());
+      expect(reads, 3);
+    },
+  );
 
   test('a report outdates a read begun before it', () async {
     final read = refresh();

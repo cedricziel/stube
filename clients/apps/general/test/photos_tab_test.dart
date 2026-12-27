@@ -167,6 +167,37 @@ void main() {
     expect(find.byType(Badge), findsNothing);
   });
 
+  testWidgets('a failed read keeps the count and the next return reads again', (
+    tester,
+  ) async {
+    server.countFails = true;
+    await open(tester);
+    await settle(tester, done: () => server.countReads > 0);
+    server
+      ..countFails = false
+      ..newAlbums = 2;
+    await openPhotos(tester);
+    await settle(tester, done: () => tabCount('2').evaluate().length == 2);
+    server.countFails = true;
+    // Hub and the open Photos pages each read on the way back, every time.
+    for (var back = 0; back < 2; back++) {
+      final reads = server.countReads;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await settle(tester, done: () => server.countReads >= reads + 2);
+      await idle(tester);
+      expect(tabCount('2'), findsNWidgets(2));
+    }
+  });
+
   testWidgets('a household without Photos reads no count', (tester) async {
     households.modules[homeId] = [navModule('files', 'Files', icon: 'folder')];
     server.newAlbums = 2;

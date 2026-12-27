@@ -412,7 +412,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final household = session.tokens.household;
     unawaited(
       _photosCount.refresh(() async {
-        // One read of its own: a failed one counts nothing.
+        // One read of its own, which only says it succeeded by notifying.
         final albums = PhotosNewAlbums(
           session: session,
           httpClient: widget.httpClient,
@@ -423,8 +423,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               !_signingOut &&
               _switching == null,
         );
+        int? count;
+        albums.addListener(() => count = albums.value);
         await albums.refresh();
-        final count = albums.value;
         albums.dispose();
         return count;
       }),

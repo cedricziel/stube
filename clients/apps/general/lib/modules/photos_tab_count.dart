@@ -16,9 +16,10 @@ final class PhotosTabCount extends ValueNotifier<int> {
   int _run = 0;
   bool _disposed = false;
 
-  /// Takes what [read] answers, unless it was asked less than a minute ago.
-  /// A report or [clear] while it runs outdates its answer.
-  Future<void> refresh(Future<int> Function() read) async {
+  /// Takes what [read] answers, unless a read was begun less than a minute ago.
+  /// A report or [clear] while it runs outdates its answer. A null answer is a
+  /// read that failed: the count stays and the next call reads again.
+  Future<void> refresh(Future<int?> Function() read) async {
     final at = now();
     if (_readAt case final last?
         when at.difference(last) < const Duration(minutes: 1)) {
@@ -28,8 +29,12 @@ final class PhotosTabCount extends ValueNotifier<int> {
     final run = _run;
     final reports = _reports;
     final count = await read();
-    if (_disposed || run != _run || reports != _reports) return;
-    value = count;
+    if (_disposed || run != _run) return;
+    if (count == null) {
+      _readAt = null;
+      return;
+    }
+    if (reports == _reports) value = count;
   }
 
   /// What a Photos page counted; null is nothing.

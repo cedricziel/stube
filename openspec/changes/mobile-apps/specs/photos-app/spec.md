@@ -1310,6 +1310,11 @@ While Photos is on for the household, Hub SHALL show on the Photos destination h
 
 #### Scenario: The count cannot be read
 
-- **WHEN** the read fails
+- **WHEN** the read fails and no count was read before
 - **THEN** no count is shown
+
+#### Scenario: A later read fails
+
+- **WHEN** a read fails after a count of 2 was read
+- **THEN** the destination still shows 2, and the next return reads again without waiting for the minute
 
