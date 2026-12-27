@@ -214,10 +214,8 @@ async fn run_scan_job(f: &Fixture, home: HouseholdId) {
     tx.commit().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn off_and_on_again_removes_and_restores_the_words() {
-    let f = fixture().await;
-    // Changing the setting needs an admin of the household.
+/// Changing the setting needs an admin of the household.
+async fn make_admin(f: &Fixture) {
     let mut tx = f.db().instance_tx().await.unwrap();
     sqlx::query(
         "UPDATE core.memberships SET role = 'admin' WHERE household_id = $1 AND account_id = $2",
@@ -228,6 +226,188 @@ async fn off_and_on_again_removes_and_restores_the_words() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
+}
+
+/// A connection that owns the schema, for what the server's own role may not do.
+async fn admin(f: &Fixture) -> sqlx::PgConnection {
+    use sqlx::Connection as _;
+    sqlx::PgConnection::connect(f.admin_url()).await.unwrap()
+}
+
+/// Waits until no scan job, index job or update of the search documents waits or runs.
+async fn jobs_done(db: &mut sqlx::PgConnection) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
+    loop {
+        let open: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs \
+             WHERE kind IN ('files.index', 'files.scan-text', 'core.search-index') \
+             AND state IN ('scheduled', 'pending', 'running')",
+        )
+        .fetch_one(&mut *db)
+        .await
+        .unwrap();
+        if open == 0 {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{open} jobs stay");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_index_job_does_not_swallow_the_erasure() {
+    let f = fixture().await;
+    make_admin(&f).await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let root = root_of(&f, &owner);
+    let id = upload_pdf(&f, &owner, &root, "Gartenrechnung.pdf");
+    store_scan(&f, f.home, id, SENTENCE).await;
+    wait_for_hit(&f, &owner, "Zaunpfosten", id).await;
+    let mut db = admin(&f).await;
+    // The upload's events are delivered by then, so none asks for the document again later.
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    jobs_done(&mut db).await;
+    // The erasing transaction takes three seconds to commit.
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS \
+         $$BEGIN PERFORM pg_sleep(3); RETURN NULL; END$$; \
+         CREATE CONSTRAINT TRIGGER slow AFTER UPDATE ON m_files.scan_text \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.slow()",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    switch(&f, &owner, false);
+    // An index job that waits already, and runs while the erasure is not yet committed.
+    sqlx::query(
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state, \
+                                dedup_key, run_at) \
+         SELECT $1, household_id, 'default', 'files.index', 'files', \
+                jsonb_build_object('id', 'stube:files:file:' || id, 'revision', version), \
+                'scheduled', 'node:' || id, now() + interval '1 second' \
+         FROM m_files.nodes WHERE id = $2",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    run_scan_job(&f, f.home).await;
+
+    jobs_done(&mut db).await;
+
+    assert_eq!(find(&f, &owner, "Zaunpfosten"), none());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_index_backlog_does_not_keep_erased_words() {
+    let f = fixture().await;
+    make_admin(&f).await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let root = root_of(&f, &owner);
+    let id = upload_pdf(&f, &owner, &root, "Gartenrechnung.pdf");
+    store_scan(&f, f.home, id, SENTENCE).await;
+    wait_for_hit(&f, &owner, "Zaunpfosten", id).await;
+    let mut db = admin(&f).await;
+    jobs_done(&mut db).await;
+    // 199 more scans like it, read but not indexed yet.
+    for statement in [
+        "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
+           'id', overlay(gen_random_uuid()::text placing '7' from 15 for 1), \
+           'blob_hash', '\\x' || lpad(to_hex(g), 64, '0'), \
+           'name', 'k' || g || '.pdf', 'name_key', 'k' || g || '.pdf'))).* \
+         FROM m_files.nodes n, generate_series(1, 199) g WHERE n.name = 'Gartenrechnung.pdf'",
+        "INSERT INTO m_files.content_text (household_id, blob_hash, status, extractor_version) \
+         SELECT DISTINCT household_id, blob_hash, 'no-text', 2 FROM m_files.nodes \
+         WHERE kind = 'file' ON CONFLICT DO NOTHING",
+        "INSERT INTO m_files.scan_text \
+           (household_id, blob_hash, status, reader_version, step, text) \
+         SELECT DISTINCT household_id, blob_hash, 'read', 1, 1, 'Der Zaunpfosten' \
+         FROM m_files.nodes WHERE kind = 'file' ON CONFLICT DO NOTHING",
+    ] {
+        sqlx::query(statement).execute(&mut db).await.unwrap();
+    }
+    switch(&f, &owner, false);
+    sqlx::query(
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state, dedup_key) \
+         SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, household_id, \
+                'default', 'files.index', 'files', \
+                jsonb_build_object('id', 'stube:files:file:' || id, 'revision', version), \
+                'scheduled', 'node:' || id \
+         FROM m_files.nodes WHERE kind = 'file'",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    run_scan_job(&f, f.home).await;
+
+    jobs_done(&mut db).await;
+
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.search_documents WHERE body LIKE '%Zaunpfosten%'",
+    )
+    .fetch_one(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(kept, 0, "documents still hold erased words");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_restored_with_its_folder_is_found_again() {
+    let f = fixture().await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let root = root_of(&f, &owner);
+    let folder = f.rest(
+        &owner,
+        "POST",
+        "/api/files/v1/folders",
+        Some(json!({"parent": root, "name": "Belege"})),
+    );
+    assert_eq!(folder.status, 201, "{}", folder.text);
+    let folder = folder.body["id"].as_str().unwrap().to_owned();
+    let id = upload_pdf(&f, &owner, &folder, "Gartenrechnung.pdf");
+    store_scan(&f, f.home, id, SENTENCE).await;
+    wait_for_hit(&f, &owner, "Zaunpfosten", id).await;
+    let mut db = admin(&f).await;
+    let folder = folder.rsplit(':').next().unwrap();
+
+    let trashed = f.rest(
+        &owner,
+        "DELETE",
+        &format!("/api/files/v1/nodes/{folder}"),
+        None,
+    );
+    assert_eq!(trashed.status, 204, "{}", trashed.text);
+    run_scan_job(&f, f.home).await;
+    jobs_done(&mut db).await;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM m_files.scan_text")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0, "the words go with the folder");
+    assert_eq!(find(&f, &owner, "Zaunpfosten"), none());
+
+    let restored = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        &format!("/api/files/v1/trash/{folder}/restore"),
+        Some(json!({})),
+        "restore-belege",
+    );
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    // Read again, from the first step: its document still outranks the removal.
+    store_scan(&f, f.home, id, SENTENCE).await;
+
+    wait_for_hit(&f, &owner, "Zaunpfosten", id).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn off_and_on_again_removes_and_restores_the_words() {
+    let f = fixture().await;
+    make_admin(&f).await;
     let owner = f.token("user", SCOPES, "/api", f.home);
     let root = root_of(&f, &owner);
     let id = upload_pdf(&f, &owner, &root, "Gartenrechnung.pdf");

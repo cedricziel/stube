@@ -11,7 +11,7 @@
 pub mod common;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -104,7 +104,12 @@ struct Pages {
 
 /// The household's `read_scans`, which a test can change.
 #[derive(Debug)]
-struct Switch(Arc<AtomicBool>);
+struct Switch {
+    on: Arc<AtomicBool>,
+    /// How often it was read, and how many of those reads may answer "on".
+    reads: AtomicUsize,
+    on_reads: Arc<AtomicUsize>,
+}
 
 impl Settings for Switch {
     fn effective<'a>(
@@ -112,8 +117,11 @@ impl Settings for Switch {
         _: &'a TxScope,
     ) -> BoxFuture<'a, Result<EffectiveSettings, Problem>> {
         Box::pin(async {
+            let read = self.reads.fetch_add(1, Ordering::Relaxed);
+            let on =
+                self.on.load(Ordering::Relaxed) && read < self.on_reads.load(Ordering::Relaxed);
             Ok(EffectiveSettings {
-                household: serde_json::json!({"read_scans": self.0.load(Ordering::Relaxed)}),
+                household: serde_json::json!({"read_scans": on}),
                 account: serde_json::json!({}),
             })
         })
@@ -181,6 +189,7 @@ struct World {
     /// The turn to read a page, one per server.
     gate: Arc<Semaphore>,
     reads_scans: Arc<AtomicBool>,
+    on_reads: Arc<AtomicUsize>,
 }
 
 impl World {
@@ -190,7 +199,12 @@ impl World {
         let blobs = Arc::new(FakeBlobs::default());
         let jobs = Arc::new(RecordedJobs::default());
         let reads_scans = Arc::new(AtomicBool::new(true));
-        let settings = Arc::new(Switch(Arc::clone(&reads_scans)));
+        let on_reads = Arc::new(AtomicUsize::new(usize::MAX));
+        let settings = Arc::new(Switch {
+            on: Arc::clone(&reads_scans),
+            reads: AtomicUsize::new(0),
+            on_reads: Arc::clone(&on_reads),
+        });
         let ctx = context_with_services(
             db.db(),
             blobs.clone(),
@@ -213,6 +227,7 @@ impl World {
             counts: Counts::default(),
             gate: Arc::new(Semaphore::new(1)),
             reads_scans,
+            on_reads,
         }
     }
 
@@ -268,18 +283,33 @@ impl World {
     /// A run of a job that may not read: paused, or without the programs.
     async fn run_without_a_reader(&self) -> Report {
         let cancelled = || -> BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
+        self.erase_until(&cancelled).await
+    }
+
+    async fn erase_until(&self, cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync)) -> Report {
         let scope = TxScope::for_job(self.home, scan_job::JOB);
         scan_job::run(
             &self.ctx,
             &scope,
             None,
             &self.gate,
-            &cancelled,
+            cancelled,
             &self.counts,
             Budget::RUN,
         )
         .await
         .unwrap()
+    }
+
+    /// Stores words for every file, as if each had been read.
+    async fn words_for_every_file(&self) {
+        self.sql(
+            "INSERT INTO m_files.scan_text \
+               (household_id, blob_hash, status, reader_version, step, text) \
+             SELECT household_id, blob_hash, 'read', 1, 1, 'Zaunpfosten' \
+             FROM m_files.nodes WHERE kind = 'file'",
+        )
+        .await;
     }
 
     fn turn(&self, on: bool) {
@@ -776,21 +806,38 @@ async fn turning_it_off_erases_the_text() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn erasing_takes_the_text_in_batches() {
+async fn one_run_erases_every_batch() {
+    let w = World::new().await;
+    for n in 0..401 {
+        w.scan(&format!("{n}.pdf"), "x").await;
+    }
+    w.words_for_every_file().await;
+    w.turn(false);
+
+    let report = w.run_without_a_reader().await;
+
+    assert_eq!((report.erased, report.more), (401, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn erasing_stops_between_batches_when_the_job_is_cancelled() {
     let w = World::new().await;
     for n in 0..201 {
         w.scan(&format!("{n}.pdf"), "x").await;
     }
-    w.sql(
-        "INSERT INTO m_files.scan_text \
-           (household_id, blob_hash, status, reader_version, step, text) \
-         SELECT household_id, blob_hash, 'read', 1, 1, 'Zaunpfosten' \
-         FROM m_files.nodes WHERE kind = 'file'",
-    )
-    .await;
+    w.words_for_every_file().await;
     w.turn(false);
+    // Not yet cancelled before the first batch, cancelled before the second.
+    let asked = AtomicUsize::new(0);
+    let cancelled = || -> BoxFuture<'static, ()> {
+        if asked.fetch_add(1, Ordering::Relaxed) == 0 {
+            Box::pin(std::future::pending())
+        } else {
+            Box::pin(std::future::ready(()))
+        }
+    };
 
-    let first = w.run_without_a_reader().await;
+    let first = w.erase_until(&cancelled).await;
     let second = w.run_without_a_reader().await;
 
     assert_eq!((first.erased, first.more), (200, true));
@@ -821,6 +868,21 @@ async fn a_result_that_arrives_after_the_switch_is_not_kept() {
         "no further file is read"
     );
     assert_eq!(w.jobs.of_kind("files.index").len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_that_lands_while_a_result_is_stored_erases_it_at_once() {
+    let w = World::new().await;
+    let hash = w.scan("a.pdf", "Zaunpfosten").await;
+    // On when the run starts and just before it stores, off right after.
+    w.on_reads.store(2, Ordering::Relaxed);
+
+    let report = w.run(&Pages::default(), Budget::RUN).await;
+
+    assert_eq!(report.erased, 1);
+    assert_eq!(w.stored(&hash).await, Some(row("off", "")));
+    assert_eq!(w.step(&hash).await, 2);
+    assert_eq!(w.jobs.of_kind("files.index").len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

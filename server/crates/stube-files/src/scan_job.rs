@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt as _;
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
 use stube_sdk::jobs::{JobCtx, JobKind, JobOutcome, JobPayload, RecurringJob, typed_handler};
@@ -145,8 +146,7 @@ pub async fn run(
     report.swept = scan_text::sweep(&mut tx, SWEEP_ROWS).await?;
     tx.commit().await?;
     if !crate::settings::read_scans(ctx, scope).await? {
-        report.erased = erase(ctx, scope, counts).await?;
-        report.more = report.erased == ERASE_ROWS.unsigned_abs();
+        erase_all(ctx, scope, cancelled, counts, &mut report).await?;
         return Ok(report);
     }
     let Some(reader) = reader else {
@@ -202,6 +202,12 @@ pub async fn run(
         };
         counter(counts, status).inc();
         report.finished.push(status);
+        // The switch may have landed while the result was stored, after the check above:
+        // those words go at once.
+        if !crate::settings::read_scans(ctx, scope).await? {
+            erase_all(ctx, scope, cancelled, counts, &mut report).await?;
+            break;
+        }
     }
     Ok(report)
 }
@@ -210,6 +216,29 @@ fn counter(counts: &Counts, status: Status) -> Counter {
     counts
         .get_or_create(&vec![("status".to_owned(), status.as_str().to_owned())])
         .clone()
+}
+
+/// Erases the stored words of a household that turned reading off, a batch per transaction,
+/// until none are left. A cancelled job stops between batches and leaves the rest to the next
+/// run.
+async fn erase_all(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    cancelled: &(dyn Fn() -> BoxFuture<'static, ()> + Sync),
+    counts: &Counts,
+    report: &mut Report,
+) -> Result<(), Problem> {
+    loop {
+        if cancelled().now_or_never().is_some() {
+            report.more = true;
+            return Ok(());
+        }
+        let erased = erase(ctx, scope, counts).await?;
+        report.erased += erased;
+        if erased < ERASE_ROWS.unsigned_abs() {
+            return Ok(());
+        }
+    }
 }
 
 /// Erases a batch of stored words and has the index job take them out of search, in one

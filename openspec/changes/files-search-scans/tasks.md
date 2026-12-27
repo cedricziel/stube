@@ -27,7 +27,7 @@ About 490 lines. Requires: files-search-scans group 1 ("Read one page inside the
 
 About 300 lines. Requires: files-search-scans group 2 ("A scan is found by a printed word").
 
-- [x] 3.1 Turning `read_scans` off erases the text and takes it out of search, and turning it on reads the scans again; prove with `tests/scan_text.rs::turning_it_off_erases_the_text`, `a_result_that_arrives_after_the_switch_is_not_kept` and `files_scan_search::off_and_on_again_removes_and_restores_the_words`.
+- [x] 3.1 Turning `read_scans` off erases the text and takes it out of search, and turning it on reads the scans again; prove with `tests/scan_text.rs::turning_it_off_erases_the_text`, `a_result_that_arrives_after_the_switch_is_not_kept`, `a_switch_that_lands_while_a_result_is_stored_erases_it_at_once`, `one_run_erases_every_batch`, `erasing_stops_between_batches_when_the_job_is_cancelled` and `files_scan_search::off_and_on_again_removes_and_restores_the_words`, `a_waiting_index_job_does_not_swallow_the_erasure` and `an_index_backlog_does_not_keep_erased_words`.
 - [x] 3.2 Only an owner or admin may change it, and a repeated request changes nothing more; prove with `settings_api::a_member_cannot_turn_scan_reading_off` and `a_repeated_switch_is_the_same`.
 - [ ] 3.3 The switch in Files, with its explanation, on the web and in Hub; prove with `web/test/scan-reading.test.ts` (admin, member, refused save, axe) and the compact Files host test in `stube_module`. Update the guide.
 
