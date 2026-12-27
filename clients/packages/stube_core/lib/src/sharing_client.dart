@@ -35,13 +35,14 @@ final class ObjectSharing {
 /// How an object someone else shared reaches the account that asks.
 final class SharedWithMe {
   /// What was found for one object.
-  const SharedWithMe({required this.own, required this.others});
+  const SharedWithMe({required this.own, required this.household});
 
   /// The ids of the shares that name the account itself. It may end these.
   final List<String> own;
 
-  /// Whether a share with a group or the household reaches the account too.
-  final bool others;
+  /// The ids of the other shares that reach the account, such as one with the whole household.
+  /// It may at most [SharingClient.leave] these.
+  final List<String> household;
 }
 
 /// One share of an object, as its owner sees it.
@@ -121,18 +122,24 @@ final class SharingClient {
   /// shared with it. It needs no permission on the object beyond seeing it.
   Future<SharedWithMe> withMe(String object) async {
     final own = <String>[];
-    var others = false;
+    final household = <String>[];
     final shares = CoreApi(_client).listSharesAll(subject: 'me', limit: 100);
     await for (final share in shares) {
       if (share.object.id != object) continue;
       if (share.subject.startsWith('stube:core:account:')) {
         own.add(share.id);
       } else {
-        others = true;
+        household.add(share.id);
       }
     }
-    return SharedWithMe(own: own, others: others);
+    return SharedWithMe(own: own, household: household);
   }
+
+  /// Makes the household share [id] grant the account itself nothing from now on. Everyone
+  /// else keeps what it gives. A 404 [StubeProblem] says the share does not reach the account,
+  /// or that the server is too old to leave one.
+  Future<void> leave(String id) =>
+      _client.post<void>('/api/v1/shares/$id/leave');
 
   /// Every share of the object with the global id [object]. Only who may share it can read them.
   Future<List<ObjectShare>> shares(String object) async => [

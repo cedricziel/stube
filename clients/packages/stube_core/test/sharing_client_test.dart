@@ -345,9 +345,18 @@ void main() {
       final shares = await client().withMe(_folder);
 
       expect(shares.own, ['s1']);
-      expect(shares.others, isTrue);
+      expect(shares.household, ['s2']);
       expect(seen.single.url.queryParameters['subject'], 'me');
       expect(seen.single.url.queryParameters, isNot(contains('object')));
+    });
+
+    test('leaving_a_household_share_names_it', () async {
+      answers['/api/v1/shares/s2/leave'] = (204, '');
+
+      await client().leave('s2');
+
+      expect(seen.single.method, 'POST');
+      expect(seen.single.url.path, '/api/v1/shares/s2/leave');
     });
 
     test('ending_a_share_that_is_gone_succeeds', () async {
