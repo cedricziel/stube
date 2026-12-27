@@ -401,7 +401,7 @@ pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) ->
 }
 
 /// The capabilities the test server provides.
-const WORLD_CAPABILITIES: [Capability; 8] = [
+const WORLD_CAPABILITIES: [Capability; 9] = [
     Capability::Db,
     Capability::Blobs,
     Capability::Authz,
@@ -410,6 +410,7 @@ const WORLD_CAPABILITIES: [Capability; 8] = [
     Capability::Mcp,
     Capability::Scratch,
     Capability::Search,
+    Capability::Thumbnails,
 ];
 
 fn world_validators() -> stube_sdk::contributions::Validators {
@@ -567,6 +568,21 @@ fn register_files_content(
     content.register(&ctx);
 }
 
+/// No music test reads a preview.
+struct NoThumbnails;
+
+impl stube_sdk::thumbnails::Thumbnails for NoThumbnails {
+    fn request<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a stube_sdk::BlobHash,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<stube_sdk::thumbnails::Thumbnail, stube_sdk::BlobError>> {
+        Box::pin(async { Ok(stube_sdk::thumbnails::Thumbnail::Unavailable) })
+    }
+}
+
 fn register_production_files_content(
     content: &ContentService,
     db: &Db,
@@ -595,6 +611,10 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .service::<dyn stube_sdk::thumbnails::Thumbnails>(
+        Capability::Thumbnails,
+        Arc::new(NoThumbnails),
+    )
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn stube_sdk::search::Search>(
         Capability::Search,
