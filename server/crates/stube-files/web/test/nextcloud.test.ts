@@ -108,6 +108,9 @@ it("leaves the Nextcloud client's own files behind", async () => {
     ".csync_journal.db",
     ".nextcloudsync.log",
     ".owncloudsync.log",
+    ".sync_f7f3e208455c.db-journal",
+    ".nextcloudsync.log.1",
+    ".nextcloudpermissions.log",
   ].map(file);
   await preview(() =>
     Promise.resolve(

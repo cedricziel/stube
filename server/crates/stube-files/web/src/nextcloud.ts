@@ -37,9 +37,9 @@ export function supported(name: string) {
   );
 }
 
-// The desktop client's own records, which it never uploads.
+// The desktop client's own records, which it never uploads (its csync_exclude.cpp).
 const clientFile =
-  /^\.(?:(?:_?sync_[0-9a-f]+|csync_journal)\.db(?:-wal|-shm)?|(?:next|own)cloudsync\.log)$/i;
+  /^\.(?:_?sync_.*\.db|csync_journal\.db|(?:(?:next|own)cloudsync|nextcloudpermissions)\.log)/i;
 
 export async function inspect(
   root: Directory,
