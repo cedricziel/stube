@@ -254,6 +254,9 @@ pub struct AuthzTypeDef {
     /// became one after the tuple was written. They accept neither `core/household#view`
     /// nor a group, which guests can be part of.
     pub members_only_relations: Vec<String>,
+    /// Whether a member may leave a share with the household of an object of this type:
+    /// that share then grants them nothing, and every other member what it did before.
+    pub leavable: bool,
     /// Terms the builder could not parse.
     pub errors: Vec<TermError>,
 }
@@ -270,6 +273,7 @@ impl AuthzTypeDef {
             share_roles: Vec::new(),
             structural_relations: Vec::new(),
             members_only_relations: Vec::new(),
+            leavable: false,
             errors: Vec::new(),
         }
     }
@@ -294,6 +298,13 @@ impl AuthzTypeDef {
     #[must_use]
     pub fn members_only_relation(mut self, name: impl Into<String>) -> Self {
         self.members_only_relations.push(name.into());
+        self
+    }
+
+    /// Lets a member leave a household share of this type: see [`AuthzTypeDef::leavable`].
+    #[must_use]
+    pub fn leavable(mut self) -> Self {
+        self.leavable = true;
         self
     }
 

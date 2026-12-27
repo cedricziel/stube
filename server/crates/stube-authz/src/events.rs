@@ -19,6 +19,9 @@ pub const SHARE_UPDATED: &str = "dev.stube.core.share.updated";
 /// A share was removed.
 pub const SHARE_DELETED: &str = "dev.stube.core.share.deleted";
 
+/// A member left a share with the household: the share stands, and grants them nothing.
+pub const SHARE_LEFT: &str = "dev.stube.core.share.left";
+
 /// The data of a share event: the share as it is after the change, or was before its
 /// removal.
 #[derive(Debug, serde::Serialize)]
