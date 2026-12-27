@@ -2,7 +2,7 @@
   import { onMount, untrack, type Snippet } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { Icon, type IconName } from "@stube/ui";
-  import { coverUrl, listAlbums, listEvery, newLabel, type AlbumSummary } from "./albums.ts";
+  import { coverUrl, listAlbums, listEvery, newLabel, LIST_PAGE, type AlbumSummary } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
 
   let {
@@ -40,8 +40,6 @@
 
   /** The most of each list shown here; "All albums" leads to the rest. */
   const SHOWN = 12;
-  /** The most the server gives at once. */
-  const PAGE = 200;
   let own: readonly AlbumSummary[] = $state.raw([]);
   let shared: readonly AlbumSummary[] = $state.raw([]);
   let failed = $state(false);
@@ -54,7 +52,7 @@
       const [first, second] = await Promise.all([
         listAlbums(api, null, signal, "owned", SHOWN),
         // Every page: the server orders by the last change, so a new share can be on any of them.
-        listEvery(api, signal, "shared", PAGE),
+        listEvery(api, signal, "shared", LIST_PAGE),
       ]);
       if (mine !== reads) return true;
       own = first.items;
@@ -141,7 +139,7 @@
       {@render place("albums", "All albums", "grid", onallalbums, unlisted)}
       <ul>
         {#each own as item (item.id)}
-          {@render album(item, String(item.count))}
+          {@render album(item, (current === item.id ? null : newLabel(item)) ?? String(item.count))}
         {/each}
       </ul>
       {#if shared.length > 0}

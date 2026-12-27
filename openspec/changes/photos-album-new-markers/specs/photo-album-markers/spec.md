@@ -112,3 +112,22 @@ The Photos web app SHALL read what it shows again when the page comes to the fro
 
 - **WHEN** the page is hidden
 - **THEN** no check is sent until it is visible again
+
+### Requirement: The web says what is new wherever albums are reached
+
+On the web an album's tile and its sidebar row, for the member's own albums as for shared ones, SHALL say "New" or how many photos are new. The "My albums" and "Shared with me" switches SHALL say how many of their albums have something new, and the "Albums" entry of a narrow window's section bar how many albums have. Each mark SHALL be part of the control's accessible name. A mark SHALL NOT reorder the member's own albums.
+
+#### Scenario: Someone adds to your album
+
+- **WHEN** another person added photos to an album the member owns
+- **THEN** its sidebar row says how many are new, "My albums" counts the album and the sidebar keeps its order
+
+#### Scenario: On a phone
+
+- **WHEN** one own and one shared album have something new and the member is on the timeline
+- **THEN** the "Albums" entry says 2 new
+
+#### Scenario: Seen
+
+- **WHEN** the member saw the album's photos
+- **THEN** its row and the counts no longer include it

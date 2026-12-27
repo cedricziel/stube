@@ -1842,7 +1842,7 @@
   </div>
   <Uploads />
   {#if albumsAllowed && compact}
-    <PhotosNav current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
+    <PhotosNav api={ctx.api} signal={ctx.signal} {changes} current={onAlbums ? "albums" : "timeline"} onselect={selectSection} />
   {/if}
   </div>
   {#if albumsAllowed}

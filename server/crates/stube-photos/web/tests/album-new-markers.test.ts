@@ -1,5 +1,5 @@
 import { albumPath } from "../src/albums.ts";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { album, detailOf, json, open, pageOf, photo } from "./albums-helpers.ts";
 
@@ -202,6 +202,96 @@ describe("seeing an album", () => {
 
     await waitFor(async () => {
       expect(marker(await tile(2))).toBeNull();
+    });
+  });
+});
+
+describe("new markers elsewhere", () => {
+  /** What the reads that ask for every album at once answer: the sidebar, the bar and the switch. */
+  const everything = (own: unknown[], shared: unknown[] = []) => (url: URL) =>
+    pageOf(url.searchParams.get("filter") === "shared" ? shared : own);
+  const sidebar = () => screen.getByRole("navigation", { name: "Photos sections" });
+
+  it("the_sidebar_says_how_many_are_new_on_your_own_album_and_keeps_the_order", async () => {
+    open("/albums", {
+      sidebar: everything([album(1, { count: 5 }), album(2, { count: 9, new_count: 3 })]),
+    });
+
+    const marked = await within(sidebar()).findByRole("button", { name: /Album 2\s*3 new/ });
+
+    expect(within(sidebar()).getByRole("button", { name: /Album 1\s*5/ })).toBeTruthy();
+    expect(marked.textContent).not.toContain("9");
+    const rows = [...sidebar().querySelectorAll("[data-album-row]")].map((row) => row.textContent);
+    expect(rows.map((text) => /Album \d/.exec(text)?.[0])).toEqual(["Album 1", "Album 2"]);
+  });
+
+  it("the_my_albums_switch_counts_your_albums_with_something_new_beyond_the_loaded_page", async () => {
+    open("/albums", {
+      albums: (url) =>
+        url.searchParams.has("cursor") ? pageOf([]) : pageOf([album(1, { new_count: 4 })], "more"),
+      sidebar: everything([album(1, { new_count: 4 }), album(9, { new_count: 1 }), album(8)]),
+    });
+    await tile(1);
+
+    await waitFor(() => {
+      expect(switchButton(/My albums/).textContent).toMatch(/My albums\s*2\s*new/);
+    });
+  });
+
+  it("seeing_your_album_takes_it_out_of_the_switch_count", async () => {
+    const app = server({
+      own: [album(2, { new_count: 4 })],
+      after: { own: [album(2, { new_count: 0 })] },
+    });
+    await waitFor(() => {
+      expect(switchButton(/My albums/).textContent).toMatch(/1\s*new/);
+    });
+
+    app.ctx.navigate(albumPath(album(2).id));
+    await waitFor(() => {
+      expect(app.sent).toHaveLength(1);
+    });
+    app.ctx.navigate("/albums");
+
+    await waitFor(() => {
+      expect(switchButton(/My albums/).textContent.trim()).toBe("My albums");
+    });
+  });
+
+  describe("on a phone", () => {
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 390 });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    });
+
+    it("the_albums_entry_says_how_many_albums_have_something_new", async () => {
+      open("/", {
+        sidebar: everything(
+          [album(1, { new_count: 4 }), album(2)],
+          [SHARED(3, { never_opened: true }), SHARED(4)],
+        ),
+      });
+
+      expect(
+        await screen.findByRole("button", { name: /^Albums\s*2\s*new$/ }),
+      ).toBeTruthy();
+    });
+
+    it("the_albums_entry_says_only_its_name_when_nothing_is_new", async () => {
+      const app = open("/", { sidebar: everything([album(1)], [SHARED(2)]) });
+
+      await waitFor(() => {
+        expect(app.requests.some((r) => r.includes("filter=shared"))).toBe(true);
+      });
+
+      // The bar replaces the sidebar once the window is measured.
+      await waitFor(() => {
+        expect(document.querySelector("[data-section='albums']")).not.toBeNull();
+      });
+
+      expect(screen.getByRole("button", { name: "Albums" })).toBeTruthy();
     });
   });
 });
