@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
+#[cfg(target_os = "linux")]
+mod deskew;
+
 // Landlock, seccomp and the linux syscall bindings exist only on Linux.
 #[cfg(target_os = "linux")]
 use landlock::{
@@ -198,6 +201,16 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
             return Ok(SCRATCH_PRESSURE_EXIT);
         }
     }
+    if status.success() && request.stage == "page-image" {
+        // A status of 125 would read as "no sandbox": a failure here is one of this page.
+        if let Err(error) = straighten_page(&output_directory, request.output_bytes) {
+            return Ok(if scratch_exhausted(error.as_ref()) {
+                SCRATCH_PRESSURE_EXIT
+            } else {
+                1
+            });
+        }
+    }
     if status.success()
         && let (Some(image_path), Some(hash_path)) =
             (&request.thumbhash_image, &request.thumbhash_output)
@@ -221,6 +234,31 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
             exit_code
         },
     )
+}
+
+/// Turns the page `pdftoppm` rendered upright when its lines are crooked, still confined to
+/// the output directory. A bitmap it cannot read is left for the reader to refuse.
+#[cfg(target_os = "linux")]
+fn straighten_page(
+    output_dir: &OwnedFd,
+    output_limit: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const PAGE_BITMAP: &str = "page.pgm";
+    let bytes = open_regular_at(output_dir, PAGE_BITMAP, output_limit)?;
+    let Ok(Some(straight)) = deskew::straighten(&bytes) else {
+        return Ok(());
+    };
+    if u64::try_from(straight.len())? > output_limit {
+        return Ok(());
+    }
+    let file = openat(
+        output_dir,
+        PAGE_BITMAP,
+        OFlag::O_WRONLY | OFlag::O_TRUNC | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )?;
+    fs::File::from(file).write_all(&straight)?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

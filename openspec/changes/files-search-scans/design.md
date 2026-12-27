@@ -69,6 +69,8 @@ A file where no page could be read is `failed`.
 
 Between the two stages the launcher itself, already confined, estimates the angle of the text lines on a page reduced to a quarter and rotates the bitmap when it is off by 0.2 degrees or more, up to 7 degrees. It needs no image library: the bitmap is plain grey bytes. In a prototype this estimated 12 pages between -4 and 2.5 degrees to within 0.2 degrees and raised the average from 88% to 100% of the words, with no loss on straight pages.
 
+The launcher does this at the end of the `page-image` stage, when `pdftoppm` succeeded, and rewrites the bitmap in the output directory; a bitmap it cannot parse is left for the reader to refuse, and a failure here counts against the page, never as a missing sandbox. It measures the rows of the print, and the columns for a page scanned on its side, and turns a page only when the lines become at least 5% sharper, so blank, black, noisy and pictured pages stay as they are. The turned page gets a canvas that keeps its corners, so a turned bitmap is at most about 15 MB.
+
 This is its own task group. It raises `READER_VERSION`, so scans read before it are read again and keep their words until then.
 
 ## D4: Storage and the search revision

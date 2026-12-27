@@ -33,6 +33,8 @@ use uuid::Uuid;
 const LETTER: &[u8] = include_bytes!("../testdata/pdf/scan-letter.pdf");
 const SIDEWAYS: &[u8] = include_bytes!("../testdata/pdf/scan-sideways.pdf");
 const ENGLISH: &[u8] = include_bytes!("../testdata/pdf/scan-english.pdf");
+const TILTED_25: &[u8] = include_bytes!("../testdata/pdf/scan-tilted-25.pdf");
+const TILTED_40: &[u8] = include_bytes!("../testdata/pdf/scan-tilted-40.pdf");
 
 /// Reads page `page` of `pdf` in a fresh directory; returns it with that directory.
 async fn read_page(reader: &SandboxReader, pdf: &[u8], page: u32) -> (Page, tempfile::TempDir) {
@@ -977,6 +979,25 @@ async fn real_a_scanned_page_gives_its_printed_word() {
 #[ignore = "needs Linux with Landlock, poppler, tesseract and the sandbox launcher"]
 async fn real_a_sideways_page_is_read() {
     assert_has(&words(SIDEWAYS).await, &["Zaunpfosten", "überweisen"]);
+}
+
+/// The longer words of `text`, as printed; figures are left out.
+fn printed_words(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(|c: char| !c.is_alphabetic())
+        .filter(|word| word.chars().count() > 3)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs Linux with Landlock, poppler, tesseract and the sandbox launcher"]
+async fn real_a_crooked_page_gives_the_words_of_the_straight_one() {
+    let straight = printed_words(&words(LETTER).await);
+    for (degrees, pdf) in [("2.5", TILTED_25), ("-4", TILTED_40)] {
+        let crooked = printed_words(&words(pdf).await);
+        let lost: Vec<_> = straight.difference(&crooked).collect();
+        assert!(lost.is_empty(), "{degrees} degrees: {lost:?} missing");
+    }
 }
 
 #[tokio::test]

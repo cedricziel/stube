@@ -12,7 +12,7 @@ use crate::search::{LAST_TEXT_STEP, next_step};
 /// The version of the reader and of how its output is cleaned. Raise it when the stored
 /// text would come out different: every row below it is made again, and keeps its old text
 /// until the new arrives.
-pub const READER_VERSION: i16 = 1;
+pub const READER_VERSION: i16 = 2;
 
 /// How reading one scan ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
