@@ -36,7 +36,7 @@ describe("Settings: my data", () => {
         "GET /api/v1/exports/e7": json({
           id: "e7",
           status: "complete",
-          download_url: "/api/v1/exports/e7/archive",
+          download: "/api/v1/blobs/e7hash?via=stube:core:export:e7",
         }),
       },
     });
@@ -47,7 +47,10 @@ describe("Settings: my data", () => {
     const link = await screen.findByRole("link", {
       name: "Download the export",
     });
-    expect(link.getAttribute("href")).toBe("/api/v1/exports/e7/archive");
+    expect(link.getAttribute("href")).toBe(
+      "/api/v1/blobs/e7hash?via=stube:core:export:e7",
+    );
+    expect(link.getAttribute("download")).toBe("stube-export.zip");
     expect(bodies).toEqual([{ scope: "account" }]);
   });
 
