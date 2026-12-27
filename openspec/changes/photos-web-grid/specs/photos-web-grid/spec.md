@@ -86,3 +86,9 @@ A tile whose thumbnail is still being made SHALL show a calm placeholder instead
 
 - **WHEN** an uploaded video's thumbnail answers 404 with `state` `pending`
 - **THEN** its tile waits without an error and shows the picture once it is made
+
+#### Scenario: The answer is not kept, and tells only those who may see the item
+
+- **WHEN** a thumbnail is asked for while the item is pending
+- **THEN** the 404 carries `state` `pending` and `Cache-Control: no-store`
+- **AND** a person who may not see the item gets the plain not-found problem, without `state`

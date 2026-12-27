@@ -1055,12 +1055,13 @@ async fn select_authorized_derivative(
     check_hidden_access(principal, hidden, include_hidden, config.hidden_reauth)?;
     if state != "ready" {
         // Only a pending asset is worth asking about again.
-        let state = if state == "pending" {
-            "pending"
-        } else {
-            "failed"
-        };
-        return Err(derivative_unavailable().with_extension("state", state));
+        if state != "pending" {
+            return Err(derivative_unavailable().with_extension("state", "failed"));
+        }
+        // The answer is about to change, so nothing may keep it.
+        return Err(derivative_unavailable()
+            .with_extension("state", "pending")
+            .with_header(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
     }
     let rows = sqlx::query_as::<_, (String, String)>(
         "SELECT format, blob_hash FROM m_photos.derivatives \
@@ -2147,10 +2148,16 @@ pub(crate) mod tests {
         let viewer = member(db.db(), home, "member").await;
         let mut tx = begin(db.db(), home).await;
         let id = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        // Someone who may not see it learns nothing about whether it is still being made.
+        sqlx::query("UPDATE m_photos.assets SET state = 'pending' WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let app = gateway_app(db.db(), viewer);
 
-        let (status, _, body) = get_with_auth(
+        let (status, headers, body) = get_with_auth(
             &app,
             &format!("/api/photos/v1/assets/{id}/thumbnail/thumb"),
             None,
@@ -2160,6 +2167,8 @@ pub(crate) mod tests {
 
         assert_eq!(status, http::StatusCode::NOT_FOUND);
         assert_eq!(body["type"], "urn:stube:problem:not-found");
+        assert_eq!(body.get("state"), None);
+        assert!(!headers.contains_key(http::header::CACHE_CONTROL));
     }
 
     #[tokio::test]
@@ -2177,7 +2186,7 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
         let app = gateway_app(db.db(), owner);
 
-        let (status, _, body) = get_with_auth(
+        let (status, headers, body) = get_with_auth(
             &app,
             &format!("/api/photos/v1/assets/{id}/thumbnail/thumb"),
             None,
@@ -2188,6 +2197,7 @@ pub(crate) mod tests {
         assert_eq!(status, http::StatusCode::NOT_FOUND);
         assert_eq!(body["type"], "urn:stube:problem:derivative-unavailable");
         assert_eq!(body["state"], "pending");
+        assert_eq!(headers[http::header::CACHE_CONTROL], "no-store");
 
         let mut tx = begin(db.db(), home).await;
         sqlx::query("UPDATE m_photos.assets SET state = 'failed' WHERE id = $1")
