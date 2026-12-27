@@ -1204,6 +1204,19 @@ void main() {
       }
     }
 
+    // For what waits on the file and the database: how long they take is the
+    // machine's, so a fixed number of frames is a guess. Gives up after [limit]
+    // frames and leaves the failure to the caller's expectation.
+    Future<void> framesUntil(
+      WidgetTester tester,
+      Finder finder, [
+      int limit = 500,
+    ]) async {
+      for (var i = 0; i < limit && finder.evaluate().isEmpty; i++) {
+        await frames(tester, 1);
+      }
+    }
+
     Future<void> show(WidgetTester tester, QueueImportSource source) async {
       tester.view
         ..physicalSize = const Size(420, 1000)
@@ -1344,7 +1357,8 @@ void main() {
         ),
       );
       await tester.pump();
-      await frames(tester, 12);
+      // The share's end is the last thing to reach the screen.
+      await framesUntil(tester, find.text('Done'));
 
       final after = (await tester.runAsync(() => h.rig.queue.items('b1')))!;
       expect(after.map((i) => i.state), ['skipped', 'done']);

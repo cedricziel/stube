@@ -2712,10 +2712,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     ];
   }
 
+  static const _saveWait = Duration(seconds: 5);
+
   /// Opens an account the person chose from a page, straight away. The choice is saved after
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
   /// the save runs.
+  ///
+  /// After a new sign-in of an account that is not on screen the order is the other way round:
+  /// it is saved as the chosen one before it is shown, so closing the app once it shows does not
+  /// lose the choice. A save that takes longer than [_saveWait] goes on behind the account.
   Future<void> _openAccount(
     AccountSession session, {
     int? turn,
@@ -2729,7 +2735,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (_saving && turn == null) {
       return;
     }
-    _saving = true;
+    // Signing in again for the account on screen changes nothing about which one opens next.
+    final onScreen = switch (_page) {
+      _SignedIn(session: final shown) => shown.record.accountKey == key,
+      _ => false,
+    };
+    final saveFirst = reauthenticated && !onScreen;
     if (reauthenticated) {
       _authenticatedThisRun.add(key);
       _suppressedAccounts = {..._suppressedAccounts}..remove(key);
@@ -2744,34 +2755,54 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       for (final account in _signedOutAccounts)
         if (account.accountKey != session.record.accountKey) account,
     ];
-    setState(() => _page = _signedIn(session));
-    _publishShareSnapshot();
-    _hideSignInNotice();
-    final store = _services!.selection;
-    var saved = true;
-    try {
-      if (reauthenticated) {
-        await store.selectAfterSignIn(key);
-      } else {
-        await store.select(key);
-      }
-    } on Object {
-      store.noteUnusable('selection_write_failed');
-      saved = false;
-    } finally {
-      _setSaving(false);
+    if (saveFirst) {
+      // The sign-in step stays on screen while the choice is saved, with its button held.
+      _setSaving(true);
+    } else {
+      _saving = true;
+      setState(() => _page = _signedIn(session));
+      _publishShareSnapshot();
+      _hideSignInNotice();
     }
-    if (!saved) {
+    final store = _services!.selection;
+    final save = () async {
+      try {
+        if (reauthenticated) {
+          await store.selectAfterSignIn(key);
+        } else {
+          await store.select(key);
+        }
+        return true;
+      } on Object {
+        store.noteUnusable('selection_write_failed');
+        return false;
+      }
+    }();
+    var shown = !saveFirst;
+    if (saveFirst) {
+      final inTime = await save
+          .then((_) => true)
+          .timeout(_saveWait, onTimeout: () => false);
+      if (!inTime) {
+        _show(turn, _signedIn(session));
+        shown = true;
+      }
+    }
+    final saved = await save;
+    _setSaving(false);
+    if (!shown || !saved) {
       _show(
         turn,
         _signedIn(
           session,
-          notice:
-              "Signed in. This phone couldn't save which account to open next "
-              'time.',
+          notice: saved
+              ? null
+              : "Signed in. This phone couldn't save which account to open next "
+                    'time.',
         ),
       );
-    } else if (reauthenticated) {
+    }
+    if (saved && reauthenticated) {
       // A genuine new sign-in may have released an authentication failure that kept this
       // account's import work waiting: the gate is asked again, and the work resumes only if it
       // is clean and every ordinary condition of a resume holds.
