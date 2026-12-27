@@ -18,45 +18,53 @@ void main() {
   tearDown(() async => w.close());
 
   group('the album list', () {
-    test(
-      'asks for the owned filter and reads names, roles and the shared signal',
-      () async {
-        w.wire.pages = {
-          null: {
-            'items': [
-              albumJson(albumGlobal, title: 'Holiday', role: 'owner'),
-              albumJson(
-                otherAlbumGlobal,
-                title: 'Shared',
-                role: 'editor',
-                shared: true,
-              ),
-            ],
-            'next_cursor': null,
-          },
-        };
+    test('asks for own and shared albums and reads names, roles and the shared signal', () async {
+      w.wire.pages = {
+        null: {
+          'items': [
+            albumJson(albumGlobal, title: 'Holiday', role: 'owner'),
+            albumJson(
+              otherAlbumGlobal,
+              title: 'Shared',
+              role: 'editor',
+              shared: true,
+            ),
+          ],
+          'next_cursor': null,
+        },
+      };
 
-        final listed = await w.albums().list();
+      final listed = await w.albums().list();
 
-        expect(w.wire.seen, hasLength(1));
-        final request = w.wire.seen.single;
-        expect(request.method, 'GET');
-        expect(request.url.path, '/api/photos/v1/albums');
-        expect(request.url.queryParameters, {
-          'filter': 'owned',
-          'limit': '200',
-        });
-        expect(request.headers['authorization'], 'Bearer $albumToken');
-        expect(request.headers.containsKey('idempotency-key'), isFalse);
-        expect(request.followRedirects, isFalse);
-        expect(listed.map((a) => a.id), [albumGlobal, otherAlbumGlobal]);
-        expect(listed.map((a) => a.name), ['Holiday', 'Shared']);
-        expect(listed.map((a) => a.role), ['owner', 'editor']);
-        expect(listed.map((a) => a.shared), [false, true]);
-        expect(listed.map((a) => a.writable), [true, true]);
-        expect(w.wire.currentAtDispatch, [true]);
-      },
-    );
+      expect(w.wire.seen, hasLength(1));
+      final request = w.wire.seen.single;
+      expect(request.method, 'GET');
+      expect(request.url.path, '/api/photos/v1/albums');
+      expect(request.url.queryParameters, {'filter': 'all', 'limit': '200'});
+      expect(request.headers['authorization'], 'Bearer $albumToken');
+      expect(request.headers.containsKey('idempotency-key'), isFalse);
+      expect(request.followRedirects, isFalse);
+      expect(listed.map((a) => a.id), [albumGlobal, otherAlbumGlobal]);
+      expect(listed.map((a) => a.name), ['Holiday', 'Shared']);
+      expect(listed.map((a) => a.role), ['owner', 'editor']);
+      expect(listed.map((a) => a.shared), [false, true]);
+      expect(listed.map((a) => a.writable), [true, true]);
+      expect(w.wire.currentAtDispatch, [true]);
+    });
+
+    test('a shared album the person may add to is writable', () async {
+      w.wire.pages = {
+        null: {
+          'items': [
+            albumJson(albumGlobal, role: 'contributor', shared: true),
+            albumJson(otherAlbumGlobal, role: 'viewer', shared: true),
+          ],
+          'next_cursor': null,
+        },
+      };
+      final listed = await w.albums().list();
+      expect(listed.map((a) => a.writable), [true, false]);
+    });
 
     for (final role in [
       'reader',
@@ -114,9 +122,9 @@ void main() {
         '200',
       ]);
       expect(w.wire.seen.map((r) => r.url.queryParameters['filter']), [
-        'owned',
-        'owned',
-        'owned',
+        'all',
+        'all',
+        'all',
       ]);
     });
 

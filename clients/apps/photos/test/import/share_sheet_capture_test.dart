@@ -30,12 +30,27 @@ const _account = ShareAccount(
   householdName: 'Home',
 );
 
-final class _Albums implements AlbumList {
+final class _Albums implements AlbumList, AlbumAudiences {
+  _Albums(this.withShared);
+
+  /// Whether one of the albums is another person's.
+  final bool withShared;
+
   @override
-  Future<List<AlbumListing>> list() async => const [
-    AlbumListing(id: 'a-1', role: 'owner', name: 'Sample trip'),
-    AlbumListing(id: 'a-2', role: 'owner', name: 'Sample garden'),
+  Future<List<AlbumListing>> list() async => [
+    const AlbumListing(id: 'a-1', role: 'owner', name: 'Sample trip'),
+    if (withShared)
+      const AlbumListing(
+        id: 'a-3',
+        role: 'contributor',
+        shared: true,
+        name: 'Sample picnic',
+      ),
+    const AlbumListing(id: 'a-2', role: 'owner', name: 'Sample garden'),
   ];
+
+  @override
+  Future<String?> audience(String albumId) async => 'Robin and Kim';
 }
 
 ShareItem _item(String name, int size) =>
@@ -54,18 +69,23 @@ final class _Scene {
     this.networkAllowed = true,
     this.leftOut = const [],
     this.overCap = 0,
+    this.choose,
   });
 
   final String name;
   final bool networkAllowed;
   final List<String> leftOut;
   final int overCap;
+
+  /// The album tapped before the picture is taken, out of a list with a shared one.
+  final String? choose;
 }
 
 const _scenes = [
   _Scene('share-sheet'),
   _Scene('share-sheet-mobile-data', networkAllowed: false),
   _Scene('share-sheet-left-out', leftOut: ['notes.pdf'], overCap: 2),
+  _Scene('share-sheet-shared-album', choose: 'a-3'),
 ];
 
 void main() {
@@ -100,7 +120,7 @@ void main() {
               child: Scaffold(
                 body: ShareConfirmationSheet(
                   accounts: const [_account],
-                  albumsFor: (_) => _Albums(),
+                  albumsFor: (_) => _Albums(scene.choose != null),
                   items: _items,
                   leftOut: scene.leftOut,
                   overCap: scene.overCap,
@@ -115,11 +135,25 @@ void main() {
         );
         await tester.pump();
         await tester.pump();
+        if (scene.choose case final id?) {
+          final row = find.byKey(ValueKey('share-album-$id'));
+          await tester.ensureVisible(row);
+          await tester.pump();
+          await tester.tap(row);
+          await tester.pump();
+          await tester.ensureVisible(find.byKey(const ValueKey('share-ack')));
+          // The highlight moves to the tapped row over a few frames.
+          await tester.pumpAndSettle();
+          expect(find.text('Shared with you'), findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
 
         // What a screen shows: the sheet's own words and the made-up names, nothing else.
-        expect(find.text(shareSheetTitle), findsOneWidget);
-        expect(find.textContaining('IMG_0001.jpg'), findsWidgets);
+        // The sheet with a chosen album is scrolled past its top.
+        if (scene.choose == null) {
+          expect(find.text(shareSheetTitle), findsOneWidget);
+          expect(find.textContaining('IMG_0001.jpg'), findsWidgets);
+        }
         expect(
           find.byKey(const ValueKey('share-cellular')),
           scene.networkAllowed ? findsNothing : findsOneWidget,

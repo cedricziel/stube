@@ -101,6 +101,56 @@ void main() {
       });
     }
 
+    test('of an album shared with the person come from the album', () async {
+      const owner = 'stube:core:account:o';
+      w.wire.pages = {
+        null: {
+          'items': [albumJson(albumGlobal, role: 'contributor', shared: true)],
+          'next_cursor': null,
+        },
+      };
+      w.wire.answer = (request, _) => switch (request.url.path) {
+        '/api/photos/v1/albums/$albumUuid' => jsonOf({
+          ...albumJson(albumGlobal, role: 'contributor', shared: true),
+          'owner': owner,
+          'revision': 1,
+          'sort': 'taken_desc',
+          'created_at': '2026-01-01T00:00:00Z',
+          'audience': {
+            'everyone': false,
+            'accounts': [owner, _bea],
+          },
+        }),
+        '/api/v1/household/members' => jsonOf({
+          'items': [
+            {
+              'id': owner,
+              'username': 'ola',
+              'display_name': 'Ola',
+              'email': null,
+              'role': 'member',
+            },
+            {
+              'id': _bea,
+              'username': 'bea',
+              'display_name': 'Bea',
+              'email': null,
+              'role': 'member',
+            },
+          ],
+        }),
+        _ => null,
+      };
+      final albums = w.albums();
+      await albums.list();
+
+      expect(await albums.audience(albumGlobal), 'Bea and Ola');
+      expect(
+        w.wire.seen.map((r) => r.url.path),
+        isNot(contains('/api/v1/shares')),
+      );
+    });
+
     test('are unknown, not private, when no share is listed', () async {
       sharedWith([]);
       expect(await w.albums().audience(albumGlobal), isNull);
@@ -115,9 +165,15 @@ void main() {
   group('the warning', () {
     const shared = AlbumListing(id: 'a', role: 'owner', shared: true);
     const plain = AlbumListing(id: 'b', role: 'owner');
+    const theirs = AlbumListing(
+      id: 'c',
+      role: 'contributor',
+      shared: true,
+      name: 'Theirs',
+    );
 
     Future<_Albums> show(WidgetTester tester, String id) async {
-      final albums = _Albums(const [shared, plain]);
+      final albums = _Albums(const [shared, plain, theirs]);
       final offer = await DestinationOffer.read(albums);
       await tester.pumpWidget(
         MaterialApp(
@@ -155,6 +211,29 @@ void main() {
       albums.names.complete(null);
       await tester.pump();
       expect(find.textContaining('This album is shared.'), findsOneWidget);
+    });
+
+    testWidgets('names_who_sees_an_album_shared_with_the_person', (
+      tester,
+    ) async {
+      final albums = await show(tester, 'c');
+      expect(find.text('Shared with you'), findsOneWidget);
+      expect(
+        find.textContaining('Its owner can share it with more people later.'),
+        findsOneWidget,
+      );
+
+      albums.names.complete('Bea and Ola');
+      await tester.pump();
+      expect(
+        find.textContaining('This album is shared with Bea and Ola.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('with their location'), findsOneWidget);
+      expect(
+        find.textContaining('Its owner can share it with more people later.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('asks_nothing_for_an_album_not_listed_as_shared', (
