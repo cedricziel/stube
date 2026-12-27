@@ -15,5 +15,5 @@ This unblocks the button of group 3 inside Hub.
 
 ## 3. The button in Calendar and Contacts
 
-- [ ] 3.1 **Connect a phone** in both windows. Prove with failing tests `connect_a_phone_opens_settings` and `connect_a_phone_needs_access` in each module's `web/test`.
-- [ ] 3.2 Update `docs/household-contacts.md`, `docs/calendar/README.md` and the `stube-module` and `stube-ui` skills. Run the focused checks and the `verify` skill, and make every applicable required CI check pass.
+- [x] 3.1 **Connect a phone** in both windows. Prove with failing tests `connect_a_phone_opens_settings` and `connect_a_phone_needs_access` in each module's `web/test`.
+- [x] 3.2 Update `docs/household-contacts.md`, `docs/calendar/README.md` and the `stube-module` and `stube-ui` skills. Run the focused checks and the `verify` skill, and make every applicable required CI check pass.

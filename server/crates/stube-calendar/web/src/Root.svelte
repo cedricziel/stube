@@ -95,6 +95,17 @@
             );
     }
   }
+  /** Settings owns app passwords, so this window never handles one. */
+  function connectPhone() {
+    ctx
+      .openModule("system:settings", "/app-passwords?connect=calendar")
+      .catch(() => {
+        ctx.toast(
+          "Open Settings on the web and choose App passwords and tokens.",
+          { kind: "error" },
+        );
+      });
+  }
   onMount(() => {
     let focused = ctx.window.focused;
     const stop = ctx.window.onStateChange((win) => {
@@ -164,7 +175,10 @@
   {:else}
     <div class="summary">
       <p>Local time · {zone}</p>
-      <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+      <div>
+        <Button variant="quiet" onclick={connectPhone}>Connect a phone</Button>
+        <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+      </div>
     </div>
     {#if count > batch || offset}
       <nav aria-label="Shared series">
