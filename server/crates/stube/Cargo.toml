@@ -61,8 +61,10 @@ utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [features]
-default = ["files", "music", "photos", "tasks"]
+default = ["calendar", "contacts", "files", "music", "photos", "tasks"]
+# The Calendar module (household-calendar design).
 calendar = ["dep:stube-calendar"]
+# The Contacts module (shared-address-book design).
 contacts = ["dep:stube-contacts"]
 # The Files module (files design D1).
 files = ["dep:stube-files"]
