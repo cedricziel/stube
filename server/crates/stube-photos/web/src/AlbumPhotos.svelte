@@ -626,7 +626,8 @@
     if (gone) drop(gone);
     if (selecting && selection.ids.size === 0) leaveSelecting(false);
     else announcedCount = selection.ids.size;
-    if (gone) shout(message);
+    // Without select mode there is no bar to say a failure under.
+    if (gone || !selecting) shout(message);
     else {
       unfinished = { of: selection, message };
       say(message);

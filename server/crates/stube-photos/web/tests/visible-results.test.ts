@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { grid, server as albumServer, settle } from "./album-remove-helpers.ts";
-import { picked, removeSelected, tile } from "./album-remove-selection-helpers.ts";
+import { grid, held, server as albumServer, settle } from "./album-remove-helpers.ts";
+import { picked, removeSelected, select, tile } from "./album-remove-selection-helpers.ts";
 import { asset, json, open, photo, problem } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { pageStatus, recordStatus } from "./status.ts";
@@ -129,5 +129,38 @@ describe("What an action did is shown once and spoken once", () => {
       expect(toasts(s.app)).toHaveLength(1);
     });
     expect(list).not.toBeNull();
+  });
+
+  it("a_library_write_that_fails_after_select_mode_was_left_shows_in_the_notice", async () => {
+    const gate = held();
+    const app = library(() => gate.promise as unknown as Response);
+    const status = recordStatus(pageStatus());
+    await favouriteBoth();
+    await fireEvent.click(screen.getByRole("button", { name: "Leave selection" }));
+
+    gate.resolve(problem("Try later", 503));
+
+    await waitFor(() => {
+      expect(toasts(app)).toEqual(["Try later"]);
+    });
+    await settle();
+    expect(status.stop()).not.toContain("Try later");
+  });
+
+  it("an_album_removal_that_fails_after_select_mode_was_left_shows_in_the_notice", async () => {
+    const gate = held();
+    const s = albumServer([1, 2], [() => gate.promise]);
+    await picked(1);
+    const status = recordStatus(pageStatus());
+    await fireEvent.click(removeSelected());
+    await fireEvent.click(select());
+
+    gate.resolve(problem("Try later", 503));
+
+    await waitFor(() => {
+      expect(toasts(s.app)).toEqual(["Try later"]);
+    });
+    await settle();
+    expect(status.stop()).not.toContain("Try later");
   });
 });

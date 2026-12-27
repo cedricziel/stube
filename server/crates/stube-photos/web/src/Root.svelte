@@ -484,7 +484,8 @@
     if ("failed" in counts) {
       if (!current()) return;
       bulkBusy = false;
-      if (one !== undefined) ctx.toast(counts.failed, { kind: "error" });
+      // Without select mode there is no bar to say it under.
+      if (one !== undefined || !selecting) ctx.toast(counts.failed, { kind: "error" });
       else {
         unfinished = { of: selection, message: counts.failed };
         void announce(counts.failed);
