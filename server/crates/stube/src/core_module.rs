@@ -104,6 +104,20 @@ impl CoreTools {
         serde_json::to_value(page).map_err(|error| Problem::internal(&error))
     }
 
+    async fn share(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
+        let request = serde_json::from_value(args).map_err(|_| {
+            Problem::validation([FieldError::new("", "expected a Files account grant")])
+        })?;
+        let replay = ctx
+            .replay()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let item = self
+            .authz
+            .share(self.context()?, ctx.principal(), &request, replay)
+            .await?;
+        serde_json::to_value(item).map_err(|error| Problem::internal(&error))
+    }
+
     async fn unshare(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
         let grant = serde_json::from_value(args).map_err(|_| {
             Problem::validation([FieldError::new("", "expected a direct Files grant")])
@@ -213,6 +227,7 @@ impl CoreTools {
                     serde_json::to_value(crate::objects::ResolveResult { items, not_found })
                         .map_err(|error| Problem::internal(&error))
                 }
+                stube_mcp::core_tools::SHARE => self.share(ctx, args).await,
                 stube_mcp::core_tools::UNSHARE => self.unshare(ctx, args).await,
                 stube_mcp::core_tools::LIST_SHARES => self.file_shares(principal, &args).await,
                 stube_mcp::core_tools::LIST_MY_LINKS => self.my_links(principal, &args).await,

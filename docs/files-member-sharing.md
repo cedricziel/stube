@@ -4,6 +4,12 @@ Ask your approved agent to run `core_list_shares` with the file or folder's glob
 
 Use `core_list_household_members` to match the person's name to their account ID. Look for that ID in `subject` and check the role. Follow `next_cursor` as `cursor` on the same object until it is null. A group or household entry can cover several people. The list shows grants on this item only. A person missing from the list may still have access through a parent folder. Check parent folders separately.
 
+## Give one person access
+
+Ask your agent to call `core_share` with the file or folder ID as `object`, the person's account ID as `subject`, a `role` of `viewer` or `editor` and a fresh `idempotency_key`. The app needs write access to core and Files. Check both IDs and the role before confirming, even if you allowed unattended writes. Access has no expiry. Sharing a folder includes its contents.
+
+If the app loses the response, retry with the same arguments and key. If a direct grant already exists, Stube keeps it unchanged. Check `core_list_shares` for the current role and expiry.
+
 ## Remove one person's direct grant
 
 Choose the account entry for the person and item you intend to change. Ask the agent to call `core_unshare` with that entry's `id`, `object.id` as `object`, `subject`, `role`, `etag` and a fresh `idempotency_key`. The app needs write access to core and Files. Check the account, item, role and share ID before confirming. Stube asks even if you allowed unattended writes.
