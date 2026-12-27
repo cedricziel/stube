@@ -3295,6 +3295,7 @@ pub(crate) mod tests {
                 cursor: None,
                 limit: None,
             },
+            None,
         )
         .await
         .unwrap();
@@ -3391,10 +3392,11 @@ pub(crate) mod tests {
             let mut walked = Vec::new();
             let mut first = None;
             loop {
-                let listed =
-                    crate::album_listing::list_album_assets(&w.h.ctx, &scope, who, w.album, &page)
-                        .await
-                        .unwrap();
+                let listed = crate::album_listing::list_album_assets(
+                    &w.h.ctx, &scope, who, w.album, &page, None,
+                )
+                .await
+                .unwrap();
                 let listed =
                     serde_json::to_value(crate::albums_rest::PhotosAlbumAssetPage::from(listed))
                         .unwrap();
@@ -3420,7 +3422,13 @@ pub(crate) mod tests {
                 (date, format!("{time:0>10}"))
             });
 
-            let first = first.unwrap();
+            let mut first = first.unwrap();
+            // What is new is counted over every page: as many as are marked, fewer than a hundred.
+            let marked = walked.iter().filter(|item| item["new"] == true).count();
+            let fields = first.as_object_mut().unwrap();
+            assert_eq!(fields.remove("new").unwrap(), marked);
+            fields.remove("never_opened");
+            fields.remove("new_since");
             assert_eq!(
                 first,
                 serde_json::json!({
@@ -4110,6 +4118,7 @@ pub(crate) mod tests {
                         cursor: None,
                         limit: None,
                     },
+                    None,
                 )
                 .await
                 .unwrap();
@@ -4151,4 +4160,197 @@ pub(crate) mod tests {
         carol Motion: count 2 cover p13 shared true viewer never true new 0 [p13 p10]\n\
         carol Trip: count 4 cover p4 shared true viewer never false new 4 [p7 p5 p4 p3]\n\
         dave Everyone: count 1 cover p14 shared true viewer never true new 0 [p14]";
+
+    /// `who`'s page of the album: the ids marked new, `totals` and the next cursor.
+    async fn marks(
+        w: &Contributed,
+        who: &Principal,
+        limit: Option<u32>,
+        cursor: Option<String>,
+        since: Option<&str>,
+    ) -> Result<(Vec<String>, serde_json::Value, Option<String>), Problem> {
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        let page = crate::album_listing::list_assets_since(
+            &w.h.ctx,
+            &mut tx,
+            who,
+            w.album,
+            &PageRequest { cursor, limit },
+            since,
+            MAX_SET,
+        )
+        .await?;
+        tx.commit().await.unwrap();
+        let marked = page
+            .items
+            .into_iter()
+            .filter(|item| item.is_new == Some(true))
+            .map(|item| item.id)
+            .collect();
+        Ok((
+            marked,
+            serde_json::to_value(page.totals).unwrap(),
+            page.next_cursor,
+        ))
+    }
+
+    fn globals(ids: &[Uuid]) -> BTreeSet<String> {
+        ids.iter()
+            .map(|id| format!("stube:photos:asset:{id}"))
+            .collect()
+    }
+
+    fn set(ids: &[String]) -> BTreeSet<String> {
+        ids.iter().cloned().collect()
+    }
+
+    #[tokio::test]
+    async fn an_album_marks_as_many_photos_as_the_list_counts() {
+        let w = contributed().await;
+
+        let (marked, totals, _) = marks(&w, &w.carol, None, None, None).await.unwrap();
+        assert!(marked.is_empty(), "never opened marks nothing");
+        assert_eq!(
+            (totals["new"].as_i64(), totals["never_opened"].as_bool()),
+            (Some(0), Some(true))
+        );
+        assert!(totals.get("new_since").is_none());
+        let (marked, totals, _) = marks(&w, &w.owner, None, None, None).await.unwrap();
+        assert_eq!(
+            i64::try_from(marked.len()).unwrap(),
+            marker(&w, &w.owner).await.1
+        );
+        assert_eq!(
+            (totals["new"].as_i64(), totals["never_opened"].as_bool()),
+            (Some(1), Some(false))
+        );
+
+        seen(&w, &w.carol, later()).await;
+        seen(&w, &w.owner, later()).await;
+        seen(&w, &w.bob, later()).await;
+        let added = owner_adds(&w, 2).await;
+
+        for viewer in [&w.carol, &w.bob] {
+            let (marked, totals, _) = marks(&w, viewer, None, None, None).await.unwrap();
+            assert_eq!(set(&marked), globals(&added));
+            assert_eq!(totals["new"].as_i64(), Some(marker(&w, viewer).await.1));
+        }
+        let (marked, totals, _) = marks(&w, &w.owner, None, None, None).await.unwrap();
+        assert!(marked.is_empty(), "their own");
+        assert_eq!(totals["new"].as_i64(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_visit_keeps_its_marks_after_the_album_is_seen() {
+        let w = contributed().await;
+        seen(&w, &w.carol, later()).await;
+        // Back to now, so what follows is after the look.
+        looked_now(&w, &w.carol).await;
+        let added = owner_adds(&w, 2).await;
+
+        let (first, totals, cursor) = marks(&w, &w.carol, Some(1), None, None).await.unwrap();
+        let since = totals["new_since"].as_str().unwrap().to_owned();
+        seen(&w, &w.carol, later()).await;
+        let (second, _, _) = marks(&w, &w.carol, Some(1), cursor, None).await.unwrap();
+
+        assert_eq!(set(&[first, second].concat()), globals(&added));
+        // Another device, after the first one looked.
+        let (other, totals, _) = marks(&w, &w.carol, None, None, None).await.unwrap();
+        assert!(other.is_empty());
+        assert_eq!(totals["new"].as_i64(), Some(0));
+        // The open window reads again from the start.
+        let (again, totals, _) = marks(&w, &w.carol, None, None, Some(&since)).await.unwrap();
+        assert_eq!(set(&again), globals(&added));
+        assert_eq!(totals["new_since"].as_str(), Some(since.as_str()));
+    }
+
+    #[tokio::test]
+    async fn an_owner_who_never_looked_can_count_from_the_start_again() {
+        let w = contributed().await;
+        let (first, totals, _) = marks(&w, &w.owner, None, None, None).await.unwrap();
+        let since = totals["new_since"].as_str().unwrap().to_owned();
+        seen(&w, &w.owner, later()).await;
+
+        let (again, _, _) = marks(&w, &w.owner, None, None, Some(&since)).await.unwrap();
+
+        assert_eq!(first.len(), 1);
+        assert_eq!(again, first);
+    }
+
+    #[tokio::test]
+    async fn a_photo_added_during_a_visit_is_marked_and_a_gone_one_is_not() {
+        let w = contributed().await;
+        looked_now(&w, &w.carol).await;
+        let added = owner_adds(&w, 4).await;
+        let (_, totals, _) = marks(&w, &w.carol, None, None, None).await.unwrap();
+        let since = totals["new_since"].as_str().unwrap().to_owned();
+        seen(&w, &w.carol, later()).await;
+        let during = owner_adds(&w, 1).await;
+        let mut tx = begin(w.test_db.db(), w.home).await;
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(added[0])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        hide(&mut tx, added[1], &w.carol).await;
+        sqlx::query("UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1")
+            .bind(added[2])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let (marked, totals, _) = marks(&w, &w.carol, None, None, Some(&since)).await.unwrap();
+
+        assert_eq!(set(&marked), globals(&[added[3], during[0]]));
+        assert_eq!(totals["new"].as_i64(), Some(2));
+    }
+
+    #[tokio::test]
+    async fn the_number_stops_at_a_hundred_and_every_new_photo_is_marked() {
+        let w = contributed().await;
+        looked_now(&w, &w.carol).await;
+        owner_adds(&w, 103).await;
+
+        let (marked, totals, _) = marks(&w, &w.carol, Some(200), None, None).await.unwrap();
+
+        assert_eq!((marked.len(), totals["new"].as_i64()), (103, Some(100)));
+    }
+
+    #[tokio::test]
+    async fn a_cursor_from_before_there_were_marks_still_pages_without_them() {
+        let w = contributed().await;
+        looked_now(&w, &w.carol).await;
+        owner_adds(&w, 2).await;
+        let (_, _, cursor) = marks(&w, &w.carol, Some(1), None, None).await.unwrap();
+        let old = crate::album_listing::tests::without_reference(
+            &w.h,
+            &w.carol,
+            w.album,
+            &cursor.unwrap(),
+        );
+
+        let (marked, _, _) = marks(&w, &w.carol, Some(1), Some(old), None).await.unwrap();
+
+        assert!(marked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_new_since_that_is_no_past_time_is_refused() {
+        let w = contributed().await;
+        let future = later()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        for since in ["yesterday", future.as_str()] {
+            let refused = marks(&w, &w.carol, None, None, Some(since))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.status().as_u16(), 400, "{since}");
+        }
+    }
+
+    /// `who` looked just now, by the database's clock.
+    async fn looked_now(w: &Contributed, who: &Principal) {
+        seen(w, who, time::OffsetDateTime::now_utc()).await;
+    }
 }

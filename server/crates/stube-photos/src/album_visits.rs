@@ -94,18 +94,20 @@ pub(crate) async fn first_shown(
     Ok(())
 }
 
-/// How many of `shown`, the photos `album` shows `account`, somebody else added and the album
-/// first passed on after `since` (ever, when `None`), counted up to [`COUNT_CAP`]. A photo the
-/// account added or hid is not new to them.
-pub(crate) async fn added_since(
+/// Those of `among`, photos `album` shows `account`, that are new to them: somebody else added
+/// them and the album first passed them on after `since` (ever, when `None`). A photo the account
+/// added or hid is not new to them. At most `limit` of them. The album list's count and an
+/// album's item marks both come from here, so they cannot differ.
+pub(crate) async fn new_among(
     tx: &mut HouseholdTx,
     album: Uuid,
     account: Uuid,
     since: Option<OffsetDateTime>,
-    shown: &[Uuid],
-) -> Result<i64, Problem> {
+    among: &[Uuid],
+    limit: i64,
+) -> Result<Vec<Uuid>, Problem> {
     sqlx::query_scalar(
-        "SELECT count(*) FROM (SELECT DISTINCT i.asset_id FROM m_photos.album_items i \
+        "SELECT DISTINCT i.asset_id FROM m_photos.album_items i \
            WHERE i.album_id = $1 AND i.added_by <> $2 AND i.asset_id = ANY($4) \
              AND i.first_shown_at IS NOT NULL \
              AND ($3::timestamptz IS NULL OR i.first_shown_at > $3) \
@@ -115,16 +117,28 @@ pub(crate) async fn added_since(
              AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
                    WHERE s.household_id = i.household_id AND s.account_id = $2 \
                      AND s.asset_id = i.asset_id AND s.hidden) \
-           LIMIT $5) counted",
+           LIMIT $5",
     )
     .bind(album)
     .bind(account)
     .bind(since)
-    .bind(shown)
-    .bind(COUNT_CAP)
-    .fetch_one(tx.conn())
+    .bind(among)
+    .bind(limit)
+    .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))
+}
+
+/// The number of [`new_among`], counted up to [`COUNT_CAP`].
+pub(crate) async fn added_since(
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    account: Uuid,
+    since: Option<OffsetDateTime>,
+    shown: &[Uuid],
+) -> Result<i64, Problem> {
+    let new = new_among(tx, album, account, since, shown, COUNT_CAP).await?;
+    i64::try_from(new.len()).map_err(|error| Problem::internal(&error))
 }
 
 /// Forgets the visits of who can no longer view `album`, so that a later share is new to them.

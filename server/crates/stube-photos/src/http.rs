@@ -87,6 +87,9 @@ pub(crate) struct PhotosTimelineBucketItem {
     /// In an album, who added it: `stube:core:account:<uuid>`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) added_by: Option<String>,
+    /// In an album, true when somebody else added it since the caller's last look; else absent.
+    #[serde(rename = "new", skip_serializing_if = "Option::is_none")]
+    pub(crate) is_new: Option<bool>,
     pub(crate) taken_local: String,
     pub(crate) w: Option<i32>,
     pub(crate) h: Option<i32>,
@@ -1544,6 +1547,7 @@ pub(crate) fn item_of(
     Ok(PhotosTimelineBucketItem {
         id: global_id.to_string(),
         added_by: None,
+        is_new: None,
         taken_local: row.taken_local.to_string(),
         w: row.width,
         h: row.height,
