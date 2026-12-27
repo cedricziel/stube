@@ -22,7 +22,7 @@ Every ZIP that Stube streams (Files folder archives, Photos downloads) SHALL sto
 
 ### Requirement: ZIP64 only where a field needs it
 
-An archive SHALL use ZIP64 per field and only where a value needs it: a size, an offset or an entry count of 4 GiB - 1 or 65,535 or more. An entry that uses ZIP64 SHALL declare version 45 to extract, any other entry 20. An entry whose body turns out larger than its declared size allows SHALL end the stream with an error.
+An archive SHALL use ZIP64 per field and only where a value needs it: a size, an offset or an entry count of 4 GiB - 1 or 65,535 or more. An entry that uses ZIP64 SHALL declare version 45 to extract, any other entry 20. An entry declared smaller than 4 GiB - 1 whose body reaches 4 GiB - 1 bytes SHALL end the stream with an error.
 
 #### Scenario: One large entry among small ones
 

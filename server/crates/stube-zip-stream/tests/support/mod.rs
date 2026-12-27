@@ -208,11 +208,9 @@ pub(crate) fn parse(kept: &Kept) -> Parsed {
         entry.offset = u64::from(entry.offset32);
         let fields = extra_fields(&entry.extra);
         if let Some(data) = fields.get(&1) {
-            let mut values = data
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|chunk| u64::from_le_bytes(*chunk));
+            let (chunks, rest) = data.as_chunks::<8>();
+            assert_eq!(rest, [], "ZIP64 field ends in a part of a value");
+            let mut values = chunks.iter().map(|chunk| u64::from_le_bytes(*chunk));
             let mut all = Vec::new();
             // In the order of the format: size, compressed size, offset, only where the 32-bit
             // field says to look.
