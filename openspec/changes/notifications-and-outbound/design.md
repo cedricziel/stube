@@ -467,6 +467,8 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 **Access is checked when the list is read.** A notification with a `subject` exists for its recipient only while the recipient can `view` that subject and the subject's module is on. Otherwise it is absent from the list, `unread_count`, marking read and dismissal. It is kept, and shows again if access returns. This holds for notices written before access ended. It replaces D5's `subject: null`.
 
+**The count stays cheap.** `unread_count` walks the unread rows newest first, asks about each distinct subject once per request, remembers the answer, and stops at 100. The field is capped at 100 and clients show "99+". This holds for the list and for the answer to marking read.
+
 **Stored text names nothing.** A title or body holds no name of an object or a person, because a stored name outlives the access to it. The reader sees names from the live `subject` summary and `actor`. Each producer proves this with a test.
 
 **Who sees what.** A notification is its recipient's, in the household it was written in. No route or tool lets an owner or an administrator read another account's notifications, whether they were read, or when. The household export holds each member's switches and nothing else, so whoever may export the household can see who switched a category off. Whoever runs the server can read the database, as with all household data.

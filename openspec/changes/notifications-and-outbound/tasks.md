@@ -46,7 +46,7 @@ Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events grou
 Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)")
 
 - [ ] 17.1 Register `GET /api/v1/notifications` (own rows only, sealed cursors, `unread_count`, live subject summary, actor name rule) and regenerate the OpenAPI document and Dart client; prove with failing tests `http::tests::member_lists_only_own_notifications`, `http::tests::other_household_notifications_are_excluded`, `http::tests::former_member_actor_has_no_name`, `http::tests::cursor_of_other_caller_is_validation_problem`, `http::tests::share_link_principal_is_403_forbidden`, `http::tests::instance_admin_token_is_household_required`, `http::tests::unauthenticated_is_401_problem`
-- [ ] 17.2 Hide a notification whose subject the caller cannot view or whose module is off, in the list and `unread_count` (D13); prove with failing tests `http::tests::unshared_subject_hides_an_earlier_item_its_title_and_its_count`, `http::tests::reshared_subject_shows_the_item_again`, `http::tests::disabled_module_hides_its_items`
+- [ ] 17.2 Hide a notification whose subject the caller cannot view or whose module is off, in the list and `unread_count` (D13); prove with failing tests `http::tests::unshared_subject_hides_an_earlier_item_its_title_and_its_count`, `http::tests::reshared_subject_shows_the_item_again`, `http::tests::disabled_module_hides_its_items`, `http::tests::unread_count_checks_each_subject_once_and_stops_at_100`
 - [ ] 17.3 Register the MCP tool `core_list_notifications` (read-only, output untrusted) with its `ParityCase`, and the `ParityExemption`s of D13; prove with failing tests `parity::core_list_notifications_matches_rest`, `mcp::tests::agent_sees_only_its_accounts_notifications`, `mcp::tests::agent_does_not_see_a_hidden_item`
 
 ## 18. `stube-notify`: read and dismiss over REST
@@ -74,7 +74,7 @@ Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"
 
 The part of client-architecture group 35 that slice 1 needs.
 
-- [ ] 32.1 A bell, shown only with `features.notifications`, with the unread count and a list that loads on desktop load, when opened and when the page becomes visible: title, subject name, actor, open (marks read), mark all, dismiss, and a switch per category; prove with failing tests `tray.test.ts::lists_and_counts_unread`, `opens_the_subject_and_marks_read`, `refetches_when_the_page_becomes_visible`, `hidden_without_the_feature`, `switches_a_category_off`, and an axe check
+- [ ] 32.1 A bell, shown only with `features.notifications`, with the unread count and a list that loads on desktop load, when opened and when the page becomes visible: title, subject name, actor, open (marks read), mark all, dismiss, and a switch per category; prove with failing tests `tray.test.ts::lists_and_counts_unread`, `opens_the_subject_and_marks_read`, `refetches_when_the_page_becomes_visible`, `hidden_without_the_feature`, `shows_99_plus_from_100`, `switches_a_category_off`, and an axe check
 
 ## 33. Files: a folder was shared with you
 

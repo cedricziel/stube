@@ -8,7 +8,7 @@ Tells the people who share an album that photos were added to it, once per burst
 
 ### Requirement: One notice per album and quiet period
 
-When photos first appear in an album that is shared with an account, a group or the household, Photos SHALL send one notification per recipient after no photo has newly appeared for 15 minutes, and at the latest 2 hours after the first. It SHALL NOT send one per photo.
+When photos first appear in an album that is shared with an account or the household, Photos SHALL send one notification per recipient after no photo has newly appeared for 15 minutes, and at the latest 2 hours after the first. It SHALL NOT send one per photo.
 
 #### Scenario: A burst
 

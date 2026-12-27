@@ -131,6 +131,15 @@ A `NotificationKind` contribution SHALL carry `kind` (`<module>.<name>`, with th
 - **WHEN** an `instance:admin` token without a household calls `GET /api/v1/notifications`
 - **THEN** the response is 403 with problem type `urn:stube:problem:household-required`
 
+### Requirement: Bounded unread count
+
+`unread_count` SHALL count only unread notifications the caller may see, and SHALL be at most 100, where 100 means 100 or more; a client SHALL show it as "99+". The system SHALL check each distinct subject at most once per request and SHALL stop counting at 100.
+
+#### Scenario: Many unread
+
+- **WHEN** a caller has 150 unread notifications about 3 albums it can view
+- **THEN** `unread_count` is 100, each album was checked once, and the web list shows "99+"
+
 ### Requirement: Notification item rendering
 
 Each item SHALL carry `id` (`stube:core:notification:<uuid>`), `kind`, `category`, `title`, `body`, `created_at`, `read_at`, `subject` and `actor`. `subject` SHALL be the live object summary, and `actor` SHALL be `{id, name}` with `name` omitted once the account left the household, or `null`.
