@@ -1,8 +1,16 @@
 """Two-host recovery drill. Synthetic data only. Python 3.9+, stdlib.
 
-usage: python3 drill.py create|diverge|check PORT
-Run in the directory holding compose.yaml; keeps its state in ./client.json.
-create needs ./data/setup-token. Exit status 1 when any expectation fails.
+usage: python3 replacement_drill.py create|diverge|check PORT
+
+Both hosts run Compose with STUBE_SERVER__PUBLIC_URL=http://127.0.0.1:PORT.
+Run it in the directory holding compose.yaml. It keeps its state in ./client.json.
+
+1. Source: save the setup token to ./data/setup-token, run `create`.
+2. Take a backup, then run `diverge` and stop the source.
+3. Copy the set, the master key and client.json to the replacement, restore
+   there as docs/operations/backup.md says, then run `check` once (it signs out).
+
+Exit status 1 when any expectation fails.
 """
 import base64
 import hashlib
