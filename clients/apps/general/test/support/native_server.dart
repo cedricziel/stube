@@ -53,6 +53,10 @@ class NativeServer extends http.BaseClient {
   List<String> libraryIds = [photosAsset];
   String? existingAsset;
   String? unavailableAsset;
+  String? suggestion = 'stube:photos:album:$albumUuid';
+  DateTime expiry = DateTime.now().toUtc().add(const Duration(minutes: 2));
+  Completer<void>? holdSuggestion;
+  String albumRole = 'owner';
   bool secondAlbum = false;
 
   /// Lists enough further albums for the list to have its filter.
@@ -193,6 +197,13 @@ class NativeServer extends http.BaseClient {
               'source_types': ['photos/asset'],
             },
         }, request);
+      case '/api/photos/v1/album-handoff':
+        await holdSuggestion?.future;
+        if (suggestion == null) return _problem(404, request);
+        return _json({
+          'album': suggestion,
+          'expires_at': expiry.toIso8601String(),
+        }, request);
       case '/api/photos/v1/albums':
         if (request.method == 'POST') {
           final body = jsonDecode(
@@ -293,7 +304,7 @@ class NativeServer extends http.BaseClient {
         if (albumStatus != null) return _problem(albumStatus!, request);
         return _json({
           'id': 'stube:photos:album:$albumUuid',
-          'role': 'owner',
+          'role': albumRole,
           'title': albumTitle,
           'revision': revision,
           'description': albumDescription,
