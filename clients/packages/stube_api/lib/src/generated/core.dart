@@ -209,6 +209,12 @@ class CoreApi {
   Future<void> generateRecoveryCodes() =>
       _client.post<void>('/api/v1/me/recovery-codes');
 
+  /// getBackupStatus
+  Future<BackupReport> getBackupStatus() => _client.get<BackupReport>(
+    '/api/v1/system/backup',
+    decode: (json) => BackupReport.fromJson(json as Map<String, dynamic>),
+  );
+
   /// getBlob
   Future<void> getBlob({required String blake3}) =>
       _client.get<void>('/api/v1/blobs/${blake3}');
@@ -234,6 +240,14 @@ class CoreApi {
 
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
+
+  /// getRecoveryCodeStatus
+  Future<RecoveryCodeStatus> getRecoveryCodeStatus() =>
+      _client.get<RecoveryCodeStatus>(
+        '/api/v1/me/recovery-codes',
+        decode: (json) =>
+            RecoveryCodeStatus.fromJson(json as Map<String, dynamic>),
+      );
 
   /// getSearchReindex
   Future<ReindexRun> getSearchReindex({required String id}) =>
@@ -391,6 +405,7 @@ class CoreApi {
   Future<LinksPage> listShareLinks({
     bool? mine,
     String? object,
+    String? objects,
     String? cursor,
     int? limit,
   }) => _client.get<LinksPage>(
@@ -398,6 +413,7 @@ class CoreApi {
     query: {
       'mine': mine?.toString(),
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -408,6 +424,7 @@ class CoreApi {
   Stream<LinkItem> listShareLinksAll({
     bool? mine,
     String? object,
+    String? objects,
     String? cursor,
     int? limit,
   }) => _client.pages(
@@ -415,6 +432,7 @@ class CoreApi {
     query: {
       'mine': mine?.toString(),
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -424,6 +442,7 @@ class CoreApi {
   /// listShares
   Future<SharesPage> listShares({
     String? object,
+    String? objects,
     String? subject,
     String? cursor,
     int? limit,
@@ -431,6 +450,7 @@ class CoreApi {
     '/api/v1/shares',
     query: {
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'subject': subject?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
@@ -441,6 +461,7 @@ class CoreApi {
   /// listShares, all pages.
   Stream<ShareItem> listSharesAll({
     String? object,
+    String? objects,
     String? subject,
     String? cursor,
     int? limit,
@@ -448,6 +469,7 @@ class CoreApi {
     '/api/v1/shares',
     query: {
       'object': object?.toString(),
+      'objects': objects?.toString(),
       'subject': subject?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),

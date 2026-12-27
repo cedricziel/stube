@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/pr_jobs.py"
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
 
 
 class PullRequestJobs(unittest.TestCase):
@@ -23,6 +23,8 @@ class PullRequestJobs(unittest.TestCase):
         for path, jobs in {
             "README.md": "",
             "web/shell/test/pwa.test.ts": "web",
+            "docs/design/stube-mark.svg": "web image",
+            "docs/design/stube-mark-candidate.svg": "web image",
             "clients/apps/general/test/app_test.dart": "dart",
             "server/crates/stube-files/tests/upload.rs": "rust machete",
             "clients/tools/stube_api_gen/test/fixtures/utoipa.json": "dart api rust",
@@ -44,8 +46,28 @@ class PullRequestJobs(unittest.TestCase):
             "web/shell/src/page.svelte": "web architecture image",
             "server/crates/stube-files/web/src/App.svelte": "web architecture image",
             "design/icons/icons.json": "web dart",
-            "deploy/compose/init.sh": "image architecture",
+            "deploy/compose/init.sh": "image architecture restore-drill",
+            "deploy/tests/recovery.sh": "image architecture restore-drill",
+            "server/crates/stube-ops/src/lib.rs": "rust architecture api machete image restore-drill",
+            "server/crates/stube-db/tests/backups.rs": "rust machete restore-drill",
+            "server/crates/stube-db/Cargo.toml": "rust architecture api deny semver image machete restore-drill",
+            "server/crates/stube-files/migrations/0001_init.sql": "rust architecture api machete image restore-drill",
+            "deploy/compose/README.md": "",
             "scripts/check-requires.py": "specs",
+            "server/crates/stube-sandbox/src/lib.rs": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-photos-sandbox/src/main.rs": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-photos/src/derive/sandbox.rs": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-photos/src/extract.rs": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-image-size/src/webp.rs": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-thumbnails/testdata/gps.jpg": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-files/src/pdf_text.rs": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-files/tests/pdf_text.rs": "rust machete decoder-tests",
+            "server/crates/stube-files/testdata/pdf/make.py": "rust architecture api machete image decoder-tests",
+            "deploy/image/runtime-packages.txt": "image architecture restore-drill decoder-tests",
+            "deploy/tests/decoder_tests.sh": "image architecture restore-drill decoder-tests",
+            ".github/workflows/decoder-tests.yml": "architecture decoder-tests",
+            "server/crates/stube-photos/src/albums.rs": "rust architecture api machete image",
+            "server/crates/stube-files/src/search.rs": "rust architecture api machete image",
         }.items():
             with self.subTest(path=path):
                 self.assertEqual(affected(path), set(jobs.split()))
@@ -96,6 +118,8 @@ class PullRequestJobs(unittest.TestCase):
         jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n)+)", workflow, re.MULTILINE))
         self.assertIn("if: always()", jobs["ci"])
         self.assertIn("changes", jobs["ci"])
-        for job in ALL:
+        self.assertIn("decoder-tests", jobs["ci"])
+        self.assertNotIn("decoder-tests", ALL, "a push to main does not run it; the schedule does")
+        for job in ALL | {"decoder-tests"}:
             self.assertIn("needs: changes", jobs[job])
             self.assertIn(f"contains(fromJSON(needs.changes.outputs.jobs), '{job}')", jobs[job])

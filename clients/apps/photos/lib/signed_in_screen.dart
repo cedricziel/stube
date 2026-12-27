@@ -35,11 +35,13 @@ class SignedInScreen extends StatefulWidget {
     this.notice,
     this.accountChoices = const [],
     this.libraryContentBuilder,
+    this.countNewAlbums = true,
     this.onLibraryReturned,
     this.onLibraryWillHide,
     this.searchOffered,
     this.onSearch,
     this.onBackup,
+    this.backupPill,
     this.importsOffered,
     this.onImports,
     this.aboveNavigation,
@@ -89,6 +91,10 @@ class SignedInScreen extends StatefulWidget {
   /// Accounts available from the saved account restore.
   final List<SignedInAccountChoice> accountChoices;
 
+  /// Whether the Albums tab counts albums with something new. Tests that time the token
+  /// requests of something else turn it off.
+  final bool countNewAlbums;
+
   /// Optional signed-in Library content. Unset until a real content loader is available.
   final Widget Function(AccountSession session)? libraryContentBuilder;
 
@@ -107,6 +113,9 @@ class SignedInScreen extends StatefulWidget {
 
   /// Opens the Backup screen for [session]; null offers none.
   final void Function(AccountSession session)? onBackup;
+
+  /// The pill that says how the account's backup stands.
+  final Widget Function(AccountSession session)? backupPill;
 
   /// Whether [session] has imports to show; null, or a listenable that is false, offers none.
   final ValueListenable<bool>? Function(AccountSession session)? importsOffered;
@@ -145,7 +154,42 @@ class _SignedInScreenState extends State<SignedInScreen> {
   var _routesDismissing = false;
   var _routeDismissalGeneration = 0;
   final _albumFinds = ValueNotifier(0);
+  final _newAlbum = PhotosNewAlbumAction();
   final _libraryRequests = ValueNotifier(0);
+
+  /// The counts for the Albums tab, where there is one.
+  PhotosNewAlbums? _newAlbums;
+
+  void _bindNewAlbums() {
+    final session = widget.session;
+    final client = widget.httpClient;
+    final wanted =
+        client != null &&
+        widget.isSessionActive != null &&
+        widget.onAuthenticationFailure != null &&
+        widget.libraryContentBuilder != null &&
+        widget.countNewAlbums;
+    final bound = _newAlbums;
+    if (wanted &&
+        identical(bound?.session, session) &&
+        identical(bound?.httpClient, client)) {
+      return;
+    }
+    bound?.dispose();
+    _newAlbums = !wanted
+        ? null
+        : (PhotosNewAlbums(
+            session: session,
+            httpClient: client,
+            isCurrent: () => _isCurrentSession(session),
+          )..start());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _bindNewAlbums();
+  }
 
   AccountSession get session => widget.session;
   http.Client? get httpClient => widget.httpClient;
@@ -169,6 +213,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
   @override
   void didUpdateWidget(covariant SignedInScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _bindNewAlbums();
     if (!identical(oldWidget.session, widget.session) ||
         !(widget.isSessionActive?.call(widget.session) ?? true) ||
         (!oldWidget.busy && widget.busy) ||
@@ -182,7 +227,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
   void dispose() {
     _scheduleDismissOwnedRoutes();
     _albumFinds.dispose();
+    _newAlbum.dispose();
     _libraryRequests.dispose();
+    _newAlbums?.dispose();
     super.dispose();
   }
 
@@ -285,6 +332,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
                 : (album) => widget.filledByBackup!(session, album),
             now: now,
             findRequests: _albumFinds,
+            newAlbums: _newAlbums,
+            newAlbum: libraryContentBuilder == null ? null : _newAlbum,
             fillsPage: libraryContentBuilder != null,
             onBack: libraryContentBuilder == null
                 ? null
@@ -298,6 +347,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
           albums: ownerAlbums,
           accountName: name ?? '',
           onAccount: busy ? null : () => _pickAccount(context, renderedSession),
+          backupPill: widget.backupPill?.call(renderedSession),
           onLibraryReturned: () =>
               widget.onLibraryReturned?.call(renderedSession),
           onLibraryWillHide: () =>
@@ -306,6 +356,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
           aboveNavigation: widget.aboveNavigation,
           searchOffered: widget.searchOffered?.call(renderedSession),
           onFindAlbum: () => _albumFinds.value++,
+          newAlbum: _newAlbum,
+          newAlbums: _newAlbums,
           libraryRequests: _libraryRequests,
           onSearch: widget.onSearch == null
               ? null
@@ -423,6 +475,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                             ],
                           ),
                   ),
+                const StubeLicensesTile(appName: 'Stube Photos'),
                 if (notice case final said?) ...<Widget>[
                   SizedBox(height: tokens.space4),
                   Semantics(

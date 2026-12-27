@@ -408,6 +408,22 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             if (_notice case final notice?
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),
+            // Known from this phone, so said even when who has access could not be read.
+            if (_backup == _BackupCheck.clear)
+              Padding(
+                padding: inset.add(
+                  EdgeInsets.only(
+                    top: Theme.of(context).extension<StubeTokens>()!.space3,
+                  ),
+                ),
+                child: Text(
+                  'If a phone’s backup fills this album, new photos are added '
+                  'and shared too, with their location.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             if (_backup == _BackupCheck.checking && sharing != null)
               _message(
                 'Checking whether backup adds photos to this album…',
@@ -500,7 +516,9 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       StubeSettingsGroup(
         title: 'Who can see it',
         children: [
-          if (shares.isEmpty) const ListTile(title: Text('Only you')),
+          // Guest links are not listed here, so this speaks for home alone.
+          if (shares.isEmpty)
+            const ListTile(title: Text('Not shared with anyone at home')),
           for (final share in shares)
             _sharedRow(
               share,

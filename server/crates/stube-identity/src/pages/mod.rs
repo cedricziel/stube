@@ -19,6 +19,7 @@ mod tests;
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use askama::Template;
 use axum::extract::rejection::QueryRejection;
@@ -53,11 +54,31 @@ pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; 
 /// The one generic message for every failed sign-in.
 const FAILED: &str = "Those details did not sign you in. Check them and try again.";
 
-const STYLESHEET: &str = concat!(
-    include_str!("../../../../../web/packages/tokens/dist/tokens.css"),
-    "\n",
-    include_str!("../../static/pages.css")
-);
+/// The tokens, their typeface and the pages' own rules. The typeface's files are served
+/// beside it, so its addresses lose the `../` they have in the token package.
+static STYLESHEET: LazyLock<String> = LazyLock::new(|| {
+    [
+        include_str!("../../../../../web/packages/tokens/dist/tokens.css"),
+        &include_str!("../../../../../web/packages/tokens/dist/fonts.css")
+            .replace("url(\"../fonts/", "url(\"fonts/"),
+        include_str!("../../static/pages.css"),
+    ]
+    .join("\n")
+});
+
+macro_rules! font {
+    ($name:literal) => {
+        (
+            $name,
+            include_bytes!(concat!("../../../../../web/packages/tokens/fonts/", $name)),
+        )
+    };
+}
+const FONTS: [(&str, &[u8]); 3] = [
+    font!("atkinson-hyperlegible-next-latin.woff2"),
+    font!("atkinson-hyperlegible-next-latin-ext.woff2"),
+    font!("atkinson-hyperlegible-mono-latin.woff2"),
+];
 const WEBAUTHN_JS: &str = include_str!("../../static/webauthn.js");
 const CODES_JS: &str = include_str!("../../static/codes.js");
 
@@ -239,6 +260,11 @@ impl Pages {
             .route("/logout", post(logout))
             .route("/setup", get(setup_page).post(setup_submit))
             .route("/invite/{token}", get(invite::page).post(invite::submit))
+            .route("/invite/{token}/passkey/start", post(invite::passkey_start))
+            .route(
+                "/invite/{token}/passkey/finish",
+                post(invite::passkey_finish),
+            )
             .route("/recover/{token}", get(recover_page).post(recover))
             .route("/account/security", get(account_security))
             .route(
@@ -272,6 +298,7 @@ impl Pages {
                 get(authorize::authorize).post(authorize::decide),
             )
             .route("/static/stube.css", get(stylesheet))
+            .route("/static/fonts/{file}", get(font))
             .route("/static/webauthn.js", get(script))
             .route("/static/codes.js", get(codes_script))
             .fallback(page_not_found)
@@ -557,6 +584,8 @@ struct PasskeyRow {
 struct AccountSecurityPage {
     passkeys_available: bool,
     restricted: bool,
+    /// Restricted because the account has no sign-in method yet, not because of a recovery.
+    new_account: bool,
     message: Option<String>,
     passkeys: Vec<PasskeyRow>,
     no_recovery_codes: bool,
@@ -580,6 +609,8 @@ struct RecoveryCodesPage {
     codes: Vec<String>,
     download: String,
     next: String,
+    /// Whether this set replaced codes that still worked.
+    replaced: bool,
 }
 
 #[derive(Template)]
@@ -707,7 +738,26 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
 }
 
 async fn stylesheet() -> Response {
-    asset("text/css; charset=utf-8", STYLESHEET)
+    asset("text/css; charset=utf-8", &STYLESHEET)
+}
+
+#[derive(Deserialize)]
+struct FontPath {
+    file: String,
+}
+
+async fn font(Path(path): Path<FontPath>) -> Response {
+    match FONTS.iter().find(|(name, _)| *name == path.file) {
+        Some((_, bytes)) => (
+            [
+                (header::CONTENT_TYPE, "font/woff2"),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn codes_script() -> Response {
@@ -1296,6 +1346,7 @@ async fn security_page(
         &AccountSecurityPage {
             passkeys_available: pages.0.passkeys.available(),
             restricted: session.restricted,
+            new_account: session.restricted && session.amr.is_empty(),
             message: note.map(str::to_owned),
             passkeys: passkeys
                 .into_iter()
@@ -1568,13 +1619,15 @@ async fn recovery_codes(
         Ok(session) => session,
         Err(refused) => return refused,
     };
-    match pages
-        .0
-        .login
-        .recovery_codes()
-        .regenerate(session.account)
-        .await
-    {
+    let recovery = pages.0.login.recovery_codes();
+    let replaced = match recovery.has_unused(session.account).await {
+        Ok(unused) => unused,
+        Err(error) => {
+            tracing::error!(%error, "could not look for recovery codes");
+            return unavailable();
+        }
+    };
+    match recovery.regenerate(session.account).await {
         Ok(codes) => {
             let codes: Vec<String> = codes
                 .iter()
@@ -1587,6 +1640,7 @@ async fn recovery_codes(
                 codes,
                 download,
                 next,
+                replaced,
             };
             let mut response = render(&page, StatusCode::OK);
             response

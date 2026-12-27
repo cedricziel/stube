@@ -1192,3 +1192,39 @@ async fn a_submission_is_named_when_the_numbered_names_are_taken() {
     .unwrap();
     assert_eq!(random, 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_counts_only_what_is_below_its_folder() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let link = Uuid::now_v7();
+    let (folder, _sibling, _file, _, space) = linked_home(&db, &alice, link).await;
+    {
+        let mut tx = begin(db.db(), h).await;
+        let inner = linked_folder(&mut tx, &alice, space, folder, "inner").await;
+        linked_folder(&mut tx, &alice, space, inner, "deeper").await;
+        tx.commit().await.unwrap();
+    }
+    let visitor = link_principal(h, gid(link), read_scopes());
+    let web = app(&db, context(db.db()), visitor, "link");
+
+    let (status, body) = call(
+        web,
+        Method::GET,
+        &format!("/api/files/v1/folders/{folder}/children"),
+        "link",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().unwrap();
+    let inner = items.iter().find(|item| item["name"] == "inner").unwrap();
+    assert_eq!(
+        inner["child_count"],
+        serde_json::json!({"shown": 1, "hidden": 0})
+    );
+    assert!(!body.to_string().contains("Private"));
+}

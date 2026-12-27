@@ -61,6 +61,15 @@ ALTER ROLE stube_backup SET idle_in_transaction_session_timeout = 0;
 GRANT pg_read_all_data TO stube_backup;
 REVOKE ALL ON DATABASE stube FROM stube_backup;
 GRANT CONNECT ON DATABASE stube TO stube_backup;
+-- The one thing it may change: how the last backup went. Before the server's migration
+-- adds the function, that migration grants it.
+DO $$
+BEGIN
+  IF to_regprocedure('core.record_backup_outcome(text)') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION core.record_backup_outcome(text) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION core.record_backup_outcome(text) TO stube_backup;
+  END IF;
+END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname='stube_backup' AND

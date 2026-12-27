@@ -18,7 +18,7 @@ use stube_db::sealer::{KeyRing, PgSealer};
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
-use stube_sdk::blobs::{BlobError, ByteRange, RANGE_NOT_SATISFIABLE};
+use stube_sdk::blobs::{BlobError, BlobHash, ByteRange, RANGE_NOT_SATISFIABLE};
 use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
 use stube_sdk::contributions::{self, Validators};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
@@ -74,7 +74,8 @@ impl ContentSource for FileSource {
                 None,
                 "\"c1\"".into(),
                 time::OffsetDateTime::UNIX_EPOCH,
-            );
+            )
+            .with_hash(BlobHash::from_bytes(*blake3::hash(&bytes).as_bytes()));
             Ok(ContentRead::new(
                 meta,
                 range,
@@ -475,6 +476,21 @@ async fn job_of_subscribing_module_reads_bytes() {
         .await
         .unwrap();
         assert_eq!((read.meta.size, read.range.clone()), (10, 2..5));
+        let grant = read.grant.as_ref().expect("a grant of the content read");
+        assert_eq!(
+            (
+                grant.household(),
+                grant.module(),
+                grant.object(),
+                grant.hash()
+            ),
+            (
+                h,
+                "photos",
+                &f,
+                &BlobHash::from_bytes(*blake3::hash(b"0123456789").as_bytes())
+            )
+        );
         assert_eq!(body(read).await, b"234");
     }
 }

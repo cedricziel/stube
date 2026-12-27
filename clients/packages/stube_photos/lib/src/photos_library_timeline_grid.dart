@@ -57,6 +57,10 @@ class PhotosLibraryTimelineMonth {
 /// load, change or gain photos, or the columns change, the photo at the top of
 /// the screen stays where it is. The caller owns loading and the images.
 class PhotosLibraryTimelineGrid extends StatefulWidget {
+  /// How many month names were laid out to size the headings.
+  @visibleForTesting
+  static int debugMonthsMeasured = 0;
+
   /// Creates the list of [months], newest first.
   const PhotosLibraryTimelineGrid({
     required this.months,
@@ -434,6 +438,37 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   String _monthName(String key) =>
       MaterialLocalizations.of(context).formatMonthYear(_monthFromKey(key));
 
+  /// What [_monthSize] measured, by width, for the inputs in [_monthSizeInputs].
+  final _monthSizes = <double, Size>{};
+  (TextStyle?, TextScaler, Locale, String)? _monthSizeInputs;
+
+  /// The longest month name listed, so that every heading has one height. Kept: a Library
+  /// of many years has hundreds of months, and the layout is built often.
+  Size _monthSize(TextStyle? style, double width) {
+    final inputs = (
+      style,
+      MediaQuery.textScalerOf(context),
+      Localizations.localeOf(context),
+      [for (final month in widget.months) month.key].join(),
+    );
+    if (inputs != _monthSizeInputs) {
+      _monthSizeInputs = inputs;
+      _monthSizes.clear();
+    }
+    return _monthSizes.putIfAbsent(width, () {
+      var widest = Size.zero;
+      for (final month in widget.months) {
+        PhotosLibraryTimelineGrid.debugMonthsMeasured++;
+        final size = _textSize(_monthName(month.key), style, width);
+        widest = Size(
+          math.max(widest.width, size.width),
+          math.max(widest.height, size.height),
+        );
+      }
+      return widest;
+    });
+  }
+
   Size _textSize(String text, TextStyle? style, double width) {
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
@@ -480,14 +515,16 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                             tokens.space5 * 2,
                       )
                     : 0);
-            // The longest month name, so that every heading has one height.
-            final month = _textSize(
-              _monthName('2000-09'),
-              compact
-                  ? theme.textTheme.titleMedium
-                  : theme.textTheme.headlineSmall,
-              labelWidth,
+            Size monthSize(double width) => _monthSize(
+              _monthStyle(theme.textTheme, compact: compact),
+              width,
             );
+
+            final beside = monthSize(double.infinity);
+            // A name too long to share its line with the button takes the whole
+            // width, and the count and the button share the line below.
+            final stacked = actions && beside.width > labelWidth;
+            final month = monthSize(stacked ? inner : labelWidth);
             final count = _textSize('0', theme.textTheme.bodySmall, labelWidth);
             // A note is a sentence: it gets a second line, on every heading so
             // that they stay one height.
@@ -504,23 +541,25 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                     month.width + tokens.space2 + meta.width <= labelWidth
                 ? math.max(month.height, meta.height)
                 : month.height + meta.height;
+            final block = stacked
+                ? month.height + math.max(meta.height, kMinInteractiveDimension)
+                : actions
+                ? math.max(labels, kMinInteractiveDimension)
+                : labels;
             final cut = _cut(
               PhotosTimelineMetrics(
                 columns: columns,
-                tileExtent: (inner - tokens.space1 * (columns - 1)) / columns,
-                rowSpacing: tokens.space1,
-                monthHeadingExtent:
-                    padding +
-                    (actions
-                        ? math.max(labels, kMinInteractiveDimension)
-                        : labels),
+                tileExtent:
+                    (width - tokens.space1 / 2 * (columns - 1)) / columns,
+                rowSpacing: tokens.space1 / 2,
+                monthHeadingExtent: tokens.space2 * 2 + block,
                 dayHeadingExtent:
                     padding +
                     _textSize('0', theme.textTheme.titleSmall, inner).height,
               ),
               tokens.space5,
             );
-            return _scrollView(cut, tokens, compact);
+            return _scrollView(cut, tokens, compact, stacked);
           },
         );
       },
@@ -534,7 +573,12 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     return at < 0 ? null : _monthName(rows!.months[rows.rows[at].month].key);
   }
 
-  Widget _scrollView(_PhotosLibraryCut cut, StubeTokens tokens, bool compact) {
+  Widget _scrollView(
+    _PhotosLibraryCut cut,
+    StubeTokens tokens,
+    bool compact,
+    bool stacked,
+  ) {
     return Listener(
       onPointerDown: (event) => _fingers.add(event.pointer),
       onPointerUp: (event) => _fingers.remove(event.pointer),
@@ -542,7 +586,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          _observed(cut, tokens, compact),
+          _observed(cut, tokens, compact, stacked),
           PhotosLibraryTimelineHandle(
             controller: _controller,
             changes: _visibilityChanges,
@@ -554,7 +598,12 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     );
   }
 
-  Widget _observed(_PhotosLibraryCut cut, StubeTokens tokens, bool compact) {
+  Widget _observed(
+    _PhotosLibraryCut cut,
+    StubeTokens tokens,
+    bool compact,
+    bool stacked,
+  ) {
     return _PhotosLibraryVisibilitySignal(
       notifier: _visibilityChanges,
       child: NotificationListener<SizeChangedLayoutNotification>(
@@ -567,7 +616,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           child: NotificationListener<ScrollNotification>(
             onNotification: _onScroll,
             child: SizeChangedLayoutNotifier(
-              child: _list(cut, tokens, compact),
+              child: _list(cut, tokens, compact, stacked),
             ),
           ),
         ),
@@ -584,7 +633,12 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     return _scheduleRefresh();
   }
 
-  Widget _list(_PhotosLibraryCut cut, StubeTokens tokens, bool compact) {
+  Widget _list(
+    _PhotosLibraryCut cut,
+    StubeTokens tokens,
+    bool compact,
+    bool stacked,
+  ) {
     final rows = cut.rows;
     return CustomScrollView(
       controller: _controller,
@@ -595,7 +649,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           delegate: _PhotosLibraryRowDelegate(
             (context, index) => KeyedSubtree(
               key: cut.keys[index],
-              child: _row(cut, rows.rows[index], tokens, compact),
+              child: _row(cut, rows.rows[index], tokens, compact, stacked),
             ),
             height: rows.extent,
             childCount: rows.rows.length,
@@ -612,6 +666,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     PhotosTimelineRow row,
     StubeTokens tokens,
     bool compact,
+    bool stacked,
   ) {
     final month = widget.months[row.month];
     final localizations = MaterialLocalizations.of(context);
@@ -629,8 +684,9 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
         final shown = items?.length ?? month.count;
         final select = month.selectable ? widget.onSelect : null;
         return Padding(
-          padding: headingPadding,
+          padding: headingPadding.copyWith(top: tokens.space2),
           child: _PhotosLibraryMonthBlock(
+            stacked: stacked,
             monthLabel: _monthName(month.key),
             count: month.note ?? _countLabel(localizations, shown),
             compact: compact,
@@ -668,32 +724,28 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       case PhotosTimelineRowKind.tiles:
         final size = cut.rows.metrics.tileExtent;
         final group = groups?[row.day!];
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.space5),
-          child: Align(
-            alignment: AlignmentDirectional.topStart,
-            child: SizedBox(
-              height: size,
-              child: Row(
-                // An unloaded tile has no content to give it a height.
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < row.count; i++) ...[
-                    if (i > 0) SizedBox(width: tokens.space1),
-                    SizedBox(
-                      width: size,
-                      child: group == null
-                          ? ExcludeSemantics(
-                              child: ColoredBox(
-                                color:
-                                    theme.colorScheme.surfaceContainerHighest,
-                              ),
-                            )
-                          : _tile(group.items[row.first + i], group.day),
-                    ),
-                  ],
+        return Align(
+          alignment: AlignmentDirectional.topStart,
+          child: SizedBox(
+            height: size,
+            child: Row(
+              // An unloaded tile has no content to give it a height.
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < row.count; i++) ...[
+                  if (i > 0) SizedBox(width: tokens.space1 / 2),
+                  SizedBox(
+                    width: size,
+                    child: group == null
+                        ? ExcludeSemantics(
+                            child: ColoredBox(
+                              color: theme.colorScheme.surfaceContainerHighest,
+                            ),
+                          )
+                        : _tile(group.items[row.first + i], group.day),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         );

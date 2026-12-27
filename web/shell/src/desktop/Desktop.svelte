@@ -132,7 +132,6 @@
     position: absolute;
     inset: 0;
     overflow: hidden;
-    background: var(--desktop);
   }
 
   .visually-hidden {

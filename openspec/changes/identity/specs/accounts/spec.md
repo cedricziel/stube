@@ -314,7 +314,27 @@ Owners and admins SHALL be able to create invitation links for the current house
 
 ### Requirement: Invitation acceptance
 
-An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. Expired, revoked, exhausted or unknown tokens behave identically.
+An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. On the page, the account, its membership, the use of the invitation and that first method SHALL be saved in one transaction, or none of them. Expired, revoked, exhausted or unknown tokens behave identically.
+
+#### Scenario: Closing the page leaves nothing behind
+
+- **WHEN** a visitor opens an invitation page, or enters only a name, and saves no passkey or password
+- **THEN** no account exists, the username stays free and the invitation can still be used
+
+#### Scenario: A visitor joins with their first sign-in method
+
+- **WHEN** a visitor saves a passkey, or a password with a matching authenticator code, on the invitation page
+- **THEN** they are a member with the invited role, are signed in with a full session and are offered recovery codes
+
+#### Scenario: The username is taken at the last moment
+
+- **WHEN** the username was taken between opening the page and saving the method
+- **THEN** nothing is saved, the invitation can still be used and the visitor is asked for another username
+
+#### Scenario: A way into Stube
+
+- **WHEN** a signed-in account has joined through an invitation, or opens the account security page with a full session
+- **THEN** the page links to Stube
 
 #### Scenario: Existing account accepts
 
@@ -479,6 +499,16 @@ When a person who had to add a sign-in method has added it and has no unused rec
 
 - **WHEN** a person who has unused codes adds a method
 - **THEN** there is no offer
+
+#### Scenario: Web settings
+
+- **WHEN** an account with no unused code opens security settings in the web client
+- **THEN** it is told so, and creating a set asks for no confirmation
+
+#### Scenario: Old codes
+
+- **WHEN** a new set replaces no unused code
+- **THEN** neither the pages nor the web client say that old codes stop working
 
 #### Scenario: No code at hand
 

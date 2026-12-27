@@ -217,6 +217,14 @@ final class WebModuleMount extends ChangeNotifier {
     await host.retry();
   }
 
+  /// Ask a retained page to recheck access when it becomes visible again.
+  Future<void> refreshRoute() async {
+    final host = _host;
+    if (!_retired && host != null && host.state == ModuleWebViewState.mounted) {
+      await _sendRoute(host, _routes.last);
+    }
+  }
+
   /// Shows the module-relative [path] as a step after the route the person is on, so Back returns
   /// to it.
   ///
@@ -346,17 +354,21 @@ final class WebModuleMount extends ChangeNotifier {
       isCurrent: () => _live(run),
       onAuthenticationFailure: endAccount,
     );
+    Future<Stream<List<int>>> Function(String) opener({bool archive = false}) =>
+        sessionContentOpener(
+          session,
+          httpClient: httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: endAccount,
+          archive: archive,
+        );
     final dialog = saveDialog;
     final saver = dialog == null
         ? null
         : ObjectSaver(
             resolve: resolve,
-            openContent: sessionContentOpener(
-              session,
-              httpClient: httpClient,
-              isCurrent: () => _live(run),
-              onAuthenticationFailure: endAccount,
-            ),
+            openContent: opener(),
+            openArchive: opener(archive: true),
             dialog: dialog,
             isCurrent: current,
           );
@@ -389,6 +401,7 @@ final class WebModuleMount extends ChangeNotifier {
       },
       resolveObjects: resolve,
       saveObject: saver?.save,
+      folderArchives: saver?.openArchive != null,
       progress: openProgress?.call(moduleId, household),
       uploads: _pendingUploads,
     );

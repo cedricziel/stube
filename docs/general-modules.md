@@ -1,6 +1,12 @@
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files** and **Photos** open inside Hub; every other app opens in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **Calendar**, **Music**, [Contacts](household-contacts.md#find-a-number-in-stube) and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+
+To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes. On the web, open **Settings → Households** and choose **Members of** followed by the current household name.
+
+An assistant you approve for **List household members (includes email addresses if you manage members)** can also show the current roster. If you manage members, the assistant can see their email addresses.
+
+If you own or administer the household, choose **Invite a member**. Check the household name and choose **Create invitation**. Tap the share icon and choose the recipient privately. Anyone with the link can join once as a member within seven days. **Done** hides the link and leaves it valid. If Hub loses the response, choose **Retry invitation** to recover the same link.
 
 If someone just added you to a household, tap **Refresh households** beside your household name in Settings. You stay in your current household until you choose another one.
 
@@ -18,15 +24,25 @@ In **Settings**, tap **Share server address** beside the address under your name
 
 On the sign-in screen, tap **Use a different address** and then **Saved servers**. If you have three or more saved servers, type part of the address in **Filter servers** to narrow the list. Choose an address to fill the field. You can edit it before tapping **Connect**. To use the address in another app, tap the copy icon beside it. Hub keeps whatever you typed in the field. Neither action contacts the server.
 
+## Find a trip in Files and Photos
+
+In Hub, go to **Settings → Search household**. Enter a trip name and tap the magnifying glass. Choose a file to read it in Files or a photo to see it in Photos. Return to **Settings → Search household** to check the same search again. Hub keeps the submitted words until you edit them, switch households or leave the session. Tap **Next results** for another page.
+
+To check sharing on a phone, use a test account with access to a shared itinerary and photo that match the same word. Open both, then have the owner withdraw each share in turn. Search again after each change. Only the remaining shared item should appear, then neither. If the connection fails, use **Retry**.
+
 ## Use Files in Hub
 
 Files keeps one previous distinct save for files in your Home. It counts toward storage. Another change replaces that save, even if an editor or an autosave made it. Copies start without history. Moving a file out of Home or permanently deleting it removes its history. Keep a separate backup for older versions.
 
-To recover a file such as a household budget, select it in **Home** and open **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
+To recover a file such as a household budget, press and hold it in **Home**, then tap **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this history.
 
 If someone saved another change while you were deciding, choose **Refresh history** and check the new details. After a restore, **Undo restore** lets you bring back the contents you just replaced until someone saves another change.
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
+
+To give someone in your household access, open the folder with nothing selected and tap **Details**. Under **Sharing**, check **Person** and **Access** before tapping **Share**. Choose **Can edit** only if they should be able to change files. To end that grant, tap **Remove access** beside their name. Other grants and copies they already downloaded may remain.
+
+To collect files without sharing the folder, open **Upload → File requests** (**More → File requests** on a phone) in a private folder you can edit and share. Set an expiry and tap **Create upload link**. Copy it before closing. Guests can [send a file](file-requests.md) from signed-out Apple Hub or a browser. To stop submissions, return to **File requests** and tap **Revoke** beside the request. Files already received stay in the folder.
 
 On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera.
 
@@ -38,11 +54,43 @@ Hub opens Files only for the account and household it is signed in to. If someth
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 
+After you open a folder or a file, the back arrow at the top of Hub returns to the previous view. To go to the parent folder instead, tap **Up a folder** beside the folder name.
+
 To download a file, open it in Files and choose **Download**. Hub asks your phone where to save it, with the phone's own save sheet, and shows "Saved <name>." once the file is written. If you dismiss the sheet, nothing is saved and Hub shows no message. If the file can no longer be read, for example after you switch households, Hub shows "<name> could not be downloaded." and saves nothing. Hub reads the file with your own sign-in and keeps it only in its cache while the sheet is open.
+
+To save a managed folder, open it with no file selected and choose **Details → Download ZIP**. Your browser saves it and shows the progress in its downloads; if the folder cannot be downloaded, Files says why. Pick a private destination outside any synced folders. Extract the ZIP and open the files with your usual apps. See [Take directions offline](offline-directions.md) for a practice run. A ZIP saves a copy without the desktop export’s automatic checksum comparison.
 
 While Files uploads, Hub shows a row above the tab bar with what is uploading and how far it is, whichever tab you are on. The upload keeps running when you switch tabs. Tap the arrow beside the progress bar (**Return to Files**) to go back to the same folder without reloading Files. The row disappears when the upload ends. It also goes when you sign out, switch households, or someone turns Files off, so a row never carries over to another household. A file that your household can no longer see, or that another app would show, is not opened.
 
 ![Hub Settings with the Return to Files arrow beside an upload (real widgets, synthetic data)](images/general-modules/upload-progress.png)
+
+### Stop a Mac from another device
+
+You can ask a Mac to stop syncing a folder in your Home without going to it. This works from Files on the web and from Files inside Hub on iPhone, iPad and Mac. Only the Home owner can do it.
+
+A Mac is listed only after you allow this on that Mac: in Hub, go to **Settings → Offline folder → Stop from another device**, then choose **Allow remote stop** ([Keep a folder on your Mac](#keep-a-folder-on-your-mac)). Until then you can stop the folder only on that Mac.
+
+1. Open the folder's **Details**. For Home itself, open **Home**, then **More**, then **Details**.
+2. Choose **Check desktop sync**. Under **Macs for this folder**, each Mac has the name it was given, such as **Work Mac**, and a short code that matches the one shown on that Mac. If two codes are the same, you see each full ID instead.
+3. Choose **Stop syncing…** under the Mac you mean.
+4. Check the name and code, then choose **Stop syncing**. **Cancel** sends nothing.
+
+<img src="images/general-modules/files-stop-mac-list.png" alt="Folder details listing Home Mac, which can be stopped, and Work Mac, whose stop is requested" width="375">
+
+<img src="images/general-modules/files-stop-mac-confirm.png" alt="Confirmation that names Work Mac · DEF456 and says it keeps its copies" width="354">
+
+**Stop requested** means the Mac hasn't confirmed yet. It may keep syncing until it receives the request, and a closed or offline Mac receives it at its next check. **Stopped** means the Mac reported that it disconnected. Either way, its copies stay on that Mac. A stop can't be undone. To sync the folder again, set it up again on the Mac.
+
+**Last contact** says when the server last heard from that Mac. It doesn't show that the files are in sync, or that a silent Mac is turned off. If Files can't confirm that your stop arrived, it reloads the list and asks no Mac again until you confirm again. A dropped connection may repeat the same request, which has no further effect. If the server refuses the request, for example because it is too old to stop a Mac, Files says so. Check the Mac's state before you try again.
+
+Stopping a folder doesn't sign the Mac out. To end its sign-in, use **Settings → Sessions and devices**.
+
+The pictures use synthetic data. To render them again, run `make web`, then this from the repository root:
+
+```sh
+FILES_PAIRINGS_SHOTS="$PWD/docs/images/general-modules" \
+  pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts
+```
 
 ## Open an app from its address
 
@@ -53,6 +101,12 @@ To check a shortcut before using it, paste it into **Settings → Open a link** 
 On iPhone and Android, you can also copy or share the web address of an enabled tab directly from **Open a link**. Paste the address or review a shortcut, then use the copy or share icon. Choose **Copy shortcut link** to save a shortcut instead. These actions leave you on the review screen and grant no access.
 
 In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub. If the message includes a title, choose **Use link only** to keep the single app address, then review it before choosing **Open**. A Photos address on your server opens the Photos tab, even on your first visit or when Files is turned off. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. You can also paste or share an app address when all your tabs open in the browser. Hub shows the app name and server. Check both, then choose **Open in browser**. You can leave the tab without opening the browser. If the app has no tab or Settings doesn’t offer **Open a link**, use **Settings → Modules → Open in browser**.
+
+## Find a track in Music
+
+Open **Music** in Hub or on the web. Choose **Artists** to browse an artist’s albums, then open an album and choose a track. To search by title, choose **Tracks**, enter part of the title and select **Find**. **Show more** loads the next page.
+
+To open the same track on your phone, copy its web address while viewing its details. In Hub, go to **Settings → Open a link**, paste `https://<your server>/app/music/track/stube:music:track:<uuid>` with the track’s actual ID and choose **Open**. Use the same server and household. The link gives nobody access. If the source file is no longer shared with you, the track is unavailable. If the connection fails, choose **Try again**.
 
 ## Open an album or photo link
 
@@ -206,17 +260,17 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 If the photo has a backing file, choose **Open in Files** in Photo info to see it in the Files tab. Hub checks that your current household can still open that file. If the check fails, you stay in Photo info.
 
-In **Albums** and **Add to album**, check the description under the name to tell similar albums apart. To read a longer description, open the album and choose **Show description**. Choose **Hide description** to collapse it. Type part of a name or description in **Filter loaded albums** to narrow the list on your device. With a keyboard, press **Ctrl+F** or **Command+F** to jump to the filter and select its text. In **Albums**, press Enter or tap **Go** to open the only loaded match. Back keeps the filter. In **Add to album**, choose **Add** to confirm. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** or press **Escape** in the field or on an album action to see all loaded albums again. If you were on **Add** or **Edit album**, focus stays on that album’s button. When adding a single photo, press **Escape** again to return to the photo.
+In **Albums** and **Add to album**, check the description under the name to tell similar albums apart. To read a longer description, open the album and choose **Show description**. Choose **Hide description** to collapse it. Type part of a name or description in **Find an album** to narrow the list on your device. With a keyboard, press **Ctrl+F** or **Command+F** to jump to the filter and select its text. In **Albums**, press Enter or tap **Go** to open the only loaded match. Back keeps the filter. In **Add to album**, choose **Add** to confirm. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear search** or press **Escape** in the field or on an album action to see all loaded albums again. If you were on an album or its **Add** button, focus stays there. When adding a single photo, press **Escape** again to return to the photo.
 
-With two or more albums loaded, choose **Sort loaded albums by name** (A–Z) beside the filter. As you load more albums, they appear in name order too. Choose **Restore server order** to undo the sort and keep your filter.
+With two or more albums loaded, **Sort: Recent** above them shows the order. Choose it and pick **Name** for A–Z. As you load more albums, they appear in name order too. Pick **Recent** to undo the sort and keep your filter. In **Add to album**, the same two orders are the **Sort albums by name** and **Show recent first** buttons. **Albums** shows its filter once 12 albums are loaded or more pages remain.
 
 If you’ve loaded every page and nothing matches, **New album** fills in the name you typed. You can edit it before confirming or tap **Cancel** to return to the filtered list.
 
 To make an album before choosing photos, go to **Albums → New album**, enter a name and an optional description, then tap **Create**. If the connection drops, keep the name and description unchanged and tap **Retry** to avoid creating a duplicate.
 
-When creating or renaming an album, type the name and press **Done** on the keyboard to submit it. Press **Escape** before submitting to return to the list or photo picker without saving. When the editor closes, focus returns to **New album** or the same album’s pencil button if it’s still available. If you move focus while the list refreshes, it stays where you moved it.
+When creating or renaming an album, type the name and press **Done** on the keyboard to submit it. Press **Escape** before submitting to return to the list or photo picker without saving. When the editor closes, focus returns to **New album** or to the same album in the list, if it’s still there. If you move focus while the list refreshes, it stays where you moved it.
 
-To delete an album you own, choose its pencil button, then **Delete album**. Check the name and choose **Delete**. You can’t undo this, but the photos stay in your library. Choose **Cancel** or press **Escape** to keep the album.
+To delete an album you own, open it, choose **Edit album** (the pencil in the top bar, or under **More actions** on a narrow screen), then **Delete album**. Check the name and choose **Delete**. You can’t undo this, but the photos stay in your library. Choose **Cancel** or press **Escape** to keep the album.
 
 Open a photo in the library and choose **Add to album**. Tap **Add** beside an album you own. If the photo already belongs to that album, you’ll see **Already in** followed by its name. Use **Back** to return to the photo.
 
@@ -234,9 +288,9 @@ If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape*
 
 The back arrow of an open photo returns to the album, and the back arrow of the album returns to the list. Screen readers call them **Back to album contents** and **Back to Albums**. Opening an album with Enter focuses its back arrow. Press Escape in the album contents to return to the filtered list. Focus returns to the album you opened if it’s still listed and you haven’t moved focus elsewhere. From the list, the back arrow returns to the library.
 
-Choose the pencil beside an album or next to **Refresh album contents** inside it to edit its name, description or photo order. Saving returns you to the updated list. Cancelling before saving returns you to the open album unless the list needs a refresh. Clear **Description** to remove it. Under **Photo order**, choose **Newest photos first** or **Oldest photos first** to sort by when the photos were taken. Choose **Recently added first** to see the latest additions at the top. Choose **Save** to apply the changes across devices. If someone changed the album while you were editing, Hub reloads the latest name and description. Review them and reapply your changes before saving again.
+**Albums** shows each album as its cover, with its name and item count underneath. Open an album and choose **Edit album** (the pencil in the top bar, or under **More actions** on a narrow screen) to edit its name, description or photo order. Saving returns you to the updated list. Cancelling before saving returns you to the open album unless the list needs a refresh. Clear **Description** to remove it. Under **Photo order**, choose **Newest photos first** or **Oldest photos first** to sort by when the photos were taken. Choose **Recently added first** to see the latest additions at the top. Choose **Save** to apply the changes across devices. If someone changed the album while you were editing, Hub reloads the latest name and description. Review them and reapply your changes before saving again.
 
-To find a photo by name, choose **Search** in the Photos Library or press **Ctrl+F** or **Command+F** to start typing immediately. Type part of the name and press Enter. Tap a result to preview it. From the results, press **Ctrl+F** or **Command+F** to select the current search text. The results stay in place until you submit a new search. Double-tap a detail or choose **Zoom in** to see it at twice the size. Drag to pan, then choose **Reset zoom** to fit the picture again. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
+To find a photo by name, choose **Search** in the Photos Library or press **Ctrl+F** or **Command+F** to start typing immediately. Type part of the name; the search runs when you pause, or press Enter to search at once. Tap a result to preview it. From the results, press **Ctrl+F** or **Command+F** to select the current search text. While a new search loads, the previous results stay under a progress bar. Double-tap a detail or choose **Zoom in** to see it at twice the size. Drag to pan, then choose **Reset zoom** to fit the picture again. Back returns to the results, then to the library. Search appears after the library loads if your server confirms it can search photos. Hub keeps the query and results only while the search screen is open.
 
 Hub reads Photos the first time you open its tab, for the account and household you are signed in to. If you switch household or sign out, the library disappears at once and nothing it was still loading shows up.
 
@@ -260,11 +314,11 @@ If the browser cannot open, the page says so. Choose **Try again** to repeat it.
 
 ## See every app
 
-Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. With several apps, type part of a name or module ID in **Filter modules** to narrow the list. If the only match offers **Open in Hub**, press Enter or tap **Go** on the keyboard to return to that tab. Browser links still require **Open in browser**. Press Escape in the field or on a result button to see all enabled apps again. Focus stays on the button. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Tap the share icon to send the app’s web address through another app, or tap the copy icon to paste the address yourself. Anyone who follows it still needs their own access. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
+Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. A household owner or admin also sees the apps that are off, after the others, with **Turn on**. To turn an app off, use **Admin → Apps** on the web. With several apps, type part of a name or module ID in **Filter modules** to narrow the list. If the only match offers **Open in Hub**, press Enter or tap **Go** on the keyboard to return to that tab. Browser links still require **Open in browser**. Press Escape in the field or on a result button to see all apps again. Focus stays on the button. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Tap the share icon to send the app’s web address through another app, or tap the copy icon to paste the address yourself. Anyone who follows it still needs their own access. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
 
 ![Settings → Modules with Open in Hub and Open in browser for Files (real widgets, synthetic data)](images/general-modules/modules.png)
 
-Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its row and tab disappear. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
+Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its tab disappears. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
 
 ## Publish iPhone app links for a self-built Hub
 
@@ -296,7 +350,7 @@ Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in 
 
 ## Regenerate the sample renders
 
-From `clients/apps/general/` on a Mac with Arial installed (set `GENERAL_SCREEN_EXPORT_FONT` to another TrueType font elsewhere). Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
+From `clients/apps/general/`. Text is drawn with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial. Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
 
 ```sh
 for screen in files-page modules upload-progress; do
@@ -304,3 +358,23 @@ for screen in files-page modules upload-progress; do
     flutter test test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done
 ```
+
+## Keep a folder on your Mac
+
+Offline copies stay on this Mac even if someone revokes your access to the folder. If you share or lose this Mac, someone else could read those files.
+
+In Hub, go to **Settings → Offline folder**. Choose a folder directly in Files Home, then choose **Create private copy**. Hub creates a new folder in its own Documents area. Choose **Open in Finder** to locate it.
+
+When Hub is in front, it checks the paired folder on launch, when you return to Hub and when the Mac regains a network connection. You can stay in another Hub screen. Checks pause while you review an edit. Hub never sends your edits automatically. If only the server was offline, choose **Check now** when it returns.
+
+Choose **Check now** to receive missing documents up to 16 MiB. Hub skips subfolders. When only Files changed, Hub updates your unchanged copy and keeps the previous file in a separate **Recovery-** folder in Hub’s Documents. Choose **Open recovery copies** to find earlier versions and any edits saved during an update. Each update keeps a separate copy until you remove it. If both sides changed before the check, Hub leaves your edited file untouched. New files stay local. Save them separately before removing Hub. To end the pairing, note the folder location in Finder and choose **Stop and keep files**. This works even if Files denies access. If Hub starts without a connection and cannot load your apps, choose **Open offline folder** on that screen. Hub saves interrupted sends in separate **Unsent-** folders in Hub’s Documents before disconnecting or sending a newer edit. If Hub cannot read a stored edit when you stop, it keeps the data unchanged in an **Unreadable-** folder there and names that folder on the Offline folder page.
+
+To stop this folder later without going to the Mac, choose **Stop from another device** in **Offline folder**. Hub checks that your server supports it, then asks which Mac this is. Choose **Home Mac**, **Work Mac**, **Travel Mac**, **Shared Mac** or **Other Mac**, then **Allow remote stop**. Your server stores that choice, a random code and when this Mac last checked, never the name of your computer. Until you do this, the folder can only be stopped on the Mac itself.
+
+After you allow it, Hub asks your server before every transfer. If the server does not confirm this Mac, syncing waits, your files stay where they are and **Stop and keep files** still works. When another device asks this Mac to stop, Hub does so the next time it checks. It keeps the paired files, saves unsent edits in **Unsent-** folders and disconnects. A Mac that is closed or offline stops when Hub next opens and reaches the server. To sync the folder again, create a new private copy.
+
+Reopen **Offline folder** to see edits since the last check, even without Wi-Fi. **Pending** counts local changes to previously verified documents. **Need review** includes unavailable files and differences with no trusted baseline. Neither count means Hub has uploaded anything.
+
+With a signed-in session that allows uploads, choose **Review edit** under a pending document. Check the file and Home folder, then choose **Send** to replace the copy for everyone with access. **Cancel** leaves Files unchanged. **Stop** interrupts a send but cannot undo a replacement already received by Files. If Hub cannot confirm the result, check both copies before trying again. Older servers without guarded replacement stay receive-only.
+
+When both versions changed, choose **Check now**, then **Review both copies**. Select the numbered Files version to find its saved copy in Finder. **Keep both** leaves the original Mac file and the Files version separate. On the next check Hub reuses the saved copy outside the paired folder. **Send Mac copy** replaces the reviewed version for everyone with access. If either copy changes, check again before deciding. Close the successful send to check both copies and refresh the shared status.

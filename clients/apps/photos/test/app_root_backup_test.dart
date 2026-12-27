@@ -226,6 +226,8 @@ void main() {
               ),
         // Production passes none: the app then opens ledgers itself, for real.
         openBackupLedger: production ? null : opens.open,
+        // Counted apart: `opens` is about the Backup screen and the notices.
+        openPillLedger: production ? null : _Opens().open,
         backupBuilder: backupBuilder,
         nativeUploads: nativeUploads,
         backgroundTasks: backgroundTasks,
@@ -369,6 +371,50 @@ void main() {
           },
         }),
       );
+
+  testWidgets('phone_reports_without_local_enrollment', (tester) async {
+    await arrange(tester);
+    final client = MockClient((request) async {
+      if (request.url.path != '/api/photos/v1/phone-backups') {
+        return http.Response('{}', 404);
+      }
+      expect(request.method, 'GET');
+      expect(
+        request.headers['authorization'],
+        'Bearer ${alex.tokens.accessToken}',
+      );
+      return http.Response(
+        jsonEncode({
+          'reports': [
+            {
+              'device_id': '0190aa00-0000-7000-8000-0000000000a1',
+              'observed_ms': DateTime.now().millisecondsSinceEpoch,
+              'completed': false,
+              'done': 12,
+              'failed': 1,
+              'queued': 2,
+              'skipped': 3,
+              'unread_shared': 4,
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    await start(tester, client);
+    await openBackup(tester);
+    await tester.tap(find.text('Phone backups'));
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining('Phone 0000a1').evaluate().isNotEmpty,
+      what: 'the other phone report',
+    );
+    expect(find.text('Scan interrupted.'), findsOneWidget);
+    expect(find.text('No completed scan yet.'), findsOneWidget);
+    expect(find.textContaining('3 skipped'), findsOneWidget);
+    expect(ledgerOf(alex).existsSync(), isFalse);
+  });
 
   final overdue = find.textContaining('Automatic backup has not finished');
 
@@ -537,6 +583,30 @@ void main() {
       );
     },
   );
+
+  testWidgets('the Library header says how the backup stands and opens it', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(() => enrol(alex, failed: 2));
+    await start(tester, silentNetwork());
+    // The test font is too wide for the words here, so the pill names itself in its tooltip.
+    final pill = find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == '2 failed',
+    );
+    await settleOrFail(
+      tester,
+      done: () => pill.evaluate().isNotEmpty,
+      what: 'the pill to read the ledger',
+    );
+
+    await tester.tap(pill);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(PhotosBackupPage).evaluate().isNotEmpty,
+      what: 'the Backup screen',
+    );
+  });
 
   testWidgets('another account never sees the first one’s enrollment', (
     tester,

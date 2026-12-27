@@ -17,11 +17,11 @@ fn modules() -> Vec<Box<dyn Module>> {
         #[cfg(feature = "calendar")]
         Box::new(stube_calendar::Calendar::default()),
         #[cfg(feature = "contacts")]
-        Box::new(stube_contacts::Contacts),
+        Box::new(stube_contacts::Contacts::default()),
         #[cfg(feature = "files")]
         Box::new(stube_files::Files::default()),
         #[cfg(feature = "music")]
-        Box::new(stube_music::Music),
+        Box::new(stube_music::Music::default()),
         #[cfg(feature = "photos")]
         Box::new(stube_photos::Photos::default()),
         #[cfg(feature = "tasks")]
@@ -35,7 +35,7 @@ async fn main() -> ExitCode {
     match args.first().and_then(|arg| arg.to_str()) {
         Some("openapi") => return openapi(),
         Some("admin") => return stube::admin::run(args[1..].to_vec(), modules()).await,
-        Some("backup" | "restore") => {
+        Some("backup" | "restore" | "upgrade") => {
             let sources = modules()
                 .iter()
                 .map(|module| MigrationSource::module(module.manifest().id, module.migrations()))
@@ -111,20 +111,34 @@ fn report_startup_error(error: &dyn std::fmt::Display) {
     eprintln!("stube: {error}");
 }
 
-#[cfg(all(test, feature = "contacts"))]
+// The image builds the default features, so a module missing here is missing there.
+#[cfg(test)]
 #[test]
-fn contacts_discovery_when_enabled() {
-    let installed = modules();
-    assert!(installed.iter().any(|module| {
-        let manifest = module.manifest();
-        manifest.id == "contacts" && manifest.protocols == ["carddav"]
-    }));
-    let contributions = server::contributions_for(installed).unwrap();
-    assert!(
-        contributions
-            .get::<stube_sdk::WellKnownClaim>()
-            .any(|(id, claim)| id == "contacts"
-                && claim.name() == "carddav"
-                && claim.target() == "/dav/contacts/")
-    );
+fn default_build_ships_calendar_and_contacts() {
+    let installed: Vec<_> = modules().iter().map(|module| module.manifest()).collect();
+    let contributions = server::contributions_for(modules()).unwrap();
+    for (id, protocol, target) in [
+        ("calendar", "caldav", "/dav/calendar/"),
+        ("contacts", "carddav", "/dav/contacts/"),
+    ] {
+        assert!(
+            installed
+                .iter()
+                .any(|manifest| manifest.id == id && manifest.protocols == [protocol])
+        );
+        assert!(
+            contributions
+                .get::<stube_sdk::WellKnownClaim>()
+                .any(|(owner, claim)| owner == id
+                    && claim.name() == protocol
+                    && claim.target() == target)
+        );
+        // A household export must not leave these out.
+        assert!(
+            contributions
+                .get::<Box<dyn stube_sdk::exports::Exporter>>()
+                .any(|(owner, _)| owner == id),
+            "{id} has no exporter"
+        );
+    }
 }

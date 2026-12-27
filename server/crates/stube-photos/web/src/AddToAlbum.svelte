@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
-  import AlbumPicker from "./AlbumPicker.svelte";
+  import Lazy from "./Lazy.svelte";
   import {
     addBlock,
     addOutcome,
@@ -25,11 +25,15 @@
     signal: AbortSignal;
     /** The photos to add, as they were when the picker was opened. */
     ids: readonly string[];
-    /** The add worked, the picker is closed and focus is back where it was. */
-    ondone: (message: string) => void;
+    /**
+     * The add worked, the picker is closed and focus is back where it was. `failed` are the photos
+     * the album did not take and does not hold either.
+     */
+    ondone: (message: string, failed: readonly string[]) => void;
   } = $props();
 
   const keys = createAddKeyHolder();
+  let failed: readonly string[] = [];
 
   // Every opening is a request of its own: a key never outlives the picker it was made for.
   $effect(() => {
@@ -45,6 +49,9 @@
     try {
       const result = await addToAlbum(api, album.id, ids, key, signal);
       keys.release(key);
+      failed = result.skipped
+        .filter((skipped) => skipped.reason !== "already-present")
+        .map((skipped) => skipped.id);
       return { ok: true, message: addSummary(result) };
     } catch (error) {
       // Only an answer that may be lost keeps the key; any other one was stored under it.
@@ -54,4 +61,22 @@
   }
 </script>
 
-<AlbumPicker bind:open {api} {signal} onsubmit={add} {ondone} />
+<Lazy
+  load={() => import("./AlbumPicker.svelte")}
+  wanted={open}
+  onfailed={() => {
+    open = false;
+  }}
+>
+  {#snippet children({ default: AlbumPicker })}
+    <AlbumPicker
+      bind:open
+      {api}
+      {signal}
+      onsubmit={add}
+      ondone={(message: string) => {
+        ondone(message, failed);
+      }}
+    />
+  {/snippet}
+</Lazy>

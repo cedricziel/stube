@@ -58,6 +58,10 @@ async function openAlbums(
   const posts: unknown[] = [];
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
+    // The switch's number reads the shared list beside every visit; these tests are about the own one.
+    // The sidebar's reads, in the largest pages, are not the ones counted here.
+    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [] }));
     if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST") {
@@ -79,7 +83,8 @@ async function openAlbums(
   return { lists, posts };
 }
 
-const newAlbumButton = () => page.getByRole("button", { name: "New album", exact: true });
+const newAlbumButton = () =>
+  page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album", exact: true });
 
 async function createHoliday(): Promise<void> {
   await userEvent.click(newAlbumButton());

@@ -119,7 +119,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: A selection is never called up to date
 
 - **WHEN** the app may read only the items the person selected and nothing is left to send
-- **THEN** the headline names those items with their number, never "Backup is up to date", and says below that the other photos are not backed up
+- **THEN** the headline names those items with their number, never "All backed up", and says below that the other photos are not backed up
 - **AND** when what may be read cannot be told, or access is off, the screen claims no completeness either
 
 #### Scenario: Items no run has looked at are never called backed up
@@ -128,8 +128,8 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the Backup screen is opened or returned to
 - **THEN** it says how many items are not backed up yet and to press "Back up now", never "up to date"
 - **AND** an item already listed as waiting or failed is not counted again, the count never holds up the screen, and leaving the screen or starting a run ends it
-- **AND** while the phone has not been counted, or when it cannot be, it says only that everything was backed up at the last backup
-- **AND** while it is counting, it says below that it is checking for new photos
+- **AND** while it is counting it says "Checking for photos that aren't backed up yet…", also after a restart and whatever the backup takes, and nothing about what the last backup took
+- **AND** when the phone cannot be counted it says only "Nothing waiting to back up"
 
 #### Scenario: A short network loss does not end a run the person started
 
@@ -227,7 +227,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: A backup from a day on says so
 
 - **WHEN** a backup that starts from a day has nothing failed and nothing waiting
-- **THEN** the Backup screen says "Up to date from" that day and that older photos and videos on this phone are not backed up, never "Backup is up to date"
+- **THEN** the Backup screen says "Up to date from" that day and that older photos and videos on this phone are not backed up, never "All backed up"
 - **AND** when the start day cannot be read, it says "Nothing waiting to back up" and claims nothing about completeness
 
 #### Scenario: The folder name is already on the server
@@ -464,16 +464,30 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** a nonblank description from the album list appears as a short excerpt without another request. The Add button announces the album name and any description.
 - **AND** choosing Add targets the corresponding album ID even when titles match. A denied list refresh removes the descriptions with the rows.
 
-#### Scenario: Sort loaded albums by name
+#### Scenario: Sort albums by name
 
-- **WHEN** a member chooses Sort loaded albums by name in Albums or Add to album
+- **WHEN** a member chooses Sort: Name in Albums, or Sort albums by name in Add to album
 - **THEN** the app shows matching loaded albums in ascending case-insensitive title order, including further pages as they arrive, without changing cursors or sending a sort request
-- **AND** Restore server order reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
+- **AND** Sort: Recent in Albums, or Show recent first in Add to album, reveals the original page order with the current filter. Actions still target the displayed album. Denied access clears the sort choice with the list.
 
-#### Scenario: Filter loaded albums by name or description
+#### Scenario: The line above the albums
 
-- **WHEN** a member types part of a name or description in Filter loaded albums in the Albums list or Add to album picker
+- **WHEN** a member looks at the Albums list
+- **THEN** a line names it, Your albums or Shared with you, with the sort in words
+- **AND** the filter field appears from 12 loaded albums on, or when more pages remain
+- **AND** pulling the list down, or Refresh albums in its menu, reads it again from the first page
+
+#### Scenario: A large card for a shared album
+
+- **WHEN** a member with a shared album that has a cover looks at their albums on a window at least 600 wide
+- **THEN** the most recently changed one stands above the grid, with who it is shared with, its title and its number of items, and is not repeated in the grid
+- **AND** a phone has no such card, finding an album puts it back in the grid, and an audience that cannot be read leaves the card saying Shared
+
+#### Scenario: Find an album by name or description
+
+- **WHEN** a member types part of a name or description in Find an album in the Albums list or Add to album picker
 - **THEN** the app filters loaded titles and descriptions locally without regard to case or surrounding whitespace and keeps Load more albums available when there is another page
+- **AND** while more pages remain, the app says that the matches come from the first albums loaded, with their number
 - **AND** newly loaded pages use the same filter, clearing it reveals all loaded albums and a denied refresh clears the filter with the list
 
 #### Scenario: Open a single loaded album from the keyboard
@@ -484,7 +498,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 #### Scenario: Find a loaded album from the keyboard
 
-- **WHEN** a member presses Ctrl+F or Command+F while Filter loaded albums is available in Albums or Add to album
+- **WHEN** a member presses Ctrl+F or Command+F while Find an album is available in Albums or Add to album
 - **THEN** the field receives focus and selects the existing text without opening an album, adding photos or making a request
 
 #### Scenario: Clear an album filter from the keyboard
@@ -630,12 +644,22 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 #### Scenario: An open album has one bar
 
-- **WHEN** a person opens an album in Photos or Hub
+- **WHEN** a person opens an album in Photos or Hub in a window at least 600 wide
 - **THEN** one bar replaces the bar of the album list and shows a back arrow named Back to Albums, the album's name, its number of items when known, and its actions in the order Share, Edit, favourites, Refresh
 - **AND** actions that do not fit beside a readable name are behind More actions, last ones first
 - **AND** the photos fill the rest of the page with the side margins and gaps of the Library, and scroll as one page
 - **AND** the album list, albums left behind, and the pages to create, edit and share an album use the same bar or list title and the same side margins
 - **AND** an album someone else shared shows Shared by with their name below its title, and offers Leave album, with its confirmation, behind More actions
+
+#### Scenario: An open album on a phone starts with its cover
+
+- **WHEN** a person opens an album in Photos or Hub in a window narrower than 600
+- **THEN** its cover, read as the preview, reaches from the top of the window under the status bar to about 250 down, with the album's name and, once all items are loaded, the days they were taken and their number on a shade that keeps white words readable over a white picture
+- **AND** Back, Share where the person owns the album, and More actions lie on the cover, each on its own dark disc that keeps its icon at 3:1 over a white picture, with only a short shade behind the status bar; every other action of the album is in More actions
+- **AND** scrolling shrinks the cover into a bar with Back, the name, Share and More actions
+- **AND** a row below the cover says who the album is shared with, or Shared by with the owner's name, or Not shared with anyone at home, with up to three initials, and offers Add where the person may add; Add is then not in More actions
+- **AND** where the audience cannot be read, the row says Shared if the list said so and sharing was not opened since, and otherwise no words; the app never says an album is not shared unless the server's audience says so
+- **AND** an album without a cover, or whose cover cannot be read, shows the same on the accent surface, and large text makes the cover taller instead of cutting words
 
 #### Scenario: The bar follows its own tab
 
@@ -702,6 +726,30 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **WHEN** the signed-in `AccountSession` changes while album contents are open or a contents page or thumbnail is in flight
 - **THEN** the app immediately discards the open album, contents, cursor, and rendered thumbnails, ignores every late prior-session page or thumbnail response, and returns to the new account's owner list without requesting contents or thumbnails until the person deliberately opens an album from that new list
 
+### Requirement: Act on several photos of an album
+
+In an open album the Photos app SHALL let the person choose up to 500 loaded photos and add them to another album, take them out, or save two or more as a ZIP where the app offers ZIP files.
+
+#### Scenario: Own photos
+
+- **WHEN** every chosen photo is the person's own
+- **THEN** adding them to another album and removing them are enabled, and removing asks first, says where the photos stay and sends one request
+
+#### Scenario: Someone else's photo is chosen
+
+- **WHEN** a chosen photo was added by another person
+- **THEN** adding to another album is disabled, removing stays enabled only for the album's owner, and one line says why
+
+#### Scenario: Some photos fail
+
+- **WHEN** the server skips some photos of a removal or an addition
+- **THEN** the app says how many worked and keeps the skipped ones chosen
+
+#### Scenario: Back
+
+- **WHEN** the person uses Back, Escape or Cancel while choosing
+- **THEN** the choice ends and the album stays open
+
 ### Requirement: Conditional owner page validators remain live and exact
 
 A future supported conditional page response MAY reuse only a live body matching the exact active session, album, query, and page. Its validator and body SHALL be discarded together on Back, disposal, album change, or account change; neither is persisted. During an active request, any missing conditional support, validator, or matching body, or an unusable 304, SHALL restart an unconditional fetch from page one.
@@ -715,6 +763,40 @@ A future supported conditional page response MAY reuse only a live body matching
 
 - **WHEN** conditional support, a validator, or a matching live body is missing, or a 304 cannot be paired with that body while the same contents request remains active
 - **THEN** the app starts an unconditional fetch from page one and follows its fresh cursor chain without reusing the prior page
+
+### Requirement: Set a photo as album cover
+
+In an album they own, the app SHALL offer "Set as album cover" under More actions of an open photo or video. It opens a sheet that names the album and shows the cover now and after. Nothing SHALL show as changed before the server confirms. After saving, the app SHALL show "Cover changed", and the album page and album list SHALL show the new cover.
+
+#### Scenario: Choose a cover
+
+- **WHEN** the owner chooses "Set as album cover" on an open photo or video and then "Set as cover"
+- **THEN** the sheet shows Now and After side by side, adds "Everyone the album is shared with sees the new cover." when the album is shared, and saves against the revision it read
+- **AND** it closes, "Cover changed" offers Undo, and the album's cover on its page and in the list is the new one
+- **AND** nobody else is offered the entry
+
+#### Scenario: Undo a new cover
+
+- **WHEN** the person chooses Undo
+- **THEN** the app restores the previous chosen photo, or sends no photo when the previous cover was the newest one, against the revision the save answered
+- **AND** a refused Undo says the cover could not be changed back and shows nothing as changed
+
+#### Scenario: The photo is already the cover
+
+- **WHEN** the sheet opens for the photo the owner chose as cover
+- **THEN** the button says "This is the cover" and is disabled, and "Use the newest photo" returns the album to its newest photo
+- **AND** for a photo that is only the automatic cover, "Set as cover" stays enabled
+
+#### Scenario: A server that does not say whether a cover was chosen
+
+- **WHEN** the album detail carries no `cover_chosen`
+- **THEN** the app offers neither "Use the newest photo" nor Undo and never disables the button as "This is the cover"
+
+#### Scenario: Saving the cover fails
+
+- **WHEN** reading the album or saving the cover fails
+- **THEN** the sheet stays with the problem's title and "Try again", which reads the album again before saving, and the cover shown stays as it was
+- **AND** the sheet closes when the account, household or access to the album changes
 
 ### Requirement: Still preview from owner album contents
 
@@ -945,6 +1027,11 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 - **AND** a refused preview shares nothing, with no fallback to the original or the displayed image
 - **AND** cancelling before confirmation requests nothing and the next question defaults to Original
 
+#### Scenario: A preview carries no metadata
+
+- **WHEN** a preview is about to be shared
+- **THEN** the app first rewrites a JPEG without its metadata, or drops any EXIF and XMP from a WebP, going by the bytes, and shares nothing when the preview is neither or cannot be checked
+
 #### Scenario: Copy cannot be prepared
 
 - **WHEN** the original answers 403, 404 or any failure, or its download is cut off
@@ -1014,6 +1101,40 @@ The app SHALL let the person save the original of a photo open in the Library vi
 - **WHEN** the person saves a photo
 - **THEN** iOS is asked only for add access, with no read access to the library, and Android needs no storage permission on the supported versions
 
+### Requirement: Send and save a video
+
+The app SHALL let the person send and, where the device can, save the original of a video open in the video viewer, from their own albums, their Library and albums shared with them. Each action SHALL ask first and say that the file can include where and when the video was taken. A video SHALL go as the original alone, up to 2 GiB.
+
+#### Scenario: Save a video from a shared album
+
+- **WHEN** a person opens a video in an album shared with them, chooses "Save to device" and agrees
+- **THEN** the original file is added to the device's library as a video, unchanged
+
+#### Scenario: Video no longer shared
+
+- **WHEN** the server refuses the video to this account (not found or not allowed)
+- **THEN** nothing is sent or saved and no action is offered
+
+#### Scenario: Video over the limit
+
+- **WHEN** a video is larger than 2 GiB
+- **THEN** nothing is sent or saved, and the app says to open Stube in a browser to download it
+
+#### Scenario: Video of any container
+
+- **WHEN** the video viewer's original is an ISO, QuickTime, WebM, Matroska or AVI file
+- **THEN** it is sent or saved with that type and extension, as a video and within the video limit
+
+#### Scenario: Video of an unknown type
+
+- **WHEN** the video viewer's original has none of those signatures
+- **THEN** it is sent as a video file without an invented type
+
+#### Scenario: The phone cannot store the video
+
+- **WHEN** the device's photo library cannot take the video's type
+- **THEN** nothing is saved and the app says the phone cannot store this kind of video and to send a copy instead
+
 ### Requirement: Metadata removal for a sent copy
 
 The app SHALL be able to rewrite a JPEG into a file that keeps the picture and its orientation and carries none of the metadata it was taken with. It SHALL build the file from the unchanged image data and headers it writes itself, carry a colour profile only when it is, apart from its ID field, exactly a listed standard one, verify what it wrote, read in bounded pieces, and refuse, producing no file, anything it cannot classify with certainty.
@@ -1052,6 +1173,60 @@ The app SHALL be able to rewrite a JPEG into a file that keeps the picture and i
 
 - **WHEN** the written file is read back and the remover does not reproduce it byte for byte, or the caller stops the work
 - **THEN** the result is refused or interrupted, and a 200 MiB photo is rewritten without holding it in memory
+
+### Requirement: Share several photos
+
+The app SHALL offer up to 50 chosen photos and videos, of at most 500 MB together, to one system share sheet as temporary numbered copies, with the choices a single Send copy has, and SHALL delete every copy when the run ends.
+
+#### Scenario: Too many or too large
+
+- **WHEN** more than 50 are chosen, or their bytes pass 500 MB while downloading
+- **THEN** no share sheet opens, nothing is left behind, and more than 50 request nothing
+- **AND** past 500 MB the app suggests choosing fewer items or sharing previews, and with previews already chosen, choosing fewer videos
+
+#### Scenario: Preview
+
+- **WHEN** the person chooses previews
+- **THEN** each photo is sent as its preview and each video as its original
+
+#### Scenario: Some cannot be fetched
+
+- **WHEN** some are refused or fail to download and others are ready
+- **THEN** the app asks before sharing only the ready ones and reports the others, so they stay chosen
+
+#### Scenario: One cannot be cleaned
+
+- **WHEN** metadata is to be removed and any chosen one is not a JPEG the app can rewrite
+- **THEN** no share sheet opens and the app reports which ones
+
+#### Scenario: Stopped
+
+- **WHEN** the person cancels, or the account or screen changes before the sheet opens
+- **THEN** nothing is shared and the copies are deleted
+
+### Requirement: Share chosen photos
+
+The Library and album selections SHALL offer Share for the chosen items, ask for Original or Preview before anything is requested, show how many are prepared with Cancel, and keep or end the selection by how the run ends.
+
+#### Scenario: Not allowed or too many
+
+- **WHEN** more than 50 are chosen, or a chosen album item is not the person's own
+- **THEN** Share is shown disabled with the reason
+
+#### Scenario: What is sent
+
+- **WHEN** the question shows
+- **THEN** it says that originals can include location data, that metadata removal works for JPEG photos only, and, with previews and a video chosen, that videos are sent as originals and can include location data
+
+#### Scenario: Cleaning refused
+
+- **WHEN** an item cannot be cleaned of metadata
+- **THEN** the app says how many and offers to share previews instead
+
+#### Scenario: Afterwards
+
+- **WHEN** the share sheet reports a destination
+- **THEN** the selection ends, keeping only items that could not be fetched; when it is dismissed or nothing is sent, the selection stays
 
 ### Requirement: Send a copy without metadata
 

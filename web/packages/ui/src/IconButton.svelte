@@ -8,6 +8,7 @@
     size = "md",
     type = "button",
     class: className,
+    face,
     ...rest
   }: IconButtonProps = $props();
 </script>
@@ -18,7 +19,11 @@
   class={["icon-button", size, className]}
   aria-label={label}
 >
-  <Icon name={icon} size={size === "sm" ? "sm" : "md"} />
+  {#if face}
+    {@render face()}
+  {:else}
+    <Icon name={icon} size={size === "sm" ? "sm" : "md"} />
+  {/if}
 </button>
 
 <style>

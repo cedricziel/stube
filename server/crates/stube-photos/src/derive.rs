@@ -14,7 +14,6 @@ use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
 use uuid::Uuid;
 
-mod output;
 mod sandbox;
 
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
@@ -249,7 +248,7 @@ async fn derive(
         let output_dir = output_dir
             .canonicalize()
             .map_err(|error| scratch_failure("output-canonicalize", io_error_kind(error.kind())))?;
-        let output_directory = output::OutputDirectory::open(&output_dir)
+        let output_directory = stube_sandbox::output::OutputDirectory::open(&output_dir)
             .map_err(|error| scratch_failure("output-open", io_error_kind(error.kind())))?;
         process_outputs(ProcessContext {
             ctx,
@@ -487,6 +486,14 @@ async fn derive(
     tx.commit()
         .await
         .map_err(|_| DeriveFailure::Retry("database"))?;
+    if row.kind == "photo"
+        && let Some(grant) = original.grant.as_ref()
+        && let Some((thumb, ..)) = stored
+            .iter()
+            .find(|(output, ..)| output.variant == "thumb" && output.format == "webp")
+    {
+        crate::thumbnails::offer(ctx, scope, grant, thumb.bytes.clone()).await;
+    }
     Ok(())
 }
 
@@ -681,7 +688,7 @@ struct ProcessContext<'a> {
     row: &'a AssetRow,
     input: &'a Path,
     output_dir: &'a Path,
-    output_directory: &'a output::OutputDirectory,
+    output_directory: &'a stube_sandbox::output::OutputDirectory,
     scratch: &'a dyn stube_sdk::scratch::Scratch,
     verified_poster_rel: &'a str,
 }
@@ -866,7 +873,7 @@ struct RenderContext<'a> {
     vips: &'a Path,
     source: &'a Path,
     output_dir: &'a Path,
-    output_directory: &'a output::OutputDirectory,
+    output_directory: &'a stube_sandbox::output::OutputDirectory,
     displayed: (u32, u32),
 }
 
@@ -967,6 +974,13 @@ async fn render_format(
         .read_regular_file(&file_name, OUTPUT_LIMIT)
         .await
         .map_err(|_| DeriveFailure::Permanent("decode-failed"))?;
+    // `strip` does not keep every libvips from writing EXIF or XMP into a WebP.
+    let bytes = if format_name == "webp" {
+        stube_image_size::webp::without_metadata(&bytes)
+            .ok_or(DeriveFailure::Permanent("decode-failed"))?
+    } else {
+        bytes
+    };
     let thumbhash = if primary_thumb {
         Some(
             context

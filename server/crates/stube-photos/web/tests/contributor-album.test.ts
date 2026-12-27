@@ -74,7 +74,8 @@ function server(path: string, world: World = {}) {
 
 const startAdding = async (): Promise<HTMLElement> => {
   await fireEvent.click(await screen.findByRole("button", { name: "Add photos" }));
-  return screen.findByRole("dialog", { name: "Add photos to “Lake”" });
+  // The screen is fetched on first use, which a loaded machine does not always do within a second.
+  return screen.findByRole("dialog", { name: "Add photos to “Lake”" }, { timeout: 5000 });
 };
 const at = (tiles: readonly HTMLElement[], index: number): HTMLElement => {
   const tile = tiles[index];
@@ -447,7 +448,6 @@ describe("Who added a photo", () => {
 
     expect(within(dialog).getByText("1 of 1 loaded")).not.toBeNull();
     expect(removeIn(dialog)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
   });
 });
 
@@ -494,21 +494,21 @@ describe("Taking photos out of a shared album", () => {
     expect(await within(await view(0)).findByText("1 of 2 loaded · Added by Robin")).not.toBeNull();
   });
 
-  it("only_own_photos_can_be_selected", async () => {
+  it("removes_only_a_choice_of_own_photos", async () => {
     const page = filled();
     await tiles();
     await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    const remove = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: "Remove from album" });
 
-    await fireEvent.click(at(await tiles(), 1));
-    expect(screen.queryByText("1 selected")).toBeNull();
-    expect(screen.getByText("You can only take out photos you added")).not.toBeNull();
-    // A range over everyone's photos takes the caller's.
     await fireEvent.click(at(await tiles(), 0));
     await fireEvent.click(at(await tiles(), 2), { shiftKey: true });
-    await fireEvent.click(screen.getByRole("button", { name: "Remove from album" }));
+    expect(remove().disabled).toBe(true);
+    await fireEvent.click(at(await tiles(), 1));
+    await fireEvent.click(remove());
 
     await waitFor(() => {
-      expect(page.removals).toEqual([[asset(1)]]);
+      expect(page.removals).toEqual([[asset(1), asset(3)]]);
     });
   });
 

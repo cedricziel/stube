@@ -248,7 +248,7 @@ class _SignInPanelState extends State<SignInPanel> {
     try {
       SignInResult? result;
       try {
-        result = await client.signIn();
+        result = await client.signIn(isCurrent: current);
       } on Object {
         result = null;
       }

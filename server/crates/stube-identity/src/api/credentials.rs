@@ -69,6 +69,12 @@ pub(super) fn routes() -> Vec<Route> {
         ),
         (Method::PUT, "/me/password", "setMyPassword", put(password)),
         (
+            Method::GET,
+            "/me/recovery-codes",
+            "getRecoveryCodeStatus",
+            get(recovery_status),
+        ),
+        (
             Method::POST,
             "/me/recovery-codes",
             "generateRecoveryCodes",
@@ -437,6 +443,20 @@ async fn password(
             error => internal(error),
         })?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether a recovery code is left to use; the codes themselves are never read back.
+async fn recovery_status(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    let services = handle.get()?;
+    let unused = services
+        .recovery
+        .has_unused(account_of(&principal)?)
+        .await
+        .map_err(internal)?;
+    Ok(Json(json!({ "unused": unused })))
 }
 
 async fn recovery_codes(

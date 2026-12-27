@@ -77,3 +77,29 @@ final class NoHouseholdOwner extends http.BaseClient {
         )
       : inner.send(request);
 }
+
+/// Whether [request] is the read that counts albums with something new: the
+/// only one that asks for 100 albums to a page.
+bool countsNewAlbums(http.BaseRequest request) =>
+    request.url.path == '/api/photos/v1/albums' &&
+    request.method == 'GET' &&
+    request.url.queryParameters['limit'] == '100';
+
+/// An empty answer to [countsNewAlbums].
+http.StreamedResponse noNewAlbums() => http.StreamedResponse(
+  http.ByteStream.fromBytes('{"items":[],"next_cursor":null}'.codeUnits),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
+/// [inner] on a server with nothing new: the count of new albums is answered
+/// without reaching [inner], so a test follows only what the person opened.
+final class NoNewCounts extends http.BaseClient {
+  NoNewCounts(this.inner);
+
+  final http.Client inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      countsNewAlbums(request) ? noNewAlbums() : inner.send(request);
+}

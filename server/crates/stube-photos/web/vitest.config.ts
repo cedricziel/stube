@@ -8,5 +8,6 @@ export default defineProject({
     name: "photos",
     environment: "jsdom",
     include: ["tests/*.test.ts"],
+    setupFiles: ["tests/warm-album-page.ts"],
   },
 });

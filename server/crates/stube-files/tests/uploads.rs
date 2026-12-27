@@ -391,6 +391,37 @@ async fn stored_version_and_refs(world: &World, id: Uuid) -> (i64, i64) {
     (version, refs)
 }
 
+/// A preview goes with its file's content reference: a trashed file keeps both, and a
+/// permanent delete releases them.
+#[tokio::test]
+async fn a_trashed_file_keeps_its_content_reference_until_deleted_for_good() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+
+    for (path, references) in [("nodes", 1), ("trash", 0)] {
+        let (status, _, _) = send(
+            world.app(&world.alice),
+            Method::DELETE,
+            &format!("/api/files/v1/{path}/{id}"),
+            TOKEN,
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{path}");
+
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        let held: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.blob_refs WHERE owner_id = $1")
+                .bind(id)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(held, references, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn replace_retry_with_same_key_bumps_content_version_once() {
     let world = World::new().await;
@@ -1639,4 +1670,235 @@ async fn restore_at_maximum_file_depth() {
         .await
         .unwrap();
     assert_eq!(restored["previous"]["version"], 2);
+}
+
+mod guarded {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn intent(world: &World, hash: &BlobHash) -> Value {
+        json!({"guarded":{"blob":hash.to_string(),"parent":world.root,"name":"notes.txt"}})
+    }
+
+    async fn put(world: &World, id: Uuid, body: &Value, tag: &str, key: &str) -> StatusCode {
+        let mut headers = vec![("content-type", "application/json")];
+        if !tag.is_empty() {
+            headers.push(("if-match", tag));
+        }
+        if !key.is_empty() {
+            headers.push(("idempotency-key", key));
+        }
+        send(
+            world.app(&world.alice),
+            Method::PUT,
+            &format!("{FILES}/{id}/content"),
+            TOKEN,
+            &headers,
+            Some(body.to_string().as_bytes()),
+        )
+        .await
+        .0
+    }
+
+    #[tokio::test]
+    async fn legacy_server_rejects_guarded_body() {
+        let world = World::home().await;
+        let id = create_file(&world, "notes.txt", b"first").await;
+        let hash = world.storage.upload(&world.alice, b"second", None).await;
+        let mut body = intent(&world, &hash);
+        // The original decoder is still used for ordinary PUT.
+        assert!(
+            serde_json::from_value::<stube_files::uploads::ReplaceContent>(body.clone()).is_err()
+        );
+        for tag in ["", "*", r#""1", "2""#, r#""2""#] {
+            assert_eq!(
+                put(&world, id, &body, tag, "").await,
+                StatusCode::PRECONDITION_FAILED
+            );
+        }
+        for malformed in [
+            json!({"check":[world.root,"notes.txt"]}),
+            json!({"guarded":[world.root,"notes.txt",hash.to_string()]}),
+            json!({"guarded":body["guarded"],"check":{"parent":world.root,"name":"notes.txt"}}),
+        ] {
+            assert_eq!(
+                put(&world, id, &malformed, r#""1""#, "").await,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        body["guarded"]["name"] = json!("Notes.txt");
+        assert_eq!(
+            put(&world, id, &body, "\"1\"", "").await,
+            StatusCode::PRECONDITION_FAILED
+        );
+        body["blob"] = json!(hash.to_string());
+        assert_eq!(
+            put(&world, id, &body, "\"1\"", "").await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(stored_version_and_refs(&world, id).await, (1, 1));
+        assert_eq!(
+            put(&world, id, &json!({"blob":hash.to_string()}), "", "").await,
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_checks_destination_without_publishing() {
+        let world = World::home().await;
+        let id = create_file(&world, "notes.txt", b"first").await;
+        let check = json!({"check":{"parent":world.root,"name":"notes.txt"}});
+        assert!(
+            serde_json::from_value::<stube_files::uploads::ReplaceContent>(check.clone()).is_err()
+        );
+        assert_eq!(
+            put(&world, id, &check, r#""1""#, "").await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            put(&world, id, &check, r#""1""#, r#""check""#).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            put(&world, id, &check, r#""2""#, "").await,
+            StatusCode::PRECONDITION_FAILED
+        );
+        assert_eq!(stored_version_and_refs(&world, id).await, (1, 1));
+        assert_eq!(world.retained().await, Vec::new());
+
+        let outside = World::new().await;
+        let other = create_file(&outside, "notes.txt", b"first").await;
+        let check = json!({"check":{"parent":outside.root,"name":"notes.txt"}});
+        assert_eq!(
+            put(&outside, other, &check, r#""1""#, "").await,
+            StatusCode::PRECONDITION_FAILED
+        );
+    }
+
+    #[tokio::test]
+    async fn guarded_replace_races_parent_move() {
+        let world = World::home().await;
+        let id = create_file(&world, "notes.txt", b"first").await;
+        let hash = world.storage.upload(&world.alice, b"second", None).await;
+        let body = intent(&world, &hash);
+        let (space, root) = common::home(&world.context(), &world.alice).await;
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        let other = common::linked_folder(&mut tx, &world.alice, space, root, "other").await;
+        sqlx::query("UPDATE m_files.nodes SET parent_id = $1 WHERE id = $2")
+            .bind(other)
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let pending = put(&world, id, &body, "\"1\"", "");
+        tokio::pin!(pending);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut pending)
+                .await
+                .is_err()
+        );
+        tx.commit().await.unwrap();
+        assert_eq!(pending.await, StatusCode::PRECONDITION_FAILED);
+        assert_eq!(stored_version_and_refs(&world, id).await, (1, 1));
+    }
+
+    #[tokio::test]
+    async fn direct_editor_cannot_confirm_hidden_home_parent() {
+        let world = World::home().await;
+        let id = create_file(&world, "notes.txt", b"first").await;
+        let hash = world.storage.upload(&world.alice, b"second", None).await;
+        let body = intent(&world, &hash);
+        assert_eq!(
+            put(&world, id, &body, r#""1""#, r#""save""#).await,
+            StatusCode::OK
+        );
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        revoke(
+            &mut tx,
+            &world.alice,
+            vec![(folder(world.root), "owner", account_of(&world.alice))],
+        )
+        .await;
+        grant(
+            &mut tx,
+            &world.alice,
+            vec![(file(id), "editor", account_of(&world.alice))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let next = world.storage.upload(&world.alice, b"third", None).await;
+        for parent in [world.root, Uuid::nil()] {
+            let check = json!({"check":{"parent":parent,"name":"notes.txt"}});
+            let mut publish = intent(&world, &next);
+            publish["guarded"]["parent"] = json!(parent);
+            for request in [check, publish] {
+                assert_eq!(
+                    put(&world, id, &request, r#""2""#, "").await,
+                    StatusCode::PRECONDITION_FAILED
+                );
+            }
+        }
+        assert_eq!(
+            put(&world, id, &body, r#""1""#, r#""save""#).await,
+            StatusCode::PRECONDITION_FAILED
+        );
+        assert_eq!(stored_version_and_refs(&world, id).await.0, 2);
+    }
+
+    #[tokio::test]
+    async fn revoked_write_precedes_mismatch() {
+        let world = World::home().await;
+        let id = create_file(&world, "notes.txt", b"first").await;
+        let hash = world.storage.upload(&world.alice, b"second", None).await;
+        let body = intent(&world, &hash);
+        for _ in 0..2 {
+            assert_eq!(
+                put(&world, id, &body, "\"1\"", "\"guarded\"").await,
+                StatusCode::OK
+            );
+        }
+        assert_eq!(world.retained().await.len(), 1);
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        revoke(
+            &mut tx,
+            &world.alice,
+            vec![(folder(world.root), "owner", account_of(&world.alice))],
+        )
+        .await;
+        grant(
+            &mut tx,
+            &world.alice,
+            vec![(file(id), "viewer", account_of(&world.alice))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let check = json!({"check":{"parent":world.root,"name":"notes.txt"}});
+        assert_eq!(
+            put(&world, id, &check, r#""1""#, "").await,
+            StatusCode::FORBIDDEN
+        );
+        for key in ["", "\"guarded\""] {
+            assert_eq!(
+                put(&world, id, &body, "\"1\"", key).await,
+                StatusCode::FORBIDDEN
+            );
+        }
+        let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+        revoke(
+            &mut tx,
+            &world.alice,
+            vec![(file(id), "viewer", account_of(&world.alice))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        assert_eq!(
+            put(&world, id, &check, r#""1""#, "").await,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            put(&world, id, &body, r#""1""#, r#""guarded""#).await,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(stored_version_and_refs(&world, id).await.0, 2);
+    }
 }

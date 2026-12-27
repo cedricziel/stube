@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
@@ -15,7 +15,10 @@ class StubeDestination {
     required this.page,
     this.title,
     this.subtitle,
+    this.largeTitle = false,
     this.keepAlive = false,
+    this.newCount,
+    this.onBack,
   });
 
   /// What the destination is called, in the bar, the rail and the "More" list.
@@ -30,6 +33,9 @@ class StubeDestination {
   /// value. It changes as the person scrolls, so it is not announced; the page does that.
   final ValueListenable<String?>? subtitle;
 
+  /// Whether [title] is drawn large, for a destination whose page is the app's front page.
+  final bool largeTitle;
+
   /// The icon name from the shared set.
   final String icon;
 
@@ -40,6 +46,14 @@ class StubeDestination {
   /// while another destination is open, so a page that is costly to rebuild (a web view) keeps
   /// its state. Off by default: a page that is not shown is dropped.
   final bool keepAlive;
+
+  /// How many things in the destination are new, on its icon while above zero; a screen reader
+  /// hears "2 new" with the label. Shown in the bar and the rail, not behind "More".
+  final ValueListenable<int>? newCount;
+
+  /// Returns to the view before the one on screen inside this destination. While it is set the top
+  /// bar shows a Back arrow, as a platform without a system Back needs.
+  final VoidCallback? onBack;
 }
 
 /// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6,
@@ -106,6 +120,28 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     skipTraversal: true,
   );
   bool? _wide;
+  ModalRoute<int>? _picker;
+
+  @override
+  void didUpdateWidget(StubeScaffold oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_picker == null) return;
+    List<(String, String, Key?)> entries(StubeScaffold frame) => [
+      for (final item in frame.destinations)
+        (item.label, item.icon, item.page.key),
+    ];
+    if (!listEquals(entries(oldWidget), entries(widget))) _closePicker();
+  }
+
+  // A refresh can remove or reorder destinations while the sheet is above the frame.
+  void _closePicker() {
+    final route = _picker;
+    if (route == null) return;
+    _picker = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
 
   /// The slot of the bar or rail item that last had focus, kept while focus is lost.
   int? _focusedSlot;
@@ -129,6 +165,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
 
   @override
   void dispose() {
+    _closePicker();
     FocusManager.instance.removeListener(_trackFocus);
     _navigationFocus.dispose();
     super.dispose();
@@ -264,6 +301,33 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     );
   }
 
+  /// The destination's icon, with its count of new things.
+  Widget _icon(StubeDestination destination) {
+    final icon = StubeIcon(destination.icon);
+    final newCount = destination.newCount;
+    if (newCount == null) return icon;
+    return ValueListenableBuilder(
+      valueListenable: newCount,
+      builder: (context, count, _) {
+        if (count < 1) return icon;
+        final scheme = Theme.of(context).colorScheme;
+        final tokens = Theme.of(context).extension<StubeTokens>();
+        return Semantics(
+          label: '$count new',
+          excludeSemantics: true,
+          child: Badge(
+            label: Text('$count'),
+            backgroundColor: scheme.primary,
+            textColor: scheme.onPrimary,
+            // Clear of the icon, which says where this goes.
+            offset: Offset(tokens?.space3 ?? 0, -(tokens?.space2 ?? 0)),
+            child: icon,
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
@@ -283,7 +347,12 @@ class _StubeScaffoldState extends State<StubeScaffold> {
       child: _pages(destinations, selected, selectedIndex),
     );
     final title = selected?.title;
+    final large = selected?.largeTitle ?? false;
+    final back = selected?.onBack;
     final bar = AppBar(
+      leading: back == null ? null : BackButton(onPressed: back),
+      titleTextStyle: large ? Theme.of(context).textTheme.displaySmall : null,
+      toolbarHeight: large ? kToolbarHeight + (tokens?.space3 ?? 0) : null,
       title: title == null
           ? null
           : switch (selected?.subtitle) {
@@ -349,7 +418,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                 destinations: <Widget>[
                   for (final (index, destination) in shown.indexed)
                     NavigationDestination(
-                      icon: _Slot(this, index, StubeIcon(destination.icon)),
+                      icon: _Slot(this, index, _icon(destination)),
                       label: destination.label,
                     ),
                   if (_more)
@@ -383,11 +452,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                       destinations: <NavigationRailDestination>[
                         for (final (index, destination) in destinations.indexed)
                           NavigationRailDestination(
-                            icon: _Slot(
-                              this,
-                              index,
-                              StubeIcon(destination.icon),
-                            ),
+                            icon: _Slot(this, index, _icon(destination)),
                             label: Text(destination.label),
                           ),
                       ],
@@ -405,22 +470,40 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   }
 
   Future<void> _showMore() async {
-    final chosen = await showModalBottomSheet<int>(
-      context: context,
-      builder: (context) => StubeSheet(
-        title: 'All apps',
-        children: <Widget>[
-          for (final (index, destination) in widget.destinations.indexed)
-            ListTile(
-              leading: StubeIcon(destination.icon),
-              title: Text(destination.label),
-              selected: index == widget.current,
-              onTap: () => Navigator.of(context).pop(index),
-            ),
-        ],
+    final navigator = Navigator.of(context);
+    final strings = MaterialLocalizations.of(context);
+    final current = widget.current;
+    final destinations = widget.destinations;
+    final route = ModalBottomSheetRoute<int>(
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      barrierLabel: strings.scrimLabel,
+      barrierOnTapHint: strings.scrimOnTapHint(strings.bottomSheetLabel),
+      modalBarrierColor: Theme.of(context).colorScheme.scrim,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => SingleChildScrollView(
+        child: StubeSheet(
+          title: 'All apps',
+          children: <Widget>[
+            for (final (index, destination) in destinations.indexed)
+              ListTile(
+                leading: StubeIcon(destination.icon),
+                title: Text(destination.label),
+                selected: index == current,
+                onTap: () => Navigator.of(context).pop(index),
+              ),
+          ],
+        ),
       ),
     );
-    if (!mounted) return;
+    _picker = route;
+    final chosen = await navigator.push(route);
+    if (!mounted || _picker != route) return;
+    _picker = null;
     if (chosen != null) {
       widget.onSelected(chosen);
       return;

@@ -18,7 +18,7 @@ pub(super) struct Manifest {
     status: String,
     pub(super) stube_version: String,
     postgres_major: u32,
-    applied_set_digest: String,
+    pub(super) applied_set_digest: String,
     pub kind: String,
     pub created_at: String,
     database: Dump,
@@ -43,6 +43,13 @@ pub(super) struct Blobs {
     pub metadata: BTreeMap<PathBuf, String>,
 }
 
+impl Blobs {
+    /// Whether the set carries the files, not only the database.
+    pub(super) fn included(&self) -> bool {
+        self.mode == "included"
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct Keys {
     pub versions: Vec<Version>,
@@ -54,12 +61,36 @@ pub(super) struct Version {
     pub fingerprint: String,
 }
 
+/// A set carries its files (`included`) or none, which only a `pre-upgrade` set does.
+fn blobs_fit(m: &Manifest) -> bool {
+    let blobs = &m.blobs;
+    match blobs.mode.as_str() {
+        "included" => {
+            m.kind != "pre-upgrade"
+                && blobs.count == blobs.objects.len()
+                && blobs.metadata.contains_key(Path::new("v1/README.txt"))
+        }
+        "none" => {
+            m.kind == "pre-upgrade"
+                && blobs.count == 0
+                && blobs.bytes == 0
+                && blobs.objects.is_empty()
+                && blobs.metadata.is_empty()
+        }
+        _ => false,
+    }
+}
+
 fn hexadecimal(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub(super) fn inventory(set: &Path) -> Result<Manifest> {
-    let manifest = set.join("manifest.json");
+    read_inventory(set, "manifest.json")
+}
+
+fn read_inventory(set: &Path, name: &str) -> Result<Manifest> {
+    let manifest = set.join(name);
     let file = super::regular(&manifest)?;
     let m: Manifest = serde_json::from_reader(file).map_err(|_| damaged(&manifest))?;
     let dir = set.join("blobs");
@@ -67,7 +98,7 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
         || m.status != "complete"
         || m.stube_version.is_empty()
         || m.postgres_major < 16
-        || !matches!(m.kind.as_str(), "manual" | "scheduled")
+        || !matches!(m.kind.as_str(), "manual" | "scheduled" | "pre-upgrade")
         || time::OffsetDateTime::parse(
             &m.created_at,
             &time::format_description::well_known::Rfc3339,
@@ -77,8 +108,7 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
         || !hexadecimal(&m.database.sha256, 64)
         || m.database.file != "database.dump"
         || m.database.bytes == 0
-        || m.blobs.mode != "included"
-        || m.blobs.count != m.blobs.objects.len()
+        || !blobs_fit(&m)
         || m.rows.is_empty()
         || m.key.versions.is_empty()
         || m.key.versions.iter().any(|k| {
@@ -88,7 +118,6 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
                     .strip_prefix(&format!("v{}:", k.version))
                     .is_some_and(|s| hexadecimal(s, 16))
         })
-        || !m.blobs.metadata.contains_key(Path::new("v1/README.txt"))
     {
         return Err(damaged(&manifest));
     }
@@ -130,7 +159,11 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
 }
 
 pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
-    let m = inventory(set)?;
+    inspect_manifest(set, "manifest.json").await
+}
+
+pub(super) async fn inspect_manifest(set: &Path, name: &str) -> Result<Manifest> {
+    let m = read_inventory(set, name)?;
     let dump = set.join("database.dump");
     if checksum(&dump)? != m.database.sha256 {
         return Err(damaged(&dump));
@@ -237,21 +270,23 @@ pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url
             )))
             .await?;
     }
-    let mut objects = BTreeMap::new();
-    for object in &manifest.blobs.objects {
-        objects.insert((object.household, object.hash.as_str()), object.size);
-    }
-    let restored: Vec<(Uuid, String, i64)> = sqlx::query_as(
-        "SELECT household_id,encode(hash,'hex'),size FROM core.blobs WHERE state='present'",
-    )
-    .fetch_all(&mut *inventory)
-    .await?;
-    if restored.len() != objects.len()
-        || restored.iter().any(|(id, hash, size)| {
-            objects.get(&(*id, hash.as_str())).copied() != u64::try_from(*size).ok()
-        })
-    {
-        return Err(wrong("core.blobs"));
+    if manifest.blobs.included() {
+        let mut objects = BTreeMap::new();
+        for object in &manifest.blobs.objects {
+            objects.insert((object.household, object.hash.as_str()), object.size);
+        }
+        let restored: Vec<(Uuid, String, i64)> = sqlx::query_as(
+            "SELECT household_id,encode(hash,'hex'),size FROM core.blobs WHERE state='present'",
+        )
+        .fetch_all(&mut *inventory)
+        .await?;
+        if restored.len() != objects.len()
+            || restored.iter().any(|(id, hash, size)| {
+                objects.get(&(*id, hash.as_str())).copied() != u64::try_from(*size).ok()
+            })
+        {
+            return Err(wrong("core.blobs"));
+        }
     }
     let keys:Vec<(i32,String)>=sqlx::query_as(
         "SELECT version,left(encode(sha256(key_check),'hex'),16) FROM core.sealing_keys ORDER BY version"
@@ -408,7 +443,33 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_set_the_server_may_not_read_is_not_called_damaged() -> Result<()> {
+        let dir = crate::temp()?;
+        let manifest = dir.path().join("manifest.json");
+        fs::write(&manifest, "{}")?;
+        fs::set_permissions(&manifest, fs::Permissions::from_mode(0o000))?;
+        // Root reads any file, so there is nothing to deny.
+        if fs::File::open(&manifest).is_ok() {
+            return Ok(());
+        }
+        let set = dir.path().display().to_string();
+        let Err(error) = verify(&set, false).await else {
+            return Err(Error::Config);
+        };
+        let (status, message) = crate::explain(error, &["backup", "verify"]);
+        assert_eq!(status, 1, "{message}");
+        assert!(
+            message.contains("permission denied") && message.contains("manifest.json"),
+            "{message}"
+        );
+        assert!(!message.contains("checksum mismatch"), "{message}");
+        Ok(())
+    }
 
     #[test]
     fn cleanup_failure_preserves_verification_error() {

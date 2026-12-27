@@ -14,7 +14,9 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
+import 'photos_archive_save.dart';
 import 'photos_library_failure.dart';
+import 'photos_library_filter.dart';
 import 'photos_library_go_to_month.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
@@ -25,7 +27,8 @@ import 'photos_library_tile_return.dart';
 import 'photos_library_timeline_grid.dart';
 import 'photos_library_timeline_thumbnails.dart';
 import 'photos_library_visibility.dart';
-import 'photos_send_copy.dart' show PhotosSendCopyService;
+import 'photos_send_copy.dart';
+import 'photos_share_several_panel.dart';
 import 'photos_video_page.dart';
 
 /// Builds one memory-only loader for a signed-in session.
@@ -207,6 +210,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.offline,
     this.onOpenBackup,
     this.onPick,
+    this.filter,
     super.key,
   });
 
@@ -275,6 +279,10 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Makes the Library a chooser: photos are selected from the start and handed to this.
   final void Function(List<String> assets, {required bool video})? onPick;
 
+  /// Shows the filter chips and holds the choice, which outlives this screen. The host's
+  /// loader reads it when it is made.
+  final ValueNotifier<PhotosLibraryFilter>? filter;
+
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
 }
@@ -297,6 +305,16 @@ class _Selection {
 
   /// Whether the album picker is open. A refresh closes it.
   var choosing = false;
+  List<String>? saving;
+
+  /// What the share panel was opened with.
+  List<PhotosSendItem>? sharing;
+
+  void closeAction() {
+    choosing = false;
+    saving = null;
+    sharing = null;
+  }
 
   /// Whether one photo more than [limit] was just tapped.
   var overLimit = false;
@@ -447,10 +465,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.offline?.addListener(_offlineChanged);
+    widget.filter?.addListener(_filterChanged);
     _createLoader();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadLatest(resetMissingMonthRetries: true));
     });
+  }
+
+  PhotosLibraryFilter get _filter =>
+      widget.filter?.value ?? PhotosLibraryFilter.all;
+
+  void _filterChanged() {
+    // The months of one filter are not the shape of another's.
+    _shape = const [];
+    _replaceLoader();
   }
 
   void _offlineChanged() {
@@ -464,6 +492,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (!identical(oldWidget.offline, widget.offline)) {
       oldWidget.offline?.removeListener(_offlineChanged);
       widget.offline?.addListener(_offlineChanged);
+    }
+    if (!identical(oldWidget.filter, widget.filter)) {
+      oldWidget.filter?.removeListener(_filterChanged);
+      widget.filter?.addListener(_filterChanged);
     }
     if (!identical(oldWidget.session, widget.session)) {
       _previewRetryDeadlines.clear();
@@ -511,7 +543,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     // Larger text may no longer leave room for both.
     MediaQuery.textScalerOf(context);
-    ModalRoute.isCurrentOf(context);
+    if (ModalRoute.isCurrentOf(context) == false || !_onScreen) {
+      _selection?.saving = null;
+      _selection?.sharing = null;
+    }
     _schedulePlaceStill();
   }
 
@@ -641,6 +676,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
     widget.offline?.removeListener(_offlineChanged);
+    widget.filter?.removeListener(_filterChanged);
     _retryTimer?.cancel();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
@@ -1065,7 +1101,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection?.choosing = false;
+      _selection?.closeAction();
       _cancelWait();
     });
   }
@@ -1086,7 +1122,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection?.choosing = false;
+      _selection?.closeAction();
       _handledIndexError = null;
       _handledMonthErrors.clear();
     });
@@ -1174,7 +1210,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _thumbnailLoader.clear();
       setState(() {
         _indexAccepted = false;
-        _selection?.choosing = false;
+        _selection?.closeAction();
       });
       if (_parentRefreshRequest != widget.refreshRequest) {
         // Navigation already owns the return refresh; didUpdateWidget will
@@ -1358,7 +1394,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           _reauthenticationRequired = false;
           // It comes back with the list once a retry reads it.
           if (status is PhotosLibraryRetryable) {
-            _selection?.choosing = false;
+            _selection?.closeAction();
           } else {
             _selection = null;
           }
@@ -1495,7 +1531,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       photos.remove(id);
     }
     if (photos.length != count) {
-      selection.choosing = false;
+      selection.closeAction();
       selection.overLimit = false;
     }
     _keepMonths();
@@ -1524,6 +1560,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void _toggleSelected(PhotosTimelineBucketItem item) {
     final selection = _selection;
     if (selection == null) return;
+    if (selection.saving != null || selection.sharing != null) return;
     final photos = selection.photos;
     var refused = false;
     setState(() {
@@ -1553,8 +1590,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (selection == null) return;
     if (selection.choosing && _pickerBack.close()) return;
     setState(() {
-      if (selection.choosing) {
-        selection.choosing = false;
+      if (selection.choosing ||
+          selection.saving != null ||
+          selection.sharing != null) {
+        selection.closeAction();
       } else {
         _selection = null;
       }
@@ -1742,7 +1781,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       isVisible: _isDestinationVisible,
       now: widget.now,
     );
+    final saving = selection?.saving;
     final choosing = selection != null && selection.choosing;
+    final sharing = selection?.sharing;
+    final covered = choosing || saving != null || sharing != null;
     // A system Back closes a photo beside the grid first.
     final ownsBack =
         _onScreen &&
@@ -1756,7 +1798,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       },
       child: Column(
         children: [
-          if (selection == null)
+          if (selection == null || saving != null || sharing != null)
             const SizedBox.shrink()
           else
             _selectionBar(selection),
@@ -1766,9 +1808,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               children: [
                 // The list stays, and with it the person's place.
                 ExcludeFocus(
-                  excluding: choosing,
-                  child: Offstage(offstage: choosing, child: grid),
+                  excluding: covered,
+                  child: Offstage(offstage: covered, child: grid),
                 ),
+                if (saving != null && selection != null)
+                  _saveSelection(selection, saving, session, generation),
+                if (sharing != null && selection != null)
+                  _shareSelection(selection, sharing, session, generation),
                 if (choosing)
                   SingleChildScrollView(
                     key: ObjectKey(selection),
@@ -1824,6 +1870,48 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 : () => setState(() => selection.choosing = _canAdd(selection)),
             child: const Text('Add to album'),
           ),
+          if (widget.sendCopy != null)
+            TextButton(
+              onPressed: !_canAdd(selection) || count > photosShareMaxItems
+                  ? null
+                  : () {
+                      if (_onScreen &&
+                          identical(_selection, selection) &&
+                          _canAdd(selection)) {
+                        setState(
+                          () => selection.sharing = [
+                            for (final MapEntry(:key, :value)
+                                in selection.photos.entries)
+                              PhotosSendItem(
+                                assetId: key,
+                                video: value.item.kind == 'video',
+                              ),
+                          ],
+                        );
+                      }
+                    },
+              child: const Text('Share'),
+            ),
+          if (widget.sendCopy != null && count > photosShareMaxItems)
+            const Text(photosShareTooMany),
+          if (widget.sendCopy?.archiveDialog != null && count >= 2)
+            TextButton(
+              onPressed: !_canAdd(selection)
+                  ? null
+                  : () {
+                      if (_onScreen &&
+                          identical(_selection, selection) &&
+                          _canAdd(selection) &&
+                          selection.photos.length >= 2) {
+                        setState(
+                          () => selection.saving = List.unmodifiable(
+                            selection.photos.keys,
+                          ),
+                        );
+                      }
+                    },
+              child: Text(archiveAction(widget.sendCopy!.archiveDialog!)),
+            ),
           ..._unreadSelection(selection),
         ],
         // Announced on each attempt, which a live region would not do.
@@ -1871,6 +1959,92 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         child: const Text('Retry'),
       ),
     ];
+  }
+
+  Widget _saveSelection(
+    _Selection selection,
+    List<String> ids,
+    AccountSession session,
+    int generation,
+  ) {
+    final dialog = widget.sendCopy?.archiveDialog;
+    if (dialog == null) return const SizedBox.shrink();
+    final refresh = _loader.refreshGeneration();
+    bool current() =>
+        _isCurrentSession() &&
+        _onScreen &&
+        identical(session, widget.session) &&
+        generation == _loadGeneration &&
+        identical(_selection, selection) &&
+        identical(selection.saving, ids) &&
+        refresh == _loader.refreshGeneration() &&
+        _indexAccepted;
+    // Keep the per-chunk guard constant time. Check every item before planning
+    // and again before handing over the completed file.
+    bool accepted() =>
+        current() &&
+        _canAdd(selection) &&
+        listEquals(ids, selection.photos.keys.toList());
+    return PhotosArchiveSave(
+      title: '${ids.length} selected',
+      assets: ids,
+      dialog: dialog,
+      isCurrent: accepted,
+      close: _closeSelection,
+      fills: true,
+      client: OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget
+            .createPreviewClient!(session: session, isCurrent: current)
+            .httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {
+          if (current()) _clearForSessionLoss();
+        },
+      ),
+    );
+  }
+
+  Widget _shareSelection(
+    _Selection selection,
+    List<PhotosSendItem> items,
+    AccountSession session,
+    int generation,
+  ) {
+    final service = widget.sendCopy;
+    if (service == null) return const SizedBox.shrink();
+    bool current() =>
+        _isCurrentSession() &&
+        _onScreen &&
+        identical(session, widget.session) &&
+        generation == _loadGeneration &&
+        identical(_selection, selection) &&
+        identical(selection.sharing, items);
+    return PhotosShareSeveralPanel(
+      items: items,
+      service: service,
+      isCurrent: current,
+      close: (keep) {
+        if (!identical(_selection, selection)) return;
+        setState(() {
+          selection.sharing = null;
+          selection.photos.removeWhere((id, _) => !keep.contains(id));
+          if (keep.isEmpty) _selection = null;
+        });
+        _keepMonths();
+      },
+      fills: true,
+      client: OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget
+            .createPreviewClient!(session: session, isCurrent: current)
+            .httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {
+          if (current()) _clearForSessionLoss();
+        },
+      ),
+    );
   }
 
   final _pickerBack = AlbumInnerBack();
@@ -1935,6 +2109,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           onOpenBackup: widget.onOpenBackup,
         ),
       );
+      if (_filter != PhotosLibraryFilter.all) {
+        content = _scrollableStatus(
+          StubeEmptyState(title: _filter.emptyTitle, icon: 'photos'),
+        );
+      }
     } else {
       final months = _timelineMonths();
       if (months.isEmpty) {
@@ -1943,7 +2122,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         );
       } else {
         _monthsShown = _indexAccepted;
-        listShown = _selection?.choosing != true;
+        listShown =
+            _selection?.choosing != true &&
+            _selection?.saving == null &&
+            _selection?.sharing == null;
         // The scope wraps the list only; the status, Retry and the
         // reauthentication notice stay outside it, so they can always take
         // focus.
@@ -1967,6 +2149,24 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         child: _withOfflineBanner(content),
       ),
     );
+    final filter = widget.filter;
+    final body =
+        filter == null ||
+            !_isCurrentSession() ||
+            _reauthenticationRequired ||
+            (_status != null && _filter == PhotosLibraryFilter.all)
+        ? library
+        : Column(
+            children: [
+              PhotosLibraryFilterChips(
+                selected: filter.value,
+                onSelected: _selection == null
+                    ? (chosen) => filter.value = chosen
+                    : null,
+              ),
+              Expanded(child: library),
+            ],
+          );
     final still = _stillBeside;
     return _WidthReader(
       onWidth: _onWidth,
@@ -1980,7 +2180,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: library),
+            Expanded(child: body),
             if (still != null && still.waiting)
               Offstage(
                 child: SizedBox(
@@ -2107,6 +2307,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         isCurrent: current,
         ownershipChanges: _previewOwnership,
         createClient: createClient,
+        copies: widget.sendCopy,
         onReauthenticationRequired: () {
           unawaited(
             _handleThumbnailReauthentication(_loader, session, _loadGeneration),

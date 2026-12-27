@@ -21,6 +21,7 @@ use stube_sdk::{
         PartialSchema as _,
         openapi::{
             Components, Content, Ref, Required, Response as ApiResponse,
+            header::Header,
             path::{OperationBuilder, Parameter, ParameterIn},
             request_body::RequestBody,
             schema::{ObjectBuilder, Schema, Type},
@@ -31,6 +32,7 @@ use stube_sdk::{
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+const COLLECTION: &str = "/events";
 const PATH: &str = "/events/{id}";
 
 #[derive(Deserialize, ToSchema)]
@@ -82,6 +84,38 @@ async fn save(
     Ok(CalendarRevision {
         etag: format!("\"{tag}\""),
     })
+}
+
+#[derive(Serialize, ToSchema)]
+struct CalendarListing {
+    ids: Vec<String>,
+}
+
+async fn listing(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+) -> Result<CalendarListing, Problem> {
+    let mut store = Store::open(ctx, principal, false).await?;
+    let ids =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM events WHERE household_id=$1 ORDER BY id")
+            .bind(store.tx.household().uuid())
+            .fetch_all(store.tx.conn())
+            .await
+            .map_err(super::database_error)?;
+    store.commit().await?;
+    Ok(CalendarListing {
+        ids: ids
+            .into_iter()
+            .map(|id| format!("stube:calendar:event:{id}"))
+            .collect(),
+    })
+}
+
+async fn list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+) -> Result<Json<CalendarListing>, Problem> {
+    listing(&ctx, &p).await.map(Json)
 }
 
 async fn export(
@@ -144,7 +178,7 @@ async fn import(
     Ok(response)
 }
 
-pub(super) fn routes() -> [RouteSpec; 2] {
+pub(super) fn routes() -> [RouteSpec; 3] {
     let mut schemas = Components::new();
     schemas
         .schemas
@@ -155,6 +189,9 @@ pub(super) fn routes() -> [RouteSpec; 2] {
     schemas
         .schemas
         .insert("CalendarImport".into(), CalendarImport::schema());
+    schemas
+        .schemas
+        .insert("CalendarListing".into(), CalendarListing::schema());
     let parameter = |name, location, required| {
         Parameter::builder()
             .name(name)
@@ -165,17 +202,28 @@ pub(super) fn routes() -> [RouteSpec; 2] {
             )))
             .build()
     };
-    let op = |name, schema| {
-        let mut response = ApiResponse::new("The quoted ETag identifies this revision");
+    let operation = |name, schema, description, etag_header: bool| {
+        let mut response = ApiResponse::new(description);
         response.content.insert(
             "application/json".into(),
             Content::new(Some(Ref::from_schema_name(schema))).into(),
         );
+        if etag_header {
+            response.headers.insert(
+                "ETag".into(),
+                Header::new(ObjectBuilder::new().schema_type(Type::String)).into(),
+            );
+        }
         OperationBuilder::new()
             .operation_id(Some(name))
             .tag("calendar")
-            .parameter(parameter("id", ParameterIn::Path, Required::True))
             .response("200", response)
+    };
+    let mut id = parameter("id", ParameterIn::Path, Required::True);
+    id.description = Some("The event's UUIDv7, the last part of its global ID".into());
+    let op = |name, schema, etag_header| {
+        let description = "The quoted ETag identifies this revision";
+        operation(name, schema, description, etag_header).parameter(id.clone())
     };
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
@@ -187,9 +235,23 @@ pub(super) fn routes() -> [RouteSpec; 2] {
         RouteSpec::new(
             1,
             Method::GET,
+            COLLECTION,
+            get(list),
+            operation(
+                "listCalendarEvents",
+                "CalendarListing",
+                "Shared event identifiers",
+                false,
+            )
+            .build(),
+        )
+        .with_components(schemas.clone()),
+        RouteSpec::new(
+            1,
+            Method::GET,
             PATH,
             get(export),
-            op("getCalendarEvent", "CalendarEvent").build(),
+            op("getCalendarEvent", "CalendarEvent", false).build(),
         )
         .with_components(schemas.clone()),
         RouteSpec::new(
@@ -197,7 +259,7 @@ pub(super) fn routes() -> [RouteSpec; 2] {
             Method::PUT,
             PATH,
             put(import),
-            op("putCalendarEvent", "CalendarRevision")
+            op("putCalendarEvent", "CalendarRevision", true)
                 .parameter(parameter("If-Match", ParameterIn::Header, Required::False))
                 .request_body(Some(body))
                 .build(),
@@ -211,7 +273,7 @@ pub(super) fn routes() -> [RouteSpec; 2] {
     ]
 }
 
-pub(super) fn tools() -> Result<[ToolSpec; 2], stube_sdk::mcp::IncompleteTool> {
+pub(super) fn tools() -> Result<[ToolSpec; 3], stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let read = ToolSpec::builder(
         "get_event",
@@ -233,7 +295,18 @@ pub(super) fn tools() -> Result<[ToolSpec; 2], stube_sdk::mcp::IncompleteTool> {
 .output_trust(OutputTrust::Trusted)
  .annotations(ToolAnnotations::new(false,true,true,false)).transactional_replay()
 .rest_counterpart("PUT",PATH).build()?;
-    Ok([read, write])
+    let list = ToolSpec::builder(
+        "list_events",
+        "List household events",
+        "Find shared series IDs for calendar_get_event.",
+    )
+    .input_schema(json!({"type":"object","properties":{},"additionalProperties":false}))
+    .output_schema(json!(CalendarListing::schema()))
+    .output_trust(OutputTrust::Trusted)
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .rest_counterpart("GET", COLLECTION)
+    .build()?;
+    Ok([read, write, list])
 }
 
 impl Calendar {
@@ -248,6 +321,9 @@ impl Calendar {
                 .0
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+            if action == "list_events" {
+                return Ok(json!(listing(ctx, call.principal()).await?));
+            }
             let mut store = Store::open(ctx, call.principal(), action == "put_event").await?;
             let id = args["id"]
                 .as_str()

@@ -2,6 +2,8 @@ import { defineConfig } from "vite";
 import { stube } from "@stube/vite-plugin";
 
 export default defineConfig({
+  // The server counts all emitted files, including lazy ZIP chunks and the OCR worker.
+  build: { rolldownOptions: { output: { minify: true } } },
   plugins: [
     stube({
       id: "files",

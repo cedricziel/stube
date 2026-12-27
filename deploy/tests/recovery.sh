@@ -74,6 +74,14 @@ pg_restore --list "$set_path/database.dump" >toc
 grep -q 'TABLE DATA core blobs' toc
 grep -q 'TABLE DATA m_files ' toc
 grep -q 'TABLE DATA m_photos ' toc
+# A server with trigram support carries its near-title index in the dump.
+grep -q 'INDEX core search_documents_title_trgm' toc
+# A backup from before the near-title index, with no extension in its database; it is
+# verified with the other sets below.
+psql -v ON_ERROR_STOP=1 -c "DROP EXTENSION pg_trgm CASCADE"
+old_set=$("$bin" backup create --with-blobs)
+! pg_restore --list "$old_set/database.dump" | grep -q search_documents_title_trgm
+psql -v ON_ERROR_STOP=1 -c "SET search_path = core, public" -c "SELECT core.search_ensure_trigram()"
 mv data/blobs/v1/README.txt readme
 ln -s "$work/reader/db/backup.url" data/blobs/v1/README.txt
 sets=$(ls offsite/manual)
@@ -89,6 +97,19 @@ reject() {
     "$@" || status=$?
     test "$status" = "$expected"
 }
+trigram_index() { psql -Atc "SELECT count(*) FROM pg_indexes WHERE indexname = 'search_documents_title_trgm'"; }
+trigram_extension() { psql -Atc "SELECT count(*) FROM pg_extension WHERE extname = 'pg_trgm'"; }
+# A successful dump process can still produce an unreadable archive.
+last_good() { psql -Atc "SELECT last_success_at FROM core.backup_status"; }
+good=$(last_good)
+test -n "$good"
+mkdir broken
+printf '#!/bin/sh\nprintf invalid\n' >broken/pg_dump
+chmod 700 broken/pg_dump
+PATH="$work/broken:$PATH" reject 3 "$bin" backup create --with-blobs
+test "$(ls offsite/manual)" = "$sets"
+test "$(last_good)" = "$good"
+test "$(psql -Atc 'SELECT last_outcome FROM core.backup_status')" = failed
 # A set from a newer server: its database records a migration this one does not have.
 psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.schema_migrations(source,version,name,checksum)
     VALUES ('core/db',999,'from_a_newer_server',sha256(''::bytea))"
@@ -104,18 +125,32 @@ printf X >>"$set_path/database.dump"
 reject 3 "$bin" backup verify "$set_path" 2>error
 grep -q 'database.dump' error
 mv good.dump "$set_path/database.dump"
+touch offsite/.stube-backup
+good=$(last_good)
+pg_ctl -D "$work/db" -m fast stop
+reject 1 "$bin" backup schedule --once 2>unrecorded
+grep -q 'could not record' unrecorded
+grep -q 'database operation failed' unrecorded
+pg_ctl -D "$work/db" -o "-h 127.0.0.1 -k $work -p $PGPORT" -l "$work/log" start
+test "$(last_good)" = "$good"
+test "$(psql -Atc 'SELECT last_outcome FROM core.backup_status')" = ok
+rm offsite/.stube-backup
 reject 1 "$bin" backup schedule --once 2>failure
 grep -q 'reconnect' failure
 touch offsite/.stube-backup
 "$bin" backup schedule --once
 set_path=$(realpath offsite/scheduled/*)
 test -f "$set_path/manifest.json"
+# The backup login records how a run went, through its one function.
+recorded() { psql -Atc "SELECT last_outcome, last_success_at IS NOT NULL FROM core.backup_status"; }
+test "$(recorded)" = 'ok|t'
 "$bin" backup schedule --once
 test "$(find offsite/scheduled -name manifest.json | wc -l)" = 1
 mv offsite disconnected
 mkdir offsite
 reject 1 "$bin" backup schedule --once
 test -z "$(ls -A offsite)"
+test "$(recorded)" = 'failed|t'
 rmdir offsite
 mv disconnected offsite
 export STUBE_OPS__SECRETS_DIR="$work/keys/db"
@@ -143,6 +178,8 @@ chmod +x check-client/pg_restore
 original_path=$PATH
 export PATH="$PWD/check-client:$PATH"
 "$bin" backup verify "$set_path" --deep
+test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
+"$bin" backup verify "$old_set" --deep
 test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
 cp "$set_path/manifest.json" good.json
 python3 - "$set_path/manifest.json" <<'PY'
@@ -191,11 +228,38 @@ restore --key-file offline.key
 test "$(stat -c %a keys/master.key)" = 600
 cmp offline.key keys/master.key
 test -f "data/blobs/v1/$house/af/13/$hash"
+# The restored record was of the old server, so it is gone, and the grant is back.
+test "$(psql -Atc "SELECT count(*) FROM core.backup_status")" = 0
+grants="SELECT has_function_privilege('stube_backup', f, 'EXECUTE'),
+    has_function_privilege('public', f, 'EXECUTE')
+    FROM (VALUES ('core.record_backup_outcome(text)')) AS v(f)"
+test "$(psql -Atc "$grants")" = 't|f'
 # The same command again, as after a try that got as far as writing the key.
 reject 2 restore --key-file offline.key 2>error
 grep -q 'already holds data' error
 cmp offline.key keys/master.key
+# The restore leaves the near-title index out and needs no extension; the next start builds both.
+test "$(trigram_index)" = 0
+test "$(trigram_extension)" = 0
 start
 python3 "$household" "$addr" restored
 test ! -f data/setup-token
+test "$(trigram_index)" = 1
+test "$(trigram_extension)" = 1
+# Where the extension cannot be created, the server still starts and finds titles by their words.
+kill "$pid"; wait "$pid"; pid=
+psql -v ON_ERROR_STOP=1 -c "DROP EXTENSION pg_trgm CASCADE" \
+    -c "CREATE FUNCTION public.deny_extension() RETURNS event_trigger LANGUAGE plpgsql AS \$\$
+        BEGIN RAISE EXCEPTION 'extensions are not allowed here' USING ERRCODE = 'insufficient_privilege'; END \$\$" \
+    -c "CREATE EVENT TRIGGER deny_extension ON ddl_command_start WHEN TAG IN ('CREATE EXTENSION')
+        EXECUTE FUNCTION public.deny_extension()"
+start
+test "$(trigram_index)" = 0
+test "$(trigram_extension)" = 0
+grep -q 'near-title search is off' server.log
+# Once the extension is allowed again the next start brings near titles back by itself.
+kill "$pid"; wait "$pid"; pid=
+psql -v ON_ERROR_STOP=1 -c "DROP EVENT TRIGGER deny_extension"
+start
+test "$(trigram_index)" = 1
 echo 'clean replacement ready'

@@ -45,11 +45,12 @@ stube-music = { workspace = true, optional = true }
 stube-tasks = { workspace = true, optional = true }
 stube-photos = { workspace = true, optional = true }
 stube-search.workspace = true
+stube-thumbnails.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-web.workspace = true
 thiserror = { workspace = true }
 time = { workspace = true, features = ["macros"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "fs"] }
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["catch-panic", "trace"] }
 tracing = { workspace = true }
@@ -60,8 +61,10 @@ utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [features]
-default = ["files", "music", "photos", "tasks"]
+default = ["calendar", "contacts", "files", "music", "photos", "tasks"]
+# The Calendar module (household-calendar design).
 calendar = ["dep:stube-calendar"]
+# The Contacts module (shared-address-book design).
 contacts = ["dep:stube-contacts"]
 # The Files module (files design D1).
 files = ["dep:stube-files"]
@@ -88,6 +91,7 @@ opentelemetry-proto = { workspace = true, default-features = false, features = [
 opentelemetry_sdk = { workspace = true, default-features = false, features = ["trace", "testing"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity = { workspace = true, features = ["testing"] }
+stube-image-size.workspace = true
 stube-testkit = { workspace = true }
 tempfile = { workspace = true }
 time = { workspace = true }

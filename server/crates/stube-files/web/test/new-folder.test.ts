@@ -49,11 +49,14 @@ function open(create: (request: Request) => Promise<Response>) {
   return { el, ctx };
 }
 
+const newFolderButton = (el: HTMLElement): HTMLElement | undefined =>
+  [...el.querySelectorAll<HTMLElement>(".bar button")].find(
+    (candidate) => candidate.textContent.trim() === "New folder",
+  );
+
 async function name(el: HTMLElement, value: string): Promise<HTMLElement> {
   const button = await waitFor(() => {
-    const found = el.querySelector<HTMLElement>(
-      'button[aria-label="New folder"]',
-    );
+    const found = newFolderButton(el);
     if (!found) throw new Error("no New folder button");
     return found;
   });
@@ -153,9 +156,7 @@ describe("New folder", () => {
     );
     if (!cancel) throw new Error("no Cancel button");
     fireEvent.click(cancel);
-    const button = el.querySelector<HTMLElement>(
-      'button[aria-label="New folder"]',
-    );
+    const button = newFolderButton(el);
     if (!button) throw new Error("no New folder button");
     fireEvent.click(button);
     await waitFor(() => {

@@ -61,6 +61,7 @@ impl Spy {
                 scopes: vec!["files:read".to_owned()],
                 access: ToolAccess::See,
                 outside: false,
+                always_confirm: false,
             },
             ConsentTool {
                 name: WRITE_TOOL.to_owned(),
@@ -68,6 +69,7 @@ impl Spy {
                 scopes: vec!["files:write".to_owned()],
                 access: ToolAccess::Delete,
                 outside: false,
+                always_confirm: false,
             },
         ];
         let spy = Arc::new(Self {

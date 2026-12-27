@@ -71,7 +71,7 @@ Requires: blob-storage group 6 ("Blob read endpoint and trait read").
 
 - [x] 9.1 Implement `GET/HEAD /files/{id}/content` for managed files with ranges, `If-Range`, `If-None-Match`, `If-Match`; prove with `range_resume_returns_206_with_content_range`, `if_range_with_old_etag_returns_full_200` and `range_beyond_size_is_416`
 - [x] 9.2 Implement the content safety headers and the inline allow list; prove with `html_is_always_attachment_with_sandbox_csp`, `jpeg_inline_has_nosniff_and_filename_star` and `download_of_invisible_file_is_not_found`
-- [x] 9.3 Implement the streamed ZIP archive with per-entry `view` filtering; prove with `archive_omits_invisible_subfolder`, `archive_uses_zip64_for_large_entries`, `archive_of_invisible_folder_is_not_found`, `streamed_zip64_descriptor_contains_actual_eight_byte_sizes`, `archive_preserves_utf8_and_percent_in_managed_names`, `archive_report_avoids_existing_managed_name`, `binary_response_generates_streamed_bytes_method`, `get_stream_returns_binary_bytes_without_json_decoding` and `retry_after_dropped_response_stream_reuses_key`
+- [x] 9.3 Implement the streamed ZIP archive with per-entry `view` filtering; prove with `archive_omits_invisible_subfolder`, `archive_sizes_follow_the_blob_not_the_catalogue`, `archive_of_invisible_folder_is_not_found`, `a_streamed_entry_is_described_the_same_in_every_place`, `archive_preserves_utf8_and_percent_in_managed_names`, `archive_report_avoids_existing_managed_name`, `binary_response_generates_streamed_bytes_method`, `get_stream_returns_binary_bytes_without_json_decoding` and `retry_after_dropped_response_stream_reuses_key`
 - [x] 9.4 Register the managed `files/file` content source for cross-module readers, including queue-only workers. Preserve the content timestamp across metadata edits and advance it on byte changes. Prove with `managed_content_reads_the_authorized_revision` and `media_worker_reads_source_without_a_files_queue`. Extend it to external files in 24.3.
 
 ## 10. Rename, move and copy
@@ -131,6 +131,7 @@ Requires: core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"),
 - [x] 16.1 Contribute `ObjectResolver`s for file, folder and mount; prove with `resolve_pdf_returns_title_mime_and_deep_link`, `resolve_trashed_node_is_not_found` and `resolve_invisible_file_is_not_found`
 - [ ] 16.2 Contribute `ClientSurface` and `SettingsSchema`; prove with `household_modules_listing_contains_files_surface` and `retention_zero_is_validation_error`
 - [ ] 16.3 On hold, do not build: see `photos-family-albums` design, "Decisions of 2026-12-23". Implement the `files.member-removed` subscriber (home hand-over, WebDAV locks); prove with `departed_members_home_goes_to_household_owner`, `departed_member_cannot_reach_former_home` and `other_members_do_not_see_handed_over_home`
+- [x] 16.4 Put the visible folder path in the resolver subtitle, as D17 says, with one ancestor query and one permission check for all IDs; prove with `an_own_file_three_folders_deep_shows_its_whole_path`, `in_a_shared_folder_no_name_above_the_share_shows`, `a_single_shared_file_has_no_subtitle`, `a_group_space_is_named_only_to_who_may_view_its_root`, `a_mount_and_its_files_show_no_name_above_a_share`, `hits_resolved_together_keep_their_own_paths` and `a_file_below_a_trashed_folder_does_not_resolve`
 
 ## 17. Export and purge
 
@@ -140,12 +141,15 @@ Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"
 - [ ] 17.2 Prove the default purge with `module_purge_deletes_all_files_rows_of_household` and `module_purge_leaves_mount_directory_untouched`
 - [ ] 17.3 Amend identity's household hard-delete job (D20, F34): before deleting the `core.households` row, run every compiled-in module's `PurgeHook` or default purge in host-minted `HouseholdTx`s for that household, in batches, and delete the row only when every module schema is empty for it; prove with `hard_delete_removes_files_rows_before_household_row`, `hard_delete_resumes_module_purge_after_crash` and `hard_delete_leaves_other_households_rows`
 
-## 18. MCP read tools and resource
+## 18. MCP read tools
 
-Requires: mcp-host group 5 ("Tool pipeline"), mcp-host group 6 ("Core tools and parity harness"), mcp-host group 11 ("Resources and prompts").
+Requires: files group 9 ("Downloads and archives"), mcp-host group 5 ("Tool pipeline"), mcp-host group 6 ("Core tools and parity harness").
 
-- [ ] 18.1 Add `files_list_spaces`, `files_list`, `files_stat`, `files_search` and `files_list_trash` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`
-- [ ] 18.2 Add `files_read` (text, base64, 1 MiB limit) and the `files/file` `ResourceSpec` (4 MiB); prove with `files_read_text_matches_rest_download`, `files_read_over_limit_is_payload_too_large` and `resource_read_without_view_is_invalid_params_not_found`
+18.2 can land independently of export and purge (17) and the other tools. The managed download and its view check shipped in 9.1–2. The catalog, approval snapshot, provenance and parity fixture shipped in mcp-host 5–6. See `private_copy_listing_matches_rest_and_mcp` for the existing `files_list` proof. Resource dispatch is a separate dependency for 18.3 only.
+
+- [ ] 18.1 Add `files_list_spaces`, `files_stat`, `files_search` and `files_list_trash` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`. `files_list_spaces` carries each shared space's `audience` as `GET /spaces` does; the tool does not exist yet
+- [x] 18.2 Add `files_read` (text, base64, 1 MiB limit); prove with `files_read_text_matches_rest_download` and `files_read_over_limit_is_payload_too_large`
+- [x] 18.3 Requires the registered module read dispatch in mcp-host 11.1. Add the `files/file` `ResourceSpec` (4 MiB); prove with `resource_read_without_view_is_invalid_params_not_found` and `resource_read_matches_rest_download`
 
 ## 19. MCP mutating tools
 
@@ -344,3 +348,13 @@ Requires: files group 22 ("WebDAV write methods").
 
 - [x] 42.1 Let a `PUT` carry up to `blobs.max_upload_size` without the request time limit, keeping the XML cap and the time limit for other methods. Prove with `a_put_larger_than_the_default_body_limit_is_stored`, `a_put_over_the_upload_limit_is_413_and_stores_nothing`, `an_oversized_xml_body_is_413` and `a_put_that_is_cut_off_leaves_the_old_file`.
 - [x] 42.2 End a `PUT` that receives no byte for 60 seconds or outlives `blobs.upload_expiry` with 408, releasing its staged file and reservation. Module contract 1.18 adds `Blobs::upload_expiry`. Prove with `a_put_that_stalls_ends_frees_its_reservation_and_keeps_the_old_file`, `a_silent_body_ends_after_the_idle_limit`, `a_slow_but_steady_body_outlasts_the_request_time_limit` and `a_body_that_never_stops_ends_at_the_total_limit`.
+
+## 43. Free space over WebDAV
+
+- [x] 43.1 Answer `quota-available-bytes` and `quota-used-bytes` for collections from `Blobs::space` (module contract 1.19); prove with `stube-files` `tests/dav.rs::collections_answer_the_quota_properties_when_asked` and `stube-blobs` `tests/storage.rs::a_member_is_told_nothing_that_depends_on_what_others_hold` and `only_a_manager_is_told_the_free_disk_to_the_byte`, and `tests/dav.rs::an_external_mount_answers_no_quota_properties`, `a_failing_space_lookup_leaves_the_listing`, `space_is_looked_up_only_for_a_listed_managed_collection` and `a_stored_property_cannot_stand_in_for_a_quota_figure`
+
+## 44. Download a folder without holding it in the page
+
+Requires: files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
+
+- [x] 44.1 Hand a folder's ZIP to the browser's own download after asking the route whether it would be refused, and keep the in-page read for link windows; prove with `folder_zip_goes_to_the_browsers_own_download`, `refused_folder_zip_%s_is_said_in_the_page_and_starts_nothing` and the `link-mode.test.ts` case that downloads from a link

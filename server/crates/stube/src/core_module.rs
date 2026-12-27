@@ -31,6 +31,7 @@ pub(crate) struct CoreTools {
     identity: stube_identity::api::ApiHandle,
     objects: crate::objects::ApiHandle,
     search: stube_search::ApiHandle,
+    instance: crate::household_jobs::InstanceApiHandle,
     activity_public_url: String,
 }
 
@@ -47,6 +48,7 @@ impl CoreTools {
         identity: stube_identity::api::ApiHandle,
         objects: crate::objects::ApiHandle,
         search: stube_search::ApiHandle,
+        instance: crate::household_jobs::InstanceApiHandle,
         activity_public_url: String,
     ) -> Self {
         Self {
@@ -55,8 +57,32 @@ impl CoreTools {
             identity,
             objects,
             search,
+            instance,
             activity_public_url,
         }
+    }
+
+    fn context(&self) -> Result<&stube_sdk::ModuleCtx, Problem> {
+        self.context
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
+    async fn file_shares(
+        &self,
+        principal: &stube_sdk::Principal,
+        args: &Value,
+    ) -> Result<Value, Problem> {
+        let page = self
+            .authz
+            .file_shares(
+                self.context()?,
+                principal,
+                args["object"].as_str().unwrap_or_default(),
+                args["cursor"].as_str().map(str::to_owned),
+            )
+            .await?;
+        serde_json::to_value(page).map_err(|error| Problem::internal(&error))
     }
 
     async fn my_links(
@@ -64,10 +90,7 @@ impl CoreTools {
         principal: &stube_sdk::Principal,
         args: &Value,
     ) -> Result<Value, Problem> {
-        let context = self
-            .context
-            .get()
-            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let context = self.context()?;
         let cursor = args
             .get("cursor")
             .and_then(Value::as_str)
@@ -81,6 +104,62 @@ impl CoreTools {
         serde_json::to_value(page).map_err(|error| Problem::internal(&error))
     }
 
+    async fn share(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
+        let request = serde_json::from_value(args).map_err(|_| {
+            Problem::validation([FieldError::new("", "expected a Files account grant")])
+        })?;
+        let replay = ctx
+            .replay()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let item = self
+            .authz
+            .share(self.context()?, ctx.principal(), &request, replay)
+            .await?;
+        serde_json::to_value(item).map_err(|error| Problem::internal(&error))
+    }
+
+    async fn update_share(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
+        let request = serde_json::from_value(args).map_err(|_| {
+            Problem::validation([FieldError::new("", "expected a Files account role change")])
+        })?;
+        let replay = ctx
+            .replay()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let item = self
+            .authz
+            .update_share(self.context()?, ctx.principal(), &request, replay)
+            .await?;
+        serde_json::to_value(item).map_err(|error| Problem::internal(&error))
+    }
+
+    async fn unshare(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
+        let grant = serde_json::from_value(args).map_err(|_| {
+            Problem::validation([FieldError::new("", "expected a direct Files grant")])
+        })?;
+        let replay = ctx
+            .replay()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        self.authz
+            .unshare(self.context()?, ctx.principal(), &grant, replay)
+            .await
+    }
+
+    async fn revoke_link(&self, ctx: &dyn ToolCallCtx, args: &Value) -> Result<Value, Problem> {
+        let context = self
+            .context
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let id = args["id"]
+            .as_str()
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let replay = ctx
+            .replay()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        self.authz
+            .revoke_share_link(context, ctx.principal(), id, replay)
+            .await
+    }
+
     /// Answers one core tool call.
     fn call<'a>(
         &'a self,
@@ -91,8 +170,22 @@ impl CoreTools {
         Box::pin(async move {
             let principal = ctx.principal();
             match action {
+                stube_mcp::core_tools::BACKUP_STATUS => {
+                    let report = crate::system::report(
+                        &self.instance,
+                        principal,
+                        stube_sdk::PrincipalKind::Agent,
+                    )
+                    .await?;
+                    serde_json::to_value(report).map_err(|error| Problem::internal(&error))
+                }
                 stube_mcp::core_tools::WHOAMI => self.identity.session(principal),
                 stube_mcp::core_tools::LIST_HOUSEHOLDS => self.identity.households(principal).await,
+                stube_mcp::core_tools::LIST_HOUSEHOLD_MEMBERS => {
+                    self.identity
+                        .household_members(self.context()?, principal)
+                        .await
+                }
                 stube_mcp::core_tools::RESOLVE => {
                     let ids: Vec<String> = args
                         .get("ids")
@@ -148,7 +241,12 @@ impl CoreTools {
                     serde_json::to_value(crate::objects::ResolveResult { items, not_found })
                         .map_err(|error| Problem::internal(&error))
                 }
+                stube_mcp::core_tools::SHARE => self.share(ctx, args).await,
+                stube_mcp::core_tools::UPDATE_SHARE => self.update_share(ctx, args).await,
+                stube_mcp::core_tools::UNSHARE => self.unshare(ctx, args).await,
+                stube_mcp::core_tools::LIST_SHARES => self.file_shares(principal, &args).await,
                 stube_mcp::core_tools::LIST_MY_LINKS => self.my_links(principal, &args).await,
+                stube_mcp::core_tools::REVOKE_SHARE_LINK => self.revoke_link(ctx, &args).await,
                 stube_mcp::core_tools::SEARCH => {
                     let query = crate::search::parse_json(args)?;
                     let response =
@@ -219,6 +317,7 @@ impl Module for CoreModule {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Mcp,
+                Capability::Scratch,
             ])
     }
 

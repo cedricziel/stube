@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { members } from "../admin/fixtures.ts";
 import { axeViolations } from "../axe.ts";
 import { ACCOUNT, json, me, openSettings, problem } from "./fixtures.ts";
 
@@ -42,6 +43,46 @@ async function leave(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Settings: households", () => {
+  it.each(["member", "owner"] as const)(
+    "current_roster_rechecks_access as %s",
+    async (role) => {
+      const user = userEvent.setup();
+      let allowed = true;
+      const { el } = openSettings({
+        route: "/households",
+        session: { role },
+        api: {
+          ...api,
+          "GET /api/v1/household/members": () =>
+            allowed
+              ? json(members)
+              : problem(403, "urn:stube:problem:forbidden", "Access denied"),
+        },
+      });
+      const open = await screen.findByRole("button", {
+        name: "Members of Lovelace",
+      });
+      expect(
+        screen.queryByRole("button", { name: "Members of Chess club" }),
+      ).toBeNull();
+      await user.click(open);
+      const dialog = within(
+        screen.getByRole("dialog", { name: "Members of Lovelace" }),
+      );
+      expect(await dialog.findByText("Grace Hopper")).toBeTruthy();
+      expect(dialog.getByText("Owner")).toBeTruthy();
+      expect(dialog.queryByText(/grace@example/)).toBeNull();
+      expect(dialog.queryByRole("combobox")).toBeNull();
+      expect(dialog.getAllByRole("button")).toHaveLength(1);
+      expect(await axeViolations(el)).toEqual([]);
+      await user.click(dialog.getByRole("button", { name: "Close" }));
+      allowed = false;
+      await user.click(open);
+      expect(await screen.findByText("Access denied")).toBeTruthy();
+      expect(screen.queryByText("Grace Hopper")).toBeNull();
+    },
+  );
+
   it("lists_households_with_role_and_current", async () => {
     openSettings({ route: "/households", api, account: fakeAccount() });
     const [first, second] = (await list()).getAllByRole("listitem");

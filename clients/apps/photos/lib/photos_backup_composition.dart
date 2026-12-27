@@ -536,8 +536,32 @@ base class PhotosBackup {
       albumsFedByBackup(durable, scope, source: _source);
 
   /// The albums backup fills that are shared, with who sees each.
-  Future<List<SharedPhoneAlbum>> _sharedPhoneAlbums(Directory durable) async {
-    final fed = await filledAlbums(durable);
+  Future<List<SharedPhoneAlbum>> _sharedPhoneAlbums(Directory durable) async =>
+      _sharedAmong(await filledAlbums(durable));
+
+  // The shared albums that filling [chosen] and [shared] adds to those filled now.
+  Future<List<SharedPhoneAlbum>> _newlySharedAlbums(
+    Directory durable,
+    Set<String>? chosen,
+    Set<String> shared,
+  ) async {
+    try {
+      await PhoneAlbumRecord.of(durable).choice();
+    } on PhoneAlbumsUnreadable {
+      // Nothing is filled while it cannot be read.
+      return const [];
+    }
+    final before = await filledAlbums(durable);
+    final after = await albumsFilledWith(
+      durable,
+      source: _source,
+      chosen: chosen,
+      shared: shared,
+    );
+    return _sharedAmong(after.difference(before));
+  }
+
+  Future<List<SharedPhoneAlbum>> _sharedAmong(Set<String> fed) async {
     if (fed.isEmpty) return const [];
     final albums = PhotosAlbumsClient.forSession(
       session,
@@ -608,9 +632,61 @@ base class PhotosBackup {
       return running;
     }
 
+    // Ends a run, writes with [write], and lets schedule and run follow what was written.
+    Future<bool> changed(Future<bool> Function() write) async {
+      requireCurrent();
+      launcher.stopLooking();
+      final running = await endRun();
+      final tidied = await write();
+      final applied = await _control.apply(wanted: wanted);
+      // The run that was going goes on, under the new choice.
+      if (running) await _resume();
+      return tidied && applied.uploadsSettled;
+    }
+
+    // False when something of what was taken out could not be tidied away.
+    Future<bool> chooseAlbums(
+      Set<String>? albums,
+      Set<String> sharedAlbums,
+    ) async {
+      final before = await setup();
+      var tidied = true;
+      if (!setEquals(before.albums, albums) ||
+          !setEquals(before.sharedAlbums ?? const {}, sharedAlbums)) {
+        final copies = StagedCopies(
+          backupStagingDirectory(durable, deviceId),
+          deviceId: deviceId,
+        );
+        tidied = await saveAlbumChoice(
+          durable: durable,
+          scope: scope,
+          albums: albums,
+          sharedAlbums: sharedAlbums,
+          ledger: ledger,
+          assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+          assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
+          discard: (row) async {
+            final blake3 = row.blake3;
+            if (blake3 == null) return;
+            await copies.discard(
+              AssetKey(
+                deviceId: deviceId,
+                localId: row.localId,
+                resource: row.resource,
+              ),
+              blake3,
+            );
+          },
+        );
+      }
+      return tidied;
+    }
+
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
       sharedWith: () => _sharedPhoneAlbums(durable),
+      newlyShared: (chosen, shared) =>
+          _newlySharedAlbums(durable, chosen, shared),
       albums: albums.withUnread(() => ledger.unreadSharedByAlbum(deviceId)),
       read: () async {
         final saved = await setup();
@@ -627,48 +703,18 @@ base class PhotosBackup {
           sharedAlbums: saved.sharedAlbums ?? const {},
           cellular: saved.policy.cellular,
           onlyWhileCharging: saved.policy.onlyWhileCharging,
+          includeVideos: saved.policy.includeVideos,
           off: saved.off,
         );
       },
-      save: (choices) async {
-        requireCurrent();
-        launcher.stopLooking();
-        final running = await endRun();
-        final before = await setup();
-        var tidied = true;
-        if (!setEquals(before.albums, choices.albums) ||
-            !setEquals(before.sharedAlbums ?? const {}, choices.sharedAlbums)) {
-          final copies = StagedCopies(
-            backupStagingDirectory(durable, deviceId),
-            deviceId: deviceId,
-          );
-          tidied = await saveAlbumChoice(
-            durable: durable,
-            scope: scope,
-            albums: choices.albums,
-            sharedAlbums: choices.sharedAlbums,
-            ledger: ledger,
-            assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
-            assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
-            discard: (row) async {
-              final blake3 = row.blake3;
-              if (blake3 == null) return;
-              await copies.discard(
-                AssetKey(
-                  deviceId: deviceId,
-                  localId: row.localId,
-                  resource: row.resource,
-                ),
-                blake3,
-              );
-            },
-          );
-        }
+      save: (choices) => changed(() async {
+        final tidied = await chooseAlbums(choices.albums, choices.sharedAlbums);
         await writeBackupRules(
           durable,
           scope,
           cellular: choices.cellular,
           onlyWhileCharging: choices.onlyWhileCharging,
+          includeVideos: choices.includeVideos,
         );
         // Kept only where it is not what the album choice says by itself.
         final phoneAlbums = choices.phoneAlbums;
@@ -684,12 +730,25 @@ base class PhotosBackup {
             await record.setEnabled(on: phoneAlbums);
           }
         }
-        // The schedule and what the system holds follow the new choice now.
-        final applied = await _control.apply(wanted: wanted);
-        // The run that was going goes on, under the new choice.
-        if (running) await _resume();
-        return tidied && applied.uploadsSettled;
-      },
+        return tidied;
+      }),
+      saveAlbums: (albums, sharedAlbums) =>
+          changed(() => chooseAlbums(albums, sharedAlbums)),
+      saveRules:
+          ({
+            required cellular,
+            required onlyWhileCharging,
+            required includeVideos,
+          }) => changed(() async {
+            await writeBackupRules(
+              durable,
+              scope,
+              cellular: cellular,
+              onlyWhileCharging: onlyWhileCharging,
+              includeVideos: includeVideos,
+            );
+            return true;
+          }),
       turnOff: () async {
         requireCurrent();
         launcher.stopLooking();
@@ -726,6 +785,23 @@ base class PhotosBackup {
       await backUpNow();
     } on Object {
       // The settings are saved; "Back up now" says what keeps a run from starting.
+    }
+  }
+
+  /// What the set-up backup takes of the library; null when the setup cannot be read.
+  Future<PhotosBackupRange?> range() async {
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return null;
+      return PhotosBackupRange(
+        selectedAlbums: setup.albums != null,
+        videosLeftOut: !setup.policy.includeVideos,
+      );
+    } on Object {
+      return null;
     }
   }
 
@@ -1141,6 +1217,12 @@ base class PhotosBackup {
       await Future.any([Future<void>.delayed(_takeOverPoll), calledOff.future]);
     }
   }
+
+  /// The name the account's server gives itself.
+  String get serverName => session.server.info.name.trim();
+
+  /// What the phone's network and power are now.
+  Future<DeviceConditions> conditions() => _conditions();
 
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
   void stop() {

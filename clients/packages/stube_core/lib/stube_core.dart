@@ -3,19 +3,31 @@ library;
 
 export 'package:stube_api/stube_api.dart'
     show
+        BackupAlert,
+        BackupOutcome,
+        BackupReport,
         BlobUploadCompletion,
         HouseholdMember,
+        HouseholdMembers,
+        ShoppingItem,
+        TasksApi,
+        WeeklyChore,
         ModuleItem,
         ModulesPage,
         MyHousehold,
+        PhotosAlbum,
         PhotosAlbumAssetPage,
         PhotosAlbumPage,
         PhotosAlbumSummary,
+        PhotosAlbumTotals,
         PhotosLeftBehindAlbum,
+        PhotosPhoneBackup,
         PhotosTimelineBucketContents,
         PhotosTimelineBucket,
         PhotosTimelineBucketList,
         PhotosTimelineBucketItem,
+        SearchItem,
+        SearchResponse,
         StubeProblem;
 
 export 'src/account_directory.dart';
@@ -23,6 +35,7 @@ export 'src/account_record.dart';
 export 'src/account_session_auth_handler.dart'
     show AccountSessionAuthHandler, sessionRefreshUnavailable;
 export 'src/account_sessions.dart';
+export 'src/backup_health.dart';
 export 'src/canonical_origin.dart';
 export 'src/discovery.dart';
 export 'src/discovery_availability.dart';
@@ -32,9 +45,11 @@ export 'src/files_backup_client.dart';
 export 'src/household_members_client.dart';
 export 'src/household_modules_client.dart';
 export 'src/household_scope.dart';
+export 'src/household_search.dart';
 export 'src/left_behind_albums_client.dart';
 export 'src/lock_file.dart';
 export 'src/my_households_client.dart';
+export 'src/my_sessions_client.dart';
 export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';
 export 'src/owner_album_contents_client.dart';

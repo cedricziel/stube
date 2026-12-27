@@ -49,7 +49,8 @@ it("exports a folder from Details", async () => {
   const app = mount(el, ctx);
   try {
     const ui = within(el);
-    (await ui.findByRole("button", { name: "Details" })).click();
+    (await ui.findByRole("button", { name: "More" })).click();
+    (await ui.findByRole("menuitem", { name: "Details" })).click();
     const opener = await ui.findByRole("button", { name: "Export folder…" });
     opener.focus();
     opener.click();
@@ -122,7 +123,8 @@ it("can retry a blocked destination and stop an active export", async () => {
   const app = mount(el, ctx);
   try {
     const ui = within(el);
-    (await ui.findByRole("button", { name: "Details" })).click();
+    (await ui.findByRole("button", { name: "More" })).click();
+    (await ui.findByRole("menuitem", { name: "Details" })).click();
     const opener = await ui.findByRole("button", { name: "Export folder…" });
     opener.focus();
     opener.click();

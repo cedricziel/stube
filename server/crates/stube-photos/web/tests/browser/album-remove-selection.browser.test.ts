@@ -95,6 +95,20 @@ const named = (name: string): HTMLButtonElement => {
   if (!found) throw new Error(`no ${name} button`);
   return found;
 };
+/** "Remove from album" in the bar; on a phone it is in "More". */
+async function removeAction(): Promise<HTMLElement> {
+  const shown = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="toolbar"] button, [role="menuitem"]')].find(
+      (one) => one.textContent.trim() === "Remove from album" && one.checkVisibility(),
+    );
+  await waitFor(() => {
+    expect(shown() ?? named("More").checkVisibility()).toBeTruthy();
+  });
+  if (!shown()) await userEvent.click(named("More"));
+  const found = shown();
+  if (!found) throw new Error("no Remove from album");
+  return found;
+}
 const noSidewaysScroll = () => {
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 };
@@ -121,7 +135,7 @@ describe.each([
     const bar = document.querySelector('[role="toolbar"][aria-label="Selection"]');
     expect(bar?.textContent).toContain("2 selected");
     noSidewaysScroll();
-    const remove = named("Remove from album");
+    const remove = await removeAction();
     const box = remove.getBoundingClientRect();
     expect(box.left).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(window.innerWidth);
@@ -184,7 +198,7 @@ describe.each([
       expect(picked()).toHaveLength(2);
     });
 
-    await userEvent.click(named("Remove from album"));
+    await userEvent.click(await removeAction());
 
     await waitFor(() => {
       expect(tiles()).toHaveLength(0);

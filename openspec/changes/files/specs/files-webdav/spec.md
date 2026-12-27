@@ -98,6 +98,45 @@ Files SHALL serve WebDAV classes 1 and 2 under `/dav/files/` as a protocol mount
 - **WHEN** a `PROPFIND`, `PROPPATCH` or `LOCK` body exceeds 1 MiB
 - **THEN** the response is 413
 
+### Requirement: Free space over WebDAV
+
+A `PROPFIND` that asks for `DAV:quota-available-bytes` or `DAV:quota-used-bytes` by name SHALL receive them for every collection (RFC 4331). Available SHALL be what the caller can still write: free disk space after the reserve, or what is left of a quota where that is less, within the limits the blob store sets for what a caller is told. `allprop` SHALL NOT include them; files and external mounts SHALL NOT have them.
+
+#### Scenario: Mac network drive
+
+- **WHEN** a client asks for both properties on `/dav/files/`
+- **THEN** it receives the bytes the caller holds and the bytes still writable
+
+#### Scenario: Quota below free disk space
+
+- **WHEN** the caller's account quota has 13 bytes left and the disk has more
+- **THEN** available is 13
+
+#### Scenario: Household quota
+
+- **WHEN** a member without `core/household#manage` asks while the household quota is nearly full
+- **THEN** available does not depend on it
+
+#### Scenario: External mount
+
+- **WHEN** a client asks for them on a folder of an external mount
+- **THEN** that folder has neither property
+
+#### Scenario: Figures unavailable
+
+- **WHEN** the storage figures cannot be read
+- **THEN** the listing is answered without the two properties
+
+#### Scenario: Value stored earlier
+
+- **WHEN** a dead property with one of the two names is stored for a folder
+- **THEN** it is ignored
+
+#### Scenario: Folder the caller cannot see
+
+- **WHEN** a client asks for them on a space the caller cannot view
+- **THEN** the response is 404 and carries no figures
+
 ### Requirement: WebDAV copy and move
 
 `MOVE` and `COPY` SHALL honour `Destination` (same server and mount only, else 502) and `Overwrite` (`F` with an existing target → 412; `T` trashes the target first). A folder `COPY` of more than 10 000 nodes SHALL be refused with 403 before anything is copied.

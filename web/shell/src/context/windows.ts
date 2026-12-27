@@ -10,6 +10,7 @@ import type {
 import { toModulePath, toQualifiedPath } from "@stube/sdk";
 import { createSubscriber } from "svelte/reactivity";
 import type { ManifestModule } from "../boot/types.ts";
+import type { Places } from "../desktop/places.ts";
 import * as wm from "../wm/index.ts";
 import type { Toasts } from "./toasts.ts";
 
@@ -42,6 +43,8 @@ export interface WindowsOptions {
   /** `w_<uuidv7>`. */
   newId(): string;
   readonly toasts: Toasts;
+  /** Where closed windows were, so an app comes back there. */
+  readonly places?: Places | undefined;
 }
 
 type Guard = () => boolean | Promise<boolean>;
@@ -171,6 +174,7 @@ export class Windows {
         multi,
         defaultSize: size(module.bundle?.windows.default_size),
         minSize: size(module.bundle?.windows.min_size),
+        remembered: this.#options.places?.get(module.id),
       },
       this.#options.newId(),
     );
@@ -231,14 +235,33 @@ export class Windows {
       });
     }
     const { area } = this.#desktop;
+    this.#resizeRestore = null;
     const restored = { area, windows };
-    this.#setDesktop(this.#compact ? restored : wm.setArea(restored, area));
+    if (this.#compact) {
+      this.#setDesktop(restored);
+      return;
+    }
+    const shown = wm.contain(restored, area);
+    this.#setDesktop(shown);
+    if (shown.windows.some((w, i) => moved(w, windows[i]))) {
+      // Where they were saved returns once the area holds it again.
+      const extent = geometryExtent(windows);
+      this.#resizeRestore = {
+        area: {
+          width: Math.max(area.width, extent.width),
+          height: Math.max(area.height, extent.height),
+        },
+        windows,
+      };
+    }
   }
 
   /** Applies a viewport resize while retaining the geometry to restore when the area grows. */
   resizeArea(area: wm.Size): void {
     if (this.#compact) return;
     let base = this.#desktop;
+    const smaller =
+      area.width < base.area.width || area.height < base.area.height;
     const saved = this.#resizeRestore;
     if (
       saved &&
@@ -247,13 +270,11 @@ export class Windows {
     ) {
       base = { ...base, area: saved.area, windows: saved.windows };
       this.#resizeRestore = null;
-    } else if (
-      !saved &&
-      (area.width < base.area.width || area.height < base.area.height)
-    ) {
+    } else if (!saved && smaller) {
       this.#resizeRestore = { area: base.area, windows: base.windows };
     }
-    this.#setDesktop(wm.setArea(base, area), false);
+    const place = smaller && this.#resizeRestore ? wm.contain : wm.setArea;
+    this.#setDesktop(place(base, area), false);
   }
 
   focus(id: string): void {
@@ -297,8 +318,10 @@ export class Windows {
     const adjust = this.#adjust;
     if (!adjust) return;
     this.#adjust = null;
-    if (keep) this.#emit();
-    else {
+    if (keep) {
+      this.#keepAdjusted(adjust);
+      this.#emit();
+    } else {
       const desktop = {
         ...this.#desktop,
         windows: this.#desktop.windows.map((w) =>
@@ -324,12 +347,32 @@ export class Windows {
   async close(id: string): Promise<boolean> {
     if (!this.#entries.get(id)?.turnedOff && !(await this.#guardsAllow(id)))
       return false;
+    this.keepPlace(id);
     if (!this.#entries.delete(id)) return true;
     if (this.#adjust?.id === id) this.#adjust = null;
     this.#listeners.delete(id);
     this.#states.delete(id);
     this.#setDesktop(wm.close(this.#desktop, id));
     return true;
+  }
+
+  /**
+   * Keeps a window's size and position for its app, when the person has chosen them or closes
+   * it: closing the browser tab gives no later chance. A phone's screen says nothing about
+   * where a window belongs.
+   */
+  keepPlace(id: string): void {
+    const window = this.layoutDesktop.windows.find((w) => w.id === id);
+    if (window && !this.#compact)
+      this.#options.places?.set(
+        window.app,
+        window.snapped?.restore ?? window.rect,
+      );
+  }
+
+  #keepAdjusted(adjust: { id: string; before: wm.WindowState }): void {
+    const after = this.#desktop.windows.find((w) => w.id === adjust.id);
+    if (after && after.rect !== adjust.before.rect) this.keepPlace(adjust.id);
   }
 
   /** Asks every window's close guards before the page goes away; false when one refuses. */
@@ -478,12 +521,21 @@ export class Windows {
     this.#emit();
   }
 
-  #setDesktop(desktop: wm.Desktop, clearResizeRestore = true): void {
+  #setDesktop(desktop: wm.Desktop, carry = true): void {
+    if (carry && this.#resizeRestore) {
+      this.#resizeRestore = carried(
+        this.#resizeRestore,
+        this.#desktop,
+        desktop,
+      );
+    }
     this.#desktop = desktop;
-    if (clearResizeRestore) this.#resizeRestore = null;
     // Focusing another window ends a keyboard move or resize where it is.
-    if (this.#adjust && wm.focused(desktop)?.id !== this.#adjust.id)
+    const adjust = this.#adjust;
+    if (adjust && wm.focused(desktop)?.id !== adjust.id) {
       this.#adjust = null;
+      this.#keepAdjusted(adjust);
+    }
     for (const [id, listeners] of this.#listeners) {
       const { focused, state } = this.handleState(id);
       const key = `${String(focused)} ${state}`;
@@ -498,6 +550,42 @@ export class Windows {
   #emit(): void {
     for (const cb of this.#changes) cb();
   }
+}
+
+/** Whether two states of a window differ in the geometry that is saved. */
+function moved(a: wm.WindowState, b: wm.WindowState | undefined): boolean {
+  const from = b?.snapped?.restore ?? b?.rect;
+  const to = a.snapped?.restore ?? a.rect;
+  return (
+    a.snapped?.zone !== b?.snapped?.zone ||
+    to.x !== from?.x ||
+    to.y !== from.y ||
+    to.width !== from.width ||
+    to.height !== from.height
+  );
+}
+
+/**
+ * The saved geometry after a change: a window that was moved, resized or snapped keeps its new
+ * place, any other still returns to the saved one.
+ */
+function carried<Saved extends { readonly windows: readonly wm.WindowState[] }>(
+  saved: Saved,
+  from: wm.Desktop,
+  to: wm.Desktop,
+): Saved {
+  return {
+    ...saved,
+    windows: to.windows.map((window) => {
+      const before = from.windows.find((w) => w.id === window.id);
+      const kept = saved.windows.find((w) => w.id === window.id);
+      return kept &&
+        before?.rect === window.rect &&
+        before.snapped === window.snapped
+        ? { ...window, rect: kept.rect, snapped: kept.snapped }
+        : window;
+    }),
+  };
 }
 
 function geometryExtent(windows: readonly wm.WindowState[]): wm.Size {

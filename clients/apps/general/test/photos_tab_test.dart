@@ -16,12 +16,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, bridgeChannelName;
+import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart'
     show VideoPlayerPlatform;
 import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
+import 'support/album_list_line.dart';
+import 'support/album_menu.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
@@ -48,10 +51,10 @@ void main() {
     households = HouseholdServer();
     households.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
-      navModule('photos', 'Photos', icon: 'image'),
+      navModule('photos', 'Photos', icon: 'photos'),
     ];
     households.modules[cabinId] = [
-      navModule('photos', 'Photos', icon: 'image'),
+      navModule('photos', 'Photos', icon: 'photos'),
       navModule('notes', 'Notes', icon: 'file-text'),
     ];
     server = NativeServer(households);
@@ -349,7 +352,7 @@ void main() {
       inbox = SharedLinkInbox();
       households.modules[homeId] = [
         navModule('notes', 'Notes', icon: 'file-text'),
-        navModule('photos', 'Photos', icon: 'image'),
+        navModule('photos', 'Photos', icon: 'photos'),
       ];
     });
 
@@ -469,9 +472,7 @@ void main() {
     });
     tearDown(() => assets = null);
 
-    Future<void> choose(WidgetTester tester) async {
-      await photoInfo(tester);
-      expect(households.resolves, isEmpty);
+    Future<void> readyFiles(WidgetTester tester) async {
       platform.page.post(
         bridgeChannelName,
         jsonEncode({
@@ -489,6 +490,129 @@ void main() {
         }),
       );
       await idle(tester);
+    }
+
+    final trip = [
+      for (final (key, type, title) in [
+        (id, 'files/file', 'Itinerary.md'),
+        (id.replaceFirst(':file:', ':folder:'), 'files/folder', 'Maps'),
+        (photosAsset, 'photos/asset', 'Garden'),
+      ])
+        {
+          'id': key,
+          'type': type,
+          'title': title,
+          'deep_link': '/$type/$key',
+          'web_url': 'https://other.invalid',
+          'score': 1.0,
+          'icon': 'file',
+          'snippet': '',
+          'updated_at': '2026-01-01T00:00:00Z',
+        },
+    ];
+
+    Future<void> searchPage(WidgetTester tester) async {
+      await openSettings(tester);
+      final tile = find.text('Search household');
+      expect(tile, findsOneWidget);
+      await tester.ensureVisible(tile);
+      await tester.pump();
+      await tester.tap(tile);
+      await turnPage(tester);
+    }
+
+    Future<void> findTrip(WidgetTester tester) async {
+      server.tripHits = trip;
+      await open(tester);
+      await searchPage(tester);
+      await tester.enterText(find.byType(TextField), 'Marienplatz');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await idle(tester);
+      expect(server.searches.single.queryParameters, {'query': 'Marienplatz'});
+    }
+
+    testWidgets('trip_search_opens_both_and_drops_revoked_hits', (
+      tester,
+    ) async {
+      server.preview = preview;
+      await findTrip(tester);
+      final file = find.text('Itinerary.md');
+      final photo = find.text('Garden');
+      final folder = tester.getTopLeft(find.text('Maps')).dy;
+      expect(tester.getTopLeft(file).dy, lessThan(folder));
+      expect(folder, lessThan(tester.getTopLeft(photo).dy));
+      await tester.tap(file);
+      await turnPage(tester);
+      expect(households.resolves.single.ids, [id]);
+      await readyFiles(tester);
+      expect(platform.page.scripts.join(), contains('/file/$id'));
+      households.objects[homeId]!.clear();
+      server.tripHits = [trip.last];
+      await searchPage(tester);
+      expect(file, findsNothing);
+      await tester.tap(photo);
+      await turnPage(tester);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to Library'));
+      await turnPage(tester);
+      server.tripHits = [];
+      await searchPage(tester);
+      expect(photo, findsNothing);
+      expect(find.text('No matches'), findsOneWidget);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('trip_search_refreshes_when_uncovered', (tester) async {
+      await findTrip(tester);
+      final nav = Navigator.of(tester.element(find.byType(TextField)));
+      unawaited(
+        nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+      );
+      await turnPage(tester);
+      server.tripHits = [];
+      nav.pop();
+      await turnPage(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(find.text('No matches'), findsOneWidget);
+    });
+
+    testWidgets('trip_search_photo_revoked_before_tap', (tester) async {
+      await findTrip(tester);
+      server.hidden = true;
+      await tester.tap(find.text('Garden'));
+      await turnPage(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(server.count('$assetPath/thumbnail/preview'), 0);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('trip_search_denied_and_retry', (tester) async {
+      await findTrip(tester);
+      server.denySearch = true;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      server.denySearch = false;
+      server.searchFailure = 503;
+      await tester.tap(find.byTooltip('Search'));
+      await idle(tester);
+      server.searchFailure = null;
+      await tester.tap(find.text('Retry'));
+      await idle(tester);
+      households.objects[homeId]!.clear();
+      server.tripHits = [];
+      await tester.tap(find.text('Itinerary.md'));
+      await idle(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(households.resolves.single.ids, [id]);
+      expect(launched, isEmpty);
+    });
+
+    Future<void> choose(WidgetTester tester) async {
+      await photoInfo(tester);
+      expect(households.resolves, isEmpty);
+      await readyFiles(tester);
       final button = find.text('Open in Files');
       await tester.ensureVisible(button);
       await tester.tap(button);
@@ -988,9 +1112,16 @@ void main() {
     await idle(tester);
   }
 
-  Future<void> openAlbums(WidgetTester tester) async {
+  Future<void> openAlbums(
+    WidgetTester tester, {
+    PlatformSaveDialog? picker,
+  }) async {
     server.preview = preview;
-    await open(tester, nativeModules: hubModulesFor(registry));
+    server.manyAlbums = server.secondAlbum;
+    await open(
+      tester,
+      nativeModules: hubModulesFor(registry, saveDialog: picker),
+    );
     await openPhotos(tester);
     expect(server.albumFilter, isNull);
     await tester.tap(find.text('Albums'));
@@ -1001,6 +1132,245 @@ void main() {
     expect(server.albumFilter, server.emptyAlbums ? 'shared' : 'owned');
     expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
   }
+
+  const handoff = '/api/photos/v1/album-handoff';
+  const suggested = 'stube:photos:album:$albumUuid';
+
+  Future<void> review(WidgetTester tester, {PlatformSaveDialog? picker}) async {
+    server.secondAlbum = true;
+    server.albumTitle = server.secondAlbumTitle = 'Holiday';
+    await openAlbums(tester, picker: picker);
+    expect(server.count(handoff), 0);
+    final action = find.text('Review from assistant');
+    expect(action, findsOneWidget);
+    await tester.tap(action);
+    await idle(tester);
+    expect(server.count(handoff), 1);
+    expect(server.downloadRequest, isNull);
+    expect(launched, isEmpty);
+    expect(signInAgain, 0);
+  }
+
+  Future<void> confirmReview(WidgetTester tester) async {
+    await tester.tap(find.text('Open album'));
+    await idle(tester);
+    expect(server.count(handoff), 2);
+    expect(server.downloadRequest, isNull);
+    expect(launched, isEmpty);
+    expect(signInAgain, 0);
+  }
+
+  testWidgets('hub_review_binds_account_household_and_album', (tester) async {
+    await review(tester);
+    for (final value in [
+      session.server.origin.origin,
+      subject,
+      homeId,
+      'Holiday',
+      suggested,
+    ]) {
+      expect(find.textContaining(value), findsOneWidget);
+    }
+    await confirmReview(tester);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
+    expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 1);
+    expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
+    expect(
+      server.requests
+          .where((r) => r.path == handoff)
+          .map((r) => (r.method, r.household)),
+      [('GET', homeId), ('GET', homeId)],
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  for (final change in [
+    'cancel',
+    'system-back',
+    'back-arrow',
+    'disabled',
+    'household',
+    'account',
+    'escape',
+    'resume',
+    'changed',
+    'renewed',
+    'expired',
+    'revoked',
+    'denied',
+  ]) {
+    testWidgets('hub_review_cancel_or_switch_discards_reply $change', (
+      tester,
+    ) async {
+      await review(tester);
+      switch (change) {
+        case 'cancel':
+        case 'system-back':
+        case 'back-arrow':
+        case 'disabled':
+        case 'household':
+        case 'account':
+        case 'escape':
+          server.holdSuggestion = Completer<void>();
+        case 'resume':
+          server.albumDeleted = true;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await idle(tester);
+          await tester.tap(find.text('Cancel'));
+        case 'changed':
+          server.suggestion = 'stube:photos:album:$winterAlbumUuid';
+        case 'renewed':
+          server.expiry = server.expiry.add(const Duration(seconds: 1));
+        case 'expired':
+          await tester.pump(const Duration(minutes: 3));
+        case 'revoked':
+          server.suggestion = null;
+        case 'denied':
+          server.albumStatus = 404;
+      }
+      if (change != 'expired' && change != 'resume') {
+        await confirmReview(tester);
+      }
+      if (change == 'cancel') await tester.tap(find.text('Cancel'));
+      if (change == 'system-back') await tester.binding.handlePopRoute();
+      if (change == 'back-arrow') {
+        await tester.tap(find.byTooltip('Back to Albums'));
+      }
+      if (change == 'disabled') await turnOffPhotos(tester);
+      if (change == 'escape') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      if (change == 'household') {
+        await real(tester, () => session.tokens.switchHousehold(cabinId));
+        expect(session.tokens.household, cabinId);
+      }
+      if (change == 'account') {
+        final previous = session;
+        await tester.pumpWidget(const SizedBox.shrink());
+        final next = await real(
+          tester,
+          () => signInTo(phone, server, account: 'stube:identity:account:pat'),
+        );
+        session = next.session;
+        sessions = next.sessions;
+        server.sessionAccount = session.record.accountId;
+        expect(session.server.origin, previous.server.origin);
+        expect(session.record.accountId, isNot(previous.record.accountId));
+        await open(tester);
+        await openPhotos(tester);
+      }
+      server.holdSuggestion?.complete();
+      await idle(tester);
+      if (change == 'resume') expect(server.count('/api/photos/v1/albums'), 2);
+      if (change == 'denied') {
+        expect(find.text('Suggestion unavailable'), findsOneWidget);
+      }
+      expect(find.textContaining(suggested), findsNothing);
+      expect(find.text('Open album'), findsNothing);
+      expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
+      expect(server.downloadRequest, isNull);
+      expect(launched, isEmpty);
+      expect(signInAgain, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
+  for (final (name, result) in [
+    ('hub_review_then_save_requires_second_action', 'ZIP saved'),
+    ('hub_revoked_save_never_publishes', 'Could not save'),
+    ('hub_review_cancel_picker', 'Save cancelled'),
+    ('hub_zip_no_browser', 'ZIP saved'),
+    ('hub_zip_ipad', 'ZIP saved'),
+    ('hub_zip_cancel', 'Save cancelled'),
+    ('hub_zip_revoked', 'Could not save'),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.revokeDownload = result == 'Could not save';
+      final offered = <List<int>>[];
+      final names = <String>[];
+      final picker = PlatformSaveDialog(
+        cacheDirectory: () async => phone.root,
+        showDialog: (params) async {
+          offered.add(File(params.sourceFilePath!).readAsBytesSync());
+          names.add(params.sourceFilePath!.split(Platform.pathSeparator).last);
+          return result == 'Save cancelled' ? null : 'saved';
+        },
+      );
+      final fromAssistant = !name.startsWith('hub_zip_');
+      if (fromAssistant) {
+        server.albumRole = 'viewer';
+        await review(tester, picker: picker);
+        await confirmReview(tester);
+        expect(offered, isEmpty);
+      } else {
+        await openAlbums(tester, picker: picker);
+      }
+      if (name == 'hub_zip_ipad' || name == 'hub_review_cancel_picker') {
+        tester.view.physicalSize = const Size(1024, 768);
+        await idle(tester);
+      }
+      for (final action in [
+        if (!fromAssistant) find.text('Hillside'),
+        find.byTooltip('More actions'),
+        find.text('Save ZIP to Files'),
+      ]) {
+        await tester.tap(action);
+        await idle(tester);
+      }
+      expect(find.textContaining('location'), findsOneWidget);
+      expect(server.downloadRequest, isNull);
+      await tester.tap(find.text('Prepare ZIP'));
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(server.downloadRequest, {
+        'album': 'stube:photos:album:$albumUuid',
+      });
+      expect(
+        server.requests
+            .where((r) => r.path.contains('/downloads'))
+            .map((r) => r.household),
+        [homeId, homeId],
+      );
+      expect(
+        offered,
+        server.revokeDownload ? isEmpty : equals([NativeServer.zip]),
+      );
+      // Hub hands the file over under the name of this export.
+      expect(
+        names,
+        everyElement(
+          matches(
+            RegExp(
+              r'^(Hillside|Holiday) \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$',
+            ),
+          ),
+        ),
+      );
+      expect(
+        phone.root.listSync().where((f) => f.path.contains('stube-save-')),
+        isEmpty,
+      );
+      expect(launched, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
+  testWidgets('android_copy_unchanged', (tester) async {
+    await openAlbums(tester, picker: const PlatformSaveDialog());
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    if (find.byTooltip('More actions').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('More actions'));
+      await idle(tester);
+    }
+    expect(find.text('Save ZIP to Files'), findsNothing);
+    expect(server.downloadRequest, isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('hub_browses_owned_album_and_previews_still', (tester) async {
     await openAlbums(tester);
@@ -1052,10 +1422,28 @@ void main() {
     matching: find.byType(EditableText),
   );
 
+  /// Opens Hillside, unless it is open, and its editor from the album's bar.
+  Future<void> openEditor(WidgetTester tester) async {
+    final edit = find.byTooltip('Edit album Hillside');
+    if (find.byTooltip('Back to Albums').evaluate().isEmpty) {
+      await tester.ensureVisible(find.text('Hillside'));
+      await tester.pump();
+      await tester.tap(find.text('Hillside'));
+      await idle(tester);
+    }
+    if (edit.evaluate().isEmpty) {
+      await tester.tap(find.byTooltip('More actions'));
+      await idle(tester);
+      await tester.tap(find.text('Edit album Hillside'));
+    } else {
+      await tester.tap(edit);
+    }
+    await idle(tester);
+  }
+
   Future<void> editAlbum(WidgetTester tester) async {
     await openAlbums(tester);
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     expect(find.text('Hillside'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Album name'),
@@ -1349,13 +1737,22 @@ void main() {
     expect(find.byType(PhotosLibraryStillPreview), findsNothing);
   });
 
-  Future<void> selectPhotos(WidgetTester tester, {int count = 2}) async {
+  Future<void> selectPhotos(
+    WidgetTester tester, {
+    int count = 2,
+    PlatformSaveDialog? picker,
+  }) async {
     server.preview = preview;
     server.libraryIds = [
       for (var i = 0; i < count; i++)
         '${photosAsset.substring(0, photosAsset.length - 1)}${i.toRadixString(16)}',
     ];
-    await open(tester);
+    await open(
+      tester,
+      nativeModules: picker == null
+          ? hubNativeModules
+          : hubModulesFor(registry, saveDialog: picker),
+    );
     await openPhotos(tester);
     await tester.tap(find.text('Select'));
     await idle(tester);
@@ -1366,6 +1763,150 @@ void main() {
       await tester.pump();
     }
     expect(find.text('$count selected'), findsOneWidget);
+  }
+
+  for (final (name, result, planned, accepted) in [
+    ('hub_selection_zip_only_chosen_items', 'ZIP saved', 2, true),
+    ('hub_selection_cancel_cleans_scratch', 'Save cancelled', 2, false),
+    ('hub_selection_denied', 'Could not save', 1, false),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.downloadItems = planned;
+      final offered = <List<int>>[];
+      final picker = PlatformSaveDialog(
+        cacheDirectory: () async => phone.root,
+        showDialog: (params) async {
+          offered.add(File(params.sourceFilePath!).readAsBytesSync());
+          return accepted ? 'saved' : null;
+        },
+      );
+      await selectPhotos(tester, count: 3, picker: picker);
+      final ids = server.libraryIds;
+      await tester.tap(find.byKey(ValueKey('photos-library-item-${ids[1]}')));
+      await idle(tester);
+      await tester.tap(find.text('Save ZIP to Files'));
+      await idle(tester);
+      expect(find.textContaining('location'), findsOneWidget);
+      expect(server.downloadRequest, isNull);
+      await tester.tap(find.text('Prepare ZIP'));
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(server.downloadRequest, {
+        'assets': [ids.first, ids.last],
+      });
+      expect(
+        server.requests
+            .where((r) => r.path.contains('/downloads'))
+            .map((r) => (r.method, r.household)),
+        [('POST', homeId), if (planned == 2) ('GET', homeId)],
+      );
+      expect(offered, planned == 2 ? equals([NativeServer.zip]) : isEmpty);
+      expect(
+        phone.root.listSync().where((f) => f.path.contains('stube-save-')),
+        isEmpty,
+      );
+      expect(launched, isEmpty);
+      if (!accepted) {
+        expect(find.textContaining('ZIP saved'), findsNothing);
+        await tester.tap(find.text('Done'));
+        await idle(tester);
+        expect(find.text('2 selected'), findsOneWidget);
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
+  for (final (name, selection, result) in [
+    ('mac_review_then_save', false, 'ZIP saved'),
+    ('mac_save_complete_only', false, 'ZIP saved'),
+    ('mac_save_selection', true, 'ZIP saved'),
+    ('mac_save_cancel_and_revocation', false, 'Save cancelled'),
+    ('mac_save_denied', false, 'Could not save'),
+    ('mac_save_stale_session', false, 'retired'),
+  ]) {
+    testWidgets(name, (tester) async {
+      const channel = MethodChannel('dev.stube.general/photosArchive');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      File? staged;
+      final release = Completer<void>();
+      final authorized = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'save');
+        final file = staged = File(call.arguments! as String);
+        // The save panel offers this name.
+        expect(
+          file.uri.pathSegments.last,
+          matches(RegExp(r' \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$')),
+        );
+        expect(file.readAsBytesSync(), NativeServer.zip);
+        if (result == 'Save cancelled') return false;
+        final other = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(const MethodCall('current', 'other')),
+          null,
+        );
+        expect(channel.codec.decodeEnvelope(other!), isFalse);
+        if (result == 'retired') await release.future;
+        final answer = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('current', file.path)),
+          null,
+        );
+        final current = channel.codec.decodeEnvelope(answer!) as bool;
+        authorized.add(current);
+        return current;
+      });
+      server.revokeDownload = name == 'mac_save_denied';
+      if (selection) {
+        server.downloadItems = 2;
+        await selectPhotos(tester, picker: const PlatformSaveDialog());
+      } else {
+        if (name == 'mac_review_then_save') {
+          await review(tester);
+          tester.view.physicalSize = const Size(1280, 800);
+          await idle(tester);
+          await confirmReview(tester);
+          expect(staged, isNull);
+        } else {
+          await openAlbums(tester);
+          await tester.tap(find.text('Hillside'));
+          await idle(tester);
+        }
+        await tester.tap(find.byTooltip('More actions'));
+        await idle(tester);
+      }
+      await tester.tap(find.text('Save ZIP…'));
+      await idle(tester);
+      expect(find.textContaining('location'), findsOneWidget);
+      await tester.tap(find.text('Prepare ZIP'));
+      if (result == 'retired') {
+        await settleOrFail(
+          tester,
+          done: () => staged != null,
+          what: 'pending panel',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        release.complete();
+        await settleOrFail(
+          tester,
+          done: () => !staged!.parent.existsSync(),
+          what: 'cleanup',
+        );
+        expect(authorized, [false]);
+        return;
+      }
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(authorized, result == 'ZIP saved' ? [true] : isEmpty);
+      expect(staged == null, server.revokeDownload);
+      expect(staged?.parent.existsSync(), isNot(true));
+      expect(launched, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 
   Future<void> chooseDestination(WidgetTester tester) async {
@@ -1586,9 +2127,10 @@ void main() {
       } else if (leave) {
         expect(FocusManager.instance.primaryFocus, same(before));
       } else {
+        // Focus is back on the renamed album's card.
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await idle(tester);
-        expect(find.text('Edit album'), findsOneWidget);
+        expect(find.byTooltip('Back to Albums'), findsOneWidget);
         expect(find.text('Summer'), findsOneWidget);
       }
       expect(server.patches, hasLength(1));
@@ -1929,7 +2471,7 @@ void main() {
       await idle(tester);
       expect(find.text('Hillside'), findsOneWidget);
       expect(find.text('Winter'), findsOneWidget);
-      expect(find.byTooltip('Clear album filter'), findsNothing);
+      expect(find.byTooltip('Clear search'), findsNothing);
       expect(
         tester
             .widget<EditableText>(find.byType(EditableText))
@@ -1963,10 +2505,16 @@ void main() {
       await tester.enterText(find.byType(TextField), 'win');
       await idle(tester);
       expect(find.text('Hillside'), findsNothing);
-      final action = find.descendant(
-        of: find.widgetWithText(ListTile, 'Winter'),
-        matching: picker ? find.text('Add') : find.byIcon(Icons.edit_outlined),
-      );
+      // The picker's row has its own button; a card is one itself.
+      final action = picker
+          ? find.descendant(
+              of: find.widgetWithText(ListTile, 'Winter'),
+              matching: find.text('Add'),
+            )
+          : find.descendant(
+              of: find.widgetWithText(PhotosAlbumCard, 'Winter'),
+              matching: find.text('Winter'),
+            );
       final button = Focus.of(tester.element(action));
       button.requestFocus();
       await idle(tester);
@@ -2097,7 +2645,7 @@ void main() {
         expect(server.requests, hasLength(requests));
         if (denied) {
           server.denyAlbumContents = true;
-          await tester.tap(find.byTooltip('Refresh album contents'));
+          await chooseAlbumAction(tester, 'Refresh album contents');
           await idle(tester);
           expect(find.text('problem'), findsOneWidget);
           expect(find.text('Show description'), findsNothing);
@@ -2122,7 +2670,7 @@ void main() {
     expect(find.text('Winter'), findsNothing);
     expect(find.textContaining('Summer hike'), findsOneWidget);
     server.denyAlbums = true;
-    await tester.tap(find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
     await idle(tester);
     expect(find.textContaining('Summer hike'), findsNothing);
     expect(find.text('Retry'), findsOneWidget);
@@ -2132,7 +2680,7 @@ void main() {
     server.secondAlbum = true;
     await pickAlbum(tester);
     final requests = server.requests.length;
-    await tester.tap(find.byTooltip('Sort loaded albums by name'));
+    await tester.tap(find.byTooltip('Sort albums by name'));
     await idle(tester);
     expect(server.requests, hasLength(requests));
     expect(
@@ -2171,7 +2719,12 @@ void main() {
       expect(field.focusNode.hasFocus, isTrue);
       await tester.enterText(find.byType(TextField), 'win');
       await tester.pump();
-      await tester.tap(find.byTooltip('Sort loaded albums by name'));
+      // The picker keeps its sort button.
+      if (openList == pickAlbum) {
+        await tester.tap(find.byTooltip('Sort albums by name'));
+      } else {
+        await sortAlbums(tester, 'Name');
+      }
       await idle(tester);
       await findPhotos(tester, LogicalKeyboardKey.metaLeft);
       expect(field.focusNode.hasFocus, isTrue);
@@ -2228,7 +2781,7 @@ void main() {
   testWidgets('album_filter_clears_after_denial', (tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);
-    await tester.tap(find.byTooltip('Sort loaded albums by name'));
+    await sortAlbums(tester, 'Name');
     await idle(tester);
     await tester.enterText(find.byType(TextField), 'win');
     await tester.pump();
@@ -2236,7 +2789,7 @@ void main() {
         .widget<TextField>(find.byType(TextField))
         .onSubmitted!;
     server.denyAlbums = true;
-    await tester.tap(find.byTooltip('Refresh albums'));
+    await chooseRefreshAlbums(tester);
     await idle(tester);
     expect(find.text('Winter'), findsNothing);
     expect(find.byType(TextField), findsNothing);
@@ -2250,7 +2803,7 @@ void main() {
     expect(find.text('Hillside'), findsOneWidget);
     expect(find.text('Winter'), findsOneWidget);
     expect(find.text('win'), findsNothing);
-    expect(find.byTooltip('Sort loaded albums by name'), findsOneWidget);
+    expect(find.text('Sort: Recent'), findsOneWidget);
   });
 
   testWidgets('add_to_album_posts_once', (tester) async {
@@ -2327,8 +2880,7 @@ void main() {
     testWidgets(name, (tester) async {
       server.albumDescription = 'First trip';
       await openAlbums(tester);
-      await tester.tap(find.byIcon(Icons.edit_outlined));
-      await idle(tester);
+      await openEditor(tester);
       final field = find.widgetWithText(TextField, 'Description');
       expect(find.text('First trip'), findsOneWidget);
       await tester.enterText(field, 'x' * 2001);
@@ -2365,8 +2917,7 @@ void main() {
   ]) {
     testWidgets(name, (tester) async {
       await openAlbums(tester);
-      await tester.tap(find.byTooltip('Edit album Hillside'));
-      await idle(tester);
+      await openEditor(tester);
       String? selected() => tester
           .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
           .groupValue;
@@ -2391,8 +2942,7 @@ void main() {
         expect(find.text('Changed elsewhere, try again'), findsOneWidget);
         expect(selected(), 'added_desc');
       } else {
-        await tester.tap(find.byTooltip('Edit album Hillside'));
-        await idle(tester);
+        await openEditor(tester);
         expect(selected(), 'taken_asc');
         await tester.tap(find.text('Recently added first'));
         await tester.tap(find.text('Cancel'));
@@ -2433,8 +2983,7 @@ void main() {
     await viewHillside(tester);
     server.albumDescription = 'Updated elsewhere';
     server.revision = 8;
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     expect(find.text('Updated elsewhere'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Album name'),
@@ -2451,8 +3000,7 @@ void main() {
 
   testWidgets('cancel_open_album_edit', (tester) async {
     await viewHillside(tester);
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     await tester.tap(find.text('Cancel'));
     await idle(tester);
     expect(find.byTooltip('Back to Albums'), findsOneWidget);
@@ -2462,16 +3010,16 @@ void main() {
 
   testWidgets('denied_album_drops_edit_action', (tester) async {
     await viewHillside(tester);
-    final edit = find.byTooltip('Edit album Hillside');
-    final stale = tester
-        .widget<IconButton>(
-          find.ancestor(of: edit, matching: find.byType(IconButton)),
-        )
-        .onPressed!;
+    final edit = albumAction('Edit album Hillside');
+    await openAlbumMenu(tester);
+    final stale = tester.widget<PopupMenuItem<VoidCallback>>(edit).value!;
     server.denyAlbumContents = true;
-    await tester.tap(find.byTooltip('Refresh album contents'));
+    await tester.tap(albumAction('Refresh album contents'));
     await idle(tester);
+    await openAlbumMenu(tester);
     expect(edit, findsNothing);
+    await tester.tapAt(Offset.zero);
+    await idle(tester);
     final requests = server.requests.length;
     stale();
     await idle(tester);
@@ -2516,8 +3064,7 @@ void main() {
   Future<void> askToDelete(WidgetTester tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     await tester.ensureVisible(find.text('Delete album'));
     await tester.tap(find.text('Delete album'));
     await idle(tester);
@@ -2554,7 +3101,7 @@ void main() {
     await tester.tap(inAlbum);
     await idle(tester);
     expect(server.count('/api/photos/v1/albums'), 1);
-    expect(find.byTooltip('Edit album Hillside'), findsOneWidget);
+    expect(find.widgetWithText(PhotosAlbumCard, 'Hillside'), findsOneWidget);
     await tester.pageBack();
     await idle(tester);
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
@@ -2566,8 +3113,8 @@ void main() {
     for (var i = 1; i <= 2; i++) {
       await pasteLink(tester, albumLink());
       expect(inAlbum, findsOneWidget);
-      // The page reads the album for itself and for who sees it.
-      expect(server.count('/api/photos/v1/albums/$albumUuid'), 2 * i);
+      // One read for the link, the page, who sees it and the seen time.
+      expect(server.count('/api/photos/v1/albums/$albumUuid'), i);
       await tester.tap(inAlbum);
       await idle(tester);
       expect(inAlbum, findsNothing);
@@ -2628,8 +3175,7 @@ void main() {
   ) async {
     await open(tester);
     await pasteLink(tester, albumLink());
-    await tester.tap(find.byTooltip('Edit album Hillside'));
-    await idle(tester);
+    await openEditor(tester);
     await tester.tap(find.text('Cancel'));
     await idle(tester);
     expect(inAlbum, findsOneWidget);
@@ -3380,7 +3926,8 @@ void main() {
     expect(manifest, isNot(contains('READ_MEDIA')));
     expect(manifest, isNot(contains('STORAGE')));
     expect(manifest, isNot(contains('ACCESS_MEDIA_LOCATION')));
-    expect(plist, isNot(contains('NSPhotoLibrary')));
+    // Reading the library stays out; adding to it (saving a video) is declared.
+    expect(plist, isNot(contains('NSPhotoLibraryUsageDescription')));
   });
 
   testWidgets('photos_tab_reads_no_device_library_and_starts_no_backup', (
@@ -3441,6 +3988,12 @@ void main() {
 class _Sheet implements PhotosCopySharer {
   final paths = <String>[];
   List<int>? bytes;
+
+  @override
+  Future<PhotosCopyShareOutcome> shareAll(
+    List<PhotosCopyFile> files, {
+    Rect? origin,
+  }) async => PhotosCopyShareOutcome.dismissed;
 
   @override
   Future<PhotosCopyShareOutcome> share(

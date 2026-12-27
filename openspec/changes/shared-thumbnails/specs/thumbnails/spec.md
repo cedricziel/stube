@@ -1,0 +1,138 @@
+# Spec Delta: thumbnails
+
+## ADDED Requirements
+
+### Requirement: One preview per file and content
+
+The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF, with the orientation applied and all metadata removed, including place and camera.
+
+#### Scenario: Two identical files
+
+- **WHEN** a member looks at two files with the same bytes
+- **THEN** each is decoded for itself and both show the same preview
+
+#### Scenario: A rotated photo with a place
+
+- **WHEN** a preview is made of a picture with an orientation tag and GPS data
+- **THEN** the preview is upright and carries no metadata
+
+#### Scenario: Another household
+
+- **WHEN** a second household holds the same bytes and nobody there looked at it
+- **THEN** that household has no preview and learns nothing about the first one
+
+### Requirement: A preview tells nothing about other files
+
+The state, failure and timing of a file's preview SHALL depend only on that file and on what people who can see it did. The service SHALL NOT skip work because another file has the same content.
+
+#### Scenario: An uploaded copy of a private picture
+
+- **WHEN** a member uploads bytes that another member has in a private home, whose preview is ready, pending or failed
+- **THEN** the status and headers are the same as for bytes nobody has
+
+### Requirement: A module proves it has the content
+
+The service SHALL answer a module only for content an object of that module references, and SHALL take an offered preview only with the module's grant for that exact file, for that file alone. It SHALL NOT replace an existing preview.
+
+#### Scenario: A foreign hash
+
+- **WHEN** a module asks for, or offers, a preview of content it has no proof for
+- **THEN** the answer is not found and nothing is stored or queued
+
+### Requirement: Made when first looked at
+
+A preview SHALL be made only after a person looks at a picture, or be offered by a module. Requested previews SHALL run on their own queue, one at a time by default, behind no import or other background work, and at most one job SHALL exist per file and content.
+
+#### Scenario: A folder during a large import
+
+- **WHEN** a member opens a folder while thousands of photos wait to be processed
+- **THEN** the folder's previews are made without waiting for the import
+
+### Requirement: Asking is bounded
+
+A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and at most 200 previews per account and 1000 on the server SHALL be pending. Beyond that a request SHALL answer pending and queue nothing.
+
+#### Scenario: Scrolling through 10,000 pictures
+
+- **WHEN** a member scrolls quickly through a folder of 10,000 pictures
+- **THEN** no more than 200 jobs are pending for that member, and rows that left the view are not decoded
+
+#### Scenario: Someone else is busy
+
+- **WHEN** one member has 200 previews pending and another opens a folder
+- **THEN** the other member's previews are queued as usual
+
+#### Scenario: A row comes back
+
+- **WHEN** a member scrolls back to a picture whose job was dropped
+- **THEN** it is queued again and its preview appears
+
+### Requirement: A picture over a limit is remembered
+
+A picture over the pixel limit, with an unreadable size, or too large for the scratch quota SHALL be remembered for that content, and SHALL NOT be tried again until the preview recipe, the pixel limit or the scratch quota changes.
+
+#### Scenario: A picture over the limit
+
+- **WHEN** a member opens a folder with a picture over the pixel limit twice
+- **THEN** no decoder runs for it and the icon stays
+
+#### Scenario: After a change of limits
+
+- **WHEN** the pixel limit changed since the picture was remembered and the server has started again
+- **THEN** the next look tries once more
+
+### Requirement: A server's failure is temporary
+
+A timeout, a memory limit, a killed sandbox, an I/O error, or any failure that cannot be told apart from these SHALL be tried three times and then remembered for 24 hours only, after which the next request tries again.
+
+#### Scenario: A broken file
+
+- **WHEN** a member opens a folder with a broken picture
+- **THEN** it is tried three times, the icon stays, and a look 24 hours later tries again
+
+#### Scenario: A busy server
+
+- **WHEN** a preview timed out three times and a member opens the folder a day later
+- **THEN** the preview is tried again and appears
+
+#### Scenario: Within the day
+
+- **WHEN** the folder is opened again an hour later
+- **THEN** no decoder runs and the icon stays
+
+### Requirement: No preview waits for ever
+
+A request that finds a preview pending without a waiting or running job SHALL queue it again. A ready preview whose blob cannot be read SHALL be removed and made again.
+
+#### Scenario: The server was killed
+
+- **WHEN** the server restarts after losing the job of a pending preview and a member looks at the picture
+- **THEN** the preview is queued again and appears
+
+#### Scenario: A lost blob
+
+- **WHEN** the blob of a ready preview cannot be read
+- **THEN** the picture is decoded again
+
+### Requirement: Uploads come before previews
+
+The core SHALL NOT start a preview while the disk is below its existing free-space reserve, and SHALL NOT remember that as a failure. Previews SHALL NOT count toward any person's storage.
+
+#### Scenario: A nearly full disk
+
+- **WHEN** free space is below the reserve and a member opens a folder of new pictures
+- **THEN** the icons stay, no job runs, and previews appear after space is free again
+
+### Requirement: The preview leaves with its file's content
+
+When a file stops referencing a content, the core SHALL delete that file's preview of it.
+
+#### Scenario: Deleting one of two identical files
+
+- **WHEN** a member deletes one of them for good
+- **THEN** its preview is gone and the other file still shows its own
+
+#### Scenario: New content
+
+- **WHEN** a file gets new content
+- **THEN** the preview of the old content is gone, whether or not an old version is kept

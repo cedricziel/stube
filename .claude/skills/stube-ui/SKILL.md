@@ -14,8 +14,8 @@ module's implementation. `make architecture` checks these Dart and web package
 edges; update the explicit rules in `scripts/check-client-boundaries.py` when
 package ownership changes.
 
-- **Specialized Flutter apps** (Photos, Files) for best-in-class native experiences.
-- **A general Flutter app** that hosts the other modules.
+- **Stube Photos** for automatic camera backup and a dedicated photo library.
+- **Stube Hub** (General) for household modules, including Files and the shared photo library. Prioritize iPhone, iPad and Mac. Build Mac folder sync into Hub and adapt controls to platform capabilities.
 - **One web shell** that hosts every module's web UI.
 - **Server-rendered pages** for login, consent and public shares.
 
@@ -63,9 +63,14 @@ export default defineConfig({
 - `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
 - Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`. A host (shell, share page, webview) checks its context shape with `assertHostConformance` (only `dnd.draggable` and `dnd.dropTarget` may be unsupported; `contractVersion` is a version string) and proves `dnd.offer` with `assertHostBehavior` against a controlled fixture, never a real dialog. A passing shape check does not show a member works.
 
-Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download with `ctx.objects.save?.(id)` when the host has it (the Hub app, which opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page), else with `ctx.api.fetch`.
+Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download individual files and managed folder ZIPs with `ctx.objects.save?.(id)` when the host has it (folder ZIPs also require `ctx.objects.folderArchives` from web contract 1.4). The Hub app opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page. A browser without a save host uses `ctx.api.fetch`.
+
+A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
+For a retry with a saved idempotency key, use `startUpload` and check its `completion` before sending bytes again.
 
 ## Native module in the General app
+
+Hub on Mac uses Save ZIP… for the native panel and checks the active export again before publishing the chosen file. Hub on iPhone and iPad reuses the Photos album action under More actions. Supply the system save dialog through the native module factory and keep the location warning and cancellation in the shared view.
 
 A module that ships a Flutter package (`stube_photos`) implements `NativeModule` from `clients/packages/stube_module` and is listed in the General app's `nativeModules`. Its `contract` is a caret range of the web contract (`^1`); the app hosts it natively only when that range admits the server's web contract version, else it falls back to the module's web bundle, else to "Open in browser". `NativeModuleContext` carries every member of the web `ModuleContext`; when `web/packages/sdk/src/contract.ts` gains a member, the Dart interface and its coverage test change in the same PR. `ObjectOpener` implements `ctx.objects.open` (resolution, `open_with` matching, `/app` route mapping) so the app and every native module share one behaviour; do not reimplement it per module. The package depends on `stube_api` and `stube_core` (for the webview handoff) only; the boundary rules live in `scripts/check-client-boundaries.py`. A web module's webview gets its session through `ModuleWebViewHandoff` (`package:stube_module/webview_handoff.dart`, outside the barrel until a host exists): one fresh code per attempt from `stube_core`'s `WebviewHandoffClient`, sent only in the `Stube-Handoff-Code` header, never logged, with `end()` on sign-out or a household or account switch. Once it is `ready`, `ModuleWebViewHost` (`package:stube_module/module_web_view.dart`) mounts the module's bundle in the app-bundled host page (`assets/host/host.html`, `host.js`): the app reads the manifest with its bearer and renders the import map and a hash-based CSP into the page, which never sees a token. A host is opened for one account and household (`expectedAccountId`, `expectedHouseholdId`): it checks the manifest's `household.id` and has the page report its web session through `session.verify` before any bundle loads, so a bundle never runs in another person's session; `retry()` starts a failed host over, `ModuleWebViewHostView` draws the app's own status over the webview, and a new account or household needs a new host. Services the app does not provide yet answer `unavailable` from `ModuleBridge`; do not make them no-ops. A change to the shell's CSP in `stube-web` or to `ModuleContext` fails a test until the host page follows. The host confines its webview with `ModuleWebViewNavigation` (`package:stube_module/webview_navigation.dart`): its own page only, other origins and `/login`, `/oauth/`, `/account/` and `/bff/login` to the platform browser through an injected opener, and a same-origin 401 into `reportUnauthenticated()`.
 
@@ -83,14 +88,14 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
-| `SharePanel`  | Who has access to an object, shared with household members or by view link; takes the window's `ctx`.              |
+| `SharePanel`  | Who has access to an object, shared with household members or by view link; takes the window's `ctx`. Files uses `changeRoles="members"` for versioned direct grants.              |
 | `Table`       | Tabular data with sorting, debounced filters, selection, summary, export, cursor paging, rich cells and row actions. |
 | `Stat`        | One KPI: label, formatted value, optional unit, delta and hint; `card`, `inline` or `compact`.                     |
 | `StatGrid`    | A `2`/`3`/`4`-column grid of `Stat` tiles that wraps on narrow screens.                                            |
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |
 | `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
-| `Menu`        | A list of commands with arrow keys and type-ahead.                                                                 |
+| `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
@@ -98,6 +103,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
 | `Breadcrumbs` | The path to the current location; the last item has `aria-current="page"`.                                         |
 | `ProgressBar` | Determinate or indeterminate progress with a label.                                                                |
+| `UploadPanel` | Uploads in progress as rows with progress, errors, Retry and Cancel; the pause button only for a queue with pause, "Clear list" once nothing is active; `collapsible` keeps it to one line that opens on a failure. |
 | `Spinner`     | Short waits where progress is unknown.                                                                             |
 | `EmptyState`  | An empty list or view: one icon in a soft tile, a title and an optional action.                                    |
 | `ProblemView` | A server problem: shows its `title` and `detail` and picks actions by problem `type`, never by status.             |
@@ -175,8 +181,71 @@ documented keyboard, focus and accessibility behavior.
 
 Run the focused local checks for what changed. Dart analysis is strict and `--fatal-infos`, and CI does not select `make check-dart-visuals`, so run it after Dart visual changes. Run the `verify` skill before opening the PR, then make every applicable required CI check pass.
 
+## Music library
+
+Music uses one bundle for the desktop and Hub. A track route is `/track/<global ID>` inside the window. Keep the ID intact for Music’s `IdPath` reads. Fetch details again on opening and focus, clear metadata on denial and test the phone layout with `pnpm exec vitest run --project music`.
+
+## Mac pairings in Files
+
+Folder details list a Home folder's Macs under **Check desktop sync** (`SyncPairings.svelte`, rendered by `SyncReport.svelte`). Hub hosts the same bundle, so never add a second screen for it. Name a Mac as Hub for Mac does, such as **Work Mac · DEF456**: the preset, then the last six characters of the pairing ID in capitals, or the full ID when two match. A refused stop (including 404 or 405 from an older server) must never read as requested. Never preselect a Mac. Clear rows before every read and when the window's signal ends. Keep a stop's `Idempotency-Key` through an uncertain reply and drop it after a refusal. Run `pnpm exec vitest run --project files`, then `make web` and `pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts`.
+
+## Mac checked copies
+
+Keep Settings → Checked folder copy on the signed-in account route. Use DesktopFolder.contents and original for paged listings and streamed reads. Pass the route lifetime’s abort trigger through listings and downloads. Stop it on account changes and route exit so only the traversal unwinds the native stack. Verify reopened bytes through the checked channel. Keep the picker grant and local files separate from offline pairing.
+
+## Mac offline folder
+
+Keep foreground and network recovery checks in the signed-in module shell. Pass signals through `MacReconnect` so they share journal access with manual checks. Cancel on inactivity, household switch or sign-out. Test foreground recovery outside Settings in `test/module_shell_test.dart` and preserve open reviews in `test/mac_folder_test.dart`.
+
+Keep the local stop available from Hub Settings even when Files is unavailable. Use the account route guard and the sandboxed offline channel. Keep pending counts local to the account and binding. A last check is not proof of upload. Run core’s `test/mac_journal_test.dart`, General’s `test/mac_folder_test.dart` and verify Finder and exclusive installation on macOS.
+
+For a reviewed Mac edit, keep the exact document, destination, account, household and directory together in `EditConsent`. Test the page with the actual controller and synthetic transport in General’s `test/mac_edit_integration_test.dart`. Exercise the signed-in entry, grant denial, interruption, recovery and verified history in `test/mac_folder_test.dart`. Check now never consents to a send. Preserve displaced Mac files with a descriptor-relative atomic swap and verify exact spelling after exchange and keep recovery accessible from the pairing. Run the standalone Swift harness in `macos/Tests/OfflineSnapshotTest.swift` on macOS.
+
+Disconnect through `MacStop`, for local Stop and for a stop that Hub resumes after a restart. Save the intent first, export every unsent draft, detach the exact native binding, then acknowledge with the saved key. Call `resume` before reading the current binding and `report` after it. A detached Mac then reports after sign-in, and a stalled server never hides Stop. `DesktopFolder` runs its `permit` before every file request, retries and upload chunks included. Call `permitted` right before each native write of staged bytes. Only the state `reported` permits a transfer, and a contact reply never does. Test each interrupted step in General’s `test/mac_stop_test.dart`.
+
+Offer remote stop through `MacRemoteStopPage`, and only after `MacStop.others` answered: a server without pairing support must leave the folder syncing as before. Never preselect a label or enroll without the member’s choice. `MacStop.permit` records a stop that the server reports, and `_checkFolder` then finishes it. Run every kind of check through it. Never register a missing pairing again. Show the label and `pairingCode` that other devices show. Test opt-in, rollback and remote stops in `test/mac_folder_test.dart`.
+
+Keep conflict copies outside the paired folder. Only offer a conflict send after comparing a verified sibling and the current Mac entry. Check both again on Send and refresh the folder observation after confirmation.
+
+## Linux Files
+
+The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage` and the same locked `Pair` as the terminal. Keep consent, progress and disconnect in the window. Only system-browser PKCE leaves the app. Run `flutter test test/window_test.dart` from that package.
+
+## Household calendar
+
+Calendar runs the same bundle in the shell and Hub. Keep the module opt-in,
+use the host session, and clear the agenda on failed refresh or session end.
+Use each resource's VTIMEZONE for expansion before formatting device-local
+times. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+
 ## Household shopping
 
-The Tasks web window uses the shell session. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
+The Tasks web window uses the shell session. Show one list at a time with quick and weekly tasks together. Select by stable list ID and preserve the original Shopping and Chores links after renames. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
 
 The Tasks Chores view reads eligible names from the authorized household roster. Keep full dates as calendar dates on the client and send the displayed date on completion. Use the same refresh and denial handling as Shopping.
+
+Hub mounts Tasks through `hubNativeModules` and the household client in `NativeModuleContext`. Select shared lists by ID. Scope both simple and weekly task reads and creates to that ID. Keep the revision from the start of a rename. A 409 can also mean the original write is still running. Keep the key until the row changes or the server confirms the write. Run `flutter test test/tasks_tab_test.dart` in `clients/apps/general`.
+
+## Hub account sessions
+
+Use `MySessionsClient` for account-wide sessions in Hub Settings. Keep the current phone on the existing local sign-out and cleanup path. Confirm another sign-in by client and time, then reload because ending a grant can also end its linked web sessions.
+
+Use the active membership in `HouseholdSwitcher` for Hub's Household members page. The roster comes from `HouseholdMembersClient`. Clear it during reload and on denial. A household role never implies instance administration.
+
+Keep one `MemberInvitation` through retries in Hub. Share the link only on a separate tap with a non-secret widget key. Do not put an invitation token in a route, clipboard, log or model response.
+
+Web Settings → Households uses the `readOnly` variant of `web/system/src/admin/Members.svelte`. Keep management actions and email addresses confined to Admin.
+
+### Photos phone reports
+
+In Stube Photos, Account → Backup → Phone backups reads account reports even before local enrollment. Distinguish the last observation from the last completed scan. Clear old counts while refreshing and on denial. Keep photo access, the missed-item list and retry on the source phone.
+
+On the web, Photos → Phone backups opens the same account reports in a dialog. Abort outstanding reads when the dialog closes or the module unmounts.
+
+For a native Files export, inject `SaveDialog` from the host. General and iOS Photos share `package:stube_module/platform_save_dialog.dart`. Stage a complete file in its private scratch directory, recheck the session before opening the picker and clean up on every outcome. Only a confirmed save counts as success.
+
+Web Photos keeps assistant suggestions behind **Albums → Review suggestion**. Use the shared Dialog, show the full album ID and signed-in context, and recheck the suggestion before local navigation. Opening an album never starts Download.
+
+## Guest Files requests
+
+Apple Hub opens `GuestPage` from `ServerConnectScreen.onGuestUpload`. Use a fresh anonymous client and require origin confirmation before redemption. Keep links out of navigation, server history, diagnostics and member clients. Exercise `guest_page_test.dart` and `guest_request_test.dart` in General.

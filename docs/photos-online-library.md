@@ -16,13 +16,13 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
 
-A tile can carry small marks on a contrasting background, so they read on any picture:
+A tile can carry small white marks. The heart and the motion badge have a dark outline, and a video’s play glyph and length sit on a small dark pill, so each reads on any picture:
 
-- A **heart** at the top left means the server has that photo or video marked as a favourite.
+- A **heart** at the top right means the server has that photo or video marked as a favourite.
 - A **motion photo** has a circular badge at the bottom left. The second photo in the first row shows this badge and a favourite heart. Opening it shows the still image; choose **Play motion** to play its short clip.
-- A video shows a play glyph at the bottom left. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
+- A video shows a play glyph at the bottom right. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
 - The marks are not buttons and do not take keyboard focus. Tapping a tile does what it always did: a photo opens its still preview, and a video plays.
-- A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
+- A larger text setting makes the length larger up to 1.5 times, then the glyph and length shrink to fit the tile. The tile keeps its size.
 - A screen reader reads each tile once, as its date, then "motion photo" for a photo with a paired clip or "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.
 
 In Photos and Hub, pinch two fingers together on the Library to fit more photos in each row. Spread them apart for larger thumbnails. Each gesture moves one step between three, five and seven columns. Narrow windows also offer two columns. On small tiles, tap the circular arrow to retry a failed thumbnail.
@@ -31,13 +31,17 @@ With a photo focused in the grid, press **−** for smaller thumbnails or **+** 
 
 Resizing into another width range restores the default column count for that width. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. If you resize partway through a day, the first photo in the top row stays in that row where space allows. If a date is at the top, the first row beneath it stays in place. Near the end of the month, the grid stops at the last row.
 
-On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
+On a 390 dp wide screen the grid has three square columns, edge to edge, with 2 dp gaps:
 
-![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with the Set up backup pill, the All, Photos, Videos and Favourites chips, Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. Scroll to bring the last row fully into view above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
-![The Library on a 320 dp wide, short screen, with Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
+![The Library on a 320 dp wide, short screen, with filter chips that scroll sideways, Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
+
+## Show only photos, videos or favourites
+
+The chips under the **Library** title choose what you see: **All**, **Photos**, **Videos** or **Favourites**. On a narrow screen or with large text, swipe the row sideways. Your choice stays while you move between tabs, and the app starts on **All** the next time. A filter with no matches says so, for example **No videos yet**. **Photos**, **Videos** and **Favourites** need the server; only **All** shows saved items offline. You can't change the filter while you select.
 
 ## Find a month
 
@@ -71,7 +75,7 @@ In a wide window, such as an iPad in landscape, the photo opens beside the grid 
 
 ![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
 
-To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
+To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. The server finds the place from the photo's coordinates, offline: no coordinate leaves it. Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0, see the [third-party notices](third-party-notices.md)). **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
@@ -131,15 +135,15 @@ If playback stops, choose **Retry** to continue where it stopped. Some phones ca
 
 In Library and albums, a circular badge marks a motion photo. Open it and choose **Play motion** to play its short clip. In the album grid, a heart marks favourites and videos show their length when available. Screen readers announce the item’s position and capture time. Choose **Show favourites only** (the heart beside Refresh) to filter loaded items. **Load more album contents** keeps the filter on. Choose **Show all items** to clear it. Tap a photo. Swipe left for the next photo or right for the previous one. Double-tap a detail to magnify it in place, or choose **Zoom in** to magnify the center. Both use the loaded preview at 2× without downloading the original. Drag to pan, or use the arrow keys while **Reset zoom** has focus. Double-tap again or choose **Reset zoom** to resume browsing. The **Taken** time uses the local clock where the photo was taken. The counter shows your position among loaded photos. It leaves out videos and unavailable photos. Use **Previous photo** or **Next photo** to move through the album. The left and right arrow keys work immediately after you tap a photo. Press **Home** or **End** to jump to the first or last loaded photo that matches the filter. At the last loaded photo, choose **Load more album contents** to fetch another page without closing the photo. Swipe left when the next photo is available.
 
-In **Albums** or **Add to album**, type part of a name or description in **Filter loaded albums** to narrow the list on your device. With a keyboard, press **Ctrl+F** or **Command+F** to jump to the filter and select its text. In **Albums**, press Enter or tap **Go** to open the only loaded match. Back keeps the filter. In **Add to album**, choose **Add** to confirm. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear album filter** or press **Escape** in the field or on an album action to see all loaded albums again. If you were on **Add** or **Rename**, focus stays on that album’s button. When adding a single photo, press **Escape** again to return to the photo.
+In **Albums** or **Add to album**, type part of a name or description in **Find an album** to narrow the list on your device. **Albums** shows the field once 12 albums are loaded or more pages remain. With a keyboard, press **Ctrl+F** or **Command+F** to jump to the filter and select its text. In **Albums**, press Enter or tap **Go** to open the only loaded match. Back keeps the filter. In **Add to album**, choose **Add** to confirm. If the album is missing, choose **Load more albums** to check the next page with the same filter. Use **Clear search** or press **Escape** in the field or on an album action to see all loaded albums again. If you were on an album or its **Add** button, focus stays there. When adding a single photo, press **Escape** again to return to the photo.
 
 If you’ve loaded every page and nothing matches, **New album** fills in the name you typed. You can edit it before confirming or tap **Cancel** to return to the filtered list.
 
 To make an album before choosing photos, go to **Albums → New album**, enter a name and tap **Create**. If the connection drops, keep the same name and tap **Retry** to avoid creating a duplicate.
 
-When creating or renaming an album, type the name and press **Done** on the keyboard to submit it. Press **Escape** before submitting to return to the list or photo picker without saving. When the editor closes, focus returns to **New album** or the same album’s pencil button if it’s still available. If you move focus while the list refreshes, it stays where you moved it.
+When creating or renaming an album, type the name and press **Done** on the keyboard to submit it. Press **Escape** before submitting to return to the list or photo picker without saving. When the editor closes, focus returns to **New album** or to the same album in the list, if it’s still there. If you move focus while the list refreshes, it stays where you moved it.
 
-To delete an album you own, choose its pencil button, then **Delete album**. Check the name and choose **Delete**. You can’t undo this, but the photos stay in your library. Choose **Cancel** or press **Escape** to keep the album.
+To delete an album you own, open it, choose **Edit album** (the pencil in the top bar, or under **More actions** on a narrow screen), then **Delete album**. Check the name and choose **Delete**. You can’t undo this, but the photos stay in your library. Choose **Cancel** or press **Escape** to keep the album.
 
 Open a photo in the library and choose **Add to album**. Tap **Add** beside an album you own. If the photo already belongs to that album, you’ll see **Already in** followed by its name. Use **Back** to return to the photo.
 
@@ -151,7 +155,7 @@ Your selection stays when the Library refreshes, for example after you switch to
 
 To take a photo or video out of an album you own, open it from **Albums**, choose **Remove from album** (on a video, under **More actions**), check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. All of them stay in your library.
 
-To rename an album you own, open **Albums** and tap the pencil beside its name. If the album is already open, use the pencil next to **Refresh album contents**. Saving returns you to the updated list. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
+**Albums** shows each album as its cover, two to a row on a phone and three on a wider screen, with its name and item count underneath. To rename an album you own, open it and choose **Edit album**: the pencil in the top bar, or under **More actions** on a narrow screen. Saving returns you to the updated list. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
 
 Albums is the second tab. Its bar shows **Albums**. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open the account picker you already use to switch accounts.
 
@@ -190,7 +194,7 @@ When the Photos app can't reach your server, it shows **Offline, showing saved i
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory, on a Mac, with the system Arial:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory:
 
 ```sh
 for screen in library library-320-short still-viewer still-viewer-320-short still-viewer-wide library-empty library-error; do
@@ -201,6 +205,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial or Liberation Sans, which has the same letter widths. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. A render draws text with the app's bundled Atkinson Hyperlegible, on any system. Some committed images of the open photo are older and used Arial, so text widths and weights differ from them. The two grid renders show the Select button beside the month heading.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

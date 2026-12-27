@@ -260,6 +260,44 @@ async fn pat_creation_returns_the_value_once_and_lists_it() {
     assert_unauthenticated(verify(&s.fx, Resource::Api, value).await);
 }
 
+/// The Settings page adds the new password to its list from this answer.
+#[tokio::test]
+async fn app_password_creation_answers_with_what_its_list_shows() {
+    let s = setup().await;
+    let api = s.fx.api().await;
+    let principal = s.fx.principal(
+        s.account,
+        Some((s.household, Role::Member)),
+        &["core:write"],
+    );
+
+    let created = api
+        .send(
+            &principal,
+            http::Method::POST,
+            "/me/app-passwords",
+            Some(json!({ "name": "phone", "scopes": ["files:read"] })),
+            &[],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let listed = api
+        .send(
+            &principal,
+            http::Method::GET,
+            "/me/app-passwords",
+            None,
+            &[],
+        )
+        .await;
+
+    let mut shown = created.body.clone();
+    let value = shown.as_object_mut().unwrap().remove("password").unwrap();
+    assert!(!listed.text.contains(value.as_str().unwrap()));
+    assert_eq!(listed.body["items"], json!([shown]));
+    assert!(created.body["created_at"].is_string(), "{:?}", created.body);
+}
+
 #[tokio::test]
 async fn pat_creation_needs_step_up() {
     let s = setup().await;

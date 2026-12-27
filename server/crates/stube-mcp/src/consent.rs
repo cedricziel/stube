@@ -38,6 +38,8 @@ pub struct ConsentTool {
     pub access: ToolAccess,
     /// Whether a call may send data outside the household.
     pub outside: bool,
+    /// Whether the module requires explicit approval for every call.
+    pub always_confirm: bool,
 }
 
 /// What a tool may do to the household's data, from least to most.
@@ -82,9 +84,14 @@ impl ConsentTool {
         } else {
             ""
         };
+        let confirmation = if self.always_confirm {
+            ". Stube always asks for confirmation."
+        } else {
+            ""
+        };
         ConsentItem::new(
             self.title.clone(),
-            format!("{access}{outside}"),
+            format!("{access}{outside}{confirmation}"),
             self.access == ToolAccess::Delete || self.outside,
         )
     }
@@ -108,9 +115,12 @@ fn area_title(owner: &str) -> String {
 /// unasked. `None` when it only reads.
 fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     let has = |access| {
-        exposed
-            .iter()
-            .any(|tool| tool.access == access && !tool.outside)
+        exposed.iter().any(|tool| {
+            tool.access == access
+                && !tool.always_confirm
+                && !tool.outside
+                && !crate::core_tools::always_confirm(&tool.name)
+        })
     };
     let deletes = has(ToolAccess::Delete);
     let mut items = Vec::new();
@@ -126,6 +136,28 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
         items.push(ConsentItem::note(
             format!("It can make {what} changes without asking you each time."),
             true,
+        ));
+    }
+    if exposed
+        .iter()
+        .any(|tool| tool.name == crate::core_tools::REVOKE_LINK_NAME)
+    {
+        items.push(ConsentItem::note(
+            "Revoking a share link always asks for confirmation.",
+            false,
+        ));
+    }
+    if exposed.iter().any(|tool| {
+        matches!(
+            tool.name.as_str(),
+            crate::core_tools::SHARE_NAME
+                | crate::core_tools::UPDATE_SHARE_NAME
+                | crate::core_tools::UNSHARE_NAME
+        )
+    }) {
+        items.push(ConsentItem::note(
+            "Adding, changing or removing a direct Files grant always asks for confirmation.",
+            false,
         ));
     }
     if exposed.iter().any(|tool| tool.outside) {
@@ -203,6 +235,7 @@ impl Consent {
                         _ => ToolAccess::Delete,
                     },
                     outside: tool.is_some_and(exposes),
+                    always_confirm: tool.is_some_and(|tool| tool.always_confirm),
                 }
             })
             .collect();
@@ -386,6 +419,7 @@ mod tests {
             scopes: vec![scope.to_owned()],
             access,
             outside: false,
+            always_confirm: false,
         }
     }
 
@@ -623,6 +657,9 @@ mod tests {
                 .iter()
                 .any(|item| item.label == "List households")
         );
+        assert!(sections[0].items.iter().any(|item| {
+            item.label == "List household members (includes email addresses if you manage members)"
+        }));
         assert!(
             sections[0]
                 .items

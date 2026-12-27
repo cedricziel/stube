@@ -16,7 +16,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
 ## Steps
 
 1. **Propose before coding.** New behaviour starts as an OpenSpec change (the `openspec-propose` skill). `openspec/config.yaml` lists what each artifact must contain.
-2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature.
+2. **Create the crate** at `server/crates/stube-<module>` with `[package.metadata.stube] kind = "module"`. Depend only on `stube-sdk` and crates declared `kind = "helper"`; `make check` fails otherwise. Never enable the `core-mint` feature. A module that must run a program over an untrusted file (an image or video decoder, a document text extractor) never does it in its own process: it starts it through the helper crate `stube-sandbox`, whose launcher confines the program (Landlock, seccomp, resource limits), and lists the program's Debian package in `deploy/image/runtime-packages.txt`. Declare the `scratch` capability for its working files, take new stages into the launcher's `STAGES`, and set `Request::quiet` when the program's own messages could quote a document (a text extractor): then only the stage, exit code and signal are logged. Files' `files.pdf-text` job is the example.
 3. **Write the manifest.** Choose an id (lowercase, no reserved core ids), the contract range, and declare every capability the module uses (`db`, `blobs`, `search`, `activity`, `jobs`, `events`, `mcp`, `authz`, …). An undeclared capability's `ModuleCtx` accessor returns an error.
 4. **Own your data.** Tables live in the module's own schema (`m_<module>`), every tenant row carries `household_id` under row-level security, and migrations are forward-only and schema-only. Open transactions with `ctx.begin(&TxScope::from_principal(&principal))`; never build a scope from a raw household id.
 5. **Contribute, don't call.** Register everything through `contribute()`:
@@ -31,6 +31,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Emit or react to changes      | `EventType`, `EventSubscriber` (with `backfill: true` to see existing objects) | jobs-and-events              |
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
+   | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household | search-source-versions       |
    | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
@@ -38,6 +39,8 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Your objects' bytes to others | `ContentSource` (one per object type of your module; never checks authz)      | files (D15)                  |
    | Web UI on the desktop         | `WebBundle`, from `stube_web_embed::bundle!("web/dist")`                       | client-architecture          |
    | Server work shown in shell    | `BackgroundActivityProvider` (at most one per module)                          | shell-background-activity    |
+
+For read-only list and detail tools, see Music’s `src/mcp.rs` and `stube/tests/music_parity.rs`. Keep the module context on the started instance, begin with the tool call’s scope and use the same transaction-level reads as REST. Treat tag text as user-controlled. Compare both clients before and after the source file’s viewer grant is removed.
 
 A route that accepts a secret in its body (a link password, a pairing code) sets `RouteMeta::counted_per_address()` (module contract 1.11), so that a caller cannot leave the per-address limit by attaching a valid token.
 
@@ -54,6 +57,8 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
    Choices that are instance-wide rather than per household — which households may use a mount, a global limit — are not settings rows: mark the routes `with_instance_admin()` (they serve `/api/v1/admin/<module>/…` to an `instance:admin` principal with no household, with step-up on `PUT` and `DELETE` and no idempotency) and keep the choice in your module's `InstanceSettingsSchema` document, read with `ctx.instance_settings().get()` (cached 5 s) and written with `put(&principal, &document)` for a full document or `patch(&principal, &merge_patch)` for an atomic member update. A `null` member means the default, as for household settings, and what a household member may then do with the choice still needs your own authorization check.
 6. **Store file content as blobs.** With `blobs` declared, `ctx.blobs()` gives a handle bound to your module (blob-storage design decision 1). Attach content to your own objects with `reference(tx, principal, hash, owner, grant, hint)` in the same transaction that writes the object, and detach it with `release`. The grant is `Claim` (the caller uploaded or checked it), `Via(object)` (the caller can `view` an object that already references it) or `Receipt` (your handle just `put` it). Check `view` on the owner before `read`. A denied grant is `NotFound`, exactly like an unknown hash. To read another module's object (e.g. a `files/file`), call `ctx.content().read(scope, object, range)` (also `blobs`): the core finds the owner's `ContentSource`, refuses objects of modules the household turned off (`not-found`) and authorizes the read: a principal scope needs `view` on the object (`not-found` otherwise), a job or event scope a household `EventSubscriber` of your module matching the object type's events (`forbidden` otherwise). Key derived data on `ContentRead.meta.etag`. Managed Files validators encode the file’s `content_version` and BLAKE3 prefix (Files D15). Workers prepare source contexts for the types their selected job owners declare in `content_reads`.
    A protocol route that reads an upload off the connection itself (`streaming()`, no request time limit) must end a silent or endless body: bound the stream and use `Blobs::upload_expiry` (contract 1.18) as the total, as Files' WebDAV `PUT` does.
+   A protocol that shows free space asks `Blobs::space` (contract 1.19) for the bytes used and still writable, as Files does for `quota-available-bytes`.
+   A module that shows pictures of its files declares `thumbnails` and asks `ctx.thumbnails()?.request(scope, owner, hash, media_type)` (contract 1.20) after its own `view` check on `owner`; the answer is the preview, `Pending` or `Unavailable`. A job or event handler that already made a preview hands it over with `ctx.thumbnails()?.offer(scope, grant, preview)` (contract 1.21), where `grant` is `ContentRead::grant` of the content it read. `owner` must be the module's own object referencing `hash`. Never key or share previews by content across objects: one file's preview must tell nothing about another's.
    For a private retained copy, `Blobs::retain` (contract 1.16) verifies the actor can view the source and the paying account holds both `own` and `view` there. It returns authoritative metadata in the write transaction. An ordinary `Via` reference lets the acting account renew a claim on those bytes.
    Files keeps the previous distinct Home save under `files/history` with the file UUID. Release it through `history::discard` on permanent deletion and cross-space moves. Never copy history or attach its bytes to the live file for listing.
 7. **Never talk to another module directly.** React to its CloudEvents and refer to its objects by global id (`stube:<module>:<type>:<uuidv7>`).
@@ -64,16 +69,21 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 11. **Sync collections with `/changes`.** A module declaring `db` gets `ctx.changes()`, bound to its own collections (`<module>/<type>:<uuid>` or `<module>/<name>`). In each write transaction, `record` what was created, updated or destroyed (several collections in sorted order). List responses carry `state(tx, principal, collection)`, taken before reading the rows. `GET …/changes?since=&max_changes=` checks `view` on the collection (404 otherwise) and returns `since(tx, principal, collection, state, max, &AuthzChangeFilter::new(ctx.authz()?))`, or the module's own `ChangeFilter` when its deletes keep tuples. Commit the transaction that took a state or delta, even on a read, and in writes do tuple writes and `state` before `record`, recording last. Record only ids of authz types the module declares. States are opaque: clients never compare them and resync on 410.
 12. **Errors** are `Problem`s: core slugs, or `Problem::module("<module>", "<slug>", status, title)`, which renders as `urn:stube:problem:<module>:<slug>`.
 
-Build the server with `--features contacts` to register CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
+The default server build registers CardDAV at `/dav/contacts/`. The public well-known redirect gives only that location. Require household edit access even for discovery under the mount. Contacts accepts one explicitly selected vCard per resource. Keep the original bytes for export and validate the envelope before writing. Never enumerate a phone’s other accounts or log card contents.
+Use GET /api/contacts/v1/cards and contacts_list_cards to read formatted names and first numbers. Both use Book::open and sealed cursors. Keep vCard extensions and photos out of this projection.
+Expose /contacts/cards through ClientSurface and the same embedded module on web and in Hub. Clear names, numbers and search input when access ends.
+Create via POST /cards or contacts_create_card. PUT /cards/phone and contacts_update_phone require the current revision. Preserve other vCard fields and require approval for overwrites. Recheck access on replay.
 
 For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
 exact destination in the service. Never grant view or edit to the link.
 
+Discover, create and rename shared lists with GET and POST `/api/tasks/v1/lists` and PUT `/api/tasks/v1/lists/{id}` (`tasks_list_lists`, `tasks_create_list`, `tasks_rename_list`). Use the current revision for rename. Pass the local UUID as `list_id` when reading or adding either kind of task. Omission selects the original default even after rename.
 The default Tasks feature exposes GET and POST `/api/tasks/v1/shopping` alongside `tasks_list_shopping` and `tasks_add_item`. Use `Shopping::open` before returning a stored reply. Run `cargo test -p stube --test shopping` for parity and demotion checks.
 Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tasks_set_checked`. Send the revision from the current list and refresh on conflict. Reuse the same idempotency key for an interrupted request.
 
-Tasks uses the SDK default purge for its household tables. Its shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
+Tasks uses the SDK default purge for its household tables. Export names and legacy keys in `tasks/lists.json`. A null list_id in a task file denotes that file’s original default. Shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
+Calendar exports each series as stored in `calendar/<id>.ics`, and Contacts exports the shared book as `contacts/household.vcf`. Both write nothing for an account export.
 Weekly chores use the same edit check. Resolve `tasks/chore` only after host authorization. List eligible accounts through household edit, hide former assignees and export `tasks/chores.json` only for the household.
 Pair GET and POST `/api/tasks/v1/chores` with `tasks_list_chores` and `tasks_add_chore`. Supply the global account ID from the household member list and a YYYY-MM-DD date. Both writes use authorized transactional replay.
 Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the displayed due date and explicit `take_over` flag. Refresh on conflict.
@@ -107,6 +117,21 @@ The server must repeat the check in the create transaction. An empty
 Home root and expanding `view` subjects. Keep the lock through commit.
 A successful preflight alone cannot protect a write racing a share.
 
+For a separate copy, `files_write` accepts `on_conflict: "rename"` and
+returns the assigned name. Keep the same `idempotency_key` for retries.
+Omitting the policy means `fail`. Keep `private_home_only` on `fail` and
+exclude `replace` from both the tool schema and its input type.
+
+### Requiring confirmation for each MCP call
+
+Use `ToolSpecBuilder::always_confirm()` (module contract 1.22) when a person
+must approve the exact arguments even after allowing unattended writes.
+Stube refuses the call if the client cannot ask. Keep annotations and
+exposure accurate. Supply each target as a separate required scalar global
+ID so the prompt identifies every target even if names cannot be resolved.
+Test a changed target with the previous answer and check that the host
+asks again before dispatch. The service still checks live access.
+
 ### Retrying MCP writes
 
 Opt in with `ToolSpecBuilder::transactional_replay()` only when the mutation
@@ -129,3 +154,60 @@ on the locked path before publishing metadata, including on retries.
 For a single member-only collection, Calendar's `Store::open` checks
 `core/household#edit` even on reads. The household view audience includes
 guests. Keep the token scope check separate and reauthorize before replay.
+Calendar discovery uses the same member check for GET /events and
+`calendar_list_events`. Return global IDs only. Use the UUID segment for
+the module's REST event path and the complete ID for MCP.
+
+### Mac pairing observations
+
+Files POST `/folders/{id}/sync-pairings/{pairing}/contact` has a documented
+`ParityExemption` as a client observation. Only a user bearer can register,
+check in or acknowledge local disconnect. Keep agents out of contact and
+recheck live managed Home ownership, membership, view and edit before replay.
+Accept only a UUIDv7 and fixed presets. Late registration must preserve the
+original label and any stop. A 204 acknowledges receipt and grants no transfer.
+
+GET `/folders/{id}/sync-pairings` returns the owner’s `items` for a live managed
+Home folder. GET `/{pairing}` under it returns one row and also checks live edit
+permission. A stopped pairing is still a 200: a client may transfer only while
+`state` is `reported`, and must block on any other or unknown value and on any
+error. Keep both reads `no-store`. Use local UUIDs for REST and global Files
+IDs for `files_sync_pairings` (`id` and optional `pairing`). The tool always
+returns `items` with global pairing IDs. A missing target is a 404. Treat
+`received_at` as contact time and mark contacts stale at two minutes.
+
+Only the signed-in owner can POST `/{pairing}/stop` under that collection.
+Send an empty body and a quoted `Idempotency-Key`. Agents use
+`files_stop_sync_pairing` with global `id` and `pairing` plus `idempotency_key`.
+Require `always_confirm` and current Files write approval. Lock just the target
+pairing and preserve its contact time. Return `state` as `stop_requested` until
+the Mac reports `stopped`. Recheck membership, ownership, view, edit and the
+pairing on replay. Refresh with GET for current state after a retry.
+
+### Phone backup reports
+
+Photos reads the caller's latest per-enrollment summaries through GET `/api/photos/v1/phone-backups` and `photos_list_phone_backups`. POST is a device observation restricted to a user session and the ledger's household. Keep it free of names, media identifiers and permission state. An agent can read counts but cannot attest to a scan or start one.
+
+### Reading a Files original
+
+Pass the global file ID to `files_read` with Files read access. Encode
+`content` as UTF-8 or decode `content_base64` and compare the bytes with
+the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
+Use `resources/read` with the same URI through 4 MiB. Larger downloads use the authorized REST content path in the 413 problem.
+Leave encrypted bytes intact and keep the key on the member's device.
+
+### MCP resource reads
+
+Register a `ResourceSpec` and implement `Module::read_resource` for the
+same global object type. Module content currently requires an approved
+read-only `<module>_read` tool. The host checks scope, enablement and
+`view`. Use the same live read service as REST and return the requested
+URI with exactly one of text or blob. The host marks both untrusted.
+
+### Native Photos downloads
+
+For album handoff, use photos_suggest_album (photos:write) with only the global album ID. A pending result waits for member review in Photos. Use getAlbumSuggestion (photos:read) on explicit review and again before opening. Compare the active server, household, account, album ID and expiry. Keep download addresses out of suggestions and request a ZIP only on a separate save action.
+
+Use OwnerAlbumContentsClient.albumArchive for an authenticated Photos album ZIP. For Library selections use selectionArchive with 2–500 distinct accepted asset IDs. A smaller plan requires a fresh selection. Keep the download address inside the client. Cancel the transfer when the album or session changes. A null result means the server found nothing to download. Planned bytes are an estimate because access is checked again during streaming.
+
+In Hub on iOS, pass the host SaveDialog through PhotosSendCopyService.archiveDialog to both the album browser and search results. The embedded Photos view handles confirmation and staging. Keep the web bridge out of native album saving.

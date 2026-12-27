@@ -63,13 +63,19 @@ class Browser:
         self.request(path, "POST", urlencode(fields), {"Content-Type": "application/x-www-form-urlencoded"}, (303,))
 
     def enrol(self, path, name, **fields):
-        self.form(path, username=name, display_name=name.title(), **fields)
-        page = self.request("/account/security").decode()
+        fields.update(username=name, display_name=name.title())
+        if path == "/setup":
+            self.form(path, **fields)
+            page = self.request("/account/security").decode()
+            path = "/account/security/password"
+            fields = {"csrf": field(page.split('data-form="password"')[1], "csrf")}
+        else:
+            # An invitation creates the account and its first credential together.
+            page = self.request(path).decode()
         secret = re.search('id="totp-secret">([^<]+)', page).group(1)
         password = secrets.token_urlsafe(24)
         self.login = [name, password, secret, int(time.time()) // 30]
-        self.form("/account/security/password", password=password, code=totp(secret),
-                  csrf=field(page.split('data-form="password"')[1], "csrf"), enrolment=field(page, "enrolment"))
+        self.form(path, password=password, code=totp(secret), enrolment=field(page, "enrolment"), **fields)
         return self.authorize()
 
     def sign_in(self, name, password, secret, enrolled):
@@ -129,7 +135,32 @@ def write(password, name, content):
     dav(password, name, "PUT", content, {"Content-Type": "text/plain"}, (201, 204))
 
 
-originals = {"shared.txt": b"Picnic at noon\n", "private.txt": b"Private journal entry\n", "lake.png": png()}
+def title_index_schema():
+    return scalar("SELECT extnamespace::regnamespace FROM pg_extension WHERE extname='pg_trgm' "
+                  "AND to_regclass('core.search_documents_title_trgm') IS NOT NULL")
+
+
+def check_title_search(file_id, trigram):
+    assert title_index_schema() == trigram
+    target = "stube:files:file:" + file_id
+
+    def found(browser, query):
+        items = browser.api("/api/v1/search?query=" + query)["items"]
+        return any(item["id"] == target for item in items)
+
+    for _ in range(120):
+        if found(owner, "Mietvertrag"):
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("private title never entered search")
+    assert not found(member, "Mietvertrag")
+    assert found(owner, "Mietvertag") == bool(trigram)
+    assert not found(member, "Mietvertag")
+    print(phase, "private title search passed, trigram index:", trigram or "absent")
+
+
+originals = {"Mietvertrag.txt": b"Lease", "shared.txt": b"Picnic at noon\n", "private.txt": b"Private journal entry\n", "lake.png": png()}
 proof = Path("client.json")
 if phase == "create":
     owner, member = Browser(), Browser()
@@ -158,6 +189,7 @@ if phase == "create":
     asset = "stube:photos:asset:" + asset_id
     owner.api(f"/api/photos/v1/albums/{album}/assets", {"assets": [asset]})
     files["bob"] = bob
+    files["trigram"] = title_index_schema()
     states = {"before the backup": sync_state(owner)}
     proof.write_text(json.dumps([owner.login, member.login, files, album, asset, dav_password, states]))
 elif phase == "diverge":
@@ -189,6 +221,7 @@ for name, content in originals.items():
         assert member.request(path) == content
     else:
         member.request(path, expected=(404,))
+check_title_search(files["Mietvertrag.txt"], files["trigram"])
 album_path = f"/api/photos/v1/albums/{album}"
 assert owner.api(album_path)["title"] == "At the lake"
 assert [item["id"] for item in owner.api(album_path + "/assets")["items"]] == [asset]

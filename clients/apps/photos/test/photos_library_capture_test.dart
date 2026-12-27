@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/library_capture_fixture.dart';
 import 'support/library_grid_viewport.dart';
+import 'support/vertical_scrollable.dart';
 
 const _syntheticText = {
   'July 2026',
@@ -20,6 +21,10 @@ const _syntheticText = {
   '3 items',
   'Fri, Jun 5',
   'Library',
+  'All',
+  'Photos',
+  'Videos',
+  'Favourites',
   'Albums',
   'A',
   'No photos yet',
@@ -165,14 +170,14 @@ void main() {
     );
     final third = tester.getRect(tiles.at(2));
     final fourth = tester.getRect(tiles.at(3));
-    expect(first.left, 20);
-    expect(first.width, closeTo(114, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((390 - 2 * 2) / 3, 0.1));
     expect(first.width, closeTo(first.height, 0.01));
-    expect(second.left - first.right, closeTo(4, 0.01));
-    expect(third.left - second.right, closeTo(4, 0.01));
-    expect(third.right, closeTo(390 - 20, 0.01));
+    expect(second.left - first.right, closeTo(2, 0.01));
+    expect(third.left - second.right, closeTo(2, 0.01));
+    expect(third.right, closeTo(390, 0.01));
     expect(fourth.left, first.left);
-    expect(fourth.top - first.bottom, closeTo(4, 0.01));
+    expect(fourth.top - first.bottom, closeTo(2, 0.01));
     expect(visibleTileIds(tester), hasLength(8));
     expect(find.text('July 2026'), findsOneWidget);
     expect(find.text('Select').hitTestable(), findsOneWidget);
@@ -209,16 +214,16 @@ void main() {
       findsOneWidget,
     );
     final third = tester.getRect(tiles.at(2));
-    expect(first.left, 20);
-    expect(first.width, closeTo(138, 0.1));
+    expect(first.left, 0);
+    expect(first.width, closeTo((320 - 2) / 2, 0.1));
     expect(second.top, first.top);
-    expect(second.right, closeTo(320 - 20, 0.01));
+    expect(second.right, closeTo(320, 0.01));
     expect(third.left, first.left);
-    expect(third.top - first.bottom, closeTo(4, 0.01));
+    expect(third.top - first.bottom, closeTo(2, 0.01));
 
     final scrollable = find.descendant(
       of: find.byType(PhotosLibraryTimelineGrid),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
     position.jumpTo(position.maxScrollExtent);

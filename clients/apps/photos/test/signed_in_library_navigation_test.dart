@@ -19,6 +19,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
+import 'support/vertical_scrollable.dart';
 
 const _secondServer = 'https://second.example.org';
 
@@ -2097,7 +2098,7 @@ void main() {
       await _start(tester, fixture, client, libraryContentBuilder: _library);
       expect(find.text('Library for Alex'), findsOneWidget);
 
-      final libraryScroll = find.byType(Scrollable).first;
+      final libraryScroll = verticalScrollable.first;
       await tester.drag(libraryScroll, const Offset(0, -900));
       await tester.pumpAndSettle();
       final libraryOffset = tester
@@ -2118,6 +2119,8 @@ void main() {
       expect(requests.single.headers['authorization'], 'Bearer $accessToken');
       final albumScroll = _albumListScroll();
       await tester.ensureVisible(find.text('Load more albums'));
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.pump();
       await tester.tap(find.text('Load more albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 20'), findsOneWidget);
@@ -2221,6 +2224,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Home album 20'), findsOneWidget);
       await tester.ensureVisible(find.text('Load more albums'));
+      await tester.ensureVisible(find.text('Load more albums'));
+      await tester.pump();
       await tester.tap(find.text('Load more albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 21'), findsOneWidget);
@@ -2243,7 +2248,7 @@ void main() {
       await _selectDestination(tester, 'Library');
       final returnedScroll = find.descendant(
         of: find.byKey(const ValueKey('photos-library-scroll')),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
       );
       expect(
         tester.state<ScrollableState>(returnedScroll).position.pixels,
@@ -2260,7 +2265,7 @@ void main() {
             .state<ScrollableState>(
               find.descendant(
                 of: find.byKey(const ValueKey('photos-library-scroll')),
-                matching: find.byType(Scrollable),
+                matching: verticalScrollable,
               ),
             )
             .position
@@ -2283,7 +2288,7 @@ void main() {
             .state<ScrollableState>(
               find.descendant(
                 of: find.byKey(const ValueKey('photos-library-scroll')),
-                matching: find.byType(Scrollable),
+                matching: verticalScrollable,
               ),
             )
             .position
@@ -2809,7 +2814,7 @@ void main() {
     );
     final libraryScroll = find.descendant(
       of: find.byKey(const ValueKey<String>('photos-library-scroll')),
-      matching: find.byType(Scrollable),
+      matching: verticalScrollable,
     );
     await tester.drag(libraryScroll, const Offset(0, -600));
     await tester.pumpAndSettle();
@@ -2904,6 +2909,8 @@ void main() {
 
     await _selectDestination(tester, 'Albums');
     await settle(tester, done: () => find.text('Family').evaluate().isNotEmpty);
+    await tester.ensureVisible(find.text('Family'));
+    await tester.pump();
     await tester.tap(find.text('Family'));
     await settle(
       tester,
@@ -3153,7 +3160,7 @@ Future<void> _start(
 }) async {
   await tester.pumpWidget(
     StubeApp(
-      httpClient: NoHouseholdOwner(client),
+      httpClient: NoNewCounts(NoHouseholdOwner(client)),
       browser: browser,
       selectionLog: selectionLog,
       openStorage: fixture.phone.open,

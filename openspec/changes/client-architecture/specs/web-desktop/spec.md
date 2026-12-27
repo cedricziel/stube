@@ -27,7 +27,12 @@ The server SHALL serve the shell document for `GET /` and for every `GET /app/{p
 
 ### Requirement: Windows open, focus and stack
 
-Opening an app SHALL create a window with the app's default size placed in a cascade inside the desktop area. Focusing a window SHALL raise it above all others and move keyboard focus into it. The shell SHALL keep a most-recently-used order of windows.
+Opening an app SHALL create a window inside the desktop area: large and centred for an app that asks for 800 px or more, or for nothing, and at the app's size in a cascade for a narrower one. Focusing a window SHALL raise it above all others and move keyboard focus into it. The shell SHALL keep a most-recently-used order of windows.
+
+#### Scenario: Large by default
+
+- **WHEN** a member opens Files for the first time on a 1440×900 screen
+- **THEN** its window is about 1050×790 and centred
 
 #### Scenario: Open two apps
 
@@ -38,6 +43,20 @@ Opening an app SHALL create a window with the app's default size placed in a cas
 
 - **WHEN** the member clicks inside the Files window behind Photos
 - **THEN** Files is raised to the top and focused, and the click reaches the clicked control
+
+### Requirement: An app's window comes back where it was
+
+An app with no window open SHALL get back the size and position the person last gave it on this device, kept inside the screen: by a move or resize that ended, or as it was on close.
+
+#### Scenario: The place comes back
+
+- **WHEN** a member moves and resizes Files, closes it and opens it again, also after a reload
+- **THEN** it opens where and as large as it was, or as much of that as the screen holds
+
+#### Scenario: The tab is closed
+
+- **WHEN** a member resizes Files, closes the browser tab and opens Stube in a new one
+- **THEN** Files opens at that size and position
 
 ### Requirement: Windows move and resize within the desktop
 
@@ -118,6 +137,25 @@ The dock SHALL show the launcher, the pinned apps, apps with open windows that a
 - **WHEN** a Files window sets its badge to 3
 - **THEN** the Files dock item shows 3
 
+### Requirement: The dock offers the mark, search and the time
+
+The launcher button SHALL be the Stube mark and each app a tile in its own colour. The dock SHALL offer search with its shortcut, and show the time and date as the person's language and region write them. However many apps are shown, search SHALL stay reachable, as an icon where there is no room for the field. Compact mode SHALL keep the mark, search, the open windows and the account.
+
+#### Scenario: Many apps
+
+- **WHEN** more apps are shown than the dock has room for
+- **THEN** the apps scroll and search stays in view
+
+#### Scenario: Phone
+
+- **WHEN** a member uses Stube at 390 px
+- **THEN** the bar at the bottom has the Stube mark, search and the account, and the open windows once there are any
+
+#### Scenario: German
+
+- **WHEN** the person's browser is set to German
+- **THEN** the clock shows a 24-hour time and a German date
+
 ### Requirement: The launcher opens apps
 
 The launcher SHALL list the household's apps with navigation entries and the system apps the person may use, filtered as the person types, and SHALL open or focus the chosen app.
@@ -131,6 +169,34 @@ The launcher SHALL list the household's apps with navigation entries and the sys
 
 - **WHEN** a `member` without the instance-admin flag opens the launcher
 - **THEN** Admin is not listed
+
+### Requirement: The launcher groups what it finds
+
+The launcher SHALL be a panel over a dimmed desktop. It SHALL show matching albums first among the results, then each app's results under the app's name and tile. It SHALL offer a filter for every app that returned something, and, where an app has a full list of results, a choice that opens it with the same words. It SHALL NOT change which search is run.
+
+#### Scenario: Filter by app
+
+- **WHEN** a search returns files and photos and the member picks Photos
+- **THEN** only the Photos results are shown
+
+#### Scenario: Show all files
+
+- **WHEN** a member picks "Show all in Files"
+- **THEN** a Files window opens its search with the same words
+
+### Requirement: A search result says more about what was found
+
+The launcher SHALL show the subtitle the search sends, such as where a file lies. It SHALL show photos with their picture and date, and albums with cover, count and who shared them, asking the owning module only for results in view and only for what this person may see. Results SHALL show at once, and rows SHALL NOT move when details arrive.
+
+#### Scenario: A long path
+
+- **WHEN** a file's path is longer than its row
+- **THEN** the folders in the middle are cut and the last folder stays readable
+
+#### Scenario: Details are refused
+
+- **WHEN** the module refuses or no longer has what is asked
+- **THEN** the result stays plain, without an error
 
 ### Requirement: An empty desktop points to the apps
 

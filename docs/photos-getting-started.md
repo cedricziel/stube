@@ -20,13 +20,37 @@ When more than one saved account is available, choose **Switch account** on the 
 
 ## Open your albums
 
-Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. **Refresh albums** reloads it at once. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
+Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. To reload it at once, pull the list down, or choose **Refresh albums** in the list's menu. On a tablet or another wide window, the album you shared that changed last stands large above the others, with who sees it. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid. On a phone, an album starts with its cover, and **Share** and **More actions** (⋮) lie on it; a row below the cover says who it is shared with and has **Add** where you may add photos; everything else you can do with the album, such as **Edit album** and **Refresh album contents**, is in **More actions**.
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
 An open album has one bar: a back arrow to **Albums**, the album’s name with its number of items, and its actions. On a narrow screen the last actions are behind **More actions** (⋮). Your system Back does the same as the arrow: from a photo to its album, then to the album list, then to the Library.
 
 ![Synthetic open album with its name, item count and actions in one bar](images/photos-getting-started/album-contents.png)
+
+### Choose several photos
+
+**Current main, unreleased:** not part of Photos 0.1.0, Build 3.
+
+1. In an open album, open **More actions** (⋮) and choose **Select photos**.
+2. Tap the photos.
+3. Below the photos, choose **Share**, **Add to album**, **Remove from album**, or, on iPhone and iPad and in Hub on a Mac, **Save ZIP**. A ZIP needs two or more photos.
+
+In an album someone shared with you, you can add to another album and remove only the photos you added. In your own album you can also remove what others added, but you cannot add their photos to another album. While the choice holds a photo that does not allow an action, the action is greyed out and a line says why. Removing asks first. If some photos cannot be added or removed, they stay chosen. **Cancel** or your system Back ends the choice.
+
+![Two photos chosen in a synthetic album, with the actions below](images/photos-getting-started/album-selection.png)
+
+### Share several photos with another app
+
+**Current main, unreleased:** not part of Photos 0.1.0, Build 3.
+
+Choose photos in the Library or in an album, then **Share**. Pick **Original** or **Preview**, then **Choose where to send**. You can share 50 photos and videos at a time, 500 MB in all. In an album you can share only your own photos.
+
+- **Original** files can include where the photo was taken. **Remove metadata** works for JPEG photos only; if a chosen photo cannot be cleaned, nothing is shared, and **Share previews instead** sends the smaller copies.
+- **Preview** copies of photos carry no location or camera data. Videos are always sent as originals and can include location data.
+- If some cannot be fetched, the app asks before it shares the others, and the failed ones stay chosen.
+
+![The question before two chosen photos are shared](images/photos-getting-started/album-share-several.png)
 
 ### Share an album
 
@@ -46,11 +70,9 @@ They see only photos that you can edit and have not hidden. The page says how ma
 
 On the phone, **Share with** appears after Photos checks whether backup adds photos to this album. If the check fails, choose **Retry backup check**. You can still remove access while the check is pending or unavailable.
 
-If backup on your phone adds photos to the album, the share page says so: new photos from that phone album are added and shared by themselves, with their location. The backup settings name the albums like this that are already shared. Only the phone that backs up an album can tell you; the web and your other devices cannot. The two renders below are of current main.
+If backup on your phone adds photos to the album, the share page says so: new photos from that phone album are added and shared by themselves, with their location. The Backup screen names the albums like this that are already shared. Only the phone that backs up an album knows that it does; the web and your other devices say instead that a phone's backup may add and share new photos. The render below is of current main.
 
 ![Synthetic share page of an album that backup fills, saying that new photos are shared by themselves](images/photos-getting-started/album-share-backup.png)
-
-![Synthetic backup settings naming a phone album that is shared with the household](images/photos-getting-started/backup-shared-albums.png)
 
 To stop sharing, open the same page and choose **Remove** beside the person or beside **Everyone in the household**, and confirm with **Stop sharing**. They lose the album, and the others no longer see what they added. Copies they saved before stay with them.
 
@@ -64,9 +86,11 @@ The app and the web ask first. These renders are of current main.
 
 ### Albums shared with you
 
-Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**. The web does the same. On the web, an open album also shows what others add within half a minute, without a reload.
+Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**. The web does the same. On the web, an open album also shows what others add within half a minute, without a reload. The web marks the photos others added since you last looked with **New** and counts them under the album's title. The marks stay until you leave the album. An album you open for the first time says **New** under its title and marks no single photo.
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
+
+Videos work the same way: open one and choose **Save to device**, or **Send copy** to hand the original to another app or person. A video goes unchanged, so it can include where and when it was taken. Videos over 2 GB cannot be saved or sent from the app; open Stube in a browser to download them.
 
 To stop seeing an album, open it, choose **More actions** (⋮), then **Leave album**, and confirm with **Leave**. An album shared with everyone in the household cannot be left; the app says so.
 
@@ -76,7 +100,7 @@ To stop seeing an album, open it, choose **More actions** (⋮), then **Leave al
 
 ### Add to a shared album
 
-If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
+If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library (on a narrow screen it is under **More**) and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
 
 Each added photo and video says who added it. You can remove what you added: open it, then **More actions** (⋮) and **Remove from album**. The owner can remove anything. The photo stays in the library of the person who added it. If you change to **Can view**, what you added stays and you can still remove it.
 
@@ -88,7 +112,7 @@ When someone leaves the household, the albums they shared stay with the people w
 
 To end an album for everyone who sees it, choose **Delete** and confirm with **Delete album**. No photo is deleted.
 
-Photos on the web has the same page: open **Albums** and choose **Albums left behind** at the end of **My albums**.
+Photos on the web has the same page: choose **All albums** in the sidebar (in a narrow window, the **Albums** tab), then choose **Albums left behind** at the end of **My albums**.
 
 ![Synthetic albums left behind in Photos on the web](images/photos-getting-started/albums-left-behind-web.png)
 
@@ -120,15 +144,29 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
-On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: on an iPhone **My albums**, **Shared** (your iCloud Shared Albums) and **Automatic** (groups the phone puts together, such as Videos or Favourites), where each appears only if it has albums; on Android the folders of your photos. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
+## Check a phone backup
 
-iCloud Shared Albums are backed up only if you tick them. They are never part of **All photos**, which means your own library; you can tick them under **All photos** too. iCloud may keep smaller copies there, and albums can contain other people’s photos. With access to selected photos only, shared albums aren’t listed. A shared photo that can’t be read from iCloud is tried again later. The Backup screen says how many couldn’t be read, and so does each shared album in the backup settings. This is not about the iCloud Shared Photo Library: the app reads your library as the iPhone gives it, without leaving those photos out.
+In Stube Photos choose **Account → Backup → Phone backups**. On the web, choose the backup line at the foot of the sidebar in Photos; in a narrow window, open **Albums** and choose **Phone backups**. Match the six characters next to **This phone** with the phone in the list. Only your account in the same household sees these reports. The first time, choose **Back up now** on the source phone and then **Refresh** on the other client.
 
-To change what is backed up later, open the Backup screen and choose **Backup settings**, pick **All photos** or your albums, and press **Save**. Taking an album out stops new uploads from it and deletes nothing on your server or phone.
+The report shows when the phone last checked in and when a scan last finished. A scan can finish with failed or skipped items. Counts cover only media the phone could access and you selected. A Live Photo can count as two resources. Reports contain no filenames, photos or permission settings.
 
-On the same screen you choose whether photos and videos may go over mobile data and whether backup waits for the charger. **Turn off backup** stops a running backup and automatic backup; nothing is deleted. **Turn backup on** continues the same backup. Automatic backup comes back with it if it was on before.
+If no report arrived, a scan was interrupted or the last completed scan is 24 hours old, open **Backup** on that phone. Check photo access, the selected albums, network and charging requirements. Review **Not backed up**, use **Retry failed** for failed items, then choose **Back up now**. An offline phone cannot update its report. An older report does not verify what is on the server today.
 
-**Create my phone albums in Stube** makes your own phone albums appear among your albums in Stube, with the photos that are backed up. It is on when you back up selected albums and off with all photos, until you choose. With all photos it takes every album of your own that is not cloud-shared; on Android, every folder. An iPhone's automatic groups never become albums in Stube, also when you back them up. Albums appear once a backup run has finished. A photo the server is still processing then follows a few seconds later while the app is open (on Android also after an automatic backup); otherwise the next run adds it. The app only adds to the albums it created: removing a photo from a phone album, or switching the setting off, changes nothing in Stube. A photo you take out of such an album in Stube stays out. If you have an album of the same name already, the new one has the device name in brackets. If you reinstall the app, it makes new albums beside the old ones.
+## Set up backup
+
+On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. The Library's header also has a small backup pill that opens it. The pill says **Backing up** with the number of items left, when everything was last **Backed up**, or what needs you, such as **Backup needs you** or a number that failed. It never says backed up while something is open. Where they don't fit on one line, it shortens them: **Backed up** for a backup of the last day, the age, such as **3 days ago**, for an older one, **Needs you** or **Problem**. With very large text on a small phone it shows only its icon. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: on an iPhone **My albums**, **Shared** (your iCloud Shared Albums) and **Automatic** (groups the phone puts together, such as Videos or Favourites), where each appears only if it has albums; on Android the folders of your photos. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
+
+iCloud Shared Albums are backed up only if you tick them. They are never part of **All photos**, which means your own library; you can tick them under **All photos** too. iCloud may keep smaller copies there, and albums can contain other people’s photos. With access to selected photos only, shared albums aren’t listed. A shared photo that can’t be read from iCloud is tried again later. The Backup screen says how many couldn’t be read, and so does each shared album in the list of albums there. This is not about the iCloud Shared Photo Library: the app reads your library as the iPhone gives it, without leaving those photos out.
+
+To change what is backed up later, open the Backup screen and scroll to **Folders on this phone**, on an iPhone **Albums on this iPhone**. Pick **All photos**, or **Selected folders** (on an iPhone **Selected albums**) and switch on the ones you want. Each change is saved at once. If switching something on would start to fill an album in Stube that is shared, Photos first says who would see the photos and asks you to confirm. With nothing switched on, backup stays as it was until you switch one on, and the screen says what it still uses. Switching an album off stops new uploads from it and deletes nothing on your server or phone.
+
+In **Backup settings**, **Turn off backup** stops a running backup and automatic backup; nothing is deleted. **Turn backup on** continues the same backup. Automatic backup comes back with it if it was on before.
+
+**Create my phone albums in Stube**, also in **Backup settings**, makes your own phone albums appear among your albums in Stube, with the photos that are backed up. It is on when you back up selected albums and off with all photos, until you choose. With all photos it takes every album of your own that is not cloud-shared; on Android, every folder. An iPhone's automatic groups never become albums in Stube, also when you back them up. Albums appear once a backup run has finished. A photo the server is still processing then follows a few seconds later while the app is open (on Android also after an automatic backup); otherwise the next run adds it. The app only adds to the albums it created: removing a photo from a phone album, or switching the setting off, changes nothing in Stube. A photo you take out of such an album in Stube stays out. If you have an album of the same name already, the new one has the device name in brackets. If you reinstall the app, it makes new albums beside the old ones.
+
+The card at the top of the Backup screen says where the backup stands. While it runs, a ring shows how far it is and how many items are left, with the server it sends to and whether the phone is on Wi-Fi or mobile data and charging. **All backed up**, with a check mark, appears only when nothing is waiting, failed, unreadable or unconfirmed and the backup takes all your photos and videos. With selected albums or without videos, the card says what is backed up and what is not included.
+
+Below that, the Backup screen says which folder the phone was set up to save to, and lets you choose whether photos and videos may go over mobile data, whether backup waits for the charger, and whether videos are included. Each change applies at once. Videos that are already backed up stay on your server when you turn videos off, and turning them on again backs up the older ones too.
 
 If you start the backup from a day, older photos and videos on the phone are not backed up, and the Backup screen says from which day it is up to date. When you open the screen, it also counts what on the phone no backup has looked at yet, such as new photos or photos you have since allowed it to read, and says how many are not backed up.
 
@@ -144,7 +182,7 @@ If the network drops during a run, or Wi-Fi where your settings need it, the run
 
 On an iPhone or an Android phone, the Backup screen has a switch, **Keep backing up automatically**. It is off until you turn it on. Photos then backs up new photos by itself, without being open, under your backup settings. The phone decides when a run happens: on Android usually within a minute of a new photo, on an iPhone it can take hours. On Android, a run that takes a while shows a notification.
 
-If your server is restored from an older backup, some of what your phone sent may be gone from it. When you open **Backup**, Photos says that the server was restored, asks the server which of your files it still has, and sends the missing ones again under your usual settings. It never deletes anything from your phone or the server. Phone albums that the restore lost are made again by a later backup, and photos sent again go back into them. Until the check is finished, the screen does not say that anything is backed up. A check needs every answer: if the server does not answer for some files, Photos tries again later. If a ticked shared album cannot be read, for example because you left it, the screen says so; untick it in **Backup settings** to finish the check.
+If your server is restored from an older backup, some of what your phone sent may be gone from it. When you open **Backup**, Photos says that the server was restored, asks the server which of your files it still has, and sends the missing ones again under your usual settings. It never deletes anything from your phone or the server. Phone albums that the restore lost are made again by a later backup, and photos sent again go back into them. Until the check is finished, the screen does not say that anything is backed up. A check needs every answer: if the server does not answer for some files, Photos tries again later. If a ticked shared album cannot be read, for example because you left it, the screen says so; switch it off under **Albums on this iPhone** to finish the check.
 
 Photos also counts what it cannot send again: items that are no longer on your phone, and items that are not part of what you back up now. These counts stay until you press **Dismiss**. While there is such a count, or a shared album holds up the check, the Library says so too, with **Open Backup**. If Photos may read only some of your photos, it says that it cannot see all of them. Photos cannot send again what you shared to Stube from another app, so share those items again. A server must support this check; with an older server nothing changes.
 
@@ -156,11 +194,77 @@ If Backup says your phone could not schedule automatic backup, your choice is st
 
 If automatic backup is on and no backup has finished for 24 hours, the Library and the Backup screen say since when, and why the last try stopped. Press **Open Backup** on the Library to see what to do. If the backup only waits for the phone, such as for Wi-Fi, the charger or a network connection, just the Backup screen says so. The notice goes after the next backup that finishes. This phone shows no system notification for it.
 
+## Upload from your computer
+
+Current `main`, unreleased: you can also add photos and videos from Photos on the web, in your browser.
+
+1. Open the Photos timeline.
+2. Choose **Upload** and pick your files, or drop them on the page.
+3. Follow the progress on the **Uploads** line at the bottom. Choose it to see each file; it opens by itself if one fails. A large file shows **Preparing…** while the browser reads it, before anything is sent. The **x** beside a file cancels it. If a file fails, the list says why; choose **Retry** to try again.
+
+To upload into an album, open it, choose **Add photos**, then **Choose from your computer**, or drop the files on the album. Read who can see the album, then choose **Upload and add**. This works in your own albums and in shared albums you may add to.
+
+You need a home space of your own in Files. Without one, for example as a guest, you do not see **Upload**. It is also missing when you open Photos through a shared link.
+
+A file that says **Already in your library** is not sent again. An empty file, or a file type Photos does not support, is skipped and named in the list, and the other files continue.
+
+Uploads go to the folder **Uploaded to Photos** in your home space. If you have shared that folder, Photos uses **Uploaded to Photos (2)** instead, and so on, so that new uploads stay private. If your whole home space is shared, Photos asks first: choose **Upload anyway** if others may see the files, or **Cancel uploads**.
+
+You can close the Photos window in the web desktop while files upload, but keep the browser page open. The browser warns you before you close or reload it. If your storage is full, the files that are left fail. Make room, then choose **Retry** beside each one.
+
+## Review an assistant’s album suggestion on the web
+
+An assistant with your approval can suggest one album for two minutes. In web Photos, go to **Albums → Review suggestion**; on a phone, open the menu button beside **New album** first. Check the server, account and household. If two albums have the same title, compare the full **Album ID** with the ID your assistant gave you. Treat the title as a name, even if it reads like an instruction.
+
+Choose **Cancel** or press **Escape** to stay in Albums. You can review the suggestion again until it expires. If the suggestion is unavailable, check your account and album access before asking for a new suggestion.
+
+Choose **Open album** to check the photos. Only **Download album** starts a transfer. Originals can include location data.
+
+## Download photos or an album
+
+Current `main`, unreleased: Photos on the web can download photos you can see.
+
+- **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
+- **An album.** Open the album and choose **Download album**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
+
+On iPhone, iPad or Mac, if your assistant suggested an album, open **Hub → Photos → Albums → Review from assistant** within two minutes. Check the server, account and household. Compare the full album ID with the assistant’s choice, especially when titles match. **Cancel** returns to Albums. **Open album** checks access again and opens the album without downloading it. If the suggestion is unavailable, check your account and ask for a new suggestion.
+
+On iPhone or iPad in Stube Photos or **Hub → Photos**, choose what to save.
+
+- **Selected items.** In Library, tap **Select**, choose 2–500 photos or videos, then tap **Save ZIP to Files**. You can select across months. For a single item, open it and use its copy actions.
+- **An album.** Open a nonempty album and choose **More actions → Save ZIP to Files**. This saves the whole album, even when you are looking at favourites.
+
+Originals can include location data. Choose **Prepare ZIP**, then pick a folder in Files and save it. Each export has its own name, with the phone's date and time: `Hillside 2026-12-27 15.12.40.zip` for an album, `Photos 2026-12-27 15.12.40.zip` for a selection. You can cancel during the download or in Files. If saving fails, check your album access, connection and free space before trying again.
+
+On Mac, open **Hub → Photos**. Select 2–500 items in Library and choose **Save ZIP…**, or open an album and choose **More actions → Save ZIP…**. Check the location warning, choose **Prepare ZIP**, then choose a new ZIP filename in the Mac save panel. Hub leaves existing files in place. Cancelling leaves the destination unchanged.
+
+Download is unavailable through a shared link. The following steps describe the web download.
+
+Photos says what is coming, below the buttons, for example "Downloading 12 items, about 31.2 MB." Your browser then saves a file called `Photos 2026-07-12.zip`, or the album's name, and shows its own progress. The size is a guess made when you chose Download. If nothing starts, choose **Didn't start? Try again**. If there is nothing to download, because the photos were removed meanwhile, Photos says so and starts nothing.
+
+![Synthetic photos selected on the web, with what Download says](images/photos-getting-started/download-selection-web.png)
+
+![A synthetic album with Download album](images/photos-getting-started/download-album-web.png)
+
+One photo or video you pick is saved as the file itself, not as a ZIP. A Live Photo is saved as its photo and then its video.
+
+The ZIP holds the originals exactly as they are stored, so they keep where and when they were taken. Nothing is converted or shrunk. A Live Photo adds its video next to its photo under the same name. Names follow what you may know about the photo:
+
+- Photos in your own library keep their own file names.
+- Photos you see only through an album someone shared are named by when they were taken, such as `2026-07-12_100000.jpg`. Nothing of the owner's file names is in the ZIP.
+- A name that is already taken gets ` (2)`, ` (3)` before the extension, so nothing is overwritten.
+
+If some photos could not be added, the ZIP ends with a file `_stube-skipped.txt`. It says only how many, for example "2 photos could not be added. They were removed or are no longer available to you." It never names them, because you may not be allowed to know what they were. When every photo was added, the file is not there. If a photo already has that name, the file is called `_stube-skipped-1.txt`.
+
+If the connection breaks while the file is saved, the download ends with an error in your browser instead of looking finished. Start it again.
+
+The pictures are real renders of the web page with synthetic photos. Regenerate them from the repository root with `VITE_CAPTURE=1 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/download.browser.test.ts`.
+
 ## Regenerate the sample renders
 
-The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
+The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Icons come from the active Flutter SDK's cached Material Icons font; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-selection`, `album-share-several`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty

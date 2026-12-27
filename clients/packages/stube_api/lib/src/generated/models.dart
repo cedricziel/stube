@@ -259,33 +259,44 @@ class AddChore {
   const AddChore({
     required this.assignee,
     required this.dueOn,
+    this.listId,
     required this.title,
   });
 
   factory AddChore.fromJson(Map<String, dynamic> json) => AddChore(
     assignee: json['assignee'] as String,
     dueOn: json['due_on'] as String,
+    listId: json['list_id'] == null ? null : json['list_id'] as String,
     title: json['title'] as String,
   );
 
   final String assignee;
   final String dueOn;
+  final String? listId;
   final String title;
   Map<String, dynamic> toJson() => {
     'assignee': assignee,
     'due_on': dueOn,
+    if (listId != null) 'list_id': listId!,
     'title': title,
   };
 }
 
 class AddShoppingItem {
-  const AddShoppingItem({required this.label});
+  const AddShoppingItem({required this.label, this.listId});
 
   factory AddShoppingItem.fromJson(Map<String, dynamic> json) =>
-      AddShoppingItem(label: json['label'] as String);
+      AddShoppingItem(
+        label: json['label'] as String,
+        listId: json['list_id'] == null ? null : json['list_id'] as String,
+      );
 
   final String label;
-  Map<String, dynamic> toJson() => {'label': label};
+  final String? listId;
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    if (listId != null) 'list_id': listId!,
+  };
 }
 
 /// A safe instance-admin summary. It includes the owning household, never the payload.
@@ -818,6 +829,101 @@ class AuditPage {
   };
 }
 
+/// Why an instance admin should hear about the backups without looking.
+enum BackupAlert {
+  full('full'),
+  failing('failing'),
+  stopped('stopped');
+
+  const BackupAlert(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static BackupAlert fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown BackupAlert: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// How a backup attempt ended.
+enum BackupOutcome {
+  ok('ok'),
+  full('full'),
+  failed('failed');
+
+  const BackupOutcome(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static BackupOutcome fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown BackupOutcome: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What `GET /api/v1/system/backup` returns.
+class BackupReport {
+  const BackupReport({this.alert, this.backup, this.lastUpdate});
+
+  factory BackupReport.fromJson(Map<String, dynamic> json) => BackupReport(
+    alert: json['alert'] == null
+        ? null
+        : BackupAlert.fromJson(json['alert'] as String),
+    backup: json['backup'] == null
+        ? null
+        : BackupStatus.fromJson(json['backup'] as Map<String, dynamic>),
+    lastUpdate: json['last_update'] == null
+        ? null
+        : LastUpdate.fromJson(json['last_update'] as Map<String, dynamic>),
+  );
+
+  final BackupAlert? alert;
+  final BackupStatus? backup;
+  final LastUpdate? lastUpdate;
+  Map<String, dynamic> toJson() => {
+    if (alert != null) 'alert': alert!.toJson(),
+    if (backup != null) 'backup': backup!.toJson(),
+    if (lastUpdate != null) 'last_update': lastUpdate!.toJson(),
+  };
+}
+
+/// How the backups went.
+class BackupStatus {
+  const BackupStatus({
+    required this.lastAttemptAt,
+    required this.lastOutcome,
+    this.lastSuccessAt,
+  });
+
+  factory BackupStatus.fromJson(Map<String, dynamic> json) => BackupStatus(
+    lastAttemptAt: DateTime.parse(json['last_attempt_at'] as String),
+    lastOutcome: BackupOutcome.fromJson(json['last_outcome'] as String),
+    lastSuccessAt: json['last_success_at'] == null
+        ? null
+        : DateTime.parse(json['last_success_at'] as String),
+  );
+
+  final DateTime lastAttemptAt;
+  final BackupOutcome lastOutcome;
+  final DateTime? lastSuccessAt;
+  Map<String, dynamic> toJson() => {
+    'last_attempt_at': lastAttemptAt.toUtc().toIso8601String(),
+    'last_outcome': lastOutcome.toJson(),
+    if (lastSuccessAt != null)
+      'last_success_at': lastSuccessAt!.toUtc().toIso8601String(),
+  };
+}
+
 /// `{ "hashes": ["<blake3>", …] }`.
 class BlobCheckRequest {
   const BlobCheckRequest({required this.hashes});
@@ -913,6 +1019,51 @@ class BlobUploadCompletion {
   };
 }
 
+class CalendarEvent {
+  const CalendarEvent({required this.etag, required this.ical});
+
+  factory CalendarEvent.fromJson(Map<String, dynamic> json) =>
+      CalendarEvent(etag: json['etag'] as String, ical: json['ical'] as String);
+
+  final String etag;
+  final String ical;
+  Map<String, dynamic> toJson() => {'etag': etag, 'ical': ical};
+}
+
+class CalendarImport {
+  const CalendarImport({required this.ical});
+
+  factory CalendarImport.fromJson(Map<String, dynamic> json) =>
+      CalendarImport(ical: json['ical'] as String);
+
+  final String ical;
+  Map<String, dynamic> toJson() => {'ical': ical};
+}
+
+class CalendarListing {
+  const CalendarListing({required this.ids});
+
+  factory CalendarListing.fromJson(Map<String, dynamic> json) =>
+      CalendarListing(
+        ids: (json['ids'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> ids;
+  Map<String, dynamic> toJson() => {'ids': ids.map((item) => item).toList()};
+}
+
+class CalendarRevision {
+  const CalendarRevision({required this.etag});
+
+  factory CalendarRevision.fromJson(Map<String, dynamic> json) =>
+      CalendarRevision(etag: json['etag'] as String);
+
+  final String etag;
+  Map<String, dynamic> toJson() => {'etag': etag};
+}
+
 /// The body of `POST /authz/check`.
 class CheckRequest {
   const CheckRequest({
@@ -1004,6 +1155,16 @@ class CreateExport {
 
   final ExportScope scope;
   Map<String, dynamic> toJson() => {'scope': scope.toJson()};
+}
+
+class CreateTaskList {
+  const CreateTaskList({required this.name});
+
+  factory CreateTaskList.fromJson(Map<String, dynamic> json) =>
+      CreateTaskList(name: json['name'] as String);
+
+  final String name;
+  Map<String, dynamic> toJson() => {'name': name};
 }
 
 /// A link as its creation returns it: the only time the token appears.
@@ -1333,6 +1494,7 @@ class FilesNode {
     this.size,
     required this.space,
     required this.version,
+    this.etag,
   });
 
   factory FilesNode.fromJson(Map<String, dynamic> json) => FilesNode(
@@ -1353,6 +1515,7 @@ class FilesNode {
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final bool available;
@@ -1370,6 +1533,7 @@ class FilesNode {
   final int? size;
   final String space;
   final int version;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     'available': available,
     if (blake3 != null) 'blake3': blake3!,
@@ -1527,6 +1691,42 @@ class FilesSearchResponse {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
     'truncated': truncated,
+  };
+}
+
+class FolderObservation {
+  const FolderObservation({required this.state});
+
+  factory FolderObservation.fromJson(Map<String, dynamic> json) =>
+      FolderObservation(state: json['state'] as String);
+
+  final String state;
+  Map<String, dynamic> toJson() => {'state': state};
+}
+
+class FolderSyncReport {
+  const FolderSyncReport({
+    this.receivedAt,
+    required this.stale,
+    required this.state,
+  });
+
+  factory FolderSyncReport.fromJson(Map<String, dynamic> json) =>
+      FolderSyncReport(
+        receivedAt: json['received_at'] == null
+            ? null
+            : json['received_at'] as String,
+        stale: json['stale'] as bool,
+        state: json['state'] as String,
+      );
+
+  final String? receivedAt;
+  final bool stale;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    if (receivedAt != null) 'received_at': receivedAt!,
+    'stale': stale,
+    'state': state,
   };
 }
 
@@ -2052,6 +2252,26 @@ class JoinRules {
   };
 }
 
+/// What became of the last update that changed the schema.
+class LastUpdate {
+  const LastUpdate({required this.at, required this.outcome, this.reason});
+
+  factory LastUpdate.fromJson(Map<String, dynamic> json) => LastUpdate(
+    at: DateTime.parse(json['at'] as String),
+    outcome: UpdateOutcome.fromJson(json['outcome'] as String),
+    reason: json['reason'] == null ? null : json['reason'] as String,
+  );
+
+  final DateTime at;
+  final UpdateOutcome outcome;
+  final String? reason;
+  Map<String, dynamic> toJson() => {
+    'at': at.toUtc().toIso8601String(),
+    'outcome': outcome.toJson(),
+    if (reason != null) 'reason': reason!,
+  };
+}
+
 /// The counts `GET /library` reports.
 class LibraryStatus {
   const LibraryStatus({
@@ -2446,11 +2666,13 @@ class PhotosAlbum {
   const PhotosAlbum({
     this.audience,
     this.cover,
+    this.coverChosen,
     required this.createdAt,
     required this.description,
     required this.id,
     this.notShownToOthers,
     this.owner,
+    this.readAt,
     required this.revision,
     required this.role,
     required this.sort,
@@ -2466,6 +2688,9 @@ class PhotosAlbum {
             json['audience'] as Map<String, dynamic>,
           ),
     cover: json['cover'] == null ? null : json['cover'] as String,
+    coverChosen: json['cover_chosen'] == null
+        ? null
+        : json['cover_chosen'] as bool,
     createdAt: DateTime.parse(json['created_at'] as String),
     description: json['description'] as String,
     id: json['id'] as String,
@@ -2473,6 +2698,9 @@ class PhotosAlbum {
         ? null
         : json['not_shown_to_others'] as int,
     owner: json['owner'] == null ? null : json['owner'] as String,
+    readAt: json['read_at'] == null
+        ? null
+        : DateTime.parse(json['read_at'] as String),
     revision: json['revision'] as int,
     role: json['role'] as String,
     sort: json['sort'] as String,
@@ -2483,11 +2711,13 @@ class PhotosAlbum {
 
   final PhotosAlbumAudience? audience;
   final String? cover;
+  final bool? coverChosen;
   final DateTime createdAt;
   final String description;
   final String id;
   final int? notShownToOthers;
   final String? owner;
+  final DateTime? readAt;
   final int revision;
   final String role;
   final String sort;
@@ -2497,11 +2727,13 @@ class PhotosAlbum {
   Map<String, dynamic> toJson() => {
     if (audience != null) 'audience': audience!.toJson(),
     if (cover != null) 'cover': cover!,
+    if (coverChosen != null) 'cover_chosen': coverChosen!,
     'created_at': createdAt.toUtc().toIso8601String(),
     'description': description,
     'id': id,
     if (notShownToOthers != null) 'not_shown_to_others': notShownToOthers!,
     if (owner != null) 'owner': owner!,
+    if (readAt != null) 'read_at': readAt!.toUtc().toIso8601String(),
     'revision': revision,
     'role': role,
     'sort': sort,
@@ -2512,27 +2744,36 @@ class PhotosAlbum {
 
 /// One page of the photos of an album.
 class PhotosAlbumAssetPage {
-  const PhotosAlbumAssetPage({required this.items, this.nextCursor});
+  const PhotosAlbumAssetPage({
+    required this.items,
+    this.nextCursor,
+    this.totals,
+  });
 
-  factory PhotosAlbumAssetPage.fromJson(Map<String, dynamic> json) =>
-      PhotosAlbumAssetPage(
-        items: (json['items'] as List<dynamic>)
-            .map(
-              (item) => PhotosTimelineBucketItem.fromJson(
-                item as Map<String, dynamic>,
-              ),
-            )
-            .toList(),
-        nextCursor: json['next_cursor'] == null
-            ? null
-            : json['next_cursor'] as String,
-      );
+  factory PhotosAlbumAssetPage.fromJson(
+    Map<String, dynamic> json,
+  ) => PhotosAlbumAssetPage(
+    items: (json['items'] as List<dynamic>)
+        .map(
+          (item) =>
+              PhotosTimelineBucketItem.fromJson(item as Map<String, dynamic>),
+        )
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+    totals: json['totals'] == null
+        ? null
+        : PhotosAlbumTotals.fromJson(json['totals'] as Map<String, dynamic>),
+  );
 
   final List<PhotosTimelineBucketItem> items;
   final String? nextCursor;
+  final PhotosAlbumTotals? totals;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+    if (totals != null) 'totals': totals!.toJson(),
   };
 }
 
@@ -2581,6 +2822,46 @@ class PhotosAlbumPage {
   };
 }
 
+class PhotosAlbumPending {
+  const PhotosAlbumPending({required this.pending});
+
+  factory PhotosAlbumPending.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumPending(pending: json['pending'] as bool);
+
+  final bool pending;
+  Map<String, dynamic> toJson() => {'pending': pending};
+}
+
+/// What `POST /albums/{id}/seen` takes.
+class PhotosAlbumSeen {
+  const PhotosAlbumSeen({required this.through});
+
+  factory PhotosAlbumSeen.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumSeen(through: DateTime.parse(json['through'] as String));
+
+  final DateTime through;
+  Map<String, dynamic> toJson() => {
+    'through': through.toUtc().toIso8601String(),
+  };
+}
+
+class PhotosAlbumSuggestion {
+  const PhotosAlbumSuggestion({required this.album, required this.expiresAt});
+
+  factory PhotosAlbumSuggestion.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumSuggestion(
+        album: json['album'] as String,
+        expiresAt: DateTime.parse(json['expires_at'] as String),
+      );
+
+  final String album;
+  final DateTime expiresAt;
+  Map<String, dynamic> toJson() => {
+    'album': album,
+    'expires_at': expiresAt.toUtc().toIso8601String(),
+  };
+}
+
 /// One album in a list.
 class PhotosAlbumSummary {
   const PhotosAlbumSummary({
@@ -2588,6 +2869,8 @@ class PhotosAlbumSummary {
     this.cover,
     required this.description,
     required this.id,
+    this.neverOpened,
+    this.newCount,
     this.owner,
     required this.role,
     required this.shared,
@@ -2601,6 +2884,10 @@ class PhotosAlbumSummary {
         cover: json['cover'] == null ? null : json['cover'] as String,
         description: json['description'] as String,
         id: json['id'] as String,
+        neverOpened: json['never_opened'] == null
+            ? null
+            : json['never_opened'] as bool,
+        newCount: json['new_count'] == null ? null : json['new_count'] as int,
         owner: json['owner'] == null ? null : json['owner'] as String,
         role: json['role'] as String,
         shared: json['shared'] as bool,
@@ -2612,6 +2899,8 @@ class PhotosAlbumSummary {
   final String? cover;
   final String description;
   final String id;
+  final bool? neverOpened;
+  final int? newCount;
   final String? owner;
   final String role;
   final bool shared;
@@ -2622,11 +2911,57 @@ class PhotosAlbumSummary {
     if (cover != null) 'cover': cover!,
     'description': description,
     'id': id,
+    if (neverOpened != null) 'never_opened': neverOpened!,
+    if (newCount != null) 'new_count': newCount!,
     if (owner != null) 'owner': owner!,
     'role': role,
     'shared': shared,
     'title': title,
     'updated_at': updatedAt.toUtc().toIso8601String(),
+  };
+}
+
+/// What an album's list shows its caller, over all of its pages.
+class PhotosAlbumTotals {
+  const PhotosAlbumTotals({
+    this.firstTaken,
+    this.lastTaken,
+    required this.neverOpened,
+    required this.new_,
+    this.newSince,
+    required this.photos,
+    required this.videos,
+  });
+
+  factory PhotosAlbumTotals.fromJson(
+    Map<String, dynamic> json,
+  ) => PhotosAlbumTotals(
+    firstTaken: json['first_taken'] == null
+        ? null
+        : json['first_taken'] as String,
+    lastTaken: json['last_taken'] == null ? null : json['last_taken'] as String,
+    neverOpened: json['never_opened'] as bool,
+    new_: json['new'] as int,
+    newSince: json['new_since'] == null ? null : json['new_since'] as String,
+    photos: json['photos'] as int,
+    videos: json['videos'] as int,
+  );
+
+  final String? firstTaken;
+  final String? lastTaken;
+  final bool neverOpened;
+  final int new_;
+  final String? newSince;
+  final int photos;
+  final int videos;
+  Map<String, dynamic> toJson() => {
+    if (firstTaken != null) 'first_taken': firstTaken!,
+    if (lastTaken != null) 'last_taken': lastTaken!,
+    'never_opened': neverOpened,
+    'new': new_,
+    if (newSince != null) 'new_since': newSince!,
+    'photos': photos,
+    'videos': videos,
   };
 }
 
@@ -2851,21 +3186,31 @@ class PhotosAssetLocation {
 }
 
 class PhotosAssetPlace {
-  const PhotosAssetPlace({this.city, this.country, this.region});
+  const PhotosAssetPlace({
+    this.city,
+    this.country,
+    this.countryName,
+    this.region,
+  });
 
   factory PhotosAssetPlace.fromJson(Map<String, dynamic> json) =>
       PhotosAssetPlace(
         city: json['city'] == null ? null : json['city'] as String,
         country: json['country'] == null ? null : json['country'] as String,
+        countryName: json['country_name'] == null
+            ? null
+            : json['country_name'] as String,
         region: json['region'] == null ? null : json['region'] as String,
       );
 
   final String? city;
   final String? country;
+  final String? countryName;
   final String? region;
   Map<String, dynamic> toJson() => {
     if (city != null) 'city': city!,
     if (country != null) 'country': country!,
+    if (countryName != null) 'country_name': countryName!,
     if (region != null) 'region': region!,
   };
 }
@@ -2904,6 +3249,56 @@ class PhotosAssetSources {
     if (description != null) 'description': description!,
     if (location != null) 'location': location!,
     'taken': taken,
+  };
+}
+
+/// What is coming, and where to get it.
+class PhotosDownload {
+  const PhotosDownload({
+    required this.bytes,
+    required this.download,
+    required this.items,
+    required this.name,
+  });
+
+  factory PhotosDownload.fromJson(Map<String, dynamic> json) => PhotosDownload(
+    bytes: json['bytes'] as int,
+    download: json['download'] as String,
+    items: json['items'] as int,
+    name: json['name'] as String,
+  );
+
+  final int bytes;
+  final String download;
+  final int items;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'bytes': bytes,
+    'download': download,
+    'items': items,
+    'name': name,
+  };
+}
+
+/// What to download: photos or an album, not both.
+class PhotosDownloadRequest {
+  const PhotosDownloadRequest({this.album, this.assets});
+
+  factory PhotosDownloadRequest.fromJson(Map<String, dynamic> json) =>
+      PhotosDownloadRequest(
+        album: json['album'] == null ? null : json['album'] as String,
+        assets: json['assets'] == null
+            ? null
+            : (json['assets'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final String? album;
+  final List<String>? assets;
+  Map<String, dynamic> toJson() => {
+    if (album != null) 'album': album!,
+    if (assets != null) 'assets': assets!.map((item) => item).toList(),
   };
 }
 
@@ -3018,6 +3413,76 @@ class PhotosNewAlbum {
   };
 }
 
+/// Resource counts for the selected, accessible media. A completed scan can still have failures.
+class PhotosPhoneBackup {
+  const PhotosPhoneBackup({
+    required this.completed,
+    required this.deviceId,
+    required this.done,
+    required this.failed,
+    this.lastCompletedMs,
+    required this.observedMs,
+    required this.queued,
+    required this.skipped,
+    required this.unreadShared,
+  });
+
+  factory PhotosPhoneBackup.fromJson(Map<String, dynamic> json) =>
+      PhotosPhoneBackup(
+        completed: json['completed'] as bool,
+        deviceId: json['device_id'] as String,
+        done: json['done'] as int,
+        failed: json['failed'] as int,
+        lastCompletedMs: json['last_completed_ms'] == null
+            ? null
+            : json['last_completed_ms'] as int,
+        observedMs: json['observed_ms'] as int,
+        queued: json['queued'] as int,
+        skipped: json['skipped'] as int,
+        unreadShared: json['unread_shared'] as int,
+      );
+
+  final bool completed;
+  final String deviceId;
+  final int done;
+  final int failed;
+  final int? lastCompletedMs;
+  final int observedMs;
+  final int queued;
+  final int skipped;
+  final int unreadShared;
+  Map<String, dynamic> toJson() => {
+    'completed': completed,
+    'device_id': deviceId,
+    'done': done,
+    'failed': failed,
+    if (lastCompletedMs != null) 'last_completed_ms': lastCompletedMs!,
+    'observed_ms': observedMs,
+    'queued': queued,
+    'skipped': skipped,
+    'unread_shared': unreadShared,
+  };
+}
+
+class PhotosPhoneBackups {
+  const PhotosPhoneBackups({required this.reports});
+
+  factory PhotosPhoneBackups.fromJson(Map<String, dynamic> json) =>
+      PhotosPhoneBackups(
+        reports: (json['reports'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosPhoneBackup.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosPhoneBackup> reports;
+  Map<String, dynamic> toJson() => {
+    'reports': reports.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// Photos to remove from an album, by global id.
 class PhotosRemoveAssets {
   const PhotosRemoveAssets({this.assets});
@@ -3095,6 +3560,28 @@ class PhotosRemovedAssets {
   Map<String, dynamic> toJson() => {
     'removed': removed.map((item) => item).toList(),
     'skipped': skipped.map((item) => item.toJson()).toList(),
+  };
+}
+
+class PhotosReportPhoneBackup {
+  const PhotosReportPhoneBackup({
+    required this.household,
+    required this.report,
+  });
+
+  factory PhotosReportPhoneBackup.fromJson(Map<String, dynamic> json) =>
+      PhotosReportPhoneBackup(
+        household: json['household'] as String,
+        report: PhotosPhoneBackup.fromJson(
+          json['report'] as Map<String, dynamic>,
+        ),
+      );
+
+  final String household;
+  final PhotosPhoneBackup report;
+  Map<String, dynamic> toJson() => {
+    'household': household,
+    'report': report.toJson(),
   };
 }
 
@@ -3216,6 +3703,16 @@ enum PhotosStateStatus {
   String toJson() => wire;
 }
 
+class PhotosSuggestAlbum {
+  const PhotosSuggestAlbum({required this.album});
+
+  factory PhotosSuggestAlbum.fromJson(Map<String, dynamic> json) =>
+      PhotosSuggestAlbum(album: json['album'] as String);
+
+  final String album;
+  Map<String, dynamic> toJson() => {'album': album};
+}
+
 class PhotosTimelineBucket {
   const PhotosTimelineBucket({
     required this.count,
@@ -3266,6 +3763,7 @@ class PhotosTimelineBucketItem {
     required this.hasMotion,
     required this.id,
     required this.kind,
+    this.new_,
     required this.takenLocal,
     required this.thumbV,
     this.thumbhash,
@@ -3283,6 +3781,7 @@ class PhotosTimelineBucketItem {
     hasMotion: json['has_motion'] as bool,
     id: json['id'] as String,
     kind: json['kind'] as String,
+    new_: json['new'] == null ? null : json['new'] as bool,
     takenLocal: json['taken_local'] as String,
     thumbV: json['thumb_v'] as String,
     thumbhash: json['thumbhash'] == null ? null : json['thumbhash'] as String,
@@ -3297,6 +3796,7 @@ class PhotosTimelineBucketItem {
   final bool hasMotion;
   final String id;
   final String kind;
+  final bool? new_;
   final String takenLocal;
   final String thumbV;
   final String? thumbhash;
@@ -3310,6 +3810,7 @@ class PhotosTimelineBucketItem {
     'has_motion': hasMotion,
     'id': id,
     'kind': kind,
+    if (new_ != null) 'new': new_!,
     'taken_local': takenLocal,
     'thumb_v': thumbV,
     if (thumbhash != null) 'thumbhash': thumbhash!,
@@ -3457,6 +3958,16 @@ class RecoveryAudit {
   };
 }
 
+class RecoveryCodeStatus {
+  const RecoveryCodeStatus({required this.unused});
+
+  factory RecoveryCodeStatus.fromJson(Map<String, dynamic> json) =>
+      RecoveryCodeStatus(unused: json['unused'] as bool);
+
+  final bool unused;
+  Map<String, dynamic> toJson() => {'unused': unused};
+}
+
 class RecoveryEntry {
   const RecoveryEntry({
     this.account,
@@ -3558,6 +4069,19 @@ class ReindexRun {
   final String id;
   final String state;
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
+}
+
+class RenameTaskList {
+  const RenameTaskList({required this.name, required this.revision});
+
+  factory RenameTaskList.fromJson(Map<String, dynamic> json) => RenameTaskList(
+    name: json['name'] as String,
+    revision: json['revision'] as int,
+  );
+
+  final String name;
+  final int revision;
+  Map<String, dynamic> toJson() => {'name': name, 'revision': revision};
 }
 
 /// The answer of an accepted rescan.
@@ -4123,6 +4647,125 @@ class SummaryDto {
   };
 }
 
+class SyncPairing {
+  const SyncPairing({
+    required this.label,
+    required this.pairingId,
+    required this.receivedAt,
+    required this.stale,
+    required this.state,
+  });
+
+  factory SyncPairing.fromJson(Map<String, dynamic> json) => SyncPairing(
+    label: json['label'] as String,
+    pairingId: json['pairing_id'] as String,
+    receivedAt: json['received_at'] as String,
+    stale: json['stale'] as bool,
+    state: json['state'] as String,
+  );
+
+  final String label;
+  final String pairingId;
+  final String receivedAt;
+  final bool stale;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'pairing_id': pairingId,
+    'received_at': receivedAt,
+    'stale': stale,
+    'state': state,
+  };
+}
+
+sealed class SyncPairingContact {
+  const SyncPairingContact();
+
+  factory SyncPairingContact.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw FormatException('Expected an object of SyncPairingContact');
+    }
+    final tag = json['kind'];
+    return switch (tag) {
+      'register' => SyncPairingContactRegister.fromJson(json),
+      'check' => SyncPairingContactCheck.fromJson(json),
+      'stopped' => SyncPairingContactStopped.fromJson(json),
+      _ => throw FormatException('Unknown SyncPairingContact kind $tag'),
+    };
+  }
+
+  /// The discriminant of this variant.
+  String get kind;
+
+  Map<String, dynamic> toJson();
+}
+
+final class SyncPairingContactRegister extends SyncPairingContact {
+  const SyncPairingContactRegister({required this.label});
+
+  factory SyncPairingContactRegister.fromJson(Map<String, dynamic> json) =>
+      SyncPairingContactRegister(label: json['label'] as String);
+
+  final String label;
+
+  @override
+  String get kind => 'register';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'register', 'label': label};
+}
+
+final class SyncPairingContactCheck extends SyncPairingContact {
+  const SyncPairingContactCheck();
+
+  factory SyncPairingContactCheck.fromJson(Map<String, dynamic> json) =>
+      const SyncPairingContactCheck();
+
+  @override
+  String get kind => 'check';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'check'};
+}
+
+final class SyncPairingContactStopped extends SyncPairingContact {
+  const SyncPairingContactStopped();
+
+  factory SyncPairingContactStopped.fromJson(Map<String, dynamic> json) =>
+      const SyncPairingContactStopped();
+
+  @override
+  String get kind => 'stopped';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'stopped'};
+}
+
+class SyncPairingStop {
+  const SyncPairingStop({required this.state});
+
+  factory SyncPairingStop.fromJson(Map<String, dynamic> json) =>
+      SyncPairingStop(state: json['state'] as String);
+
+  final String state;
+  Map<String, dynamic> toJson() => {'state': state};
+}
+
+class SyncPairings {
+  const SyncPairings({required this.items});
+
+  factory SyncPairings.fromJson(Map<String, dynamic> json) => SyncPairings(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => SyncPairing.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<SyncPairing> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// One synchronized lyric line.
 class SyncedLyric {
   const SyncedLyric({required this.startMs, required this.text});
@@ -4135,6 +4778,53 @@ class SyncedLyric {
   final int startMs;
   final String text;
   Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
+}
+
+class TaskList {
+  const TaskList({
+    required this.id,
+    required this.legacy,
+    required this.name,
+    required this.revision,
+  });
+
+  factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
+    id: json['id'] as String,
+    legacy: json['legacy'] == null ? null : json['legacy'] as String,
+    name: json['name'] as String,
+    revision: json['revision'] as int,
+  );
+
+  final String id;
+  final String? legacy;
+  final String name;
+  final int revision;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'legacy': legacy == null ? null : legacy,
+    'name': name,
+    'revision': revision,
+  };
+}
+
+class TaskListPage {
+  const TaskListPage({required this.items, required this.nextCursor});
+
+  factory TaskListPage.fromJson(Map<String, dynamic> json) => TaskListPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TaskList.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<TaskList> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
+  };
 }
 
 /// The body of `PUT /household/modules/{id}`.
@@ -4303,6 +4993,28 @@ class TrackSummary {
     'size': size,
     'title': title,
   };
+}
+
+/// Whether the update had a copy made first.
+enum UpdateOutcome {
+  copied('copied'),
+  noDestination('no_destination'),
+  withoutCopy('without_copy'),
+  noStep('no_step');
+
+  const UpdateOutcome(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UpdateOutcome fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown UpdateOutcome: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 class WeeklyChore {

@@ -126,10 +126,25 @@ async function start(width: number, { adds, session, tiles = 3 }: Options = {}) 
 
 const options = () => document.querySelectorAll<HTMLElement>('[role="option"]');
 const selectButton = () => screen.getByRole("button", { name: "Select" });
-const addButton = () => screen.getByRole("button", { name: "Add to album" });
+/** "Add to album" in the bar, or "More" when a narrow bar keeps it there. */
+const addButton = () =>
+  screen.queryByRole("button", { name: "Add to album" }) ??
+  screen.getByRole("button", { name: "More" });
+async function pressAdd() {
+  // The bar settles what goes into "More" once it has been measured.
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const shown = addButton();
+  await userEvent.click(shown);
+  if (shown.textContent.trim() === "More")
+    await userEvent.click(screen.getByRole("menuitem", { name: "Add to album" }));
+}
+const selecting = () => screen.queryByRole("toolbar", { name: "Selection" }) !== null;
 const picker = () => screen.getByRole("dialog", { name: "Add to album" });
 const inPicker = (name: RegExp | string) => within(picker()).getByRole("button", { name });
 const listbox = () => screen.getByRole("listbox", { name: "Photo timeline" });
+// Tiles taken in the same minute can share a label as their previews fail.
+const optionAt = (index: number) =>
+  page.getByRole("listbox", { name: "Photo timeline" }).getByRole("option").nth(index);
 const dialogsOpen = () => document.querySelectorAll("dialog[open]").length;
 
 /** Select mode with the first `count` photos picked. */
@@ -139,9 +154,7 @@ async function select(count: number) {
   });
   await userEvent.click(selectButton());
   for (let n = 0; n < count; n++) {
-    const tile = options()[n];
-    if (!tile) throw new Error("no tile");
-    await userEvent.click(tile);
+    await optionAt(n).click();
   }
   await waitFor(() => {
     expect(pageStatus().textContent).toBe(`${String(count)} selected`);
@@ -149,7 +162,7 @@ async function select(count: number) {
 }
 async function openPicker(count = 2) {
   await select(count);
-  await userEvent.click(addButton());
+  await pressAdd();
   await screen.findByRole("dialog", { name: "Add to album" });
   await userEvent.click(await screen.findByRole("radio", { name: /Album 1/ }));
 }
@@ -162,7 +175,7 @@ const noHidden = (requests: readonly string[]) => {
 
 describe.each([1280, 414])("Add to album from the selection at %i px", (width) => {
   it("adds_the_selection_and_ends_select_mode_with_the_news", async () => {
-    const { sent, requests } = await start(width, {
+    const { ctx, sent, requests } = await start(width, {
       adds: () => json({ added: [id("asset", 1), id("asset", 2)], skipped: [] }),
     });
     await openPicker(2);
@@ -170,7 +183,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
     await userEvent.click(inPicker("Add"));
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Added 2 photos.");
+      expect(ctx.calls.toast.map((toast) => toast.message)).toEqual(["Added 2 photos."]);
     });
     expect(dialogsOpen()).toBe(0);
     expect(sent).toHaveLength(1);
@@ -195,10 +208,10 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
       expect(dialogsOpen()).toBe(0);
     });
     expect(document.activeElement).toBe(addButton());
-    expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+    expect(selecting()).toBe(true);
     expect(pageStatus().textContent).toBe("2 selected");
 
-    await userEvent.click(addButton());
+    await pressAdd();
     await screen.findByRole("dialog", { name: "Add to album" });
     await userEvent.keyboard("{Escape}");
 
@@ -206,7 +219,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
       expect(dialogsOpen()).toBe(0);
     });
     expect(document.activeElement).toBe(addButton());
-    expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+    expect(selecting()).toBe(true);
     expect(options().length).toBeGreaterThan(0);
     expect(document.querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(2);
   });
@@ -215,7 +228,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
     ["a_5xx", () => problem("Down", 503)],
     ["no_answer", () => Promise.reject(new TypeError("offline"))],
   ])("a_failed_add_after_%s_keeps_focus_on_retry_and_the_retry_repeats_key_and_bytes", async (_name, failure) => {
-    const { sent } = await start(width, {
+    const { ctx, sent } = await start(width, {
       adds: (_, count) =>
         count === 1 ? failure() : json({ added: [id("asset", 1), id("asset", 2)], skipped: [] }),
     });
@@ -228,12 +241,12 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
       expect(document.activeElement).toBe(inPicker("Retry"));
     });
     expect(pageStatus().textContent).toBe("2 selected");
-    expect(selectButton().getAttribute("aria-pressed")).toBe("true");
+    expect(selecting()).toBe(true);
 
     await userEvent.click(inPicker("Retry"));
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Added 2 photos.");
+      expect(ctx.calls.toast.map((toast) => toast.message)).toEqual(["Added 2 photos."]);
     });
     expect(sent).toHaveLength(2);
     expect(sent[0]?.key).toMatch(QUOTED);
@@ -243,7 +256,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
   });
 
   it("a_refused_add_keeps_the_picker_and_the_next_add_renews_the_key", async () => {
-    const { sent } = await start(width, {
+    const { ctx, sent } = await start(width, {
       adds: (_, count) =>
         count === 1
           ? problem("Too many photos", 400, "urn:stube:problem:validation")
@@ -259,7 +272,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
     await userEvent.click(inPicker("Add"));
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Added 2 photos.");
+      expect(ctx.calls.toast.map((toast) => toast.message)).toEqual(["Added 2 photos."]);
     });
     expect(sent).toHaveLength(2);
     expect(sent[1]?.key).not.toBe(sent[0]?.key);
@@ -267,12 +280,12 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
   });
 
   it("create_then_add_posts_one_album_even_when_the_add_is_retried", async () => {
-    const { sent, creates } = await start(width, {
+    const { ctx, sent, creates } = await start(width, {
       adds: (_, count) =>
         count === 1 ? problem("Down", 503) : json({ added: [id("asset", 1), id("asset", 2)], skipped: [] }),
     });
     await select(2);
-    await userEvent.click(addButton());
+    await pressAdd();
     await screen.findByRole("dialog", { name: "Add to album" });
     await userEvent.click(await within(picker()).findByRole("button", { name: "New album" }));
     await userEvent.type(await screen.findByRole("textbox", { name: /Title/ }), "Holiday");
@@ -282,7 +295,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
     await userEvent.click(inPicker("Retry"));
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Added 2 photos.");
+      expect(ctx.calls.toast.map((toast) => toast.message)).toEqual(["Added 2 photos."]);
     });
     expect(creates).toHaveLength(1);
     expect(sent).toHaveLength(2);
@@ -312,6 +325,7 @@ describe.each([1280, 414])("Add to album from the selection at %i px", (width) =
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(sent).toHaveLength(1);
     expect(pageStatus().textContent).not.toContain("Added");
+    expect(ctx.calls.toast).toEqual([]);
     expect(dialogsOpen()).toBe(0);
   });
 
@@ -361,14 +375,15 @@ describe.each([1280, 414])("Focus after the picker is closed for the member at %
     await settle();
     expect(document.activeElement).toBe(albumsHeading());
     expect(pageStatus().textContent).not.toContain("Added");
+    expect(ctx.calls.toast).toEqual([]);
     expect(sent).toHaveLength(1);
 
     // And again when the route comes back through the history: the timeline is as it was left.
     ctx.navigate("/");
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Add to album" })).not.toBeNull();
+      expect(addButton()).not.toBeNull();
     });
-    await userEvent.click(addButton());
+    await pressAdd();
     await screen.findByRole("dialog", { name: "Add to album" });
     ctx.navigate("/albums");
     await waitFor(() => {
@@ -380,7 +395,7 @@ describe.each([1280, 414])("Focus after the picker is closed for the member at %
   });
 
   it("a_refresh_that_drops_every_selected_photo_closes_the_picker_and_focuses_the_grid", async () => {
-    const { replaceTiles, sent } = await start(width);
+    const { ctx, replaceTiles, sent } = await start(width);
     await openPicker(2);
 
     replaceTiles([tile(3)]);
@@ -396,6 +411,7 @@ describe.each([1280, 414])("Focus after the picker is closed for the member at %
     expect(document.activeElement).toBe(listbox());
     expect(sent).toHaveLength(0);
     expect(pageStatus().textContent).not.toContain("Added");
+    expect(ctx.calls.toast).toEqual([]);
   });
 
   it("a_refresh_that_drops_some_selected_photos_leaves_focus_on_the_trigger", async () => {
@@ -429,8 +445,7 @@ describe("Add to album is not offered without albums", () => {
     const toggle = screen.queryByRole("button", { name: "Select" });
     if (toggle) {
       await userEvent.click(toggle);
-      const first = options()[0];
-      if (first) await userEvent.click(first);
+      await optionAt(0).click();
     }
 
     expect(screen.queryByRole("button", { name: "Add to album" })).toBeNull();

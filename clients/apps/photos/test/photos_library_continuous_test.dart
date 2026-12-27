@@ -8,10 +8,14 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/app_fixture.dart' show settleOrFail;
 import 'support/library_session.dart';
+import 'support/send_copy_fixture.dart' show FakeSharer;
+import 'support/vertical_scrollable.dart';
 
 /// The real Library screen over a synthetic server, as one list of all months.
 void main() {
@@ -26,16 +30,21 @@ void main() {
   Future<_Rig> open(
     WidgetTester tester, {
     Map<String, int> months = const {'2026-07': 30, '2026-06': 30},
+    _Picker? picker,
+    FakeSharer? sharer,
+    Size size = const Size(390, 800),
     bool tabs = false,
     bool saved = false,
     Set<String> unreachable = const {},
     http.Client? tokenClient,
   }) async {
-    tester.view.physicalSize = const Size(390, 800);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final rig = _Rig(tester, {...months})
       ..session = await librarySession(tester, locks, tokenClient: tokenClient)
+      ..picker = picker
+      ..sharer = sharer
       ..tabs = tabs
       ..unreachable.addAll(unreachable);
     if (saved) rig.directory = Directory('${locks.path}/cache');
@@ -145,6 +154,57 @@ void main() {
       find.descendant(of: tile, matching: find.byType(InkWell)),
     );
     expect(focused.focusNode!.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('selection_zip_only_chosen_items single_original_unchanged', (
+    tester,
+  ) async {
+    final picker = _Picker(locks);
+    final rig = await open(
+      tester,
+      months: {'2026-07': 3, '2026-06': 3},
+      picker: picker,
+    );
+    await tester.tap(find.text('Select').first);
+    await rig.settle();
+    Future<void> toggle(String month, int i) async {
+      await tester.tap(find.byKey(rig.tile(month, i)));
+      await rig.settle();
+    }
+
+    await toggle('2026-07', 0);
+    expect(find.text('Save ZIP to Files'), findsNothing);
+    await toggle('2026-07', 1);
+    await toggle('2026-06', 2);
+    await toggle('2026-07', 1);
+    await tester.tap(find.text('Save ZIP to Files'));
+    await rig.settle();
+    expect(find.textContaining('location'), findsOneWidget);
+    expect(rig.plan, isNull);
+    await tester.tap(find.text('Cancel'));
+    await rig.settle();
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(rig.plan, isNull);
+    await tester.tap(find.text('Save ZIP to Files'));
+    await rig.settle();
+    await tester.tap(find.text('Prepare ZIP'));
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining('Save cancelled').evaluate().isNotEmpty,
+      what: 'picker cancellation',
+    );
+    expect(rig.plan, {
+      'assets': [rig._id('2026-07', 0), rig._id('2026-06', 2)],
+    });
+    expect(
+      picker.file!.uri.pathSegments.last,
+      matches(RegExp(r'^Photos \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$')),
+    );
+    expect(picker.file!.existsSync(), isFalse);
+    expect(find.textContaining('ZIP saved'), findsNothing);
+    await tester.tap(find.text('Done'));
+    await rig.settle();
+    expect(find.text('2 selected'), findsOneWidget);
   });
 
   testWidgets('selects_across_months', (tester) async {
@@ -337,7 +397,7 @@ void main() {
         scrollable: find
             .descendant(
               of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
+              matching: verticalScrollable,
             )
             .first,
       );
@@ -475,6 +535,55 @@ void main() {
     expect(find.text('2 selected'), findsOneWidget);
   });
 
+  testWidgets('chosen_library_photos_are_shared', (tester) async {
+    final sharer = FakeSharer()..root = locks;
+    final rig = await open(
+      tester,
+      months: {'2026-07': 3, '2026-06': 3},
+      sharer: sharer,
+    );
+    await select(tester, rig, ['2026-07', '2026-06']);
+
+    await tester.tap(find.text('Share'));
+    await rig.settle();
+    await tester.tap(find.text('Choose where to send'));
+    for (var i = 0; i < 100 && sharer.sheets.isEmpty; i++) {
+      await rig.settle();
+    }
+    await rig.settle();
+
+    expect(sharer.sheets.single, hasLength(2));
+    expect(find.textContaining('selected'), findsNothing);
+  });
+
+  testWidgets('selection_zip_refresh_revokes_pending_save', (tester) async {
+    final picker = _Picker(locks);
+    final rig = await open(
+      tester,
+      months: {'2026-07': 3, '2026-06': 3},
+      size: const Size(820, 1180),
+      picker: picker,
+    );
+    final held = rig.archiveHeld = Completer<void>();
+    await select(tester, rig, ['2026-07', '2026-06']);
+    await tester.tap(find.text('Save ZIP to Files'));
+    await rig.settle();
+    await tester.tap(find.text('Prepare ZIP'));
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.textContaining('Downloading 2 items').evaluate().isNotEmpty,
+      what: 'selection download',
+    );
+    rig.gone.add(rig._id('2026-06', 0));
+    await refresh(rig);
+    held.complete();
+    await rig.settle();
+    expect(picker.file, isNull);
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.text('Save ZIP to Files'), findsNothing);
+  });
+
   testWidgets('a_refresh_closes_the_album_picker', (tester) async {
     final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
     await select(tester, rig, ['2026-07', '2026-06']);
@@ -608,7 +717,7 @@ void main() {
     await rig.pump();
 
     expect(rig.indexReads, 2);
-    expect(tester.getTopLeft(tile), top);
+    expect(tester.getTopLeft(tile), offsetMoreOrLessEquals(top));
   });
 }
 
@@ -683,7 +792,7 @@ class _Rig {
         find
             .descendant(
               of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
+              matching: verticalScrollable,
             )
             .first,
       )
@@ -696,9 +805,48 @@ class _Rig {
   Key tile(String month, int i) =>
       ValueKey('photos-library-item-${_id(month, i)}');
 
-  late final _client = MockClient.streaming((request, _) async {
+  _Picker? picker;
+  FakeSharer? sharer;
+  Object? plan;
+  Completer<void>? archiveHeld;
+  late final _client = MockClient.streaming((request, body) async {
+    const pathPrefix = '/api/photos/v1/downloads';
+    final address = '$pathPrefix/${'a' * 43}';
+    if (request.url.path == pathPrefix) {
+      plan = jsonDecode(await body.bytesToString());
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({
+              'download': address,
+              'items': 2,
+              'bytes': 32,
+              'name': 'Photos.zip',
+            }),
+          ),
+        ),
+        201,
+      );
+    }
+    if (request.url.path == address) {
+      await archiveHeld?.future;
+      return _bytes([
+        80,
+        75,
+        3,
+        4,
+        80,
+        75,
+        5,
+        6,
+        ...List.filled(18, 0),
+      ], 'application/zip');
+    }
     final path = request.url.path;
     requests.add(path);
+    if (path.endsWith('/original')) {
+      return _bytes(base64Decode(_pixel), 'image/png');
+    }
     if (path.contains('/thumbnail/')) {
       await held?.future;
       return _bytes(base64Decode(_pixel), 'image/png');
@@ -757,6 +905,17 @@ class _Rig {
           );
     final client = connect();
     final screen = PhotosLibraryScreen(
+      sendCopy: picker == null && sharer == null
+          ? null
+          : PhotosSendCopyService(
+              sharer: sharer ?? FakeSharer(),
+              archiveDialog: picker,
+              tempRoot: switch (sharer?.root) {
+                final root? => () async => root,
+                null => null,
+              },
+              sweepsShareCache: false,
+            ),
       session: session,
       offline: saved?.offline,
       refreshRequest: refreshRequest,
@@ -855,3 +1014,16 @@ http.StreamedResponse _problem(int status) {
 
 http.StreamedResponse _json(Object body) =>
     _bytes(utf8.encode(jsonEncode(body)), 'application/json');
+
+class _Picker implements SaveDialog {
+  _Picker(this.root);
+  final Directory root;
+  File? file;
+  @override
+  Future<Directory> createScratchDirectory() => root.createTemp();
+  @override
+  Future<bool> save({required String sourcePath}) async {
+    file = File(sourcePath);
+    return false;
+  }
+}

@@ -169,6 +169,61 @@ void main() {
     await temp.delete(recursive: true);
   });
 
+  test('scope_follows_only_the_current_session', () async {
+    final secrets = _RecordingStore()..values['stube.refresh.a'] = 'first';
+    String? scope;
+    var n = 0;
+    TokenManager manager(String key) => TokenManager(
+      secrets: secrets,
+      accountKey: key,
+      tokenEndpoint: Uri.https('example.org', '/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'access_token': 'access-${++n}',
+            'refresh_token': 'refresh-$n',
+            'expires_in': 3600,
+            'scope': ?scope,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+    final a = manager('a');
+    await a.refresh();
+    expect(a.hasScope('core:write'), isFalse);
+    scope = 'core:write files:write';
+    await a.refresh();
+    expect(a.hasScope('core:write'), isTrue);
+    expect(manager('b').hasScope('core:write'), isFalse);
+    scope = null;
+    await a.refresh();
+    expect(a.hasScope('core:write'), isTrue);
+    final cold = manager('a');
+    await cold.refresh();
+    expect(cold.hasScope('core:write'), isFalse);
+    await a.refresh();
+    expect(
+      a.hasScope('core:write'),
+      isFalse,
+      reason: 'another session rotated the stored token',
+    );
+    scope = 'core:write files:write';
+    await a.refresh();
+    scope = null;
+    expect(await a.switchHousehold('other'), HouseholdSwitch.switched);
+    expect(a.hasScope('core:write'), isFalse);
+    scope = 'files:write';
+    await a.switchHousehold('third');
+    expect(a.hasScope('files:write'), isTrue);
+    expect(a.hasScope('core:write'), isFalse);
+    await a.signOut();
+    expect(a.hasScope('files:write'), isFalse);
+  });
+
   test('refresh_token_is_never_written_to_shared_preferences', () async {
     final store = _RecordingStore()
       ..values['stube.refresh.account-1'] = 'refresh-0';

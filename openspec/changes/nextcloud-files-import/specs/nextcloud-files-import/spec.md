@@ -103,3 +103,86 @@ The importer SHALL stop before continuing into a shared destination, even when t
 - **WHEN** a subtree update bumps the row version before a guarded creation finishes
 - **THEN** the original retry SHALL still publish metadata once and an ordinary request SHALL NOT settle the unfinished file
 - **AND** ordinary create-with-replacement, content PUT and WebDAV PUT SHALL refuse replacement until the guarded retry publishes the file
+
+### Requirement: Inspect a synced folder in Files web
+
+Files web SHALL let a member with a read-only directory picker preview one locally synced Nextcloud folder without sending any source data to Stube or requesting Nextcloud credentials. It SHALL distinguish local coverage from the remote library and show known size, file and folder counts, exclusions, unreadable paths and unknown capacity.
+
+#### Scenario: Inspect and close
+
+- **WHEN** a member previews a synced folder containing a file, an empty directory and an inaccessible subtree
+- **THEN** the browser counts the readable entries including the root, names the gap and explains that shares, history and unsynced items are outside the preview
+- **AND** closing the preview leaves both libraries unchanged
+
+#### Scenario: Permission refused during enumeration
+
+- **WHEN** the picker or root listing denies access
+- **THEN** no partial results appear and the member can retry without exposing the underlying exception or sending data
+
+#### Scenario: Stop inspecting
+
+- **WHEN** the member closes the dialog or the session ends during enumeration
+- **THEN** the client stops before the next read and discards late results
+
+### Requirement: Confirm a private copy from the synced folder
+
+Files web SHALL require explicit consent for the displayed source, account, household and new Home folder. The client SHALL reconcile each selected item against private Files metadata and the parent listing, preserve modification times and empty directories, and report gaps separately. It SHALL stop at the first uncertain result and distinguish failed and remaining entries.
+
+#### Scenario: Confirm and retry a lost response
+
+- **WHEN** a signed-in member confirms a private copy and the reply to a guarded create is lost
+- **THEN** retry in the open dialog rechecks the private path and repeats the create with the original Idempotency-Key, without uploading verified files again
+- **AND** the member can open the same folder and see the same entries as files_list
+
+#### Scenario: Destination becomes shared
+
+- **WHEN** access changes before the next file and Files denies the private read or write with 403 urn:stube:problem:forbidden or hides the node with 404 urn:stube:problem:not-found
+- **THEN** no further transfer starts, the member is warned that earlier copies may be visible, and the receipt leaves later entries unverified
+
+#### Scenario: The source or copy no longer matches
+
+- **WHEN** a file changes after selection or the listed identity, path, date, size or digest differs
+- **THEN** the receipt marks the entry unverified and asks for a fresh preview without replacing anything
+
+### Requirement: Resume an interrupted copy in the same browser
+
+After consent Files web SHALL retain progress across restart without saving source handles, file names, credentials or bytes. It SHALL require a matching source, destination, origin, account, Home and household and recheck private access. A user SHALL be able to forget local progress without deleting copies.
+
+#### Scenario: Reopen after losing a create reply
+
+- **WHEN** a member reselects an unchanged folder after closing the dialog during creation and confirms resume
+- **THEN** the browser rechecks private access and retries the lost create with the original Idempotency-Key, verifies the same files without reupload and clears the local record on completion
+
+#### Scenario: Another account or changed source
+
+- **WHEN** another account opens the same named folder or the original member selects different bytes with the same file metadata
+- **THEN** the other account sees no saved progress and the changed source cannot resume the original transfer
+
+#### Scenario: Revoke access or forget progress
+
+- **WHEN** the server refuses the saved private path with 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** no further upload starts and the member can forget the record without changing either library
+
+### Requirement: Finish a trial from a local folder ZIP inside General
+
+General’s verified Files window SHALL accept a single Nextcloud folder ZIP via the system document picker with read access only and SHALL complete preview, consent, retry and verification without an external browser. It SHALL make snapshot coverage and size limits explicit. The same guarded writes and Files listing checks apply as on web.
+
+#### Scenario: An exported folder and an empty child
+
+- **WHEN** a signed-in member chooses a ZIP containing one directory with a file and an empty child
+- **THEN** the app shows the folder, known size, exclusions and children before consent, and can verify the same private copy from the Files listing available to REST and files_list
+
+#### Scenario: A folder with many items
+
+- **WHEN** a folder of hundreds of items is being copied or verified
+- **THEN** the counts, Stop and Retry copy stay in view, and the progress of each item is closed until the member opens it
+
+#### Scenario: Invalid archive or denied picker
+
+- **WHEN** selection is cancelled, local access is denied or the ZIP contains an unsafe path, multiple roots, unsupported entries, corrupt bytes or exceeds a limit
+- **THEN** the app sends no source data and offers another selection without opening a browser
+
+#### Scenario: Access revoked during the trial
+
+- **WHEN** private access to the destination is refused with 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** the app stops and leaves unverified entries visible without attempting an ordinary upload

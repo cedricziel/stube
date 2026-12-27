@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 18, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 22, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -41,6 +41,8 @@ pub enum Capability {
     Mail,
     /// A per-module scratch directory (music design D16).
     Scratch,
+    /// Previews of the module's files (change `shared-thumbnails`).
+    Thumbnails,
     /// A capability given by name, as declared by components that cannot name the enum
     /// (WIT). A name that is not one of the above aborts startup.
     Named(&'static str),
@@ -61,6 +63,7 @@ impl Capability {
         Self::Notify,
         Self::Mail,
         Self::Scratch,
+        Self::Thumbnails,
     ];
 
     /// The capability's name, e.g. `db` or `http_outbound`. [`Capability::Named`] values
@@ -80,6 +83,7 @@ impl Capability {
             Self::Notify => "notify",
             Self::Mail => "mail",
             Self::Scratch => "scratch",
+            Self::Thumbnails => "thumbnails",
             Self::Named(name) => name,
         }
     }

@@ -28,7 +28,8 @@ export function filesHostPage(options: HostPageOptions = {}): string {
     bridge: hostScript(),
     importMap,
     config: {
-      contractVersion: options.contractVersion ?? "1.3.0",
+      contractVersion: options.contractVersion ?? "1.4.0",
+      folderArchives: true,
       module: { id: "files", version: "0.1.0" },
       bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
       route: options.route ?? "/",
@@ -54,10 +55,10 @@ const UNAVAILABLE = new Set(["events.subscribe", "objects.open", "objects.resolv
 export async function openFilesHost(
   browser: Browser,
   backend: Backend,
-  size: { width: number; height: number; hasTouch?: boolean },
+  size: { width: number; height: number; hasTouch?: boolean; timezoneId?: string },
   answers?: AppAnswers,
 ): Promise<{ page: Page; posted: Posted[]; errors: string[] }> {
-  const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, hasTouch: size.hasTouch ?? false });
+  const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, hasTouch: size.hasTouch ?? false, ...(size.timezoneId ? { timezoneId: size.timezoneId } : {}) });
   const posted: Posted[] = [];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -86,4 +87,13 @@ export async function openFilesHost(
   });
   await page.goto(`${backend.origin}/__host`);
   return { page, posted, errors };
+}
+
+/** A toolbar action of Files, which a narrow window keeps under "More". */
+export async function toolbar(page: Page, label: string): Promise<void> {
+  const more = page.getByRole("button", { name: "More", exact: true });
+  if (await more.isVisible()) {
+    await more.click();
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+  } else await page.getByRole("button", { name: label, exact: true }).click();
 }

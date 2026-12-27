@@ -64,8 +64,12 @@ afterEach(() => {
 });
 
 export interface Options {
+  /** The host has a save dialog of its own, as the Hub app's web view does. */
+  readonly hub?: boolean;
   readonly session?: { kind: "user" | "link"; role: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
+  /** Answers the sidebar's reads of the lists, which are empty otherwise. */
+  readonly sidebar?: ((url: URL) => Response | Promise<Response>) | undefined;
   /** Answers any other request first; `undefined` leaves it to the defaults. */
   readonly other?: ((url: URL, init?: RequestInit) => Response | Promise<Response> | undefined) | undefined;
   /** Answers `GET /albums/{id}/assets`; `count` is the number of such reads so far, this one included. */
@@ -91,6 +95,7 @@ export function open(path: string, options: Options = {}) {
   const ctx: TestContext = createTestContext({
     module: { id: "photos", version: "0.1.0" },
     route: path,
+    ...(options.hub ? { save: () => Promise.resolve({ saved: false }) } : {}),
     ...(options.session
       ? { session: { kind: options.session.kind, role: options.session.role } }
       : {}),
@@ -138,10 +143,21 @@ export function open(path: string, options: Options = {}) {
       details.push(url.pathname);
       return Promise.resolve(options.detail?.(url, details.length) ?? new Response(null, { status: 404 }));
     }
+    // The sidebar asks in the largest pages; its reads are not the ones a test scripts.
+    if (url.pathname === "/api/photos/v1/albums" && url.searchParams.has("limit"))
+      return Promise.resolve(options.sidebar?.(url) ?? json({ items: [], next_cursor: null })).then(
+        (response) => response.clone(),
+      );
     if (url.pathname === "/api/photos/v1/albums") {
-      listed.push(`${url.pathname}${url.search}`);
-      albumCalls += 1;
-      return Promise.resolve(options.albums?.(url, albumCalls) ?? json({ items: [], next_cursor: null }));
+      // The count on the switch reads the shared list beside every visit; reads are counted
+      // for the member's own list.
+      if (url.searchParams.get("filter") !== "shared") {
+        listed.push(`${url.pathname}${url.search}`);
+        albumCalls += 1;
+      }
+      // A clone each time: a handler may hand the same response to both lists.
+      const answer = options.albums?.(url, albumCalls) ?? json({ items: [], next_cursor: null });
+      return Promise.resolve(answer).then((response) => response.clone());
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };

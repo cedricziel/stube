@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -27,6 +28,7 @@ import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
 import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'backup_pill.dart';
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
 import 'import/foreground_import.dart' show ForegroundImport;
@@ -318,7 +320,9 @@ class AppRoot extends StatefulWidget {
     this.now,
     this.sendCopy,
     this.libraryContentBuilder,
+    this.countNewAlbums = true,
     this.openBackupLedger,
+    this.openPillLedger,
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
@@ -404,12 +408,20 @@ class AppRoot extends StatefulWidget {
   /// Clock used by session-scoped owner album retry deadlines.
   final DateTime Function()? now;
 
+  /// Whether the Albums tab counts albums with something new. Tests that time the token
+  /// requests of something else turn it off.
+  final bool countNewAlbums;
+
   /// Optional Library slot used by an integrating signed-in Photos shell.
   final Widget Function(AccountSession session)? libraryContentBuilder;
 
   /// Opens an account's existing backup ledger file for the Backup screen; none means
   /// `openExistingBackupLedger` (production). Tests inject a recorder or a failing opener.
   final OpenBackupLedger? openBackupLedger;
+
+  /// How the backup pill reads the ledger, apart from the Backup screen's; [openBackupLedger]
+  /// when null.
+  final OpenBackupLedger? openPillLedger;
 
   /// Builds the account's backup for the Backup screen; none means the real one (the phone's own
   /// library, permissions, network and free space). Tests inject one over fakes. [isCurrent] says
@@ -575,6 +587,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       PhotosSendCopyService(
         sharer: const SharePlusCopySharer(),
         saver: const PlatformCopySaver(),
+        archiveDialog: defaultTargetPlatform == TargetPlatform.iOS
+            ? const PlatformSaveDialog()
+            : null,
       );
 
   late final SignInFlow _flow = SignInFlow(
@@ -1303,6 +1318,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // applied and nothing is left to send.
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
     _savedLibrary?.$2.dispose();
+    // Signing in again starts on the whole Library.
+    _libraryFilter = null;
     _searchScope?.dispose();
     _searchScope = null;
     _shareFlow?.dispose();
@@ -2695,10 +2712,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     ];
   }
 
+  static const _saveWait = Duration(seconds: 5);
+
   /// Opens an account the person chose from a page, straight away. The choice is saved after
   /// that, best effort: a failed save never stops the person or sends them anywhere, says so
   /// quietly on the screen, and says so in the log with its own code. Nothing else starts while
   /// the save runs.
+  ///
+  /// After a new sign-in of an account that is not on screen the order is the other way round:
+  /// it is saved as the chosen one before it is shown, so closing the app once it shows does not
+  /// lose the choice. A save that takes longer than [_saveWait] goes on behind the account.
   Future<void> _openAccount(
     AccountSession session, {
     int? turn,
@@ -2712,7 +2735,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (_saving && turn == null) {
       return;
     }
-    _saving = true;
+    // Signing in again for the account on screen changes nothing about which one opens next.
+    final onScreen = switch (_page) {
+      _SignedIn(session: final shown) => shown.record.accountKey == key,
+      _ => false,
+    };
+    final saveFirst = reauthenticated && !onScreen;
     if (reauthenticated) {
       _authenticatedThisRun.add(key);
       _suppressedAccounts = {..._suppressedAccounts}..remove(key);
@@ -2727,34 +2755,54 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       for (final account in _signedOutAccounts)
         if (account.accountKey != session.record.accountKey) account,
     ];
-    setState(() => _page = _signedIn(session));
-    _publishShareSnapshot();
-    _hideSignInNotice();
-    final store = _services!.selection;
-    var saved = true;
-    try {
-      if (reauthenticated) {
-        await store.selectAfterSignIn(key);
-      } else {
-        await store.select(key);
-      }
-    } on Object {
-      store.noteUnusable('selection_write_failed');
-      saved = false;
-    } finally {
-      _setSaving(false);
+    if (saveFirst) {
+      // The sign-in step stays on screen while the choice is saved, with its button held.
+      _setSaving(true);
+    } else {
+      _saving = true;
+      setState(() => _page = _signedIn(session));
+      _publishShareSnapshot();
+      _hideSignInNotice();
     }
-    if (!saved) {
+    final store = _services!.selection;
+    final save = () async {
+      try {
+        if (reauthenticated) {
+          await store.selectAfterSignIn(key);
+        } else {
+          await store.select(key);
+        }
+        return true;
+      } on Object {
+        store.noteUnusable('selection_write_failed');
+        return false;
+      }
+    }();
+    var shown = !saveFirst;
+    if (saveFirst) {
+      final inTime = await save
+          .then((_) => true)
+          .timeout(_saveWait, onTimeout: () => false);
+      if (!inTime) {
+        _show(turn, _signedIn(session));
+        shown = true;
+      }
+    }
+    final saved = await save;
+    _setSaving(false);
+    if (!shown || !saved) {
       _show(
         turn,
         _signedIn(
           session,
-          notice:
-              "Signed in. This phone couldn't save which account to open next "
-              'time.',
+          notice: saved
+              ? null
+              : "Signed in. This phone couldn't save which account to open next "
+                    'time.',
         ),
       );
-    } else if (reauthenticated) {
+    }
+    if (saved && reauthenticated) {
       // A genuine new sign-in may have released an authentication failure that kept this
       // account's import work waiting: the gate is asked again, and the work resumes only if it
       // is clean and every ordinary condition of a resume holds.
@@ -3221,6 +3269,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             snapshots: view.snapshots,
             now: widget.now,
             gate: _searchGate,
+            albums: PhotosSearchAlbumsHost(
+              session: session,
+              httpClient: widget.httpClient,
+              isSessionActive: _isActiveSession,
+              onAuthenticationFailure: _authenticationFailure,
+              retryDeadline: _ownerAlbumRetryDeadline,
+              onRetryAfter: _rememberOwnerAlbumRetryDeadline,
+              copies: _sendCopy,
+              filledByBackup: (album) => _filledByBackup(session, album),
+              now: widget.now,
+            ),
             focusLoadingOnOpen: current.rebound,
             focusQueryOnOpen: focusQuery && !current.rebound,
             foregroundStarted: _foregroundStarted.stream,
@@ -3534,6 +3593,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.backup'),
       builder: (_) => PhotosBackupPage(
+        readReports: OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _isActiveSession(session),
+          onAuthenticationFailure: _authenticationFailure,
+        ).listPhoneBackups,
         key: ValueKey<String>(record.accountKey),
         resolve: () => resolveBackupEnrollment(
           durable: durable,
@@ -3577,6 +3642,26 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  bool _backupRunning(AccountSession session) =>
+      identical(_backupSession, session) &&
+      (_backup?.launcher.running ?? false);
+
+  Future<BackupSummary?> _readBackupSummary(AccountSession session) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readBackupSummary(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      openLedger:
+          widget.openPillLedger ??
+          widget.openBackupLedger ??
+          openExistingBackupLedger,
+      now: (widget.now ?? DateTime.now)(),
+      running: _backupRunning(session),
+    );
+  }
+
   Future<RestoreAttention?> _readRestoreAttention(
     AccountSession session,
   ) async {
@@ -3591,6 +3676,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   (AccountSession, SavedPhotosLibrary)? _savedLibrary;
+
+  /// The chosen Library filter: it stays while the app runs, one account at a time.
+  (AccountSession, ValueNotifier<PhotosLibraryFilter>)? _libraryFilter;
 
   Widget _buildLibraryContent(AccountSession session) {
     final activeSession = session;
@@ -3618,16 +3706,30 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
     }
     final library = saved.$2;
+    var chosen = _libraryFilter;
+    if (chosen == null || !identical(chosen.$1, session)) {
+      chosen?.$2.dispose();
+      chosen = _libraryFilter = (
+        session,
+        ValueNotifier(PhotosLibraryFilter.all),
+      );
+    }
+    final filter = chosen.$2;
     return PhotosLibraryScreen(
       session: session,
+      filter: filter,
       offline: library.offline,
-      createLoader: (activeSession) => PhotosLibraryMonthLoader(
-        readBuckets: library.listTimelineBuckets,
-        readMonth: library.getTimelineBucket,
-        isSessionCurrent: () =>
-            identical(activeSession, session) && _isActiveSession(session),
-        refreshGeneration: () => _libraryRequestGenerationFor(session),
-      ),
+      createLoader: (activeSession) {
+        // A loader reads one filter for as long as it lives.
+        final shown = filter.value;
+        return PhotosLibraryMonthLoader(
+          readBuckets: () => library.listTimelineBuckets(filter: shown),
+          readMonth: (key) => library.getTimelineBucket(key, filter: shown),
+          isSessionCurrent: () =>
+              identical(activeSession, session) && _isActiveSession(session),
+          refreshGeneration: () => _libraryRequestGenerationFor(session),
+        );
+      },
       isSessionActive: _isActiveSession,
       createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
         accountKey: activeSession.record.accountId,
@@ -4235,11 +4337,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           busy: _saving,
           libraryContentBuilder:
               widget.libraryContentBuilder ?? _buildLibraryContent,
+          countNewAlbums: widget.countNewAlbums,
           onLibraryReturned: _onLibraryReturned,
           onLibraryWillHide: _beginLibraryRefresh,
           searchOffered: (session) => _searchScopeOf(session)?.offer,
           onSearch: _openSearch,
           onBackup: _openBackup,
+          backupPill: !_backupAllowed
+              ? null
+              : (session) => BackupPill(
+                  key: ObjectKey(session),
+                  read: () => _readBackupSummary(session),
+                  running: () => _backupRunning(session),
+                  onOpen: () => _openBackup(session),
+                  now: widget.now ?? DateTime.now,
+                ),
           importsOffered: (session) {
             _importsOf(session);
             return _importsOffer;

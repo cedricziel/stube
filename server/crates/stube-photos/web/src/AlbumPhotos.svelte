@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { ALBUM_MS, keepFresh } from "./fresh.ts";
   import { onMount, tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner, Toolbar } from "@stube/ui";
+  import { Button, EmptyState, Menu, ProblemView, Spinner } from "@stube/ui";
+  import { bulkSummary, writeState } from "./bulk.ts";
+  import { askable, asksForMenu, asksToFavourite, besideTile, itemMenu, type Point } from "./item-menu.ts";
   import {
     bulkRemoveFailure,
     COVER_CONFLICT_MESSAGE,
@@ -13,6 +16,9 @@
     createEditKeyHolder,
     createRemoveKeyHolder,
     listAlbumAssets,
+    listFirstAssets,
+    type Visit,
+    type AlbumTotals,
     removeAnswer,
     removeFailure,
     removeFromAlbum,
@@ -24,7 +30,10 @@
     type AlbumDetail,
     type RemoveAnswer,
   } from "./albums.ts";
+  import AddToAlbum from "./AddToAlbum.svelte";
+  import Download from "./Download.svelte";
   import PhotoTile from "./PhotoTile.svelte";
+  import SelectionBar, { type SelectionAction } from "./SelectionBar.svelte";
   import Viewer from "./Viewer.svelte";
   import {
     empty as emptySelection,
@@ -35,7 +44,8 @@
     type Change,
     type Selection,
   } from "./selection.ts";
-  import { gridGeometry, tileId, type TimelineAsset } from "./timeline.ts";
+  import { corners, layoutMonth, neighbour } from "./rows.ts";
+  import { tileId, type TimelineAsset } from "./timeline.ts";
 
   /**
    * The photos of one album, as the server lists them (it leaves the caller's hidden photos and a
@@ -48,6 +58,7 @@
     id,
     openFile,
     onannounce,
+    ontoast,
     ontitle,
     onstale,
     empty,
@@ -58,8 +69,14 @@
     onremovalsettled,
     onremoved,
     canSetCover = false,
+    canAdd = false,
+    canDownload = false,
+    locale,
     albumRevision = 0,
     onrefresh,
+    onshown,
+    visit,
+    oncount,
     oncovered,
   }: {
     api: ApiAccess;
@@ -68,6 +85,8 @@
     /** Opens a Files file by its global id in the app that shows it. */
     openFile: (fileId: string) => Promise<void>;
     onannounce: (message: string) => void;
+    /** Shows a short notice the host draws and reads out. */
+    ontoast: (message: string) => void;
     /** Takes focus to the album's title: its photo or its button is gone. */
     ontitle: () => void;
     /**
@@ -97,20 +116,35 @@
     onremoved?: () => void;
     /** Whether the viewer offers "Set as album cover": the album is the member's own. */
     canSetCover?: boolean;
+    /** Whether the selection can go into another album, and be downloaded. */
+    canAdd?: boolean;
+    canDownload?: boolean;
+    locale?: string | undefined;
     /** The revision of the album as the screen last read it. */
     albumRevision?: number;
     /** Reads the album again, once a cover change was refused as stale; `null` when it could not be read. */
     onrefresh?: () => Promise<AlbumDetail | null>;
+    /** The photos are on screen: after the first page, and when others added more to them. */
+    onshown?: () => void;
+    /** What this visit of the album counts as new from; it outlives this list of its photos. */
+    visit: Visit;
+    /** How many photos are listed, once the first page is in and whenever that changes. */
+    oncount?: (items: readonly TimelineAsset[], whole: boolean, totals: AlbumTotals | null) => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
     oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
 
   let items: readonly TimelineAsset[] = $state([]);
   let nextCursor: string | null = $state(null);
+  /** What the whole album holds, as the latest first page said. */
+  let totals: AlbumTotals | null = $state.raw(null);
   let status: "loading" | "ready" | "error" = $state("loading");
   let problem: ProblemError | null = $state(null);
   let more: "idle" | "loading" | "error" = $state("idle");
   let moreProblem: ProblemError | null = $state(null);
+  $effect(() => {
+    if (status === "ready") oncount?.(items, nextCursor === null, totals);
+  });
   let moreArea: HTMLElement | undefined = $state();
   let box: HTMLElement | undefined = $state();
   /** The photo the listbox is on; by id, so a list that changes under it keeps it. */
@@ -136,18 +170,15 @@
   const untaken = (list: readonly TimelineAsset[]): readonly TimelineAsset[] =>
     taken.size === 0 ? list : list.filter((asset) => !taken.has(asset.id) || !mayRemove(asset));
   let width = $state(0);
-  let baseRow = $state(192);
-  let touchTarget = $state(44);
+  /** `--space-16`, which the row height is counted in. */
+  let spaceUnit = $state(64);
   const failed = new SvelteSet<string>();
 
-  /** How often an open album is read again, for what others added. */
-  const REFRESH_MS = 30_000;
-
-  /** Reads the album again where somebody may be looking and nothing else is at work on it. */
-  function refresh(): void {
-    if (document.visibilityState !== "visible" || status !== "ready") return;
-    if (bulkBusy || recovering || pending.size > 0 || more === "loading") return;
-    void revalidate(true);
+  /** Reads the album again where nothing else is at work on it; false when the read failed. */
+  async function refresh(): Promise<boolean> {
+    if (status !== "ready") return true;
+    if (bulkBusy || recovering || pending.size > 0 || more === "loading") return true;
+    return revalidate(true);
   }
 
   const controller = new AbortController();
@@ -160,16 +191,11 @@
       const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
       return Number.isFinite(value) && value > 0 ? value : null;
     };
-    baseRow = (token("--space-16") ?? 64) * 3;
-    touchTarget = token("--touch-target") ?? 44;
+    spaceUnit = token("--space-16") ?? 64;
     void load();
-    const timer = setInterval(refresh, REFRESH_MS);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    const stopFresh = keepFresh(refresh, ALBUM_MS);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      stopFresh();
       signal.removeEventListener("abort", stop);
       stop();
     };
@@ -203,13 +229,40 @@
     onannounce(`${String(size)} selected`);
   });
 
-  const geometry = $derived(gridGeometry(width || 960, baseRow, touchTarget));
+  /** Rows as the timeline draws them, squares where the grid is narrow. */
+  const laid = $derived(
+    layoutMonth(items, {
+      width: width || 960,
+      target: spaceUnit * 2.75,
+      gap: spaceUnit / 16,
+      heading: 0,
+      square: width > 0 && width < 720,
+      flat: true,
+    }),
+  );
   const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
   const activeAsset = $derived(items[active]);
   const viewed = $derived(items.find((candidate) => candidate.id === viewerId));
-  const removable = $derived(items.filter(mayRemove));
-  const columns = $derived(geometry.columns);
-  const rowHeight = $derived(geometry.rowHeight);
+  /** With more to do than removing, every photo can be picked. */
+  const wide = $derived(canAdd || canDownload);
+  const pickable = $derived(wide ? items : items.filter(mayRemove));
+  const chosen = $derived(items.filter((asset) => selection.ids.has(asset.id)));
+  const othersChosen = $derived(chosen.some((asset) => !mayRemove(asset)));
+  const notMineChosen = $derived(chosen.some((asset) => !isOwn(asset)));
+  /** Why an action is disabled for this choice, empty when none is. */
+  const reason = $derived(
+    othersChosen
+      ? canAdd
+        ? "You can add or remove only your own photos."
+        : "You can remove only your own photos."
+      : canAdd && notMineChosen
+        ? "You can add only your own photos."
+        : "",
+  );
+  /** The reason's line is held open where one may appear, so that picking moves no photo. */
+  const mayNeedReason = $derived(
+    wide && items.some((asset) => !mayRemove(asset) || (canAdd && !isOwn(asset))),
+  );
 
   /** A failure without a problem of its own is an internal one, which offers "Try again". */
   const asProblem = (error: unknown, title: string): ProblemError =>
@@ -239,13 +292,15 @@
     more = "idle";
     moreProblem = null;
     try {
-      const first = await listAlbumAssets(api, id, null, controller.signal);
+      const first = await listFirstAssets(api, id, visit, controller.signal);
       if (mine !== epoch) return;
       items = untaken(first.items);
       nextCursor = first.nextCursor;
+      totals = first.totals;
       cursors = [null];
       activeId = null;
       status = "ready";
+      onshown?.();
     } catch (error) {
       if (controller.signal.aborted || mine !== epoch) return;
       problem = asProblem(error, "The photos could not be loaded");
@@ -383,7 +438,7 @@
     pending.delete(assetId);
     settled?.(album, changed);
     if (left()) return;
-    if (answer.kind === "failed") say(answer.message);
+    if (answer.kind === "failed") shout(answer.message);
     else await removed(assetId, answer.message);
   }
 
@@ -442,6 +497,12 @@
   function say(message: string): void {
     if (viewerOpen) notice = { message, serial: (noticeSerial += 1) };
     else onannounce(message);
+  }
+
+  /** As `say`, for what nothing on the page shows: the host's notice, unless a viewer is up. */
+  function shout(message: string): void {
+    if (viewerOpen) say(message);
+    else ontoast(message);
   }
 
   /** The screen was left, or a viewer is on screen again: neither is for this screen to move focus in. */
@@ -539,6 +600,7 @@
     const key = bulkKeys.keyFor(id, covered);
     const own = items.every((item) => !selection.ids.has(item.id) || isOwn(item));
     bulkBusy = true;
+    unfinished = null;
     for (const asset of covered) pending.add(asset);
     let message: string;
     let gone: Set<string> | null = null;
@@ -564,29 +626,81 @@
     if (gone) drop(gone);
     if (selecting && selection.ids.size === 0) leaveSelecting(false);
     else announcedCount = selection.ids.size;
-    say(message);
+    // Without select mode there is no bar to say a failure under.
+    if (gone || !selecting) shout(message);
+    else {
+      unfinished = { of: selection, message };
+      say(message);
+    }
     await settleFocus();
   }
 
-  /** Extends the selection to `asset`, over the photos the member may take out. */
+  /** The photos the picker was opened for. */
+  let adding = $state(false);
+  let addIds: readonly string[] = $state.raw([]);
+
+  /** Why an action on the choice did not work, shown while the choice is still the one it left. */
+  let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
+
+  /** What could not be added stays picked. */
+  function added(message: string, failed: readonly string[]): void {
+    const kept = new Set(failed.filter((asset) => selection.ids.has(asset)));
+    if (kept.size === 0) {
+      leaveSelecting(false);
+      ontoast(message);
+      return;
+    }
+    selection = { ids: kept, anchor: null, base: kept };
+    announcedCount = kept.size;
+    unfinished = { of: selection, message };
+    say(message);
+  }
+
+  const actions = $derived.by((): SelectionAction[] => {
+    const why = `${menuId}-reason`;
+    const list: SelectionAction[] = [];
+    if (canAdd)
+      list.push({
+        id: "add",
+        label: "Add to album",
+        keep: true,
+        disabled: bulkBusy || notMineChosen,
+        describedby: notMineChosen ? why : undefined,
+        onselect: () => {
+          addIds = [...selection.ids];
+          adding = true;
+        },
+      });
+    list.push({
+      id: "remove",
+      label: "Remove from album",
+      loading: bulkBusy,
+      disabled: othersChosen,
+      describedby: othersChosen ? why : undefined,
+      onselect: () => void removeSelected(),
+    });
+    return list;
+  });
+
+  /** Extends the selection to `asset`, over the photos that can be picked. */
   function extendTo(asset: TimelineAsset, anchor: string | null): Change {
     const ends = new Set([asset.id, anchor]);
     const change = extend(
       selection,
-      items.filter((item) => mayRemove(item) || ends.has(item.id)).map((item) => item.id),
+      items.filter((item) => wide || mayRemove(item) || ends.has(item.id)).map((item) => item.id),
       asset.id,
       anchor,
     );
     return {
       ...change,
-      selection: prune(change.selection, new Set(removable.map((item) => item.id))),
+      selection: prune(change.selection, new Set(pickable.map((item) => item.id))),
     };
   }
 
   /** The photo the member points at: select mode toggles it, a Shift press extends the range. */
   function pick(asset: TimelineAsset, shift: boolean): void {
     if (shift) choose(extendTo(asset, selection.anchor));
-    else if (!mayRemove(asset)) onannounce("You can only take out photos you added");
+    else if (!wide && !mayRemove(asset)) onannounce("You can only take out photos you added");
     else choose(toggleInSelection(selection, asset.id));
   }
 
@@ -597,22 +711,27 @@
    * Reads every page that is shown again, after a write that may have taken a photo out, or
    * `quiet`ly for what others did: then nothing moves unless the photos did.
    */
-  async function revalidate(quiet = false): Promise<void> {
+  async function revalidate(quiet = false): Promise<boolean> {
     const used = cursors;
     const generation = ++revalidation;
     const mine = epoch;
     const fresh: TimelineAsset[] = [];
     const seen = new SvelteSet<string>();
     let last: string | null = null;
+    let said: AlbumTotals | null = null;
     try {
       for (const cursor of used) {
-        const next = await listAlbumAssets(api, id, cursor, controller.signal);
+        const next =
+          cursor === null
+            ? await listFirstAssets(api, id, visit, controller.signal)
+            : await listAlbumAssets(api, id, cursor, controller.signal);
         for (const asset of next.items)
           if (!seen.has(asset.id)) {
             seen.add(asset.id);
             fresh.push(asset);
           }
         last = next.nextCursor;
+        if (cursor === null) said = next.totals;
       }
     } catch (error) {
       // What is shown stays; the next write or a retry reads again. A cursor that is refused is
@@ -625,19 +744,27 @@
         mine === epoch
       )
         void recover();
-      return;
+      return staleCursor(error);
     }
     if (controller.signal.aborted || cursors !== used || generation !== revalidation || mine !== epoch)
-      return;
+      return true;
     const next = untaken(fresh);
     nextCursor = last;
+    // Before the quiet way out: a page not loaded may have changed.
+    totals = said;
     if (quiet) {
-      if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id)) return;
-      // The album's cover and revision moved with its photos.
-      void onrefresh?.();
+      if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id))
+        return true;
+      const had = new Set(items.map((asset) => asset.id));
+      const arrived = next.some((asset) => !had.has(asset.id));
+      // The album's cover and revision moved with its photos; what arrived is seen once read.
+      void onrefresh?.().then(() => {
+        if (arrived) onshown?.();
+      });
     }
     items = next;
     revalidations += 1;
+    return true;
   }
 
   /** The viewer closed: the grid takes focus on the photo it was on, or the title if that is gone. */
@@ -655,8 +782,9 @@
     const target: Record<string, number> = {
       ArrowRight: active + 1,
       ArrowLeft: active - 1,
-      ArrowDown: active + columns,
-      ArrowUp: active - columns,
+      // The photo nearest below or above; past the first or last row, the end of the album.
+      ArrowDown: neighbour(laid.boxes, active, 1) ?? items.length - 1,
+      ArrowUp: neighbour(laid.boxes, active, -1) ?? 0,
       Home: 0,
       End: items.length - 1,
     };
@@ -666,8 +794,54 @@
     void moveTo(index);
   }
 
+  /** The photo whose menu is open, and where. A selection has its own bar instead. */
+  let menu: { asset: TimelineAsset; at: Point } | null = $state.raw(null);
+  const menuId = $props.id();
+  let favouriting = false;
+  function askMenu(tile: Element, at: Point): boolean {
+    const asset = items.find((candidate) => tileId(candidate) === tile.id);
+    if (!asset || selecting) return false;
+    box?.focus();
+    activeId = asset.id;
+    menu = { asset, at };
+    return true;
+  }
+  async function favouriteOne(asset: TimelineAsset): Promise<void> {
+    if (favouriting) return;
+    favouriting = true;
+    const value = !asset.favourite;
+    const done = await writeState(api, [asset.id], "favourite", value, controller.signal);
+    favouriting = false;
+    if (left()) return;
+    if ("failed" in done) {
+      shout(done.failed);
+      return;
+    }
+    say(bulkSummary("favourite", value, done.updated, done.missing));
+    await revalidate();
+  }
+  const menuItems = $derived.by(() => {
+    if (!menu) return [];
+    const { asset } = menu;
+    return itemMenu(asset.favourite, {
+      open: () => {
+        view(asset);
+      },
+      cover: canSetCover ? () => void setCover(asset.id) : undefined,
+      favourite: isOwn(asset) ? () => void favouriteOne(asset) : undefined,
+      remove: mayRemove(asset) ? () => void remove(asset.id) : undefined,
+    });
+  });
+
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === " " && selecting && activeAsset) {
+    if (asksForMenu(event) && activeAsset) {
+      event.preventDefault();
+      const tile = box?.querySelector(`[id="${tileId(activeAsset)}"]`);
+      if (tile) askMenu(tile, besideTile(tile));
+    } else if (asksToFavourite(event) && !selecting && activeAsset && isOwn(activeAsset)) {
+      event.preventDefault();
+      void favouriteOne(activeAsset);
+    } else if (event.key === " " && selecting && activeAsset) {
       event.preventDefault();
       pick(activeAsset, false);
     } else if ((event.key === "Enter" || event.key === " ") && activeAsset) {
@@ -707,7 +881,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="photos" aria-busy={status === "loading" || undefined} onkeydown={onPageKeydown}>
-  {#if status === "ready" && removable.length > 0}
+  {#if status === "ready" && pickable.length > 0}
     <div class="select">
       <Button
         aria-pressed={selecting}
@@ -719,11 +893,19 @@
     </div>
   {/if}
   {#if selecting && selection.ids.size > 0}
-    <div class="selection-bar">
-      <Toolbar label="Selection">
-        <span class="selection-count">{selection.ids.size} selected</span>
-        <Button loading={bulkBusy} onclick={() => void removeSelected()}>Remove from album</Button>
-      </Toolbar>
+    <div class="chosen">
+      <SelectionBar
+        count={selection.ids.size}
+        {actions}
+        download={canDownload ? download : undefined}
+        note={unfinished?.of === selection ? unfinished.message : undefined}
+        onleave={() => {
+          leaveSelecting();
+        }}
+      />
+      {#if mayNeedReason}
+        <p class="reason" id="{menuId}-reason" aria-live="polite" data-selection-reason>{reason}</p>
+      {/if}
     </div>
   {/if}
   {#if status === "loading"}
@@ -747,23 +929,29 @@
       aria-multiselectable={selecting ? "true" : undefined}
       aria-activedescendant={activeAsset ? tileId(activeAsset) : undefined}
       tabindex="0"
-      style:height="{Math.ceil(items.length / columns) * rowHeight}px"
+      style:height="{laid.height}px"
       onkeydown={onKeydown}
+      use:askable={askMenu}
       onclick={onClick}
     >
       {#each items as asset, index (asset.id)}
-        <PhotoTile
-          {asset}
-          {api}
-          {failed}
-          top={Math.floor(index / columns) * rowHeight}
-          left={((index % columns) * 100) / columns}
-          width={100 / columns}
-          height={rowHeight}
-          active={index === active}
-          picked={selecting && selection.ids.has(asset.id)}
-          selecting={selecting && mayRemove(asset)}
-        />
+        {@const place = laid.boxes[index]}
+        {#if place}
+          <PhotoTile
+            {asset}
+            {api}
+            {failed}
+            top={place.top}
+            left={(place.left * 100) / (width || 960)}
+            width={(place.width * 100) / (width || 960)}
+            height={place.height}
+            corners={corners(laid, index, "var(--radius-sm)")}
+            active={index === active}
+            picked={selecting && selection.ids.has(asset.id)}
+            selecting={selecting && (wide || mayRemove(asset))}
+            fresh={asset.new === true && !visit.neverOpened}
+          />
+        {/if}
       {/each}
     </div>
     {#if more === "error" && moreProblem}
@@ -774,6 +962,18 @@
         <Button loading={more === "loading"} onclick={showMore}>Show more photos</Button>
       </div>
     {/if}
+  {/if}
+  <Menu
+    id="{menuId}-item"
+    label="Photo actions"
+    items={menuItems}
+    at={menu?.at ?? null}
+    ontoggle={(open: boolean) => {
+      if (!open) menu = null;
+    }}
+  />
+  {#if canAdd}
+    <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />
   {/if}
   <Viewer
     bind:open={viewerOpen}
@@ -793,12 +993,27 @@
     onsetcover={(asset: string) => void setCover(asset)}
     {coverPending}
     {notice}
-    onstate={() => revalidate()}
+    onstate={async () => {
+      await revalidate();
+    }}
     {onannounce}
     {signal}
     onclose={viewerClosed}
   />
 </div>
+
+{#snippet download(compact: boolean)}
+  <Download
+    {compact}
+    {api}
+    {signal}
+    target={{
+      assets: chosen.map((asset) => asset.id),
+      file: chosen.length === 1 ? chosen[0] : undefined,
+    }}
+    {locale}
+  />
+{/snippet}
 
 <style>
   .photos {
@@ -815,10 +1030,23 @@
     position: relative;
     outline: none;
   }
-  .selection-count {
+  /* What Download says hangs below this, over the photos. */
+  .chosen {
+    position: relative;
+    container-type: inline-size;
+  }
+  .reason {
+    margin: 0;
+    min-height: 1lh;
     color: var(--ink-muted);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+  }
+  /* The narrowest screens need two lines for the longest reason. */
+  @container (max-width: 20rem) {
+    .reason {
+      min-height: 2lh;
+    }
   }
   .more {
     display: flex;

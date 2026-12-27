@@ -16,6 +16,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     required this.albums,
     required this.accountName,
     required this.onAccount,
+    this.backupPill,
     this.onLibraryReturned,
     this.onLibraryWillHide,
     this.notice,
@@ -23,6 +24,8 @@ class PhotosLibraryNavigation extends StatefulWidget {
     this.searchOffered,
     this.onSearch,
     this.onFindAlbum,
+    this.newAlbum,
+    this.newAlbums,
     this.libraryRequests,
     super.key,
   });
@@ -40,6 +43,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
   /// Opens the account menu; null while it cannot open (the screen is saving a switch), so the
   /// button shows as off instead of taking a tap that does nothing.
   final VoidCallback? onAccount;
+
+  /// The state of the backup, in the Library's header.
+  final Widget? backupPill;
 
   /// Runs only when the person switches from Albums back to Library.
   final VoidCallback? onLibraryReturned;
@@ -63,6 +69,12 @@ class PhotosLibraryNavigation extends StatefulWidget {
 
   /// Focuses the album filter when the person presses Find on Albums.
   final VoidCallback? onFindAlbum;
+
+  /// What the Albums list offers for **New album**, drawn in the bar.
+  final PhotosNewAlbumAction? newAlbum;
+
+  /// How many albums have something new, on the Albums destination.
+  final ValueListenable<int>? newAlbums;
 
   /// Shows the Library each time it changes, as when the person goes back from the album list.
   final Listenable? libraryRequests;
@@ -114,12 +126,17 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
     if (mounted) setState(() {});
   }
 
-  bool get _searchShown =>
-      _current == 0 &&
-      widget.onSearch != null &&
-      (widget.searchOffered?.value ?? false);
+  bool get _searchOffered =>
+      widget.onSearch != null && (widget.searchOffered?.value ?? false);
+
+  /// Search's place in the bar: it opens over the page rather than becoming it.
+  static const _searchIndex = 2;
 
   void _selectDestination(int index) {
+    if (index == _searchIndex) {
+      if (_searchOffered) widget.onSearch!(focusQuery: false);
+      return;
+    }
     if (index == _current) {
       if (index == 0) _libraryReselected.value++;
       return;
@@ -200,29 +217,41 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             label: 'Library',
             title: 'Library',
             subtitle: _monthTitle,
+            largeTitle: true,
             icon: 'photos',
             page: retainedPages,
           ),
           StubeDestination(
             label: 'Albums',
             title: 'Albums',
-            icon: 'folder',
+            icon: 'album',
+            newCount: widget.newAlbums,
             page: retainedPages,
           ),
+          if (_searchOffered)
+            StubeDestination(
+              label: 'Search',
+              icon: 'search',
+              page: retainedPages,
+            ),
         ],
         actions: <Widget>[
+          ?widget.backupPill,
           if (_current == 0 && _monthTitle.goToMonth.value != null)
             PhotosLibraryGoToMonthAction(title: _monthTitle),
-          if (_searchShown)
-            _SearchAction(onPressed: () => widget.onSearch!(focusQuery: false)),
+          if (_current == 1)
+            if (widget.newAlbum case final action?)
+              _NewAlbumButton(action: action),
           _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
         ],
       ),
     );
     return photoFindShortcuts(
-      onFind: _searchShown
+      onFind: _current == 0 && _searchOffered
           ? () {
-              if (_searchShown && ModalRoute.isCurrentOf(context) != false) {
+              if (_current == 0 &&
+                  _searchOffered &&
+                  ModalRoute.isCurrentOf(context) != false) {
                 widget.onSearch!(focusQuery: true);
               }
             }
@@ -230,6 +259,52 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           ? widget.onFindAlbum
           : null,
       child: screen,
+    );
+  }
+}
+
+/// A round plus on a phone; where there is room, the words as well.
+class _NewAlbumButton extends StatelessWidget {
+  const _NewAlbumButton({required this.action});
+
+  final PhotosNewAlbumAction action;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: action,
+    builder: (context, _) {
+      if (!action.offered) return const SizedBox.shrink();
+      final tokens = Theme.of(context).extension<StubeTokens>()!;
+      // Keeps the button clear of the backup pill beside it.
+      return Padding(
+        padding: EdgeInsetsDirectional.only(start: tokens.space2),
+        child: _button(context),
+      );
+    },
+  );
+
+  Widget _button(BuildContext context) {
+    final onPressed = action.onPressed == null
+        ? null
+        : () => action.onPressed?.call();
+    if (MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint) {
+      final scheme = Theme.of(context).colorScheme;
+      return IconButton.filled(
+        focusNode: action.focusNode,
+        tooltip: 'New album',
+        onPressed: onPressed,
+        // The bar's icon colour would otherwise sit on the filled circle.
+        icon: Icon(
+          Icons.add,
+          color: onPressed == null ? null : scheme.onPrimary,
+        ),
+      );
+    }
+    return FilledButton.icon(
+      focusNode: action.focusNode,
+      onPressed: onPressed,
+      icon: const Icon(Icons.add),
+      label: const Text('New album'),
     );
   }
 }
@@ -309,19 +384,6 @@ class _RetainedPages extends StatelessWidget {
       ],
     );
   }
-}
-
-class _SearchAction extends StatelessWidget {
-  const _SearchAction({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: 'Search',
-    onPressed: onPressed,
-    icon: const StubeIcon('search'),
-  );
 }
 
 class _AccountAvatar extends StatelessWidget {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ManifestModule } from "../../src/boot/types.ts";
 import { Toasts } from "../../src/context/toasts.ts";
 import { Windows } from "../../src/context/windows.ts";
+import { places } from "../../src/desktop/places.ts";
 import Desktop from "../../src/desktop/Desktop.svelte";
 import * as wm from "../../src/wm/index.ts";
 
@@ -36,12 +37,15 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function showDesktop(): { windows: Windows; id: string } {
+function showDesktop(
+  options: Partial<ConstructorParameters<typeof Windows>[0]> = {},
+): { windows: Windows; id: string } {
   let n = 0;
   const windows = new Windows({
     area: AREA,
     newId: () => `w_${String(++n)}`,
     toasts: new Toasts(),
+    ...options,
   });
   const id = windows.open(notes) ?? "";
   const target = document.createElement("div");
@@ -137,6 +141,41 @@ describe("window frame", () => {
     expect(windows.desktop.windows.find((w) => w.id === id)?.rect).toEqual({
       x: 32,
       y: 32,
+      width: 700,
+      height: 450,
+    });
+  });
+
+  it("a_dragged_size_and_position_come_back_in_a_new_tab", () => {
+    const items = new Map<string, string>();
+    const kept = places(
+      {
+        getItem: (key) => items.get(key) ?? null,
+        setItem: (key, value) => void items.set(key, value),
+      },
+      "account-a",
+    );
+    showDesktop({ places: kept });
+    const grip = frame().querySelector('[data-edge="se"]');
+    const title = frame().querySelector("header");
+    if (!grip || !title) throw new Error("no window parts");
+
+    pointer(grip, "pointerdown", 632, 432);
+    pointer(grip, "pointermove", 732, 482);
+    pointer(grip, "pointerup", 732, 482);
+    expect(kept.get("notes")).toEqual({
+      x: 32,
+      y: 32,
+      width: 700,
+      height: 450,
+    });
+
+    pointer(title, "pointerdown", 300, 50);
+    pointer(title, "pointermove", 340, 90);
+    pointer(title, "pointerup", 340, 90);
+    expect(kept.get("notes")).toEqual({
+      x: 72,
+      y: 72,
       width: 700,
       height: 450,
     });

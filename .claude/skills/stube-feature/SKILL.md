@@ -7,6 +7,10 @@ description: Route a new Stube capability to the right shape before writing code
 
 `openspec/config.yaml` is the constitution, `docs/implementation-playbook.md` is the PR loop, and `docs/mvp-reconciliation.md` is binding where changes overlap. This skill only routes you to the right path and says what that path must produce. The specialist skills hold the detail: `stube-module`, `stube-core-extension`, `stube-ui`, `ui-components`, `verify`.
 
+## Core workflow coverage
+
+For a core household or administration task, identify the API operation, MCP tool or resource, web entry point and in-app entry point. Follow the [roadmap](../../../docs/roadmap.md) completion criteria. Split delivery across small PRs and keep missing paths visible in the owning issue. Test an authorized result across clients, denied access and safe retries. Preserve local permission prompts and privileged approvals.
+
 ## Start here
 
 Answer in order; stop at the first match.
@@ -65,7 +69,7 @@ Answer in order; stop at the first match.
 ## Cross-cutting work inside any path
 
 - **REST route.** A `RouteSpec` with `RouteMeta` (scope, auth methods, idempotency), extracting `HouseholdPrincipal`, returning `Problem`. Annotate it for OpenAPI and regenerate clients with `make api-client`.
-- **MCP tool.** A `ToolSpec` with `rest_counterpart`, correct annotations (`read_only`, `destructive`, `idempotent`), `OutputTrust` and an input schema. Dispatch calls the same service function as REST; never a second query or a second authorization check. Add a `ParityCase` or a `ParityExemption` with a reason.
+- **MCP tool.** A `ToolSpec` with `rest_counterpart`, correct annotations (`read_only`, `destructive`, `idempotent`), `OutputTrust` and an input schema. Use `always_confirm()` when unattended approval must never cover the action. Dispatch calls the same service function as REST; never a second query or a second authorization check. Add a `ParityCase` or a `ParityExemption` with a reason.
 - **Migration.** `server/crates/stube-<module>/migrations/000N_<name>.sql`, forward-only and schema-only (the lexer refuses DML, `SET` and `set_config`). Enable RLS through the helpers. The design has a rollback paragraph: restore the pre-upgrade backup and start the previous binary; destructive changes use expand/contract across two releases.
 - **Background job.** A `JobKind` or `RecurringJob` with a dedup key, bounded batches (500 rows per transaction), progress in the payload so retries resume, and idempotent writes. From a job or event scope, `write_scoped` and `remove_object_scoped` are restricted to your module's object types and audited as `system`; `reference_scoped` attaches a blob reference from a `PutReceipt` with no account and no audit row, charged to the household.
 - **Cross-module content.** Reading another module's bytes with `ctx.content()` needs `Manifest.content_reads` (shown in the household Apps admin) for both paths. Job and event scopes also need an `EventSubscriber` for the object type. A principal with `view` on the object can call `read`. Without `view` on the object, use `read_for` with one of your own objects as `via`: the principal needs `view` on `via`, and `via` must hold a direct relation to the object, or the read returns not-found. Key derived data on `ContentRead.meta.etag`.
@@ -107,4 +111,9 @@ Answer in order; stop at the first match.
 
 ## Linux Files pilot
 
-From `clients/apps/desktop`, run `dart run bin/stube.dart https://your-server` with a desktop browser and xdg-open. Run `dart test` there. The command uses browser PKCE and keeps tokens in memory. Use the managed flag on FilesNode to exclude external storage.
+From `clients/apps/desktop`, run `dart run bin/stube.dart https://your-server` with a desktop browser and xdg-open. Run `flutter test` there for the engine and graphical window. The command uses browser PKCE and keeps tokens in memory. Use the managed flag on FilesNode to exclude external storage.
+
+Use the desktop package’s `lockHome` before `signIn`. Keep the lock alive through all transfers. The window and terminal share one private journal, browser PKCE session setup and `Pair` engine. Pass a progress callback to receive item results in a window.
+
+For desktop offline copies, use `stube_core/desktop_folder.dart` for direct Home choices, eligibility, verified downloads and Hub's receive-only pass. Bind Hub calls to the current session, household and page. Keep platform-specific file installation local to each host.
+For an explicitly approved edit, isolate OfflineDraft per binding and serialize access. Check current consent, local identity and server access on each attempt. Only a fresh unkeyed 204 can precede bytes. Never downgrade a guarded request. Keep unsent recovery outside the paired directory.

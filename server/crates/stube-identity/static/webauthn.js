@@ -101,6 +101,32 @@
     }
   };
 
+  // Asks the authenticator for a passkey; null when the person cancels.
+  const createPasskey = async (publicKey) => {
+    publicKey.challenge = b64urlToBytes(publicKey.challenge);
+    publicKey.user.id = b64urlToBytes(publicKey.user.id);
+    for (const credential of publicKey.excludeCredentials || []) {
+      credential.id = b64urlToBytes(credential.id);
+    }
+    let created;
+    try {
+      created = await navigator.credentials.create({ publicKey });
+    } catch {
+      showError("No passkey was added.");
+      return null;
+    }
+    return {
+      id: created.id,
+      rawId: bytesToB64url(created.rawId),
+      type: created.type,
+      response: {
+        attestationObject: bytesToB64url(created.response.attestationObject),
+        clientDataJSON: bytesToB64url(created.response.clientDataJSON),
+      },
+      extensions: created.getClientExtensionResults(),
+    };
+  };
+
   const register = async () => {
     const csrf = document.getElementById("passkey-register-csrf").value;
     const name = document.getElementById("passkey-name").value;
@@ -113,36 +139,42 @@
       showError(start.body.message || "A passkey cannot be added right now.");
       return;
     }
-    const publicKey = start.body.options.publicKey;
-    publicKey.challenge = b64urlToBytes(publicKey.challenge);
-    publicKey.user.id = b64urlToBytes(publicKey.user.id);
-    for (const credential of publicKey.excludeCredentials || []) {
-      credential.id = b64urlToBytes(credential.id);
-    }
-    let created;
-    try {
-      created = await navigator.credentials.create({ publicKey });
-    } catch {
-      showError("No passkey was added.");
-      return;
-    }
+    const credential = await createPasskey(start.body.options.publicKey);
+    if (!credential) return;
     const finish = await postJson("/account/security/passkeys/finish", {
       csrf,
       ceremony: start.body.ceremony,
       name,
-      credential: {
-        id: created.id,
-        rawId: bytesToB64url(created.rawId),
-        type: created.type,
-        response: {
-          attestationObject: bytesToB64url(created.response.attestationObject),
-          clientDataJSON: bytesToB64url(created.response.clientDataJSON),
-        },
-        extensions: created.getClientExtensionResults(),
-      },
+      credential,
     });
     if (finish.ok || finish.body.redirect) {
       window.location.assign(finish.body.redirect || "/account/security");
+    } else {
+      showError(finish.body.message || "That passkey could not be added.");
+    }
+  };
+
+  // On an invitation page the account does not exist until the passkey is saved.
+  const signUp = async (action) => {
+    const username = document.getElementById("username");
+    const displayName = document.getElementById("display_name");
+    if (!username.reportValidity() || !displayName.reportValidity()) return;
+    const start = await postJson(`${action}/passkey/start`, {
+      username: username.value,
+      display_name: displayName.value,
+    });
+    if (!start.ok || !start.body.options || !start.body.options.publicKey) {
+      showError(start.body.message || "A passkey cannot be added right now.");
+      return;
+    }
+    const credential = await createPasskey(start.body.options.publicKey);
+    if (!credential) return;
+    const finish = await postJson(`${action}/passkey/finish`, {
+      ceremony: start.body.ceremony,
+      credential,
+    });
+    if (finish.ok) {
+      window.location.assign(finish.body.redirect || "/");
     } else {
       showError(finish.body.message || "That passkey could not be added.");
     }
@@ -154,6 +186,11 @@
     if (registerButton) {
       registerButton.hidden = false;
       registerButton.addEventListener("click", register);
+    }
+    const signUpButton = document.getElementById("invite-passkey");
+    if (signUpButton) {
+      signUpButton.hidden = false;
+      signUpButton.addEventListener("click", () => signUp(signUpButton.dataset.action));
     }
     const button = document.getElementById("passkey-sign-in");
     if (button) {

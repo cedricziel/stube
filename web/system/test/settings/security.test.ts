@@ -53,6 +53,7 @@ const openSecurity = (api: Record<string, unknown> = {}) =>
     route: "/security",
     api: {
       "GET /api/v1/me/passkeys": { items: [passkey] },
+      "GET /api/v1/me/recovery-codes": { unused: true },
       ...api,
     },
   });
@@ -275,6 +276,22 @@ describe("Settings: security", () => {
     expect(screen.getByLabelText<HTMLInputElement>("New password").value).toBe(
       "",
     );
+  });
+
+  it("recovery_codes_missing_is_said_until_a_set_exists", async () => {
+    const user = userEvent.setup();
+    openSecurity({
+      "GET /api/v1/me/recovery-codes": { unused: false },
+      "POST /api/v1/me/recovery-codes": json({ codes: ["AAAA-BBBB"] }, 201),
+    });
+    expect(await screen.findByText(/You have no recovery codes/)).toBeDefined();
+    await user.click(
+      screen.getByRole("button", { name: "Create recovery codes" }),
+    );
+    // Nothing stops working, so there is nothing to confirm.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await screen.findByRole("list", { name: "Recovery codes" });
+    expect(screen.queryByText(/You have no recovery codes/)).toBeNull();
   });
 
   it("recovery_codes_shown_once", async () => {

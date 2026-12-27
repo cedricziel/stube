@@ -1,5 +1,74 @@
 # Try one Nextcloud folder in Files
 
+## Choose a ZIP in the General app
+
+Download one Nextcloud folder as a ZIP and save it on your device. In
+General, open **Files → Upload → Preview Nextcloud folder → Choose ZIP**.
+Select the saved ZIP in the document picker. Stay in Files for the preview,
+copy and verification. Browsers without a folder picker also use this route.
+Browsers with one offer **Choose ZIP** beside **Choose folder**.
+
+Choose one top-level folder without links or encryption. The ZIP and its
+unpacked contents each have a 64 MiB limit. The limit of 1,000 items includes
+the root and implied folders. Check the snapshot against Nextcloud yourself.
+Later remote edits are outside the preview. Use the ZIP that Nextcloud makes.
+It records times in UTC, and Files reads them that way. To resume, choose the same ZIP
+in the same app profile and follow the confirmation steps below. Clearing
+app storage loses the progress record.
+
+## Choose a synced folder in Files web
+
+Make one Nextcloud folder available offline and let sync finish. In Files,
+choose **Upload → Preview Nextcloud folder → Choose folder** and grant read
+access. This action appears in browsers with a directory picker, such as
+desktop Chromium over HTTPS. Review the counts and excluded paths. A skipped
+folder excludes its contents. Hidden local files may be included. The
+Nextcloud client's own journal and log files are excluded. The browser leaves
+some names out without listing them, such as `desktop.ini`, `Thumbs.db` and
+names with `:` or `?`. If the folder holds any, use a ZIP. Stube cannot see
+what Nextcloud left out of the local folder or confirm available space.
+Close the preview to discard it. Preview sends no data and needs no password.
+
+## Confirm and verify either source
+
+Check **Included items** and **Account and household**. Enter a fresh name
+and select **Copy to private Home**. Files checks the local listing again,
+creates a new folder and compares each uploaded file with its BLAKE3 digest
+in Files. The receipt covers the entries observed during this copy. It cannot
+certify hidden remote entries or later changes. Keep both versions.
+
+Open **Progress by item** to see where each file stands, and **Excluded** for
+what was left out. Choose **Stop** to pause. Use **Retry copy** after a disconnection. To resume
+after closing Files, use the same private browser profile, Stube account and
+household. Pick the original folder, enter the same destination, select
+**Copy to private Home**, then **Resume copy**. Files compares the listing and
+all file hashes before continuing. Leave the source unchanged. An unfinished
+file may restart. If a create reply was lost, retry within 23 hours.
+
+The browser stores a fingerprint, operation keys, creation times, hashes and
+Stube item IDs until verification finishes. It saves no names, source handles,
+file contents or passwords. **Forget progress** removes only this local record.
+Clearing site data also loses recovery. Use a private browser profile with
+site storage and Web Locks available. Allow time to read the whole folder
+before copying.
+If a folder was shared, stop and check its readers before starting again.
+Earlier copies may be visible to them. Use a fresh name for a new trial.
+Choose **Open in Files** after verification. Review exclusions separately.
+To read directly from Nextcloud, use WebDAV below.
+
+### Reproduce the app host trial
+
+From the repository root, run `make web` and then
+`pnpm exec vitest run clients/packages/stube_module/web/e2e/nextcloud.test.ts`.
+This exercises the built Files module in the General host page in Chromium
+with a synthetic ZIP and simulated API interruption. It covers reload,
+reselection and verification. Native picker behavior and storage persistence
+still need a device trial. Repeat the steps above with a disposable account,
+close and reopen the app during the copy, then check the receipt and folder
+contents. Keep the original ZIP.
+
+## Copy from WebDAV
+
 Use a private Linux account with Python 3.11 or newer and uv. Start with a
 small folder that you can check yourself. Keep the originals in Nextcloud.
 From this checkout, run `uv run tools/nextcloud/trial.py`.

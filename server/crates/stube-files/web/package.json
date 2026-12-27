@@ -8,10 +8,15 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@noble/hashes": "2.0.1",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
-    "svelte": "catalog:"
+    "@stube/upload": "workspace:*",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@zip.js/zip.js": "2.28.1",
+    "age-encryption": "0.4.0",
+    "svelte": "catalog:",
+    "tesseract.js-core": "6.1.2",
+    "unicode-case-folding": "2.1.0"
   },
   "devDependencies": {
     "@stube/vite-plugin": "workspace:*",

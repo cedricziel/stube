@@ -12,21 +12,30 @@ Everything below needs a person with a device.
 
 **Prerequisite:** the checks under "Sign-in" need a sign-in entrypoint: General's connect page (mobile-apps group 40) or Photos' onboarding (group 17). The automated tests cover the client and the platform declarations.
 
+## Release build (Android)
+
+- [ ] **A release build starts** — tests and debug builds are not shrunk, so only a release
+      build shows a class or constructor that shrinking removed. Run
+      `flutter build apk --release --target-platform android-arm64` in `clients/apps/photos`,
+      install it, clear old entries with `adb logcat -b crash -c` and open it: the app starts,
+      and `adb logcat -b crash -d` names no `dev.stube.photos`.
+
 ## App storage and backups (mobile-apps design D3)
 
 The Photos and General apps each keep their server list and the accounts' records in the
 application support directory's `stube/` folder. A record holds the issuer, the
 subject, the household and the identity session id: not secrets (refresh tokens
-are in the keystore), but private, so they must not leave the device. The
+are in secure storage), but private, so they must not leave the device. The
 accounts' sub-folder (`stube/accounts-root/`) is handed to the app only when the
-exclusion from backups is verified: an explicit yes from the iOS Runner, or the
-Android manifest rules. On any failure, a missing handler, an unexpected error
-or an unsupported platform the app refuses account storage and keeps only the
-server list.
+exclusion from backups is verified: an explicit yes from the iOS or macOS
+Runner, or the Android manifest rules. On any failure, a missing handler, an
+unexpected error or an unsupported platform the app refuses account storage and
+keeps only the server list.
 
-Automated tests check that logic, the Android rule files, the manifest and the
-iOS Runner source. They do not run a real backup, compile the Swift or exercise
-a device. Everything below is manual and untested until someone does it:
+Automated tests check that logic, the Android rule files, the manifest and both
+Apple Runner sources. The macOS target is built locally, but the checks do not
+run a real backup or exercise a device. Everything below is manual and untested
+until someone does it:
 
 - [ ] **iOS: the exclusion flag is set** — run the app once on a device or
       simulator, then check the folder's `NSURLIsExcludedFromBackupKey` (for
@@ -37,6 +46,13 @@ a device. Everything below is manual and untested until someone does it:
 - [ ] **iOS: a failed exclusion refuses accounts** — make the Runner answer
       `false` (a debug build) and confirm the app shows no sign-in and writes no
       account file, and that a retry after fixing it enables it.
+- [ ] **macOS: launch and backup exclusion** — run `flutter run -d macos` from
+      `clients/apps/general`, confirm the signed-out Hub connect page appears,
+      then inspect `NSURLIsExcludedFromBackupKey` on the app's support `stube/`
+      directory. The native Runner must set it before account records are opened.
+- [ ] **macOS: a failed exclusion refuses accounts** — in a debug build make
+      the Runner answer `false` and confirm no account file is read or written;
+      after fixing the answer, Retry should enable the shared sign-in screen.
 - [ ] **Android 12+: cloud backup and device transfer leave the folder out** —
       `android:allowBackup` is `false`. With a debug build that sets it to
       `true`, run `adb shell bmgr backupnow dev.stube.photos` and inspect the
@@ -587,13 +603,19 @@ The widget tests cover the shell with a fake server (`scheme_link_test.dart`, gr
 
 ## Getting an internal Hub or Photos build
 
-Open Actions, choose "iOS signed archives" and Run workflow on `main`. Set app
-to `general` for Stube Hub or `photos` for Stube Photos. Choose one app, tick the TestFlight input and enter a version as
-`MAJOR.MINOR.PATCH`. For Hub, run this from a terminal. For Photos, use `app=photos` instead.
+Open Actions, choose "Apple signed archives" and Run workflow on `main`. Set app
+to `general` for iOS Hub, `mac` for native macOS Hub or `photos` for Stube Photos. Choose one app, tick the TestFlight input and enter a version as
+`MAJOR.MINOR.PATCH`. For iOS Hub, run this from a terminal. For Photos, use `app=photos` instead.
 
 ```sh
 gh workflow run ios-signing.yml --ref main -f app=general -f testflight=true -f version=0.1.0
 ```
+
+For Mac Hub on Apple silicon use the same command with `-f app=mac`. This requires TestFlight
+and a Mac App Store profile for `dev.stube.general` in match, along with the
+distribution and installer identities. Check the processed build under macOS
+in App Store Connect. Install it through TestFlight on Mac and look for
+Settings → Offline folder in Hub.
 
 The build goes to internal testers only. It is never sent to external groups or
 to review. With the TestFlight box unticked the workflow only archives and

@@ -31,18 +31,26 @@ services:
     restart: unless-stopped
     networks: [backend]
 
-  # Provisions the server's database role and writes /keys/db/app.url. Until
-  # `stube upgrade` exists (distribution groups 3 and 8) it runs provision.sh with psql.
+  # Provisions the server's database roles, then `stube upgrade`: when a migration is pending
+  # on a database that holds data, it writes a database-only copy to the backup destination
+  # first (compose.backup.yaml mounts it at /destination). A destination that is set but cannot
+  # take the copy stops the update here, before the server starts; STUBE_UPGRADE__WITHOUT_COPY=true
+  # updates anyway. The folder of the backup login is named for that command alone: the recovery
+  # overlay runs `restore` on this service with the application login in the default folder.
   upgrade:
     <<: *hardening
     image: ${STUBE_IMAGE:-ghcr.io/cedricziel/stube:edge}
-    entrypoint: [/bin/sh, /etc/stube/provision.sh]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - /bin/sh /etc/stube/provision.sh && STUBE_OPS__SECRETS_DIR=/backups/db exec stube upgrade
     depends_on:
       db: { condition: service_healthy }
     environment:
       STUBE_OPS__DB_HOST: db
       STUBE_OPS__ADMIN_USER: stube_admin
       STUBE_OPS__ADMIN_PASSWORD_FILE: /run/secrets/db_admin_password
+      STUBE_UPGRADE__WITHOUT_COPY: ${STUBE_UPGRADE__WITHOUT_COPY:-}
     configs:
       - { source: provision, target: /etc/stube/provision.sh }
     secrets: [db_admin_password]
@@ -59,6 +67,7 @@ services:
       STUBE_SERVER__PUBLIC_URL: ${STUBE_SERVER__PUBLIC_URL:?set STUBE_SERVER__PUBLIC_URL in .env (see .env.example)}
       STUBE_SERVER__TRUSTED_PROXIES: ${STUBE_SERVER__TRUSTED_PROXIES:-[]}
       STUBE_DATABASE__URL_FILE: /keys/db/app.url
+      STUBE_MCP__ENABLED: ${STUBE_MCP__ENABLED:-false}
     volumes:
       - data:/data
       - keys:/keys

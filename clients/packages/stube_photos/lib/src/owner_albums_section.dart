@@ -10,9 +10,19 @@ import 'package:stube_ui/stube_ui.dart';
 import 'album_add.dart';
 import 'album_contributions.dart';
 import 'album_page.dart';
+import 'album_suggestion_review.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
+import 'photos_album_card.dart';
+import 'photos_album_cover_slot.dart';
+import 'photos_album_feature_card.dart';
+import 'photos_choice_pills.dart';
+import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
+import 'photos_new_album_action.dart';
+import 'photos_new_albums.dart';
+import 'photos_new_mark.dart';
+import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
 
@@ -33,13 +43,17 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.onReauthenticate,
     this.addAssetIds,
     this.addsVideo = false,
+    this.onAdded,
     this.pickerBack,
     this.openAlbumId,
+    this.newAlbums,
+    this.reviewSuggestions = false,
     this.findRequests,
     this.copies,
     this.filledByBackup,
     this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
+    this.newAlbum,
     this.onBack,
     this.now,
     super.key,
@@ -73,11 +87,21 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Whether a video is among [addAssetIds].
   final bool addsVideo;
 
+  /// Told which of [addAssetIds] the server did not put into the chosen album.
+  final void Function(List<String> failed)? onAdded;
+
   /// Lets the host of the picker close the name editor before the picker.
   final AlbumInnerBack? pickerBack;
 
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
+
+  /// Counts the albums with something new, for the two switches; this section
+  /// tells it when it read the list or saw an album. The host owns it.
+  final PhotosNewAlbums? newAlbums;
+
+  /// Enables explicit assistant review in Apple Hub's Albums list.
+  final bool reviewSuggestions;
 
   /// Focuses the filter on each notification, for a host whose shortcut works outside this list.
   final Listenable? findRequests;
@@ -95,6 +119,10 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// open album draws its own bar, which it tells the host with a [StubePageBarNotification].
   final bool fillsPage;
 
+  /// Set by a host that draws **New album** in its own bar; the list then has no
+  /// button of its own.
+  final PhotosNewAlbumAction? newAlbum;
+
   /// What a system Back does from the album list; none leaves it to the page around it.
   final VoidCallback? onBack;
 
@@ -108,7 +136,18 @@ class OwnerAlbumsSection extends StatefulWidget {
 class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     with WidgetsBindingObserver {
   static const _pageSize = 50;
+
+  /// From this many albums on, the list has a filter.
+  static const _filterFrom = 12;
   final _albums = <PhotosAlbumSummary>[];
+
+  /// Albums marked seen here, with how many list reads had been sent by then.
+  /// Their mark stays hidden until a later read lists them again.
+  final _seen = <String, int>{};
+
+  /// The detail just read to open a linked album, for its page to use.
+  PhotosAlbum? _opened;
+  int _listReads = 0;
 
   /// Whether the list holds what others share instead of the account's own albums.
   bool _shared = false;
@@ -118,6 +157,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   /// Display names by account id; empty until a shared album needs one.
   Map<String, String> _names = const {};
+
+  /// Who the large card's album is shared with, by album id.
+  final _audiences = <String, AlbumAudience?>{};
+
+  /// The albums whose audience was asked for since the list was last read.
+  final _audienceAsked = <String>{};
 
   /// The names of people who left the household, for the albums left behind.
   Map<String, String> _formerNames = const {};
@@ -141,11 +186,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   // Keep focus here while the editor buttons are disabled or the list is
   // reloading. A Tab away during either step takes precedence over restoration.
   final _sectionFocus = FocusNode();
-  final _newAlbum = FocusNode();
+  final _ownNewAlbum = FocusNode();
+  FocusNode get _newAlbum => widget.newAlbum?.focusNode ?? _ownNewAlbum;
   final _albumRow = FocusNode();
   String? _albumRowId;
-  final _rename = FocusNode();
-  String? _renameId;
   final _filterFocus = FocusNode();
   final _filter = TextEditingController();
   bool _sortByName = false;
@@ -175,12 +219,18 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   bool _wasShown = false;
   Timer? _deadlineTimer;
 
+  final _reviewButton = FocusNode();
+  bool _reviewing = false;
   bool _coversBar = false;
   final _innerBack = AlbumInnerBack();
 
   /// Whether a page is open over the album list.
   bool get _pageOpen =>
-      _openAlbum != null || _editing != null || _creating || _leftBehindOpen;
+      _reviewing ||
+      _openAlbum != null ||
+      _editing != null ||
+      _creating ||
+      _leftBehindOpen;
 
   /// Whether a system Back is for this section. The album picker sits on a page of its own.
   bool get _takesBack =>
@@ -190,6 +240,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   /// A system Back: one step at a time, as the arrow or Cancel of what is open.
   void _back() {
+    if (_reviewing) {
+      final opener = _sectionFocus.hasFocus ? _reviewButton : null;
+      if (opener != null) _sectionFocus.requestFocus();
+      setState(() => _reviewing = false);
+      _returnToList(opener);
+      return;
+    }
     if (_creating || _editing != null) return _leaveEditor();
     if (_openAlbum != null) {
       if (!_innerBack.close()) _returnToAlbums();
@@ -301,17 +358,32 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       oldWidget.findRequests?.removeListener(_findAlbum);
       widget.findRequests?.addListener(_findAlbum);
     }
+    if (oldWidget.newAlbum != widget.newAlbum) {
+      oldWidget.newAlbum?.withdraw(this);
+    }
+    if (!identical(oldWidget.session, widget.session)) {
+      // The next card reads them as the new account.
+      _covers?.dispose();
+      _covers = null;
+      _previews?.dispose();
+      _previews = null;
+      _audiences.clear();
+      _audienceAsked.clear();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.findRequests?.removeListener(_findAlbum);
+    widget.newAlbum?.withdraw(this);
     _deadlineTimer?.cancel();
+    _reviewButton.dispose();
     _sectionFocus.dispose();
-    _newAlbum.dispose();
+    _ownNewAlbum.dispose();
     _albumRow.dispose();
-    _rename.dispose();
+    _covers?.dispose();
+    _previews?.dispose();
     _leftBehindEntry.dispose();
     _filterFocus.dispose();
     _filter.dispose();
@@ -360,10 +432,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Reads the pages on screen again and swaps them in once all are there, so the list neither
   /// empties nor gets shorter. While something covers the list, it waits for the way back.
   Future<void> _refreshQuietly() async {
-    if (_openAlbum != null ||
-        _editing != null ||
-        _creating ||
-        _leftBehindOpen) {
+    if (_pageOpen) {
       _stale = true;
       return;
     }
@@ -493,6 +562,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _returnToList(opener);
   }
 
+  void _showAlbumById(PhotosAlbumSummary album) {
+    setState(() {
+      _reviewing = false;
+      _linkedId = null;
+      _listUnread = true;
+      _shared = album.shared;
+      _openAlbum = album;
+    });
+    if (_shared) unawaited(_loadNames());
+  }
+
   Future<void> _openLinkedAlbum() async {
     final id = _linkedId;
     final session = widget.session;
@@ -500,30 +580,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final generation = ++_generation;
     setState(() => _linkProblem = null);
     try {
-      final album = await OwnerAlbumContentsClient(
+      final detail = await OwnerAlbumContentsClient(
         session: session,
         httpClient: widget.httpClient,
         isCurrent: () => _current(generation, session),
         onAuthenticationFailure: widget.onAuthenticationFailure,
       ).album(id);
       if (!_current(generation, session)) return;
-      setState(() {
-        _linkedId = null;
-        _listUnread = true;
-        _shared = album.role != 'owner';
-        // Only the list shows a count, and it reloads before it is shown.
-        _openAlbum = PhotosAlbumSummary(
-          id: album.id,
-          title: album.title,
-          description: album.description,
-          role: album.role,
-          count: 0,
-          shared: _shared,
-          updatedAt: album.updatedAt,
-          owner: album.owner,
-        );
-      });
-      if (_shared) unawaited(_loadNames());
+      _opened = detail;
+      _showAlbumById(OwnerAlbumContentsClient.openingSummary(detail));
     } on Object catch (error) {
       if (!_current(generation, session)) return;
       final problem = error is StubeProblem ? error : null;
@@ -666,14 +731,23 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     bool? shared,
   }) {
     final session = widget.session;
+    final read = ++_listReads;
     return OwnerAlbumListClient(
-      session: session,
-      httpClient: widget.httpClient,
-      isCurrent: () => _current(generation, session),
-      onAuthenticationFailure: asked || widget.onReauthenticate == null
-          ? widget.onAuthenticationFailure
-          : (_) async {},
-    ).listAlbums(cursor: cursor, limit: _pageSize, shared: shared ?? _shared);
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _current(generation, session),
+          onAuthenticationFailure: asked || widget.onReauthenticate == null
+              ? widget.onAuthenticationFailure
+              : (_) async {},
+        )
+        .listAlbums(cursor: cursor, limit: _pageSize, shared: shared ?? _shared)
+        .then((page) {
+          // Sent after the mark, so it says what is new now.
+          for (final album in page.items) {
+            if ((_seen[album.id] ?? read) < read) _seen.remove(album.id);
+          }
+          return page;
+        });
   }
 
   void _showPage(
@@ -681,6 +755,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     String? nextCursor, {
     required bool replace,
   }) {
+    // Who an album is shared with may have changed with it.
+    if (replace) _audienceAsked.clear();
     setState(() {
       if (replace) _albums.clear();
       _albums.addAll(albums);
@@ -692,6 +768,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _loadingMore = false;
     });
     if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
+    if (replace && widget.addAssetIds == null) {
+      unawaited(widget.newAlbums?.refresh());
+    }
     if (replace && widget.addAssetIds != null) {
       unawaited(_loadTargets());
     }
@@ -800,6 +879,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       );
       if (!current()) return;
       _added = _creating && !result.contains(AlbumAddResult.unavailable);
+      widget.onAdded?.call([
+        for (final (index, outcome) in result.indexed)
+          if (outcome == AlbumAddResult.unavailable) assets[index],
+      ]);
       _notice = albumAddNotice(result, title, video: widget.addsVideo);
     } on Object catch (error) {
       if (!current()) return;
@@ -906,10 +989,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   void _closeEditor({bool deleted = false}) {
     final opener = _sectionFocus.hasFocus
-        ? (_creating || deleted ? _newAlbum : _rename)
+        ? (_creating || deleted ? _newAlbum : _albumRow)
         : null;
+    if (_editing != null) _albumRowId = _editing;
     if (opener != null) _sectionFocus.requestFocus();
-    _renameId = _editing;
     if (_needsRefresh) _openAlbum = null;
     setState(() {
       _creating = false;
@@ -1317,9 +1400,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _remaining == null;
 
   bool get _showFilter =>
-      _listed.length > 1 || _nextCursor != null || _filter.text.isNotEmpty;
+      _listed.length >= (widget.addAssetIds == null ? _filterFrom : 2) ||
+      _nextCursor != null ||
+      _filter.text.isNotEmpty;
 
   bool get _canFind =>
+      !_reviewing &&
       _showFilter &&
       _started &&
       !_busy &&
@@ -1348,8 +1434,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       focusNode: _filterFocus,
       controller: _filter,
       enabled: !_busy,
-      label: 'Filter loaded albums',
-      clearTooltip: 'Clear album filter',
+      slim: widget.addAssetIds == null,
+      label: 'Find an album',
+      clearTooltip: 'Clear search',
       onChanged: () => setState(() {}),
       onSubmitted: target == null || !_canSubmitFilter
           ? null
@@ -1369,25 +1456,141 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     );
   }
 
+  bool get _canStartAlbum =>
+      !_loading && !_loadingMore && !_busy && _remaining == null;
+
+  void _startAlbum() {
+    if (!mounted || !_canStartAlbum) return;
+    final filter = _filter.text.trim();
+    setState(() {
+      if (_nextCursor == null && _matches(filter.toLowerCase()).isEmpty) {
+        _name.text = filter;
+      }
+      _creating = true;
+      _nameFocus.requestFocus();
+      _notice = null;
+      _addingTo = null;
+    });
+  }
+
+  /// Tells a host's bar what this list offers, once the frame is done.
+  void _offerNewAlbum() {
+    final action = widget.newAlbum;
+    if (action == null || widget.addAssetIds != null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final shown = !_creating && _editing == null && _openAlbum == null;
+      action.offer(
+        owner: this,
+        offered: !_shared && _error == null,
+        onPressed: shown && !_leftBehindOpen && _canStartAlbum
+            ? _startAlbum
+            : null,
+      );
+    });
+  }
+
+  bool get _canRefresh =>
+      !_busy && !_loading && !_loadingMore && _remaining == null;
+
+  /// Whether the list itself is on screen, so that pulling it down reads it again.
+  bool get _onList =>
+      _started &&
+      widget.addAssetIds == null &&
+      !_creating &&
+      _editing == null &&
+      _openAlbum == null &&
+      _linkedId == null &&
+      !_leftBehindOpen;
+
+  Future<void> _pullToRefresh() async {
+    if (_canRefresh) await _loadFirstPage();
+  }
+
   Widget _refreshButton(StubeProblem? error) => Align(
     alignment: AlignmentDirectional.centerEnd,
     child: IconButton(
       tooltip: 'Refresh albums',
-      onPressed:
-          _busy ||
-              _loading ||
-              _loadingMore ||
-              error != null ||
-              _remaining != null
-          ? null
-          : _loadFirstPage,
+      onPressed: _canRefresh && error == null ? _loadFirstPage : null,
       icon: const Icon(Icons.refresh),
     ),
   );
 
+  /// The list's own line: what it holds, how it is sorted and what else it can do.
+  Widget _heading(StubeProblem? error) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsetsDirectional.only(
+        start: tokens.space5,
+        end: tokens.space2,
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              _shared ? 'Shared with you' : 'Your albums',
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_listed.length > 1 || _sortByName)
+                PopupMenuButton<bool>(
+                  tooltip: 'Sort albums',
+                  enabled: !_busy,
+                  initialValue: _sortByName,
+                  onSelected: (byName) => setState(() => _sortByName = byName),
+                  itemBuilder: (_) => [
+                    for (final byName in const [false, true])
+                      CheckedPopupMenuItem(
+                        value: byName,
+                        checked: byName == _sortByName,
+                        child: Text(byName ? 'Name' : 'Recent'),
+                      ),
+                  ],
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: kMinInteractiveDimension,
+                      minWidth: kMinInteractiveDimension,
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text(
+                        'Sort: ${_sortByName ? 'Name' : 'Recent'}',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              PopupMenuButton<void>(
+                tooltip: 'Album list options',
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    enabled: _canRefresh && error == null,
+                    onTap: _loadFirstPage,
+                    child: const Text('Refresh albums'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
+      if (_reviewing) const SingleActivator(LogicalKeyboardKey.escape): _back,
       if (_creating || _editing != null)
         const SingleActivator(LogicalKeyboardKey.escape): _leaveEditor,
     },
@@ -1409,6 +1612,49 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   );
 
   Widget? _albumSubtitle(PhotosAlbumSummary album) {
+    final details = _albumDetails(album);
+    if (details.isEmpty) return null;
+    return Text(details, maxLines: 2, overflow: TextOverflow.ellipsis);
+  }
+
+  /// Nothing while a destination is chosen: that is about adding.
+  String? _newMark(PhotosAlbumSummary album) =>
+      widget.addAssetIds != null || _seen.containsKey(album.id)
+      ? null
+      : albumNewMark(album);
+
+  /// Shows the cover the server took, before the list is read again.
+  void _coverChanged(String id, String? cover) {
+    if (!mounted) return;
+    PhotosAlbumSummary changed(PhotosAlbumSummary album) => album.id != id
+        ? album
+        : PhotosAlbumSummary(
+            count: album.count,
+            cover: cover,
+            description: album.description,
+            id: album.id,
+            neverOpened: album.neverOpened,
+            newCount: album.newCount,
+            owner: album.owner,
+            role: album.role,
+            shared: album.shared,
+            title: album.title,
+            updatedAt: album.updatedAt,
+          );
+    setState(() {
+      for (var i = 0; i < _albums.length; i++) {
+        _albums[i] = changed(_albums[i]);
+      }
+      if (_openAlbum case final open?) _openAlbum = changed(open);
+    });
+  }
+
+  void _sawAlbum(String id) {
+    widget.newAlbums?.saw(id);
+    if (mounted) setState(() => _seen[id] = _listReads);
+  }
+
+  String _albumDetails(PhotosAlbumSummary album) {
     final description = album.description.trim();
     final details = [
       if (_names[album.owner] case final name? when album.role != 'owner')
@@ -1419,28 +1665,266 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       ],
       if (description.isNotEmpty) description,
     ];
-    if (details.isEmpty) return null;
-    return Text(
-      details.join(' · '),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
+    return details.join(' · ');
+  }
+
+  /// The album that stands large above the grid: of my shared albums with a
+  /// cover the one changed last, where there is room for it.
+  PhotosAlbumSummary? _featured(
+    List<PhotosAlbumSummary> matches,
+    String query,
+  ) {
+    if (widget.addAssetIds != null ||
+        _shared ||
+        query.isNotEmpty ||
+        MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint) {
+      return null;
+    }
+    PhotosAlbumSummary? latest;
+    for (final album in matches) {
+      if (!album.shared || albumCoverAssetId(album.cover) == null) continue;
+      if (latest == null || album.updatedAt.isAfter(latest.updatedAt)) {
+        latest = album;
+      }
+    }
+    return latest;
+  }
+
+  Widget _featureCard(PhotosAlbumSummary album) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    if (_remaining == null && _audienceAsked.add(album.id)) {
+      unawaited(_readAudience(album.id));
+    }
+    final audience = _audiences[album.id];
+    final people = [
+      if (audience != null && !audience.everyone)
+        for (final id in audience.accounts)
+          if (_names.isNotEmpty) albumPersonName(_names, id),
+    ];
+    return Padding(
+      padding: EdgeInsets.only(
+        left: tokens.space5,
+        top: tokens.space3,
+        right: tokens.space5,
+      ),
+      child: _withSharpCover(
+        album,
+        ValueKey(('featured', album.id)),
+        (context, cover) => PhotosAlbumFeatureCard(
+          focusNode: album.id == _albumRowId ? _albumRow : null,
+          title: album.title,
+          sharedWith: albumSharedWith(audience, people),
+          count: AlbumPage.count(album.count),
+          people: people,
+          newMark: _newMark(album),
+          cover: cover,
+          onOpen: () => _openOwnerAlbum(album),
+        ),
+      ),
+    );
+  }
+
+  /// Nobody asked for this, so a failure says nothing and ends no session.
+  Future<void> _readAudience(String album) async {
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    if (_names.isEmpty) unawaited(_loadNames());
+    try {
+      final client = OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onReauthenticate == null
+            ? widget.onAuthenticationFailure
+            : (_) async {},
+      );
+      final audience = await widget.contributions.audience(
+        () => client.album(album),
+      );
+      if (current()) setState(() => _audiences[album] = audience);
+    } on Object {
+      // The card says Shared, which the list already told.
+    }
+  }
+
+  /// The albums as covers: two to a line on a phone, three where there is room.
+  Widget _grid(List<PhotosAlbumSummary> albums) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final seen = <String>{};
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= tokens.breakpointCompact
+            ? 3
+            : 2;
+        return Padding(
+          // Clear of the filter's underline above.
+          padding: EdgeInsets.only(
+            left: tokens.space5,
+            top: tokens.space3,
+            right: tokens.space5,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var first = 0; first < albums.length; first += columns)
+                Padding(
+                  padding: EdgeInsets.only(bottom: tokens.space4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var i = 0; i < columns; i++) ...[
+                        if (i > 0) SizedBox(width: tokens.space3),
+                        Expanded(
+                          child: first + i < albums.length
+                              ? _card(albums[first + i], seen)
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _card(PhotosAlbumSummary album, Set<String> seen) {
+    // The card keeps its focus through a refresh. Pages can repeat an album.
+    final key = seen.add(album.id) ? ValueKey(album.id) : ObjectKey(album);
+    Widget card(BuildContext context, ImageProvider? cover) => PhotosAlbumCard(
+      focusNode: album.id == _albumRowId ? _albumRow : null,
+      title: album.title,
+      details: _albumDetails(album),
+      newMark: _newMark(album),
+      cover: cover,
+      onOpen: () => _openOwnerAlbum(album),
+    );
+    return _withCover(album, key, card);
+  }
+
+  /// [card] with the album's cover, read once it is near the screen.
+  Widget _withCover(
+    PhotosAlbumSummary album,
+    Key key,
+    Widget Function(BuildContext context, ImageProvider? cover) card, {
+    bool preview = false,
+  }) {
+    final id = albumCoverAssetId(album.cover);
+    if (id == null) return KeyedSubtree(key: key, child: card(context, null));
+    return PhotosAlbumCoverSlot(
+      key: key,
+      loader: preview
+          ? _previews ??= _coverLoader(widget.session, variant: 'preview')
+          : _covers ??= _coverLoader(widget.session),
+      item: PhotosTimelineBucketItem(
+        archived: false,
+        favourite: false,
+        hasMotion: false,
+        id: id,
+        kind: 'image',
+        takenLocal: '',
+        thumbV: '',
+      ),
+      waiting: _remaining != null,
+      builder: card,
+    );
+  }
+
+  /// [_withCover] for a card too large for a thumbnail: the preview replaces
+  /// it once it is there, and it stays if the preview cannot be read.
+  Widget _withSharpCover(
+    PhotosAlbumSummary album,
+    Key key,
+    Widget Function(BuildContext context, ImageProvider? cover) card,
+  ) => _withCover(
+    album,
+    key,
+    (context, thumbnail) => _withCover(
+      album,
+      ValueKey(('preview', album.id)),
+      (context, preview) => card(context, preview ?? thumbnail),
+      preview: true,
+    ),
+  );
+
+  /// The cover pictures of this account; each card reads its own.
+  PhotosLibraryThumbnailLoader? _covers;
+
+  /// The larger renditions, for the one card that needs them.
+  PhotosLibraryThumbnailLoader? _previews;
+
+  PhotosLibraryThumbnailLoader _coverLoader(
+    AccountSession session, {
+    String variant = 'thumb',
+  }) {
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final client = OwnerAlbumContentsClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: current,
+      // Nobody asked for a cover, so it never ends the session.
+      onAuthenticationFailure: (_) async {},
+    );
+    return PhotosLibraryThumbnailLoader(
+      accountKey: session.record.accountId,
+      fetch:
+          ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) => client.getAssetThumbnail(
+            assetId: assetId,
+            variant: variant,
+            canSendRequest: canSendRequest,
+            isFresh: current,
+            transfer: transfer,
+          ),
+      now: widget.now,
     );
   }
 
   Widget _page() {
     if (!widget.fillsPage || _coversBar) return _body();
-    return SingleChildScrollView(
-      key: const PageStorageKey<String>('owner-albums-scroll'),
-      primary: true,
-      child: _body(),
+    return RefreshIndicator(
+      onRefresh: _pullToRefresh,
+      notificationPredicate: (notice) => _onList && notice.depth == 0,
+      child: SingleChildScrollView(
+        key: const PageStorageKey<String>('owner-albums-scroll'),
+        primary: true,
+        // A short list can be pulled down as well.
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: _body(),
+      ),
     );
   }
 
   Widget _body() {
+    _offerNewAlbum();
+    if (_reviewing) {
+      return AlbumSuggestionReview(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        active: (session) => _reviewing && widget.isSessionActive(session),
+        cancel: _back,
+        open: _showAlbumById,
+      );
+    }
     final editing = _editing;
     if (_creating || editing != null) return _editor(editing);
     final openAlbum = _openAlbum;
     if (openAlbum != null) {
+      // Handed over once: the page keeps it, and any later page reads again.
+      final opened = _opened?.id == openAlbum.id ? _opened : null;
+      _opened = null;
       return OwnerAlbumContentsView(
         key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
         album: openAlbum,
@@ -1463,6 +1947,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             FocusManager.instance.highlightMode ==
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
+        onSeen: () => _sawAlbum(openAlbum.id),
+        onCoverChanged: (cover) => _coverChanged(openAlbum.id, cover),
+        opened: opened,
         contributions: widget.contributions,
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );
@@ -1510,21 +1997,29 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: AlbumPage.inset(context),
-          child: Center(
-            child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('My albums')),
-                ButtonSegment(value: true, label: Text('Shared with me')),
-              ],
-              selected: {_shared},
-              onSelectionChanged: _busy || remaining != null
-                  ? null
-                  : (choice) => _showList(shared: choice.single),
-            ),
+        ListenableBuilder(
+          listenable: widget.newAlbums ?? const AlwaysStoppedAnimation(0),
+          builder: (context, _) => PhotosChoicePills<bool>(
+            key: const PageStorageKey('photos-album-lists'),
+            choices: const [false, true],
+            selected: _shared,
+            label: (shared) => shared ? 'Shared with me' : 'My albums',
+            onSelected: _busy || remaining != null
+                ? null
+                : (shared) => _showList(shared: shared),
+            newCount: widget.addAssetIds != null
+                ? null
+                : (shared) => widget.newAlbums?.count(shared: shared) ?? 0,
           ),
         ),
+        if (widget.reviewSuggestions)
+          TextButton(
+            focusNode: _reviewButton,
+            onPressed: _canRefresh && _error == null
+                ? () => setState(() => _reviewing = true)
+                : null,
+            child: const Text('Review from assistant'),
+          ),
         _list(remaining),
       ],
     );
@@ -1582,7 +2077,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         return order == 0 ? a.id.compareTo(b.id) : order;
       });
     }
-    final rows = <String>{};
+    final featured = _featured(matches, query);
     final list = AlbumPage.rows(
       context,
       child: Column(
@@ -1590,56 +2085,71 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         children: [
           if (_loading) const StubeLoading(label: 'Refreshing albums'),
           if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
-          if (error == null && !_shared)
+          if (widget.newAlbum == null && error == null && !_shared)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: Padding(
                 padding: EdgeInsetsDirectional.only(start: tokens.space2),
                 child: TextButton.icon(
                   focusNode: _newAlbum,
-                  onPressed:
-                      _loading || _loadingMore || _busy || remaining != null
-                      ? null
-                      : () => setState(() {
-                          if (_nextCursor == null && matches.isEmpty) {
-                            _name.text = _filter.text.trim();
-                          }
-                          _creating = true;
-                          _nameFocus.requestFocus();
-                          _notice = null;
-                          _addingTo = null;
-                        }),
+                  onPressed: _canStartAlbum ? _startAlbum : null,
                   icon: const Icon(Icons.add),
                   label: const Text('New album'),
                 ),
               ),
             ),
-          Padding(
-            padding: EdgeInsetsDirectional.only(end: tokens.space2),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (_showFilter)
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsetsDirectional.only(start: tokens.space5),
-                      child: _albumFilter(query, matches),
+          if (widget.addAssetIds == null) ...[
+            const Divider(height: 1),
+            _heading(error),
+            if (_showFilter)
+              Padding(
+                padding: AlbumPage.inset(context),
+                child: _albumFilter(query, matches),
+              ),
+          ] else
+            Padding(
+              padding: EdgeInsetsDirectional.only(end: tokens.space2),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (_showFilter)
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          start: tokens.space5,
+                        ),
+                        child: _albumFilter(query, matches),
+                      ),
                     ),
-                  ),
-                if (_listed.length > 1 || _sortByName)
-                  IconButton(
-                    tooltip: _sortByName
-                        ? 'Restore server order'
-                        : 'Sort loaded albums by name',
-                    icon: Icon(_sortByName ? Icons.undo : Icons.sort_by_alpha),
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() => _sortByName = !_sortByName),
-                  ),
-                _refreshButton(error),
-              ],
+                  if (_listed.length > 1 || _sortByName)
+                    IconButton(
+                      tooltip: _sortByName
+                          ? 'Show recent first'
+                          : 'Sort albums by name',
+                      icon: Icon(
+                        _sortByName ? Icons.undo : Icons.sort_by_alpha,
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() => _sortByName = !_sortByName),
+                    ),
+                  _refreshButton(error),
+                ],
+              ),
             ),
-          ),
+          // What is not loaded yet cannot be found, so say how far it looked.
+          if (query.isNotEmpty && _nextCursor != null)
+            Padding(
+              padding: AlbumPage.inset(context),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _listed.length == 1
+                      ? 'Showing matches from the first album'
+                      : 'Showing matches from the first ${_listed.length} albums',
+                ),
+              ),
+            ),
           if (_listed.isEmpty)
             _shared
                 ? const StubeEmptyState(
@@ -1657,11 +2167,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               padding: AlbumPage.inset(context),
               child: Semantics(
                 liveRegion: true,
-                child: const Text('No matching albums loaded'),
+                child: const Text('No matching albums'),
               ),
             ),
-          for (final album in matches)
-            if (widget.addAssetIds != null) ...[
+          if (widget.addAssetIds != null)
+            for (final album in matches)
               if (_mayAddTo(album))
                 ListTile(
                   key: ObjectKey(album),
@@ -1686,26 +2196,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                     ),
                   ),
                 ),
-            ] else
-              ListTile(
-                // The row keeps its focus through a refresh. Pages can repeat an album.
-                key: rows.add(album.id) ? ValueKey(album.id) : ObjectKey(album),
-                focusNode: album.id == _albumRowId ? _albumRow : null,
-                title: Text(album.title),
-                subtitle: _albumSubtitle(album),
-                leading: const Icon(Icons.photo_album_outlined),
-                trailing: album.role == 'owner'
-                    ? IconButton(
-                        focusNode: album.id == _renameId ? _rename : null,
-                        tooltip: 'Edit album ${album.title}',
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: _loading || _loadingMore || remaining != null
-                            ? null
-                            : () => _edit(album.id),
-                      )
-                    : null,
-                onTap: () => _openOwnerAlbum(album),
-              ),
+          if (widget.addAssetIds == null) ...[
+            if (featured != null) _featureCard(featured),
+            _grid([
+              for (final album in matches)
+                if (!identical(album, featured)) album,
+            ]),
+          ],
           if (_targetsFailed && widget.addAssetIds != null) ...[
             const Text('Could not load albums shared with you.'),
             TextButton(onPressed: _loadTargets, child: const Text('Try again')),

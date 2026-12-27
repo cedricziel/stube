@@ -54,6 +54,14 @@ impl Fixture {
 
     /// A fixture whose objects go to `objects`.
     pub(crate) async fn over(objects: Arc<dyn ObjectStore>) -> Self {
+        Self::with_backend(objects, |backend| backend).await
+    }
+
+    /// A fixture whose backend is what `configure` makes of the plain one.
+    pub(crate) async fn with_backend(
+        objects: Arc<dyn ObjectStore>,
+        configure: impl FnOnce(Backend) -> Backend,
+    ) -> Self {
         let db = TestDb::new().await.unwrap();
         migrate(db.db(), &[stube_db::core_migrations(), crate::migrations()])
             .await
@@ -61,7 +69,7 @@ impl Fixture {
         let staging = tempfile::tempdir().unwrap();
         let store = BlobStore::new(
             db.db().clone(),
-            Backend::from_parts(objects, staging.path().to_owned()),
+            configure(Backend::from_parts(objects, staging.path().to_owned())),
             StoreSettings::from(&BlobsConfig::default()),
         );
         let handle = BlobsApiHandle::default();

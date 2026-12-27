@@ -404,6 +404,8 @@ Creating, changing or deleting a share, creating or revoking a link, and creatin
 
 The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shares` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
 
+For Files account grants, `core_share` is create-only. It SHALL return 409 `urn:stube:problem:conflict` if POST would replace or reuse an existing grant, including one with an expiry.
+
 #### Scenario: Same shares on both paths
 
 - **WHEN** account X lists shares of folder F over REST and with `core_list_shares`
@@ -417,6 +419,23 @@ The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shar
 ### Requirement: Exposing tools require confirmation
 
 `core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
+
+#### Scenario: Stop guest access without revealing the link
+
+- **WHEN** an approved agent with `core:write` and write scope for the linked module calls `core_revoke_share_link` with the global link ID and an idempotency key
+- **THEN** the host asks for confirmation of each new revocation even with unattended writes enabled, naming only the link ID, and the REST service checks creator or share authority before revocation or replay
+- **AND** success returns only `{"revoked":true}` and a retry does not repeat the audit entry
+
+#### Scenario: Revocation stays within approved modules
+
+- **WHEN** either the agent token or the current app approval lacks write scope for the linked module, even on a retry
+- **THEN** the call fails without changing guest access
+
+#### Scenario: A private link and its bearer stay private
+
+- **WHEN** a non-creator without object visibility or module write scope attempts revocation
+- **THEN** a private link and an unknown link both return not found
+- **AND** submitting a guest URL instead of a link ID fails validation without echoing the submitted URL
 
 #### Scenario: Share awaits confirmation
 

@@ -1706,6 +1706,9 @@ fn files_validators() -> Validators {
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
     validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
+    validators
 }
 
 /// The Files module's `ClientSurface` reaches the household listing unchanged, so the
@@ -1753,7 +1756,9 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
     registry.provide(stube_sdk::Capability::Search);
+    registry.provide(stube_sdk::Capability::Scratch);
     registry.provide(stube_sdk::Capability::Mcp);
+    registry.provide(stube_sdk::Capability::Thumbnails);
     registry
         .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();

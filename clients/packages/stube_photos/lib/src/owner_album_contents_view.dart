@@ -9,11 +9,21 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'album_add.dart';
 import 'album_contributions.dart';
+import 'album_cover_header.dart';
+import 'album_cover_sheet.dart';
 import 'album_page.dart';
+import 'album_selection.dart';
 import 'album_share_view.dart';
+import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
+import 'photos_archive_save.dart';
 import 'photos_library_still_preview.dart';
+import 'photos_library_thumbnail_loader.dart';
+import 'photos_new_mark.dart';
+import 'photos_people_initials.dart';
+import 'photos_search_albums_controller.dart' show albumCoverAssetId;
 import 'photos_send_copy.dart';
+import 'photos_share_several_panel.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 
@@ -39,9 +49,12 @@ class OwnerAlbumContentsView extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     required this.onBack,
+    this.onSeen,
+    this.opened,
     this.onEdit,
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
+    this.onCoverChanged,
     this.ownerName,
     this.onLeft,
     this.copies,
@@ -49,6 +62,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.innerBack,
+    this.backLabel = 'Back to Albums',
     this.now,
     super.key,
   });
@@ -77,6 +91,12 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// Returns to the owner list.
   final VoidCallback onBack;
 
+  /// The server took it that the album was seen, so nothing in it is new.
+  final VoidCallback? onSeen;
+
+  /// The album's detail where the caller just read it to open this page.
+  final PhotosAlbum? opened;
+
   /// Opens the owner list's revision-checked editor.
   final VoidCallback? onEdit;
 
@@ -85,6 +105,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Requests fresh counts and permissions when the member returns.
   final VoidCallback? onMembershipChanged;
+
+  /// The server took a new cover, the global id of which is given; the album list shows it.
+  final void Function(String? cover)? onCoverChanged;
 
   /// The name of the person who shared the album, when it is known.
   final String? ownerName;
@@ -106,6 +129,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// lies in a page that scrolls.
   final bool fillsPage;
 
+  /// What the page's Back says it returns to; the album list unless a search opened the album.
+  final String backLabel;
+
   /// Lets the host close what is open inside the album before the album itself.
   final AlbumInnerBack? innerBack;
 
@@ -121,6 +147,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _favouritesOnly = false;
   final _assets = <PhotosTimelineBucketItem>[];
   final _thumbnails = <String, ImageProvider>{};
+
+  /// Reads the larger rendition of the cover, for the header of a phone.
+  PhotosLibraryThumbnailLoader? _cover;
   final _requestedThumbnails = <String, int>{};
   // Kept through same-view access resets, then discarded with this view.
   final _deniedBeforePageRequest = <String, int>{};
@@ -157,6 +186,30 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _shareButton = FocusNode();
   final _gridScroller = StubeMediaGridScroller();
 
+  /// As many as one request about several photos takes.
+  static const _selectionLimit = 500;
+
+  /// The photos being chosen; null while a tap opens a photo.
+  Set<String>? _chosen;
+
+  /// The chosen photos being shared.
+  List<PhotosSendItem>? _sharingChosen;
+
+  /// The chosen photos being saved as a ZIP.
+  List<String>? _savingChosen;
+
+  /// Whether the person is asked to take the chosen photos out, and whether that is running.
+  bool _askingRemoval = false;
+  bool _removingChosen = false;
+  String? _removalProblem;
+
+  /// The page that chooses another album for the chosen photos.
+  Route<void>? _pickerRoute;
+  final _pickerBack = AlbumInnerBack();
+
+  /// Holds the keyboard while photos are chosen, so Escape ends it.
+  final _cancelSelection = FocusNode();
+
   /// The space the grid has, to tell whether the window changed behind a photo.
   BoxConstraints? _gridSpace;
 
@@ -182,10 +235,25 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// The video open on its page.
   String? _videoId;
   Route<String>? _addRoute;
+  Route<void>? _coverRoute;
+
+  /// The cover as this page changed it, until the caller's [OwnerAlbumContentsView.album]
+  /// says something else.
+  ({String? id})? _coverNow;
+  String? get _coverId =>
+      _coverNow == null ? widget.album.cover : _coverNow!.id;
   String? _removalNotice;
 
   /// Who can see the album, when the account may add to it.
   AlbumAudience? _audience;
+
+  /// Whether [_audience] is what the last read said. An older answer still
+  /// says whether the person may add, but not who sees the album.
+  bool _audienceCurrent = false;
+  int _audienceReads = 0;
+
+  /// Whether sharing was open, after which the list's word on it is old.
+  bool _sharingSeen = false;
 
   /// The account that added each loaded photo; empty where the server does not say.
   final _addedBy = <String, String>{};
@@ -202,6 +270,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         ? null
         : deadline.difference(_now);
   }
+
+  /// [OwnerAlbumContentsView.opened], until the first page used it.
+  late PhotosAlbum? _opened = widget.opened;
+
+  /// The loaded photos that are new to the person.
+  final _new = <String>{};
+
+  /// The look [_new] counts from, sent back so that the visit keeps it.
+  String? _newSince;
+  bool? _neverOpened;
+  int _newCount = 0;
 
   @override
   void initState() {
@@ -224,7 +303,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
-    for (final page in <Route<Object?>>[?_videoRoute, ?_addRoute]) {
+    for (final page in <Route<Object?>>[
+      ?_coverRoute,
+      ?_videoRoute,
+      ?_addRoute,
+      ?_pickerRoute,
+    ]) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (page.isActive) page.navigator?.removeRoute(page);
@@ -233,8 +317,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _gridFocus.dispose();
     _albumsBack.dispose();
     _shareButton.dispose();
+    _cancelSelection.dispose();
     ++_generation;
     _deadlineTimer?.cancel();
+    _cover?.dispose();
     // An open viewer retires and leaves with the page it was opened from.
     _viewerOwnership
       ..value += 1
@@ -293,6 +379,98 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
+  /// The album's detail, read once for a first page: who sees it and the time
+  /// to mark it seen with. The photos do not wait for it.
+  ({Future<PhotosAlbum> album, Future<DateTime?> seenThrough}) _readDetail() {
+    final session = widget.session;
+    final isSessionActive = widget.isSessionActive;
+    final opened = _opened;
+    _opened = null;
+    final watch = Stopwatch()..start();
+    final album = opened != null
+        ? Future.value(opened)
+        : OwnerAlbumContentsClient(
+            session: session,
+            httpClient: widget.httpClient,
+            isCurrent: () => isSessionActive(session),
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+          ).album(widget.album.id);
+    return (
+      album: album,
+      // Read alongside the photos, it may be answered after them: taking off
+      // the time it took leaves what arrived meanwhile new. A server without
+      // marks sends no time, and a failure is told by the photos.
+      seenThrough: album.then(
+        (detail) => detail.readAt?.subtract(
+          opened == null ? watch.elapsed : Duration.zero,
+        ),
+        onError: (Object _) => null,
+      ),
+    );
+  }
+
+  /// Sent even when the person has already gone back: they saw the photos.
+  Future<void> _markSeen(Future<DateTime?> seenThrough) async {
+    final session = widget.session;
+    final isSessionActive = widget.isSessionActive;
+    final onSeen = widget.onSeen;
+    final httpClient = widget.httpClient;
+    final onAuthenticationFailure = widget.onAuthenticationFailure;
+    final albumId = widget.album.id;
+    try {
+      final through = await seenThrough;
+      if (through == null) return;
+      await OwnerAlbumContentsClient(
+        session: session,
+        httpClient: httpClient,
+        isCurrent: () => isSessionActive(session),
+        onAuthenticationFailure: onAuthenticationFailure,
+      ).markAlbumSeen(albumId, through);
+      onSeen?.call();
+    } on Object {
+      // The mark stays until the album is opened again.
+    }
+  }
+
+  /// A page of photos. The visit's later first pages count what is new from
+  /// the same look, or from now on where the server no longer takes it.
+  Future<PhotosAlbumAssetPage> _listAssets(
+    OwnerAlbumContentsClient client,
+    String? cursor,
+  ) async {
+    Future<PhotosAlbumAssetPage> read(String? newSince) =>
+        client.listAlbumAssets(
+          albumId: widget.album.id,
+          cursor: cursor,
+          limit: _pageSize,
+          newSince: newSince,
+        );
+    final since = cursor == null ? _newSince : null;
+    try {
+      return await read(since);
+    } on StubeProblem catch (problem) {
+      final errors = problem.extensions['errors'];
+      final refused =
+          since != null &&
+          errors is List &&
+          errors.any((e) => e is Map && e['pointer'] == '/new_since');
+      if (!refused) rethrow;
+      _newSince = null;
+      return read(null);
+    }
+  }
+
+  void _countNew(PhotosAlbumTotals? totals) {
+    _neverOpened ??= totals?.neverOpened;
+    _newSince ??= totals?.newSince;
+    _newCount = totals?.new_ ?? 0;
+  }
+
+  /// What the header says is new, for the length of the visit.
+  String? get _newLabel => _accessLost
+      ? null
+      : newWords(neverOpened: _neverOpened ?? false, count: _newCount);
+
   Future<void> _loadPage({String? cursor, bool replace = true}) async {
     if (_remaining != null) {
       setState(() {
@@ -303,9 +481,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       return;
     }
     if (_loading && (_assets.isNotEmpty || _hasLoadedContents)) return;
-    if (cursor == null) {
-      unawaited(_readAudience());
-    }
+    final detail = cursor == null ? _readDetail() : null;
+    if (detail != null) unawaited(_readAudience(detail.album));
     final generation = _generation;
     final pageRequestId = ++_pageRequestId;
     setState(() {
@@ -315,17 +492,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _error = null;
     });
     try {
-      final page =
-          await OwnerAlbumContentsClient(
-            session: widget.session,
-            httpClient: widget.httpClient,
-            isCurrent: () => _current(generation),
-            onAuthenticationFailure: widget.onAuthenticationFailure,
-          ).listAlbumAssets(
-            albumId: widget.album.id,
-            cursor: cursor,
-            limit: _pageSize,
-          );
+      final client = OwnerAlbumContentsClient(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: () => _current(generation),
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      );
+      final page = await _listAssets(client, cursor);
       if (!_current(generation)) return;
       final pageCandidates = page.items.where((item) {
         final previewDeniedAt = _previewDeniedAssets[item.id];
@@ -370,6 +543,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _awaitingThumbnailAuthorization.addAll(awaitingThumbnails);
         }
         _addedBy.addAll(widget.contributions.addedBy(page));
+        if (replace) _new.clear();
+        _new.addAll([
+          for (final item in page.items)
+            if (item.new_ ?? false) item.id,
+        ]);
+        if (cursor == null) _countNew(page.totals);
         _hasLoadedContents = true;
         _error = null;
         _accessLost = false;
@@ -390,6 +569,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       }
       if (_addedBy.isNotEmpty) unawaited(_loadNames());
       _pageArrived(repeated: page.nextCursor == cursor);
+      if (detail != null) unawaited(_markSeen(detail.seenThrough));
     } on Object catch (error) {
       if (!_current(generation)) return;
       final problem = error is StubeProblem
@@ -435,27 +615,105 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  Future<void> _readAudience() async {
+  /// The header's cover: the preview, else the thumbnail of the same picture among the
+  /// loaded ones.
+  ImageProvider? _coverPicture() {
+    final id = albumCoverAssetId(_coverId);
+    if (id == null || _accessLost || _previewDeniedAssets.containsKey(id)) {
+      return null;
+    }
+    final item = _coverItem(id);
+    final loader = _cover ??= _coverLoader();
+    if (_remaining == null) loader.demand(item);
+    final preview = loader.failureFor(item) == null
+        ? loader.imageFor(item)
+        : null;
+    return preview ?? _thumbnails[_coverId];
+  }
+
+  PhotosTimelineBucketItem _coverItem(String id) => PhotosTimelineBucketItem(
+    archived: false,
+    favourite: false,
+    hasMotion: false,
+    id: id,
+    kind: 'image',
+    takenLocal: '',
+    thumbV: '',
+  );
+
+  PhotosLibraryThumbnailLoader _coverLoader() {
     final session = widget.session;
     bool current() =>
         mounted &&
         identical(session, widget.session) &&
         widget.isSessionActive(session);
+    final client = OwnerAlbumContentsClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: current,
+      // An album without loaded pictures has nothing else to report it.
+      onAuthenticationFailure: widget.onAuthenticationFailure,
+    );
+    return PhotosLibraryThumbnailLoader(
+      accountKey: session.record.accountId,
+      fetch:
+          ({
+            required assetId,
+            required thumbV,
+            required transfer,
+            required canSendRequest,
+          }) => client.getAssetThumbnail(
+            assetId: assetId,
+            variant: 'preview',
+            canSendRequest: canSendRequest,
+            isFresh: current,
+            transfer: transfer,
+          ),
+      now: widget.now,
+    )..addListener(() {
+      // A demand made while building may answer at once.
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        })
+        ..ensureVisualUpdate();
+    });
+  }
+
+  /// Who sees the album, from [detail] where it is being read already.
+  Future<void> _readAudience([Future<PhotosAlbum>? detail]) async {
+    final session = widget.session;
+    final read = ++_audienceReads;
+    bool current() =>
+        mounted &&
+        read == _audienceReads &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
     AlbumAudience? audience;
     try {
+      final client = OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      );
       audience = await widget.contributions.audience(
-        OwnerAlbumContentsClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: current,
-          onAuthenticationFailure: widget.onAuthenticationFailure,
-        ),
-        widget.album.id,
+        () => detail ?? client.album(widget.album.id),
       );
     } on Object {
-      // Adding is not offered; the album's own read says what is wrong with it.
+      // Nothing is claimed about who sees it; what the person may do stays.
+      if (current()) setState(() => _audienceCurrent = false);
+      return;
     }
-    if (current()) setState(() => _audience = audience);
+    if (!current()) return;
+    setState(() {
+      _audience = audience;
+      _audienceCurrent = audience != null;
+    });
+    // They are named under the cover.
+    if (audience != null && audience.accounts.isNotEmpty) {
+      unawaited(_loadNames());
+    }
   }
 
   Future<void> _loadNames() async {
@@ -742,6 +1000,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void didUpdateWidget(OwnerAlbumContentsView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.album.cover != oldWidget.album.cover) _coverNow = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _viewerChanges.value++;
     });
@@ -921,6 +1180,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       removal: _owned || _mine(asset.id)
           ? (question: _removalQuestion(asset), run: () => _remove(asset))
           : null,
+      onSetCover: _owned ? () => _setCover(asset) : null,
       attribution: _attribution(asset.id),
       // Loading ahead stays quiet: nobody asked for those photos yet.
       notice: !_advance
@@ -969,9 +1229,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             unawaited(widget.onAuthenticationFailure(session)),
         onDenied: () => _quarantineAsset(asset),
         attribution: _attribution(asset.id),
+        copies: widget.copies,
         removal: _owned || _mine(asset.id)
             ? (question: _removalQuestion(asset), run: () => _remove(asset))
             : null,
+        onSetCover: _owned ? () => _setCover(asset) : null,
       ),
     );
     _videoRoute = route;
@@ -984,9 +1246,111 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
+  /// The sheet that shows the cover before and after [asset], and saves it.
+  void _setCover(PhotosTimelineBucketItem asset) {
+    final session = widget.session;
+    final isSessionActive = widget.isSessionActive;
+    if (!mounted || !isSessionActive(session) || _coverRoute != null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final albumId = widget.album.id;
+    // Kept apart from this page: Undo may be chosen after it closed.
+    final client = OwnerAlbumContentsClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: () => isSessionActive(session),
+      onAuthenticationFailure: widget.onAuthenticationFailure,
+    );
+    final onCoverChanged = widget.onCoverChanged;
+    void changed(PhotosAlbum album) {
+      onCoverChanged?.call(album.cover);
+      if (mounted) setState(() => _coverNow = (id: album.cover));
+    }
+
+    Future<void> undo(int revision, String? previous) async {
+      try {
+        changed(await client.setAlbumCover(albumId, revision, previous));
+      } on Object {
+        if (!messenger.mounted || !isSessionActive(session)) return;
+        showStubeToast(
+          messenger,
+          'Couldn’t change the cover back',
+          kind: StubeToastKind.error,
+        );
+      }
+    }
+
+    final route = ModalBottomSheetRoute<void>(
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      builder: (_) => AlbumCoverSheet(
+        title: widget.album.title,
+        assetId: asset.id,
+        shared:
+            widget.album.shared ||
+            (_audience?.everyone ?? false) ||
+            (_audience?.accounts.isNotEmpty ?? false),
+        read: () => client.album(albumId),
+        save: (revision, cover) =>
+            client.setAlbumCover(albumId, revision, cover),
+        pictureOf: _pictureOf,
+        pictures: _viewerChanges,
+        onRetryAfter: _retryAfter,
+        onSaved: (before, after) {
+          changed(after);
+          if (!messenger.mounted || !isSessionActive(session)) return;
+          showStubeToast(
+            messenger,
+            'Cover changed',
+            kind: StubeToastKind.success,
+            // Without knowing whether the cover before was chosen there is nothing to
+            // go back to.
+            action: before.coverChosen == null
+                ? null
+                : (
+                    label: 'Undo',
+                    onPressed: () => unawaited(
+                      undo(
+                        after.revision,
+                        before.coverChosen! ? before.cover : null,
+                      ),
+                    ),
+                  ),
+          );
+        },
+      ),
+    );
+    _coverRoute = route;
+    unawaited(
+      Navigator.of(context).push(route).whenComplete(() => _coverRoute = null),
+    );
+  }
+
+  void _closeCoverSheet() {
+    final route = _coverRoute;
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  /// The loaded tile of [assetId], else the larger rendition once it is read.
+  ImageProvider? _pictureOf(String? assetId) {
+    final id = albumCoverAssetId(assetId);
+    if (id == null || _accessLost || _previewDeniedAssets.containsKey(id)) {
+      return null;
+    }
+    if (_thumbnails[assetId] case final loaded?) return loaded;
+    final item = _coverItem(id);
+    final loader = _cover ??= _coverLoader();
+    if (_remaining == null) loader.demand(item);
+    return loader.failureFor(item) == null ? loader.imageFor(item) : null;
+  }
+
   void _clearContents() {
+    _closeCoverSheet();
     ++_generation;
+    _cover?.dispose();
+    _cover = null;
     _favouritesOnly = false;
+    _endSelection();
     _assets.clear();
     _addedBy.clear();
     _thumbnails.clear();
@@ -1058,8 +1422,252 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   /// Closes what is open on this page: the share page or a question. False with neither open.
+  int? _savingGeneration;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Albums stays mounted in the tab stack. Never present Files over another tab.
+    if (!TickerMode.valuesOf(context).enabled ||
+        ModalRoute.isCurrentOf(context) == false) {
+      _savingGeneration = null;
+    }
+  }
+
+  void _closeSave() => setState(() {
+    if (_savingChosen != null) _endSelection();
+    _savingGeneration = null;
+    _savingChosen = null;
+  });
+
+  void _endSelection() {
+    _chosen = null;
+    _sharingChosen = null;
+    _keepChosen();
+  }
+
+  /// Closes the removal question.
+  void _keepChosen() {
+    _askingRemoval = false;
+    _removingChosen = false;
+    _removalProblem = null;
+  }
+
+  /// Whether this person put the photo there, or owns the album and nobody else did.
+  bool _own(String assetId) =>
+      _addedBy.containsKey(assetId) ? _mine(assetId) : _owned;
+
+  void _toggleChosen(String id) {
+    final chosen = _chosen;
+    if (chosen == null || _removingChosen) return;
+    setState(() {
+      _keepChosen();
+      if (!chosen.remove(id) && chosen.length < _selectionLimit) chosen.add(id);
+    });
+  }
+
+  void _closeShare(List<String> keep) => setState(() {
+    if (keep.isEmpty) return _endSelection();
+    _sharingChosen = null;
+    _chosen = {...keep};
+  });
+
+  Widget _selectionBar(List<PhotosTimelineBucketItem> visible) {
+    final chosen = _chosen!;
+    // A photo that left the page is no longer counted.
+    final items = [
+      for (final asset in visible)
+        if (chosen.contains(asset.id)) asset,
+    ];
+    final ids = [for (final asset in items) asset.id];
+    final own = ids.every(_own);
+    final idle = ids.isNotEmpty && _remaining == null && !_loading;
+    final dialog = widget.copies?.archiveDialog;
+    final video = items.any((asset) => asset.kind == 'video');
+    final words = albumItemWords(ids.length, video: video);
+    final stays = ids.length == 1 ? 'It stays' : 'They stay';
+    final zips = dialog != null && ids.length >= 2;
+    final tooMany = ids.length > photosShareMaxItems;
+    return AlbumSelectionBar(
+      count: ids.length,
+      limit: _selectionLimit,
+      onCancel: () => setState(_endSelection),
+      cancelFocus: _cancelSelection,
+      shares: widget.copies != null,
+      onShare: idle && own && !tooMany
+          ? () => setState(
+              () => _sharingChosen = [
+                for (final asset in items)
+                  PhotosSendItem(
+                    assetId: asset.id,
+                    video: asset.kind == 'video',
+                  ),
+              ],
+            )
+          : null,
+      onAdd: idle && own
+          ? () => unawaited(_addChosen(ids, video: video))
+          : null,
+      onRemove: idle && (_owned || own)
+          ? () => setState(() => _askingRemoval = true)
+          : null,
+      onSave: idle && zips
+          ? () => setState(() {
+              _savingChosen = List.unmodifiable(ids);
+              _savingGeneration = _generation;
+            })
+          : null,
+      saveLabel: zips ? archiveAction(dialog) : null,
+      question: !_askingRemoval || ids.isEmpty
+          ? null
+          : 'Remove $words from “${widget.album.title}”? '
+                '${own ? '$stays in your library.' : '$stays in the library of whoever added them.'}',
+      removing: _removingChosen,
+      onConfirm: () => unawaited(_removeChosen(ids, words, video: video)),
+      onKeep: () => setState(_keepChosen),
+      problem: _removalProblem,
+      hint: !own
+          ? _ownHint
+          : tooMany && widget.copies != null
+          ? photosShareTooMany
+          : null,
+    );
+  }
+
+  String get _ownHint {
+    final shares = widget.copies != null;
+    if (_owned) {
+      return 'Only your own photos can be '
+          '${shares ? 'shared or ' : ''}added to another album.';
+    }
+    return 'Only photos you added can be '
+        '${shares ? 'shared, ' : ''}removed or added to another album.';
+  }
+
+  Future<void> _removeChosen(
+    List<String> ids,
+    String words, {
+    required bool video,
+  }) async {
+    final chosen = _chosen;
+    if (chosen == null || _removingChosen || _remaining != null) return;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(chosen, _chosen) &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    setState(() {
+      _removingChosen = true;
+      _removalProblem = null;
+    });
+    try {
+      final skipped = await OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).removePhotosFromAlbum(widget.album.id, ids);
+      if (!current()) return;
+      widget.onMembershipChanged?.call();
+      final removed = ids.length - skipped.length;
+      final said = skipped.isEmpty
+          ? 'Removed $words from ${widget.album.title}'
+          : 'Removed ${albumItemWords(removed, video: video)} from '
+                '${widget.album.title}. ${skipped.length} could not be removed.';
+      if (skipped.isEmpty) {
+        setState(() {
+          _clearContents();
+          _removalNotice = said;
+        });
+        unawaited(_reload = _loadPage());
+        return;
+      }
+      // Reading the album again could drop the ones that stay chosen.
+      final gone = ids.toSet().difference(skipped);
+      setState(() {
+        _assets.removeWhere((asset) => gone.contains(asset.id));
+        _chosen = {...skipped};
+        _keepChosen();
+        _removalNotice = said;
+      });
+    } on Object catch (error) {
+      if (!current()) return;
+      final problem = error is StubeProblem ? error : null;
+      if (problem != null && const {401, 403, 404}.contains(problem.status)) {
+        setState(() {
+          _clearContents();
+          _accessLost = true;
+          _error = problem;
+        });
+        widget.onMembershipChanged?.call();
+        return;
+      }
+      final delay = problem?.retryAfter;
+      if (delay != null && delay > Duration.zero) {
+        widget.onRetryAfter(session, _now.add(delay));
+        _watchDeadline();
+      }
+      setState(() {
+        _removingChosen = false;
+        _removalProblem =
+            problem?.title ?? 'Could not remove these photos. Try again.';
+      });
+    }
+  }
+
+  Future<void> _addChosen(List<String> ids, {required bool video}) async {
+    if (_pickerRoute != null || !widget.isSessionActive(widget.session)) return;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => AlbumPickerPage(
+        title: albumItemWords(ids.length, video: video),
+        back: _pickerBack,
+        child: OwnerAlbumsSection(
+          session: session,
+          addAssetIds: ids,
+          addsVideo: video,
+          onAdded: (failed) {
+            if (current() && _chosen != null && failed.isNotEmpty) {
+              setState(() => _chosen = {...failed});
+            }
+          },
+          pickerBack: _pickerBack,
+          httpClient: widget.httpClient,
+          isSessionActive: (_) => current(),
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+          retryDeadline: widget.retryDeadline,
+          onRetryAfter: (_, deadline) {
+            widget.onRetryAfter(session, deadline);
+            _watchDeadline();
+          },
+          contributions: widget.contributions,
+          now: widget.now,
+        ),
+      ),
+    );
+    _pickerRoute = route;
+    await Navigator.of(context).push(route);
+    _pickerRoute = null;
+    // The album list counts what each album holds.
+    if (current()) widget.onMembershipChanged?.call();
+  }
+
   bool _closeInner() {
-    if (_sharing) {
+    if (_sharingChosen != null) {
+      setState(() => _sharingChosen = null);
+    } else if (_savingGeneration == null && _chosen != null) {
+      // Back waits for a removal that is on its way.
+      if (!_removingChosen) {
+        setState(_askingRemoval ? _keepChosen : _endSelection);
+      }
+    } else if (_savingGeneration != null) {
+      _closeSave();
+    } else if (_sharing) {
       _closeSharing();
     } else if (_leaving) {
       _stay();
@@ -1129,7 +1737,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       maintainState: true,
       child: CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (_chosen == null || !_closeInner()) widget.onBack();
+          },
         },
         child: _buildContents(context),
       ),
@@ -1196,7 +1806,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   void _closeSharing() {
-    setState(() => _sharing = false);
+    setState(() {
+      _sharing = false;
+      _sharingSeen = true;
+      _audienceCurrent = false;
+    });
+    // The row names who can see it now.
+    unawaited(_readAudience());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _shareButton.requestFocus();
     });
@@ -1204,6 +1820,46 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   Widget _buildContents(BuildContext context) {
     final generation = _generation;
+    final dialog = widget.copies?.archiveDialog;
+    bool current() =>
+        _current(generation) && !_accessLost && _savingGeneration == generation;
+    if (dialog != null && current()) {
+      final chosen = _savingChosen;
+      return PhotosArchiveSave(
+        albumId: chosen == null ? widget.album.id : null,
+        assets: chosen,
+        title: chosen == null
+            ? widget.album.title
+            : '${chosen.length} selected',
+        dialog: dialog,
+        client: OwnerAlbumContentsClient(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+        ),
+        isCurrent: current,
+        close: _closeSave,
+        fills: widget.fillsPage,
+      );
+    }
+    final copies = widget.copies;
+    if (_sharingChosen case final items? when copies != null && !_accessLost) {
+      bool shown() => _current(generation) && identical(items, _sharingChosen);
+      return PhotosShareSeveralPanel(
+        items: items,
+        service: copies,
+        client: OwnerAlbumContentsClient(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: shown,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+        ),
+        isCurrent: shown,
+        close: _closeShare,
+        fills: widget.fillsPage,
+      );
+    }
     final description = widget.album.description.trim();
     final error = _error;
     final matching = _assets.where(_matchesFilter);
@@ -1213,116 +1869,164 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final awaitingThumbnail = matching.any(
       (asset) => _awaitingThumbnailAuthorization.contains(asset.id),
     );
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final inset = AlbumPage.inset(context);
     final onLeft = !_owned && _hasLoadedContents && !_accessLost
         ? widget.onLeft
         : null;
-    final pageBar = StubePageBar(
-      primary: widget.fillsPage,
-      title: widget.album.title,
-      subtitle: _subtitle,
-      backLabel: 'Back to Albums',
-      backFocus: _albumsBack,
-      onBack: widget.onBack,
-      actions: [
-        if (_mayAdd && !_accessLost)
-          StubeBarAction(
-            label: 'Add photos',
-            icon: const Icon(Icons.add_photo_alternate_outlined),
-            onPressed: _hasLoadedContents && _remaining == null
-                ? () => unawaited(_openAdd())
-                : null,
-          ),
-        if (_owned && !_accessLost)
-          StubeBarAction(
+    final phone =
+        widget.fillsPage &&
+        MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint;
+    final share = _owned && !_accessLost
+        ? StubeBarAction(
             focusNode: _shareButton,
             label: 'Share album ${widget.album.title}',
             icon: const Icon(Icons.person_add_alt_outlined),
             onPressed: _hasLoadedContents && _remaining == null
                 ? () => setState(() => _sharing = true)
                 : null,
-          ),
-        if (_canEdit && widget.onEdit != null)
-          StubeBarAction(
-            label: 'Edit album ${widget.album.title}',
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () {
-              if (_current(generation) && _canEdit) widget.onEdit?.call();
-            },
-          ),
-        if (_owned && (_assets.isNotEmpty || _favouritesOnly))
-          StubeBarAction(
-            label: _favouritesOnly ? 'Show all items' : 'Show favourites only',
-            selected: _favouritesOnly,
-            icon: const Icon(Icons.favorite_border),
-            selectedIcon: const Icon(Icons.favorite),
-            onPressed: () => setState(() => _favouritesOnly = !_favouritesOnly),
-          ),
+          )
+        : null;
+    final add = _mayAdd && !_accessLost
+        ? StubeBarAction(
+            label: 'Add photos',
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            onPressed: _hasLoadedContents && _remaining == null
+                ? () => unawaited(_openAdd())
+                : null,
+          )
+        : null;
+    final actions = <StubeBarAction>[
+      ?add,
+      ?share,
+      if (_canEdit && widget.onEdit != null)
         StubeBarAction(
-          label: 'Refresh album contents',
-          icon: const Icon(Icons.refresh),
-          onPressed:
-              _loading ||
-                  _remaining != null ||
-                  _failedCursor != null ||
-                  _failedFirstPage
-              ? null
-              : () => unawaited(_loadPage()),
+          label: 'Edit album ${widget.album.title}',
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () {
+            if (_current(generation) && _canEdit) widget.onEdit?.call();
+          },
         ),
-        if (onLeft != null)
-          StubeBarAction(
-            label: 'Leave album',
-            icon: const Icon(Icons.logout),
-            menuOnly: true,
-            onPressed: _leaving || _remaining != null
-                ? null
-                : () => setState(() {
-                    _leaving = true;
-                    _leaveRunning = false;
-                  }),
-          ),
-      ],
+      if (_chosen == null && visibleAssets.isNotEmpty && !_accessLost)
+        StubeBarAction(
+          label: 'Select photos',
+          icon: const Icon(Icons.check_circle_outline),
+          menuOnly: true,
+          onPressed: _loading
+              ? null
+              : () => setState(() {
+                  _removalNotice = null;
+                  _chosen = {};
+                  // After the menu has given the focus back.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && _chosen != null) {
+                      _cancelSelection.requestFocus();
+                    }
+                  });
+                }),
+        ),
+      if (_owned && (_assets.isNotEmpty || _favouritesOnly))
+        StubeBarAction(
+          label: _favouritesOnly ? 'Show all items' : 'Show favourites only',
+          selected: _favouritesOnly,
+          icon: const Icon(Icons.favorite_border),
+          selectedIcon: const Icon(Icons.favorite),
+          onPressed: () => setState(() => _favouritesOnly = !_favouritesOnly),
+        ),
+      StubeBarAction(
+        label: 'Refresh album contents',
+        icon: const Icon(Icons.refresh),
+        onPressed:
+            _loading ||
+                _remaining != null ||
+                _failedCursor != null ||
+                _failedFirstPage
+            ? null
+            : () => unawaited(_loadPage()),
+      ),
+      if (dialog != null &&
+          _hasLoadedContents &&
+          !_accessLost &&
+          _assets.any(
+            (asset) => !_awaitingThumbnailAuthorization.contains(asset.id),
+          ) &&
+          !_leaving)
+        StubeBarAction(
+          label: archiveAction(dialog),
+          icon: const Icon(Icons.download_outlined),
+          menuOnly: true,
+          onPressed: _loading || _remaining != null
+              ? null
+              : () {
+                  if (_current(generation)) {
+                    setState(() {
+                      _savingChosen = null;
+                      _savingGeneration = generation;
+                    });
+                  }
+                },
+        ),
+      if (onLeft != null)
+        StubeBarAction(
+          label: 'Leave album',
+          icon: const Icon(Icons.logout),
+          menuOnly: true,
+          onPressed: _leaving || _remaining != null
+              ? null
+              : () => setState(() {
+                  _leaving = true;
+                  _leaveRunning = false;
+                }),
+        ),
+    ];
+    final pageBar = StubePageBar(
+      primary: widget.fillsPage,
+      title: widget.album.title,
+      subtitle: _subtitle,
+      backLabel: widget.backLabel,
+      backFocus: _albumsBack,
+      onBack: widget.onBack,
+      actions: actions,
     );
     // The question stays with the bar it came from, wherever the photos are scrolled to.
-    final bar = onLeft == null || !_leaving
-        ? pageBar
+    final question = onLeft == null || !_leaving
+        ? null
         : CallbackShortcuts(
             bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stay},
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                pageBar,
-                Padding(
-                  padding: inset,
-                  child: SharedAlbumLeave(
-                    album: widget.album,
-                    session: widget.session,
-                    httpClient: widget.httpClient,
-                    isSessionActive: widget.isSessionActive,
-                    onAuthenticationFailure: widget.onAuthenticationFailure,
-                    onRetryAfter: _retryAfter,
-                    onLeft: onLeft,
-                    onCancel: _stay,
-                    onLeaving: (running) => _leaveRunning = running,
-                    enabled: _remaining == null,
-                    // Nobody is named by a server that does not record who added what.
-                    ownPhotos: _addedBy.isNotEmpty
-                        ? (
-                            count: _assets.where((a) => _mine(a.id)).length,
-                            video: _assets.any(
-                              (a) => a.kind == 'video' && _mine(a.id),
-                            ),
-                            complete: _nextCursor == null && _error == null,
-                          )
-                        : null,
-                  ),
-                ),
-              ],
+            child: Padding(
+              padding: inset,
+              child: SharedAlbumLeave(
+                album: widget.album,
+                session: widget.session,
+                httpClient: widget.httpClient,
+                isSessionActive: widget.isSessionActive,
+                onAuthenticationFailure: widget.onAuthenticationFailure,
+                onRetryAfter: _retryAfter,
+                onLeft: onLeft,
+                onCancel: _stay,
+                onLeaving: (running) => _leaveRunning = running,
+                enabled: _remaining == null,
+                // Nobody is named by a server that does not record who added what.
+                ownPhotos: _addedBy.isNotEmpty
+                    ? (
+                        count: _assets.where((a) => _mine(a.id)).length,
+                        video: _assets.any(
+                          (a) => a.kind == 'video' && _mine(a.id),
+                        ),
+                        complete: _nextCursor == null && _error == null,
+                      )
+                    : null,
+              ),
             ),
           );
+    final bar = question == null
+        ? pageBar
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [pageBar, question],
+          );
     final above = <Widget>[
+      if (phone && _hasLoadedContents && !_accessLost) _peopleRow(add),
       if (_hasLoadedContents && description.isNotEmpty) ...[
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -1387,30 +2091,74 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     : 'Photos its owner shares will appear here.',
               ),
     ];
+    final selection = _chosen == null || _accessLost
+        ? null
+        : _selectionBar(visibleAssets);
     final below = <Widget>[..._moreButton()];
     Widget column(List<Widget> children) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
     );
+    final header = !phone
+        ? null
+        : AlbumCoverHeader(
+            title: widget.album.title,
+            line: _coverLine,
+            cover: _coverPicture(),
+            backLabel: widget.backLabel,
+            backFocus: _albumsBack,
+            onBack: widget.onBack,
+            share: share,
+            // Add is beside the people.
+            menu: actions
+                .where((action) => action != share && action != add)
+                .toList(),
+          );
+    final barExtent = AlbumCoverHeader.barHeight(
+      MediaQuery.paddingOf(context).top,
+    );
+    // The cover runs under the status bar; the question lies at the bottom.
+    Widget underCover(Widget scrolled) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: scrolled),
+        if (question != null) SafeArea(top: false, child: question),
+        ?selection,
+      ],
+    );
+    if (header != null && visibleAssets.isEmpty) {
+      return underCover(
+        CustomScrollView(
+          slivers: [
+            header,
+            SliverToBoxAdapter(child: column([...above, ...below])),
+          ],
+        ),
+      );
+    }
     if (visibleAssets.isEmpty) {
       return AlbumPage(
         fills: widget.fillsPage,
         bar: bar,
-        children: [...above, ...below],
+        children: [...above, ...below, ?selection],
       );
     }
-    Widget grid({Widget? header, Widget? footer}) => Focus(
+    Widget grid({Widget? top, Widget? header, Widget? footer}) => Focus(
       focusNode: _gridFocus,
       child: LayoutBuilder(
         builder: (context, constraints) {
           _gridSpace = constraints;
           return StubeMediaGrid(
             columns: StubeMediaGridDensity.columnsFor(constraints.maxWidth),
-            margin: tokens.space5,
             header: header,
             footer: footer,
+            bar: top,
+            barExtent: top == null ? 0 : barExtent,
             focusableTiles: true,
             scroller: _gridScroller,
+            selectionMode: _chosen != null,
+            selected: _chosen ?? const {},
+            onTap: (item) => _toggleChosen(item.id),
             onOpen: (item) =>
                 item.video ? _openVideo(item.id) : _openStill(item.id),
             sections: [
@@ -1439,6 +2187,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                           ? null
                           : asset.thumbhash,
                       video: asset.kind == 'video',
+                      isNew: _new.contains(asset.id),
                     ),
                 ],
               ),
@@ -1447,6 +2196,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         },
       ),
     );
+    if (header != null) {
+      return underCover(
+        grid(top: header, header: column(above), footer: column(below)),
+      );
+    }
     if (widget.fillsPage) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1459,6 +2213,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               child: grid(header: column(above), footer: column(below)),
             ),
           ),
+          ?selection,
         ],
       );
     }
@@ -1467,6 +2222,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ...above,
       SizedBox(height: MediaQuery.sizeOf(context).height * 0.48, child: grid()),
       ...below,
+      ?selection,
     ]);
   }
 
@@ -1481,8 +2237,105 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final parts = [
       if (widget.ownerName case final name? when !_owned) 'Shared by $name',
       ?_countLabel,
+      ?_newLabel,
     ];
     return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// Who the album is shared with, and Add where the person may.
+  Widget _peopleRow(StubeBarAction? add) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final audience = _audienceCurrent ? _audience : null;
+    final names = _names;
+    final people = [
+      if (_owned && audience != null && !audience.everyone && names != null)
+        for (final id in audience.accounts) albumPersonName(names, id),
+      if (!_owned) ?widget.ownerName,
+    ];
+    // Null where nothing is known.
+    final String? words;
+    if (!_owned) {
+      final owner = widget.ownerName;
+      words = owner == null ? 'Shared with you' : 'Shared by $owner';
+    } else if (audience == null) {
+      words = widget.album.shared && !_sharingSeen ? 'Shared' : null;
+    } else if (!audience.everyone && audience.accounts.isEmpty) {
+      // Guest links are not part of the audience.
+      words = 'Not shared with anyone at home';
+    } else {
+      words = albumSharedWith(audience, people);
+    }
+    if (words == null && add == null) return const SizedBox.shrink();
+    final who = Row(
+      spacing: tokens.space2,
+      children: [
+        if (people.isNotEmpty) PhotosPeopleInitials(people),
+        Expanded(child: Text(words ?? '')),
+      ],
+    );
+    final button = add == null
+        ? null
+        : TextButton(
+            onPressed: add.onPressed,
+            child: Text('Add', semanticsLabel: add.label),
+          );
+    // Large text leaves no room for both side by side.
+    final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    return Padding(
+      key: const ValueKey('album-people-row'),
+      padding: EdgeInsetsDirectional.only(
+        start: tokens.space5,
+        top: tokens.space2,
+        end: tokens.space2,
+        bottom: tokens.space2,
+      ),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                who,
+                if (button != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: button,
+                  ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: who),
+                ?button,
+              ],
+            ),
+    );
+  }
+
+  /// The line under the title on the cover.
+  String? get _coverLine {
+    final parts = [?_dates, ?_countLabel, ?_newLabel];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// When the album's pictures were taken, once all of them are loaded.
+  String? get _dates {
+    if (!_hasLoadedContents || _nextCursor != null || _error != null) {
+      return null;
+    }
+    final days = [
+      for (final asset in _assets)
+        ?DateTime.tryParse(photoCaptureTime(asset.takenLocal) ?? ''),
+    ]..sort();
+    if (days.isEmpty) return null;
+    final words = MaterialLocalizations.of(context);
+    final first = DateUtils.dateOnly(days.first);
+    final last = DateUtils.dateOnly(days.last);
+    if (first == last) {
+      return '${first.day} ${words.formatMonthYear(first)}';
+    }
+    if (DateUtils.isSameMonth(first, last)) {
+      return '${first.day}–${last.day} ${words.formatMonthYear(first)}';
+    }
+    return '${words.formatShortDate(first)} – ${words.formatShortDate(last)}';
   }
 
   /// How many items the album holds: counted once all of them are loaded, else as the list said.

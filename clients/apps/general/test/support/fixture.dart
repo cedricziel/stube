@@ -359,13 +359,56 @@ Map<String, Object?> module(
 
 /// The server's module list, changed by a test between two refreshes.
 class ModuleList {
+  bool instanceAdmin = false;
+  Map<String, Object?>? backupReport;
   List<Map<String, Object?>> items = [];
   int status = 200;
+
+  /// What [status] becomes once a module was turned on.
+  int statusAfterTurnOn = 200;
   String problem = 'forbidden';
   final requests = <http.Request>[];
 
   http.Client get client => MockClient((request) async {
     requests.add(request);
+    if (request.url.path == '/api/v1/me') {
+      return http.Response(
+        jsonEncode({'instance_admin': instanceAdmin}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    if (request.url.path == '/api/v1/system/backup') {
+      return http.Response(
+        jsonEncode(
+          backupReport ??
+              {
+                'type': 'urn:stube:problem:forbidden',
+                'title': 'Forbidden',
+                'status': 403,
+              },
+        ),
+        backupReport == null ? 403 : 200,
+        headers: {
+          'content-type': backupReport == null
+              ? 'application/problem+json'
+              : 'application/json',
+        },
+      );
+    }
+    // Turning a module on answers with the module as it is now.
+    const toggle = '/api/v1/household/modules/';
+    if (request.method == 'PUT' && request.url.path.startsWith(toggle)) {
+      final id = request.url.path.substring(toggle.length);
+      final on = module(id, name: '${id[0].toUpperCase()}${id.substring(1)}');
+      items = [for (final item in items) item['id'] == id ? on : item];
+      status = statusAfterTurnOn;
+      return http.Response(
+        jsonEncode(on),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
     if (status != 200) {
       return http.Response(
         jsonEncode({

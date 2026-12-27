@@ -8,7 +8,6 @@ import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_automatic_tile.dart';
-import 'photos_backup_network_choice.dart';
 
 /// What a set-up phone backs up, and when.
 @immutable
@@ -19,6 +18,7 @@ final class PhotosBackupChoices {
     this.sharedAlbums = const {},
     this.cellular = CellularUse.never,
     this.onlyWhileCharging = false,
+    this.includeVideos = true,
     this.off = false,
     this.phoneAlbums,
   });
@@ -34,6 +34,9 @@ final class PhotosBackupChoices {
 
   /// Back up only while the phone charges.
   final bool onlyWhileCharging;
+
+  /// Whether videos are backed up.
+  final bool includeVideos;
 
   /// Whether backup is turned off.
   final bool off;
@@ -51,6 +54,7 @@ final class PhotosBackupChoices {
     Set<String>? sharedAlbums,
     CellularUse? cellular,
     bool? onlyWhileCharging,
+    bool? includeVideos,
     bool? off,
     bool? phoneAlbums,
   }) => PhotosBackupChoices(
@@ -58,6 +62,7 @@ final class PhotosBackupChoices {
     sharedAlbums: sharedAlbums ?? this.sharedAlbums,
     cellular: cellular ?? this.cellular,
     onlyWhileCharging: onlyWhileCharging ?? this.onlyWhileCharging,
+    includeVideos: includeVideos ?? this.includeVideos,
     off: off ?? this.off,
     phoneAlbums: phoneAlbums ?? this.phoneAlbums,
   );
@@ -70,6 +75,7 @@ final class PhotosBackupChoices {
       setEquals(sharedAlbums, other.sharedAlbums) &&
       cellular == other.cellular &&
       onlyWhileCharging == other.onlyWhileCharging &&
+      includeVideos == other.includeVideos &&
       off == other.off &&
       phoneAlbumsOn == other.phoneAlbumsOn;
 
@@ -79,6 +85,7 @@ final class PhotosBackupChoices {
     sharedAlbums.length,
     cellular,
     onlyWhileCharging,
+    includeVideos,
     off,
     phoneAlbumsOn,
   );
@@ -87,6 +94,13 @@ final class PhotosBackupChoices {
 /// An album backup fills that others see: with the household, or with [people] people.
 typedef SharedPhoneAlbum = ({String title, int people, bool household});
 
+/// Who sees [album], as words after "with".
+String sharedAlbumAudience(SharedPhoneAlbum album) => album.household
+    ? 'your household'
+    : album.people == 1
+    ? '1 person'
+    : '${album.people} people';
+
 /// What the settings of a set-up backup read and change.
 final class PhotosBackupSettings {
   /// Settings over the phone's [albums].
@@ -94,10 +108,13 @@ final class PhotosBackupSettings {
     required this.albums,
     required this.read,
     required this.save,
+    required this.saveRules,
+    required this.saveAlbums,
     required this.turnOff,
     required this.turnOn,
     this.scheduleFailure,
     this.sharedWith,
+    this.newlyShared,
   });
 
   /// The phone's albums to pick from.
@@ -109,6 +126,27 @@ final class PhotosBackupSettings {
   /// Saves the albums and rules. False when they are saved but something already under way may
   /// still finish; a throw means they could not be saved.
   final Future<bool> Function(PhotosBackupChoices choices) save;
+
+  /// Saves when backup runs and whether it takes videos, and nothing else. False and a throw
+  /// as for [save].
+  final Future<bool> Function({
+    required CellularUse cellular,
+    required bool onlyWhileCharging,
+    required bool includeVideos,
+  })
+  saveRules;
+
+  /// Saves which albums are backed up, and nothing else. False and a throw as for [save].
+  final Future<bool> Function(Set<String>? albums, Set<String> sharedAlbums)
+  saveAlbums;
+
+  /// The shared albums backup would fill with this choice and does not fill now. It throws
+  /// when that cannot be found out. Null where there is no way to ask.
+  final Future<List<SharedPhoneAlbum>> Function(
+    Set<String>? albums,
+    Set<String> sharedAlbums,
+  )?
+  newlyShared;
 
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;
@@ -125,9 +163,10 @@ final class PhotosBackupSettings {
 
 enum _Outcome { none, busy, saved, late, failed }
 
-/// The settings of this phone's backup (mobile-apps A36): what is backed up, over which network,
-/// whether only while charging, and turning backup off. The rules are saved when the person
-/// presses "Save"; turning off and on applies at once. Nothing is deleted by any of it.
+/// The settings of this phone's backup (mobile-apps A36): phone albums in Stube, and turning
+/// backup off. The choices are saved when the person presses
+/// "Save"; turning off and on applies at once. Nothing is deleted by any of it. When it runs is
+/// on the Backup screen itself.
 ///
 /// It is a page body: put it under a `Scaffold`.
 class PhotosBackupSettingsPage extends StatefulWidget {
@@ -174,42 +213,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       if (saved != null) _choices = saved;
     });
   }
-
-  Widget? _sharedNotice(StubeTokens tokens) {
-    if (_shared == null) return null;
-    return FutureBuilder<List<SharedPhoneAlbum>>(
-      future: _shared,
-      builder: (context, read) {
-        final albums = read.data ?? const [];
-        if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-          child: read.hasError
-              ? const StubeMessageBlock.error(
-                  message:
-                      'Stube couldn’t check whether these albums are shared.',
-                )
-              : StubeMessageBlock.info(
-                  message: [
-                    for (final album in albums)
-                      '“${album.title}” is shared with ${_who(album)}.',
-                    'New photos from these albums are shared automatically, '
-                        'with the location they carry.',
-                  ].join('\n'),
-                ),
-        );
-      },
-    );
-  }
-
-  static String _who(SharedPhoneAlbum album) => album.household
-      ? 'your household'
-      : album.people == 1
-      ? '1 person'
-      : '${album.people} people';
-
-  bool get _noAlbum =>
-      (_choices.albums?.isEmpty ?? false) && _choices.sharedAlbums.isEmpty;
 
   /// Runs [change]; once it went through, [then] is what is saved.
   Future<void> _apply(
@@ -323,16 +326,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          PhotosBackupAlbumChoice(
-            albums: widget.settings.albums,
-            picked: _choices.albums,
-            onChanged: busy
-                ? null
-                : (picked) => _change(_choices.copyWith(albums: () => picked)),
-            sharedPicked: _choices.sharedAlbums,
-            onSharedChanged: (shared) =>
-                _change(_choices.copyWith(sharedAlbums: shared)),
-          ),
           StubeSettingsGroup(
             title: 'Albums in Stube',
             children: <Widget>[
@@ -344,25 +337,8 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
                     ? null
                     : (on) => _change(_choices.copyWith(phoneAlbums: on)),
               ),
-              if (_choices.phoneAlbumsOn) ?_sharedNotice(tokens),
-            ],
-          ),
-          PhotosBackupNetworkChoice(
-            value: _choices.cellular,
-            onChanged: busy
-                ? null
-                : (value) => _change(_choices.copyWith(cellular: value)),
-          ),
-          StubeSettingsGroup(
-            title: 'Power',
-            children: <Widget>[
-              StubeSwitchTile(
-                title: 'Only while charging',
-                value: _choices.onlyWhileCharging,
-                onChanged: busy
-                    ? null
-                    : (on) => _change(_choices.copyWith(onlyWhileCharging: on)),
-              ),
+              if (_choices.phoneAlbumsOn)
+                if (_shared case final shared?) SharedPhoneAlbumsNotice(shared),
             ],
           ),
           SizedBox(height: tokens.space4),
@@ -380,12 +356,10 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       ),
       // What a press said stays beside the button, however long the albums are.
       actions: <Widget>[
-        if (_noAlbum)
-          const StubeMessageBlock.info(message: 'Pick at least one album.'),
         said,
         FilledButton(
           key: const ValueKey('photos-backup-settings-save'),
-          onPressed: busy || _noAlbum || _choices == saved
+          onPressed: busy || _choices == saved
               ? null
               : () {
                   final choices = _choices;
@@ -396,6 +370,44 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
           child: Text(busy ? 'Saving…' : 'Save'),
         ),
       ],
+    );
+  }
+}
+
+/// Says which of the albums backup fills others see, or that this could not be asked.
+class SharedPhoneAlbumsNotice extends StatelessWidget {
+  /// The notice over what is being read.
+  const SharedPhoneAlbumsNotice(this.shared, {super.key});
+
+  /// The albums that are shared.
+  final Future<List<SharedPhoneAlbum>> shared;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return FutureBuilder<List<SharedPhoneAlbum>>(
+      future: shared,
+      builder: (context, read) {
+        final albums = read.data ?? const [];
+        if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+          child: read.hasError
+              ? const StubeMessageBlock.error(
+                  message:
+                      'Stube couldn’t check whether these albums are shared.',
+                )
+              : StubeMessageBlock.info(
+                  message: [
+                    for (final album in albums)
+                      '“${album.title}” is shared with '
+                          '${sharedAlbumAudience(album)}.',
+                    'New photos from these albums are shared automatically, '
+                        'with the location they carry.',
+                  ].join('\n'),
+                ),
+        );
+      },
     );
   }
 }

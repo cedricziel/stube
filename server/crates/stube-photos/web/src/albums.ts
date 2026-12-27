@@ -17,6 +17,10 @@ export interface AlbumSummary {
   /** The owner's account id, `stube:core:account:<uuid>`; their name is in the household's member list. */
   readonly owner?: string | null;
   readonly updated_at: string;
+  /** Shared with the caller and never opened by them. */
+  readonly never_opened?: boolean | null;
+  /** How many items others added since the caller last saw the album, counted up to 100. */
+  readonly new_count?: number | null;
 }
 
 export interface AlbumPage {
@@ -49,8 +53,10 @@ export async function listAlbums(
   cursor: string | null,
   signal: AbortSignal,
   filter: "owned" | "shared" = "owned",
+  limit?: number,
 ): Promise<AlbumPage> {
   const query = new URLSearchParams({ filter });
+  if (limit) query.set("limit", String(limit));
   if (cursor) query.set("cursor", cursor);
   const response = await api.fetch(`${BASE}?${query.toString()}`, { signal });
   if (!response.ok) return throwProblem(response, "The albums could not be loaded");
@@ -66,13 +72,33 @@ export async function listContributable(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly AlbumSummary[]> {
+  return (await listShared(api, signal)).filter(mayContribute);
+}
+
+/** The most albums the server gives at once. */
+export const LIST_PAGE = 200;
+
+/** Every album shared with the caller, over every page. */
+export const listShared = (
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly AlbumSummary[]> => listEvery(api, signal, "shared");
+
+/** Every album of a list, over every page; `limit` is the page size. */
+export async function listEvery(
+  api: ApiAccess,
+  signal: AbortSignal,
+  filter: "owned" | "shared",
+  limit?: number,
+): Promise<readonly AlbumSummary[]> {
+  // A page can repeat an album that moved across the cursor; it is listed once.
   const found = new Map<string, AlbumSummary>();
   let cursor: string | null = null;
   do {
-    const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
-    for (const album of page.items) if (mayContribute(album)) found.set(album.id, album);
+    const page: AlbumPage = await listAlbums(api, cursor, signal, filter, limit);
+    for (const album of page.items) found.set(album.id, album);
     cursor = page.nextCursor;
-  } while (cursor !== null);
+  } while (cursor);
   return [...found.values()];
 }
 
@@ -80,8 +106,8 @@ export async function listContributable(
  * The thumbnail of an album's cover. A summary carries no `thumb_v`, so the URL has no version and
  * the browser revalidates it by its ETag.
  */
-export const coverUrl = (api: ApiAccess, cover: string): string =>
-  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/thumb`);
+export const coverUrl = (api: ApiAccess, cover: string, variant: "thumb" | "preview" = "thumb"): string =>
+  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/${variant}`);
 
 /** The module-relative route of the Albums screen. */
 export const ALBUMS_PATH = "/albums";
@@ -296,6 +322,8 @@ export interface AlbumDetail {
   /** For the owner and a person who may add; a server that lets only the owner add has none. */
   readonly audience?: AlbumAudience | null;
   readonly updated_at: string;
+  /** When the server read this album: what `markSeen` says the caller has seen. */
+  readonly read_at?: string | null;
 }
 
 /** One page of an album's photos, in the album's sort order. */
@@ -303,6 +331,8 @@ export interface AlbumAssetPage {
   readonly items: readonly TimelineAsset[];
   /** The cursor of the next page; null on the last page. */
   readonly nextCursor: string | null;
+  /** On the first page only. */
+  readonly totals: AlbumTotals | null;
 }
 
 /** The module-local REST path of an album, from its global id. */
@@ -318,6 +348,29 @@ export async function getAlbum(
   if (!response.ok) return throwProblem(response, "The album could not be loaded");
   return (await response.json()) as AlbumDetail;
 }
+
+/** Says the caller saw the album as it was at `through`; whether the server took it. */
+export async function markSeen(api: ApiAccess, id: string, through: string, signal: AbortSignal): Promise<boolean> {
+  const response = await api.fetch(`${restPath(id)}/seen`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": `"${crypto.randomUUID()}"` },
+    body: JSON.stringify({ through }),
+    signal,
+  });
+  return response.ok;
+}
+
+/** What an album's tile says about what the caller has not seen, or null. */
+export const newLabel = (album: Pick<AlbumSummary, "never_opened" | "new_count">): string | null => {
+  if (album.never_opened) return "New";
+  const count = album.new_count ?? 0;
+  if (count < 1) return null;
+  return `${count > 99 ? "99+" : String(count)} new`;
+};
+
+/** How many of the albums have something new: what a switch or a section says. */
+export const countNew = (albums: readonly AlbumSummary[]): number =>
+  albums.filter((album) => newLabel(album) !== null).length;
 
 /** The fields an edit sends: only the ones the member changed, the title trimmed. */
 export interface AlbumEdit {
@@ -487,15 +540,19 @@ export async function listAlbumAssets(
   id: string,
   cursor: string | null,
   signal: AbortSignal,
+  newSince?: string,
 ): Promise<AlbumAssetPage> {
   const query = new URLSearchParams();
+  // A later page's cursor carries the time it counts from.
   if (cursor) query.set("cursor", cursor);
+  else if (newSince !== undefined) query.set("new_since", newSince);
   const suffix = query.size > 0 ? `?${query.toString()}` : "";
   const response = await api.fetch(`${restPath(id)}/assets${suffix}`, { signal });
   if (!response.ok) return throwProblem(response, "The photos could not be loaded");
   const body = (await response.json()) as {
     items?: readonly TimelineAsset[] | null;
     next_cursor?: string | null;
+    totals?: AlbumTotals;
   } | null;
   // A page that is no list of photos is a failure like any other, never something for the screen.
   if (!Array.isArray(body?.items)) {
@@ -504,7 +561,44 @@ export async function listAlbumAssets(
       response,
     );
   }
-  return { items: body.items, nextCursor: body.next_cursor ?? null };
+  return { items: body.items, nextCursor: body.next_cursor ?? null, totals: body.totals ?? null };
+}
+
+/** What one visit of an album counts as new from; its first read fixes it. */
+export interface Visit {
+  read: boolean;
+  /** The member had not opened the album before: it is new as a whole, so no photo is marked. */
+  neverOpened: boolean;
+  since: string | undefined;
+}
+
+export const newVisit = (): Visit => ({ read: false, neverOpened: false, since: undefined });
+
+/** The first page of an album as `visit` sees it. */
+export async function listFirstAssets(
+  api: ApiAccess,
+  id: string,
+  visit: Visit,
+  signal: AbortSignal,
+): Promise<AlbumAssetPage> {
+  let page: AlbumAssetPage;
+  try {
+    page = await listAlbumAssets(api, id, null, signal, visit.since);
+  } catch (error) {
+    const refused =
+      visit.since !== undefined &&
+      error instanceof ProblemError &&
+      error.errors.some((field) => field.pointer === "/new_since");
+    if (!refused) throw error;
+    visit.since = undefined;
+    page = await listAlbumAssets(api, id, null, signal);
+  }
+  if (!visit.read) {
+    visit.read = true;
+    visit.neverOpened = page.totals?.never_opened === true;
+  }
+  visit.since ??= page.totals?.new_since;
+  return { ...page, totals: page.totals && { ...page.totals, never_opened: visit.neverOpened } };
 }
 
 /** What `POST /albums/{id}/assets` answers. */
@@ -805,3 +899,66 @@ export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
   ...LOOKING,
   contributor: "Can view and add",
 };
+
+/** What all pages of an album hold together, as the server says it on the first one. */
+export interface AlbumTotals {
+  readonly photos: number;
+  readonly videos: number;
+  readonly first_taken?: string;
+  readonly last_taken?: string;
+  /** How many photos are new to the member, counted up to 100. */
+  readonly new?: number;
+  readonly never_opened?: boolean;
+  /** The time `new` counts from, to be sent back as it came. */
+  readonly new_since?: string;
+}
+
+/** Keeps a number with its word and the date range together: a line breaks after "·" or ",". */
+const NBSP = "\u00a0";
+
+/** "Jul 12 – 14, 2026 · 2 photos, 1 video"; nothing for an empty album or one not known. */
+export function totalsLine(totals: AlbumTotals | null, locale: string): string {
+  if (!totals) return "";
+  const { photos, videos } = totals;
+  const [first, last] = [totals.first_taken, totals.last_taken].map((taken) =>
+    Date.parse(`${taken?.slice(0, 10) ?? ""}T00:00:00Z`),
+  );
+  const dates =
+    first === undefined || last === undefined || !Number.isFinite(first) || !Number.isFinite(last)
+      ? ""
+      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" })
+          .formatRange(first, last)
+          // The dash keeps its thin spaces, and a line may not break after it either.
+          .replace(/–/g, "–\u2060")
+          .replace(/\u2009/g, "\u202f")
+          .replace(/ /g, NBSP);
+  const counted = (count: number, one: string): string =>
+    `${count.toLocaleString(locale)}${NBSP}${one}${count === 1 ? "" : "s"}`;
+  const counts = [
+    ...(photos > 0 ? [counted(photos, "photo")] : []),
+    ...(videos > 0 ? [counted(videos, "video")] : []),
+  ].join(", ");
+  return dates && counts ? `${dates}${NBSP}· ${counts}` : counts;
+}
+
+/** `contents` followed by what of the album is new to the member. */
+export function withNews(contents: string, totals: AlbumTotals | null): string {
+  const news = totals && newLabel({ never_opened: totals.never_opened ?? false, new_count: totals.new ?? 0 });
+  return [contents, news?.replace(" ", NBSP)].filter(Boolean).join(`${NBSP}· `);
+}
+
+/** [`totalsLine`] of a whole album's items. */
+export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken_local">[], locale: string): string {
+  // The day leads `taken_local` at a fixed width, so the text orders by day.
+  const days = items.map((item) => item.taken_local.slice(0, 10)).filter((day) => !Number.isNaN(Date.parse(day)));
+  const videos = items.filter((item) => item.kind === "video").length;
+  const totals: AlbumTotals = {
+    photos: items.length - videos,
+    videos,
+    ...(days.length > 0 && {
+      first_taken: days.reduce((first, day) => (day < first ? day : first)),
+      last_taken: days.reduce((last, day) => (day > last ? day : last)),
+    }),
+  };
+  return totalsLine(totals, locale);
+}

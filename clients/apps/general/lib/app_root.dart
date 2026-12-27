@@ -12,6 +12,7 @@ import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'copy_address_button.dart';
+import 'guest_page.dart';
 import 'incoming_links.dart';
 import 'modules/module_shell.dart';
 import 'modules/native_modules.dart';
@@ -26,7 +27,8 @@ import 'web_session_cleanup.dart';
 /// the modules it hosts.
 const generalOAuthApp = OAuthApp(
   callbackPath: '/oauth/app-callback/general',
-  modules: ['files', 'photos', 'music'],
+  modules: ['files', 'photos', 'music', 'tasks', 'calendar', 'contacts'],
+  refreshesModules: true,
 );
 
 sealed class _Page {
@@ -259,7 +261,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (mounted && run == _run) {
           _show(
             const _TryAgain(
-              "Stube Hub can't keep your sign-in out of this phone's backups, so it can't save it here. Nothing was stored.",
+              "Stube Hub can't keep your sign-in out of this device's backups, so it can't save it here. Nothing was stored.",
             ),
           );
         }
@@ -375,6 +377,13 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       ),
       _Connect(:final back) => ServerConnectScreen(
         showSavedServers: true,
+        onGuestUpload: switch (Theme.of(context).platform) {
+          TargetPlatform.iOS || TargetPlatform.macOS => () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const GuestPage()),
+          ),
+          _ => null,
+        },
         onCopySavedServer: CopyAddressButton.copyAddress,
         registry: _services!.registry,
         holdBack: _keeping,
@@ -391,7 +400,10 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ),
       ),
       _SignedIn(:final session) => ModuleShell(
-        nativeModules: hubModulesFor(_services!.registry),
+        nativeModules: hubModulesFor(
+          _services!.registry,
+          saveDialog: widget.saveDialog,
+        ),
         key: ValueKey(session.record.accountKey),
         session: session,
         sessions: _services!.sessions,

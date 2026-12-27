@@ -113,7 +113,11 @@ pub(crate) struct PhotosAssetLocation {
 pub(crate) struct PhotosAssetPlace {
     city: Option<String>,
     region: Option<String>,
+    /// The ISO 3166-1 alpha-2 code.
     country: Option<String>,
+    /// The English name of the country, for people to read; absent when the data has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    country_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -250,6 +254,7 @@ struct AssetRow {
     place_city: Option<String>,
     place_region: Option<String>,
     place_country: Option<String>,
+    place_geoname: Option<i32>,
     camera_make: Option<String>,
     camera_model: Option<String>,
     lens: Option<String>,
@@ -293,7 +298,7 @@ async fn visible_asset(
            a.state, \
            a.width, a.height, a.duration_ms, a.taken_local, a.taken_at, a.tz_offset_min, \
            a.taken_source, a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, \
-           a.place_country, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
+           a.place_country, a.place_geoname, a.camera_make, a.camera_model, a.lens, a.f_number, a.exposure_s, \
            a.iso, a.focal_mm, a.description, a.rating, a.revision, a.thumbhash, a.motion_of, \
            COALESCE(s.favourite, false) AS favourite, COALESCE(s.archived, false) AS archived, \
            COALESCE(s.hidden, false) AS hidden, \
@@ -326,7 +331,7 @@ async fn visible_asset(
 /// Whether `still` withholds `clip` from the caller: the still is live, its pair with the
 /// clip still holds (see `pair_holds!`) and the caller may view it. Otherwise the caller
 /// sees the clip as an ordinary video.
-async fn still_withholds(
+pub(crate) async fn still_withholds(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     principal: &Principal,
@@ -416,6 +421,8 @@ pub(crate) struct OriginalSource {
     pub(crate) etag: Option<String>,
     /// The name to download it as: the file's own only for someone who holds it.
     pub(crate) name: String,
+    /// When it was taken, for the time of its entry in an archive.
+    pub(crate) taken_at: OffsetDateTime,
 }
 
 /// The file of asset `id` for a caller who may see it, under the rules of [`visible_asset`].
@@ -446,6 +453,7 @@ pub(crate) async fn original_source(
         file: row.file_id,
         etag: row.file_etag,
         name,
+        taken_at: row.taken_at,
     })
 }
 
@@ -461,16 +469,19 @@ fn download_name(taken: time::PrimitiveDateTime, file_name: &str) -> String {
         taken.minute(),
         taken.second()
     );
-    let extension = file_name.rsplit_once('.').map(|(_, extension)| extension);
-    match extension {
-        Some(extension)
-            if (1..=8).contains(&extension.len())
-                && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
-        {
-            format!("{stem}.{}", extension.to_ascii_lowercase())
-        }
-        _ => stem,
+    match plain_extension(file_name) {
+        Some(extension) => format!("{stem}.{}", extension.to_ascii_lowercase()),
+        None => stem,
     }
+}
+
+/// The extension of `file_name` when it is plainly one: 1 to 8 ASCII letters or digits after the
+/// last dot. Anything else may be a piece of the owner's file name.
+pub(crate) fn plain_extension(file_name: &str) -> Option<&str> {
+    let (_, extension) = file_name.rsplit_once('.')?;
+    ((1..=8).contains(&extension.len())
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+    .then_some(extension)
 }
 
 fn view(
@@ -496,6 +507,10 @@ fn view(
     let place = (!is_link
         && (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some()))
     .then_some(PhotosAssetPlace {
+        country_name: row
+            .place_country
+            .as_ref()
+            .and_then(|_| crate::place::country_name(row.place_geoname)),
         city: row.place_city,
         region: row.place_region,
         country: row.place_country,
@@ -692,6 +707,42 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_place_names_its_country_for_people_and_keeps_the_code() {
+        let db = migrated().await;
+        let home = household(db.db(), "Place read").await;
+        let owner = member(db.db(), home, "owner").await;
+        let id = located_asset(db.db(), home, &owner).await;
+        let app = gateway_app(db.db(), owner);
+
+        // Stored by an older server, without the id of its place: the code stands alone.
+        let (_, _, body) = read(&app, id, "").await;
+        assert_eq!(body["place"]["country"], "DE");
+        assert!(body["place"].get("country_name").is_none(), "{body}");
+
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET place_geoname = 2867714 WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = read(&app, id, "").await;
+        assert_eq!(body["place"]["country"], "DE");
+        assert_eq!(body["place"]["country_name"], "Germany");
+
+        // A photo beside a border has a city and no country, so no country name either.
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query("UPDATE m_photos.assets SET place_country = NULL WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (_, _, body) = read(&app, id, "").await;
+        assert!(body["place"].get("country_name").is_none(), "{body}");
     }
 
     #[tokio::test]

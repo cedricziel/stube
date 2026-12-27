@@ -24,6 +24,16 @@ class FilesApi {
   Future<void> batchStatNodes() =>
       _client.post<void>('/api/files/v1/nodes/stat');
 
+  /// contactSyncPairing
+  Future<void> contactSyncPairing({
+    required String id,
+    required String pairing,
+    required SyncPairingContact body,
+  }) => _client.post<void>(
+    '/api/files/v1/folders/${id}/sync-pairings/${pairing}/contact',
+    body: body.toJson(),
+  );
+
   /// copyNode
   Future<FilesNode> copyNode({
     required String id,
@@ -72,9 +82,30 @@ class FilesApi {
         decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
       );
 
+  /// fileThumbnail
+  Future<void> fileThumbnail({required String id}) =>
+      _client.get<void>('/api/files/v1/files/${id}/thumbnail');
+
+  /// getFolderSyncReport
+  Future<FolderSyncReport> getFolderSyncReport({required String id}) =>
+      _client.get<FolderSyncReport>(
+        '/api/files/v1/folders/${id}/sync-report',
+        decode: (json) =>
+            FolderSyncReport.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getMount
   Future<void> getMount({required String id}) =>
       _client.get<void>('/api/files/v1/mounts/${id}');
+
+  /// getSyncPairing
+  Future<SyncPairing> getSyncPairing({
+    required String id,
+    required String pairing,
+  }) => _client.get<SyncPairing>(
+    '/api/files/v1/folders/${id}/sync-pairings/${pairing}',
+    decode: (json) => SyncPairing.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listAvailableMounts
   Future<void> listAvailableMounts() =>
@@ -101,6 +132,13 @@ class FilesApi {
   /// listSpaces
   Future<void> listSpaces() => _client.get<void>('/api/files/v1/spaces');
 
+  /// listSyncPairings
+  Future<SyncPairings> listSyncPairings({required String id}) =>
+      _client.get<SyncPairings>(
+        '/api/files/v1/folders/${id}/sync-pairings',
+        decode: (json) => SyncPairings.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listTrash
   Future<void> listTrash({required String id}) =>
       _client.get<void>('/api/files/v1/spaces/${id}/trash');
@@ -123,8 +161,24 @@ class FilesApi {
       _client.patch<void>('/api/files/v1/spaces/${id}');
 
   /// replaceFileContent
-  Future<void> replaceFileContent({required String id}) =>
-      _client.put<void>('/api/files/v1/files/${id}/content');
+  Future<void> replaceFileContent({
+    required String id,
+    String? ifMatch,
+    required Map<String, dynamic> body,
+  }) => _client.put<void>(
+    '/api/files/v1/files/${id}/content',
+    body: body,
+    ifMatch: ifMatch,
+  );
+
+  /// reportFolderSync
+  Future<void> reportFolderSync({
+    required String id,
+    required FolderObservation body,
+  }) => _client.post<void>(
+    '/api/files/v1/folders/${id}/sync-report',
+    body: body.toJson(),
+  );
 
   /// rescanMount
   Future<RescanAccepted> rescanMount({
@@ -189,6 +243,15 @@ class FilesApi {
   /// statNode
   Future<void> statNode({required String id}) =>
       _client.get<void>('/api/files/v1/nodes/${id}');
+
+  /// stopSyncPairing
+  Future<SyncPairingStop> stopSyncPairing({
+    required String id,
+    required String pairing,
+  }) => _client.post<SyncPairingStop>(
+    '/api/files/v1/folders/${id}/sync-pairings/${pairing}/stop',
+    decode: (json) => SyncPairingStop.fromJson(json as Map<String, dynamic>),
+  );
 
   /// trashNode
   Future<void> trashNode({required String id}) =>

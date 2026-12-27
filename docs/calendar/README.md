@@ -29,7 +29,7 @@ To reproduce the file check from the repository root, run
 `uv run docs/calendar/test_pickup.py`. This expands both files with an
 independent reader. It does not exercise a phone or contact a Stube server.
 
-## Two-phone acceptance check with the optional module
+## Two-phone acceptance check
 
 Use fresh test calendars. Connect two separate test members of the same
 household on the two phones. Keep the display zones above.
@@ -65,10 +65,15 @@ attendees, private classifications and additional series are rejected. A
 calendar app may export a valid file outside this narrow profile. Keep the
 original and avoid deleting fields to force an import.
 
-## Import and export through the optional module
+## Import and export
 
-Build the server with `cargo build -p stube --features calendar`. Enable
-Calendar for the test household. A member can PUT JSON with an `ical` string
+Calendar is off until a household owner or admin turns it on, in
+**Admin → Apps** on the web or **Settings → Modules** in Hub. GET `/api/calendar/v1/events` or call
+`calendar_list_events` with `{}` to find shared series with calendar:read.
+Both return `ids` in ascending UUID order. Use the full global ID for MCP
+and its last UUID segment for REST. Guests cannot list or open series.
+
+A member can PUT JSON with an `ical` string
 to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. Without an If-Match
 header this only creates. Keep the quoted `etag` from the response and send
 it as If-Match when replacing the series. Use a fresh Idempotency-Key for
@@ -118,3 +123,44 @@ checks both refresh methods and reimports the exact export into a fresh
 household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
 in both zones. These checks cover HTTP clients and an independent file reader.
 Compatibility with specific phone apps still needs the two-phone check above.
+
+## Find a pickup on the web
+
+The server image includes the web page. If you build the server yourself, run
+`make web` first. When Calendar is on, choose **Calendar**. The agenda lists ten shared
+series at a time, newest IDs first. Use **Older series** for the next group.
+Use **Later occurrences** and **Earlier occurrences** to page through 40
+pickups at a time. Titles over 120 characters appear shortened. The shared
+calendar keeps the full title.
+Times use the device's time zone. **Refresh** starts over with current access.
+Personal calendars on your device stay separate.
+
+### Share a weekly event
+
+Choose **New event**, enter a title, date and start and end times in 24-hour
+format. Check the time zone before saving. Choose Berlin, New York or UTC
+and enter 2 to 52 weekly occurrences. **Share with household** makes the
+series visible and editable by household members except guests. If the
+connection drops, **Retry save** sends the same request again.
+
+### Change a pickup
+
+Choose **Move** under the occurrence you want to change. Edit the date or
+times in the event's time zone and select **Move this occurrence**. Refresh
+the other client. If a newer revision wins, refresh and check it before
+editing again. The supported profile allows one exception per series. Once
+moved, only that occurrence can move again. Imported overnight events or
+times with seconds remain view-only in this editor.
+
+### Check the same pickup in Hub
+
+Open **Calendar** in Hub. If you signed in before Calendar became available,
+choose **Sign in again** on its tab. The agenda stays in the app.
+
+On web, create three weekly Berlin pickups starting March 21, 2027 at 09:00.
+Open Hub in New York. Move the middle pickup to 11:00 Berlin time in Hub,
+refresh on web and compare both displays with the drill above. Revoke the
+second account's access and refresh. No pickup should remain. Record the
+client versions and results with synthetic data only. The Chromium test
+uses Hub's host page with a simulated platform bridge. The physical phone
+trial remains outstanding.

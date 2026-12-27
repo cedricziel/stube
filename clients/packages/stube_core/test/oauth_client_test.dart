@@ -57,6 +57,12 @@ class _FakeServer {
   Map<String, Object?> tokenResponse = const {};
   int tokenRequests = 0;
 
+  /// The modules discovery lists now; discovery is unreachable while null.
+  List<String>? servedModules;
+
+  /// Answers discovery as it is, instead of from [servedModules].
+  http.Response? discovery;
+
   http.Client get client => MockClient((request) async {
     requests.add(request);
     switch (request.url.path) {
@@ -67,6 +73,18 @@ class _FakeServer {
       case _tokenPath:
         tokenRequests++;
         return _json(tokenResponse);
+      case '/.well-known/stube':
+        if (discovery case final answer?) return answer;
+        final served = servedModules;
+        if (served == null) return http.Response('', 503);
+        return _json({
+          'name': 'Home',
+          'version': '0.2.0',
+          'public_url': _home,
+          'modules': [
+            for (final id in served) {'id': id, 'version': '0.1.0'},
+          ],
+        });
       default:
         throw StateError('unexpected request ${request.url}');
     }
@@ -274,6 +292,7 @@ void main() {
       app: const OAuthApp(
         callbackPath: '/oauth/app-callback/general',
         modules: ['files', 'calendar'],
+        refreshesModules: true,
       ),
     );
 
@@ -293,6 +312,117 @@ void main() {
       isNot(contains('instance:admin')),
       reason: 'the apps never request instance administration',
     );
+  });
+
+  test('scopes_follow_the_modules_the_server_serves_now', () async {
+    final flow = _flow(
+      key: key,
+      app: const OAuthApp(
+        callbackPath: '/oauth/app-callback/general',
+        modules: ['files', 'calendar'],
+        refreshesModules: true,
+      ),
+    );
+    flow.server.servedModules = ['files', 'calendar'];
+
+    await flow.client.signIn();
+
+    final scope = flow.browser.opened!.queryParameters['scope']!.split(' ');
+    expect(scope, containsAll(['calendar:read', 'calendar:write']));
+  });
+
+  test('scopes_fall_back_to_the_saved_modules', () async {
+    final flow = _flow(
+      key: key,
+      app: const OAuthApp(
+        callbackPath: '/oauth/app-callback/general',
+        modules: ['files', 'photos'],
+        refreshesModules: true,
+      ),
+    );
+
+    await flow.client.signIn();
+
+    expect(
+      flow.server.requests.map((r) => r.url.path),
+      contains('/.well-known/stube'),
+      reason: 'the current document was asked for',
+    );
+    final scope = flow.browser.opened!.queryParameters['scope']!.split(' ');
+    expect(scope, containsAll(['files:read', 'photos:read']));
+  });
+
+  test('an_app_with_fixed_modules_reads_no_discovery_to_sign_in', () async {
+    final flow = _flow(key: key);
+
+    await flow.client.signIn();
+
+    expect(
+      flow.server.requests.where((r) => r.url.path == '/.well-known/stube'),
+      isEmpty,
+    );
+  });
+
+  final calendarDocument = jsonEncode({
+    'name': 'Home',
+    'version': '0.1.0',
+    'modules': [
+      {
+        'id': 'calendar',
+        'version': '0.1.0',
+        'api': '/api/calendar/v1',
+        'protocols': <String>[],
+      },
+    ],
+    'links': <String, String>{},
+  });
+
+  for (final (name, answer) in [
+    (
+      'redirected',
+      http.Response('', 302, headers: {'location': 'https://other.example'}),
+    ),
+    ('malformed', http.Response('[', 200)),
+    ('oversized', http.Response(calendarDocument + ' ' * 300000, 200)),
+  ]) {
+    test('scopes_ignore_a_${name}_discovery_answer', () async {
+      final flow = _flow(
+        key: key,
+        app: const OAuthApp(
+          callbackPath: '/oauth/app-callback/general',
+          modules: ['files', 'calendar'],
+          refreshesModules: true,
+        ),
+      );
+      flow.server.discovery = answer;
+
+      await flow.client.signIn();
+
+      final scope = flow.browser.opened!.queryParameters['scope']!.split(' ');
+      expect(scope, contains('files:read'));
+      expect(scope, isNot(contains('calendar:read')));
+    });
+  }
+
+  test('an_abandoned_sign_in_never_opens_the_browser', () async {
+    final flow = _flow(
+      key: key,
+      app: const OAuthApp(
+        callbackPath: '/oauth/app-callback/general',
+        modules: ['files'],
+        refreshesModules: true,
+      ),
+    );
+
+    // The person leaves while the current modules are being read.
+    final result = await flow.client.signIn(
+      isCurrent: () => flow.server.requests.every(
+        (request) => request.url.path != '/.well-known/stube',
+      ),
+    );
+
+    expect(result, isA<SignInCancelled>());
+    expect(flow.browser.opened, isNull);
   });
 
   test('redirect_is_app_specific_claimed_path', () async {

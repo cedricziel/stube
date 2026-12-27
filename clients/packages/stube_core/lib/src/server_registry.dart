@@ -89,10 +89,6 @@ const _unreachable = 'Could not reach this server';
 const _discoveryPath = '/.well-known/stube';
 const _timeout = Duration(seconds: 15);
 
-/// Discovery documents and OpenID configurations are small; anything larger is
-/// not one of ours and is not buffered into memory.
-const _maxDocumentBytes = 256 * 1024;
-
 /// The servers the person added, by origin.
 ///
 /// Adding a server fetches its discovery document and the OpenID configuration
@@ -303,7 +299,7 @@ class ServerRegistry {
             return;
           }
           bytes.add(chunk);
-          if (bytes.length > _maxDocumentBytes) {
+          if (bytes.length > maxDiscoveryBytes) {
             settle(
               const DiscoveryFetchFailed(
                 DiscoveryFailureReason.notAStubeDocument,
@@ -726,7 +722,7 @@ class ServerRegistry {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw const _AddServerFailure(AddServerProblem.unreachable, _unreachable);
     }
-    if (response.bodyBytes.length > _maxDocumentBytes) {
+    if (response.bodyBytes.length > maxDiscoveryBytes) {
       throw _AddServerFailure(malformed, _messageFor(malformed));
     }
     try {

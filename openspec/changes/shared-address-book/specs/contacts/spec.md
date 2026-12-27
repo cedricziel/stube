@@ -69,3 +69,54 @@ ETags, depth-one enumeration and addressbook-multiget.
 #### Scenario: Preserve export at capacity
 - **WHEN** a member imports a new card into a book with 2,000 cards
 - **THEN** HTTP 507 refuses the addition while all existing cards remain listable, editable and exportable
+
+### Requirement: Keep cards with an inline photo
+
+Contacts SHALL accept a card of up to 1 MiB, advertise that size and bound
+the card data of one addressbook-multiget to 16 MiB.
+
+#### Scenario: Card with a photo
+- **WHEN** a phone uploads a card of 900 KiB with an embedded photo
+- **THEN** downloading it yields the same bytes
+
+#### Scenario: Card too large
+- **WHEN** a phone uploads a card over 1 MiB
+- **THEN** HTTP 413 stores nothing
+
+#### Scenario: Batch above the bound
+- **WHEN** a multiget asks for more than 16 MiB of card data
+- **THEN** HTTP 207 returns the cards that fit and status 507 for each of the rest
+
+#### Scenario: Asking again
+- **WHEN** the client keeps asking for the cards answered with 507
+- **THEN** each request returns at least one of them until none is left
+
+### Requirement: Find a shared contact inside Stube
+
+Contacts SHALL let members browse shared names and first telephone numbers
+inside web and Hub without access to device contacts.
+
+#### Scenario: Another member finds an imported number
+- **WHEN** a member imports a card and another editor calls GET /api/contacts/v1/cards or contacts_list_cards
+- **THEN** both return the same contact fields without photos or notes and the member can filter by name or number inside either client
+
+#### Scenario: Access revoked
+- **WHEN** an editor becomes a guest and refreshes the list on either surface
+- **THEN** both return 403 urn:stube:problem:forbidden and clients discard previous results
+
+### Requirement: Maintain shared numbers inside Stube
+
+Contacts SHALL support explicit shared creation and conditional first-number
+correction through web, Hub, REST and MCP.
+
+#### Scenario: Safe correction
+- **WHEN** a member creates a shared contact and corrects its phone with the current revision via REST or MCP
+- **THEN** another member sees one corrected card on refresh and CardDAV exports all unrelated fields unchanged
+
+#### Scenario: Retry or conflict
+- **WHEN** the same authorized write is retried with its Idempotency-Key
+- **THEN** either surface replays the original result and a new stale correction returns 412 urn:stube:problem:precondition-failed
+
+#### Scenario: Denied write or replay
+- **WHEN** a guest attempts creation, correction or replay through either surface
+- **THEN** both return 403 urn:stube:problem:forbidden without disclosing or modifying a card

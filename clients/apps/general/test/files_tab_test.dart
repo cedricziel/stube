@@ -5,14 +5,15 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
-import 'package:general/modules/platform_save_dialog.dart';
 import 'package:general/modules/web_module_mount.dart';
 import 'package:general/modules_index.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
+import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -91,7 +92,7 @@ void main() {
       final source = File(params.sourceFilePath!);
 
       final name = source.uri.pathSegments.last;
-      saved.add((name: name, body: source.readAsStringSync()));
+      saved.add((name: name, body: source.readAsStringSync(encoding: latin1)));
       return dialogSaves ? '/chosen/$name' : null;
     },
   );
@@ -206,6 +207,17 @@ void main() {
     await idle(tester);
   }
 
+  testWidgets('Mac Settings opens the checked copy page', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    final tile = find.text('Checked folder copy');
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Checked folder copy'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   Future<void> openFiles(WidgetTester tester) async {
     await tester.tap(inBar('Files'));
     await idle(tester);
@@ -239,6 +251,147 @@ void main() {
 
   bool opened() =>
       find.byKey(const ValueKey('fake-webview')).evaluate().isNotEmpty;
+
+  testWidgets('calendar opens inside Hub without launching a browser', (
+    tester,
+  ) async {
+    expect(generalOAuthApp.modules, contains('calendar'));
+    server.modules[homeId] = [
+      navModule('calendar', 'Calendar', icon: 'list'),
+      navModule('files', 'Files', icon: 'folder'),
+    ];
+    server.extraManifestModules.add({
+      'id': 'calendar',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {'name': 'Calendar', 'icon': 'list'},
+        'routes': ['/calendar/agenda'],
+        'open_with': <Object>[],
+      },
+      'bundle': {
+        'entry': '/ui/modules/calendar/index.js',
+        'css': <String>[],
+        'contract': '^1.3',
+        'runtime': 'shared',
+        'windows': {'multi': false},
+        'backgrounds': <Object>[],
+        'accepts': <String>[],
+      },
+      'content_reads': <String>[],
+    });
+    await open(tester);
+    await tester.tap(inBar('Calendar'));
+    final hosts = platform.controllers.whereType<HostController>();
+    await settleOrFail(
+      tester,
+      done: () =>
+          hosts.length == 2 &&
+          hosts.every((host) => host.pages.any((page) => page.baseUrl != null)),
+      what: 'both hosted apps',
+    );
+    final calendar = hosts.singleWhere(
+      (host) => host.pages.last.html.contains('/ui/modules/calendar/index.js'),
+    );
+    for (final host in hosts) {
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': homeId},
+        }),
+      );
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'ready',
+          'args': {'route': '/'},
+        }),
+      );
+    }
+    await idle(tester);
+    expect(opened(), isTrue);
+    await tester.tap(inBar('Files'));
+    await idle(tester);
+    await tester.tap(inBar('Calendar'));
+    await idle(tester);
+    expect(platform.controllers, hasLength(2));
+    expect(calendar.pages.last.html, contains('/ui/modules/calendar/index.js'));
+    expect(opened(), isTrue);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('contacts_open_inside_hub', (tester) async {
+    expect(generalOAuthApp.modules, contains('contacts'));
+    server.modules[homeId] = [
+      navModule('contacts', 'Contacts', icon: 'user'),
+      navModule('files', 'Files', icon: 'folder'),
+    ];
+    server.extraManifestModules.add({
+      'id': 'contacts',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {'name': 'Contacts', 'icon': 'user'},
+        'routes': ['/contacts/cards'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+      },
+      'bundle': {
+        'entry': '/ui/modules/contacts/index.js',
+        'css': <String>[],
+        'contract': '^1',
+        'runtime': 'shared',
+        'windows': {'multi': false},
+        'backgrounds': <Object>[],
+        'accepts': <String>[],
+      },
+      'content_reads': <String>[],
+    });
+    await open(tester);
+    final pages = platform.controllers.cast<HostController>();
+    await settleOrFail(
+      tester,
+      done: () =>
+          pages.length == 2 &&
+          pages.every((p) => p.pages.any((page) => page.baseUrl != null)),
+      what: 'both hosted modules',
+    );
+    for (final host in pages) {
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': homeId},
+        }),
+      );
+      host.post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'ready',
+          'args': {'route': '/'},
+        }),
+      );
+    }
+    await idle(tester);
+    final contacts = pages.singleWhere(
+      (p) => p.pages.last.html.contains('/ui/modules/contacts/index.js'),
+    );
+    final count = contacts.pages.length;
+    for (final tab in ['Contacts', 'Files', 'Contacts']) {
+      await tester.tap(inBar(tab));
+      await idle(tester);
+      expect(opened(), isTrue);
+      expect(find.textContaining('Opening $tab'), findsNothing);
+    }
+    expect(contacts.pages, hasLength(count));
+    expect(launched, isEmpty);
+    expect(server.handoffs, [homeId, homeId]);
+  });
 
   testWidgets('files_tab_mounts_the_real_bundle_for_the_verified_session', (
     tester,
@@ -1108,6 +1261,22 @@ void main() {
     expect(leftHub, 1, reason: 'with no earlier folder Back leaves Hub');
   });
 
+  testWidgets('files_offers_back_in_the_bar_while_there_is_an_earlier_view', (
+    tester,
+  ) async {
+    await open(tester);
+    await mountFiles(tester);
+    expect(find.byTooltip('Back'), findsNothing);
+
+    post('navigate', {'path': '/file/notes', 'replace': false}, id: 3);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+
+    expect(page().scripts.last, contains('"path":"/"'));
+    expect(find.byTooltip('Back'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
 
   void openObject(HostController from, Object? id, {int callId = 30}) =>
@@ -1416,20 +1585,57 @@ void main() {
     expectNoScratchLeft();
   });
 
-  testWidgets('a_folder_is_not_offered_to_the_save_dialog', (tester) async {
-    const folderId = 'stube:files:folder:0190aa00-0000-7000-8000-000000000008';
+  const folderUuid = '0190aa00-0000-7000-8000-000000000008';
+  const folderId = 'stube:files:folder:$folderUuid';
+  Future<void> saveFolder(
+    WidgetTester tester, {
+    String title = 'Report',
+  }) async {
     server.objects[homeId] = {
-      folderId: objectSummary(folderId, type: 'files/folder', mime: ''),
+      folderId: {
+        ...objectSummary(folderId, type: 'files/folder', mime: ''),
+        'title': title,
+      },
     };
     await open(tester, saveDialog: saveSheet());
     await mountFiles(tester);
-
-    saveObject(page(), folderId);
+    expect(page().html.last, contains('"folderArchives":true'));
+    saveObject(page(), {'id': folderId, 'name': 'wrong.zip', 'url': 'ignored'});
     await saveAnswered(tester);
+    expect(
+      server.requests,
+      contains((
+        path: '/api/files/v1/folders/$folderUuid/archive',
+        household: homeId,
+      )),
+    );
+    expect(server.contentReads.single.bearer, isTrue);
+    expect(launched, isEmpty);
+    expectNoScratchLeft();
+  }
 
-    expect(replyTo(page(), 40), contains('"unsupported"'));
-    expect(server.contentReads, isEmpty);
-    expect(saved, isEmpty);
+  testWidgets('hub_saves_folder_zip', (tester) async {
+    const bytes = 'PK\u0003\u0004\u0000\u00ff';
+    server.contents[homeId] = {folderUuid: latin1.encode(bytes)};
+    await saveFolder(tester);
+    expect(saved, [(name: 'Report.zip', body: bytes)]);
+    expect(replyTo(page(), 40), contains('"saved":true'));
+    expect(page().scripts.join(), isNot(contains(bytes)));
+  });
+
+  testWidgets('hub_long_folder_zip', (tester) async {
+    server.contents[homeId] = {
+      folderUuid: [1],
+    };
+    await saveFolder(tester, title: '旅' * 85);
+    expect(saved.single.name, '${'旅' * 83}.zip');
+  });
+
+  testWidgets('hub_denied_folder_zip', (tester) async {
+    server.contentStatus = 404;
+    await saveFolder(tester);
+    expect(replyTo(page(), 40), contains('"not-found"'));
+    expect(offered, isEmpty);
   });
 
   testWidgets('without_a_save_dialog_the_page_is_told_it_is_unavailable', (
@@ -1442,6 +1648,7 @@ void main() {
     saveObject(page(), fileId);
     await saveAnswered(tester);
 
+    expect(page().html.last, isNot(contains('"folderArchives":true')));
     expect(replyTo(page(), 40), contains('"unavailable"'));
     expect(server.contentReads, isEmpty);
   });

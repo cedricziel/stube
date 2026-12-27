@@ -30,7 +30,7 @@ void main() {
     server = FakeServer(key)
       ..browser = signInBrowser
       ..modules = [
-        module('photos', name: 'Photos', icon: 'image'),
+        module('photos', name: 'Photos', icon: 'photos'),
         module('files', name: 'Files'),
         module('music', name: 'Music', icon: 'music'),
         module('backups', nav: false),
@@ -284,12 +284,12 @@ void main() {
     expect(openButton('Files'), findsOneWidget, reason: 'the first one opens');
 
     await openModulesFromSettings(tester);
-    expect(find.text('Photos'), findsNothing);
+    expect(find.bySemanticsLabel('Turn on Photos'), findsOneWidget);
     expect(openButton('Photos'), findsNothing);
     expect(openButton('Music'), findsOneWidget);
 
     // The module comes back with a new list: a fresh row, not the old failure.
-    server.modules = [module('photos', name: 'Photos', icon: 'image')];
+    server.modules = [module('photos', name: 'Photos', icon: 'photos')];
     await backgroundAndBack(tester);
     expect(openButton('Photos'), findsOneWidget);
     expect(find.textContaining("couldn't be opened"), findsNothing);

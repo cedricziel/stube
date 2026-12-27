@@ -146,3 +146,29 @@ export const linkItem = (fields: {
   created_at: "2026-12-01T10:00:00Z",
   ...fields,
 });
+
+export const SEARCH = "/api/files/v1/search";
+/** The request key of a search, in the order the client writes its parameters. */
+export const searchKey = (params: Record<string, string>): string =>
+  `GET ${SEARCH}?${new URLSearchParams(params).toString()}`;
+
+/** A search hit as the Files route answers it. */
+export const searchHit = (id: string, title: string, snippet = "") => ({
+  id,
+  type: id.startsWith("stube:files:folder:") ? "files/folder" : "files/file",
+  title,
+  subtitle: "Home",
+  icon: "file",
+  mime: id.startsWith("stube:files:folder:") ? null : "text/plain",
+  updated_at: "2026-12-01T10:00:00Z",
+  deep_link: `/files/file/${id}`,
+  web_url: null,
+  snippet,
+  score: 1,
+});
+export const page = (items: unknown[], next_cursor: string | null = null) => ({
+  items,
+  next_cursor,
+  truncated: false,
+});
+

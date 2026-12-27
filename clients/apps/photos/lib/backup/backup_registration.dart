@@ -1365,6 +1365,7 @@ Future<BackupSetup> writeBackupRules(
   AccountScope scope, {
   required CellularUse cellular,
   required bool onlyWhileCharging,
+  bool? includeVideos,
 }) => _changeSetup(
   durable,
   scope,
@@ -1375,7 +1376,7 @@ Future<BackupSetup> writeBackupRules(
       cellular: cellular,
       pauseOnBatterySaver: setup.policy.pauseOnBatterySaver,
       onlyWhileCharging: onlyWhileCharging,
-      includeVideos: setup.policy.includeVideos,
+      includeVideos: includeVideos ?? setup.policy.includeVideos,
     ),
     off: setup.off,
     resumeAutomatic: setup.resumeAutomatic,

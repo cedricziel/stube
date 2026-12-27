@@ -7,7 +7,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{Error, Result, root, snapshot, verify};
 
-fn destination(dir: &Path) -> Result<()> {
+pub(super) fn destination(dir: &Path) -> Result<()> {
     if !dir
         .join(".stube-backup")
         .symlink_metadata()
@@ -18,7 +18,7 @@ fn destination(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn complete(dir: &Path) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
+pub(super) fn complete(dir: &Path, kind: &str) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
     if !dir.try_exists()? {
         return Ok(Vec::new());
     }
@@ -31,13 +31,13 @@ fn complete(dir: &Path) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
         let path = entry.path();
         let Some(created) = verify::inventory(&path)
             .ok()
-            .filter(|m| m.kind == "scheduled")
+            .filter(|m| m.kind == kind)
             .and_then(|m| OffsetDateTime::parse(&m.created_at, &Rfc3339).ok())
             .filter(|date| *date <= OffsetDateTime::now_utc())
         else {
             let _ = writeln!(
                 io::stderr(),
-                "ignoring damaged scheduled manifest in {}",
+                "ignoring an unreadable or damaged {kind} set in {}",
                 path.display()
             );
             continue;
@@ -48,8 +48,8 @@ fn complete(dir: &Path) -> Result<Vec<(OffsetDateTime, PathBuf)>> {
     Ok(sets)
 }
 
-fn prune(dir: &Path, keep: usize) -> Result<()> {
-    let sets = complete(dir)?;
+pub(super) fn prune(dir: &Path, keep: usize, kind: &str) -> Result<()> {
+    let sets = complete(dir, kind)?;
     let remove = sets.len().saturating_sub(keep.max(1));
     for (_, path) in sets.into_iter().take(remove) {
         fs::remove_dir_all(path)?;
@@ -57,29 +57,50 @@ fn prune(dir: &Path, keep: usize) -> Result<()> {
     Ok(())
 }
 
+enum Last {
+    /// A recent enough set, and how long until the next one is due.
+    Recent(PathBuf, Duration),
+    /// A backup is due; the newest set, if there is one.
+    Due(Option<PathBuf>),
+}
+
+fn last(interval: Duration) -> Result<Last> {
+    destination(&root())?;
+    let Some((created, path)) = complete(&root().join("scheduled"), "scheduled")?.pop() else {
+        return Ok(Last::Due(None));
+    };
+    let age = OffsetDateTime::now_utc() - created;
+    if age.is_negative() {
+        let what = format!("{} is dated in the future", path.display());
+        return Err(Error::Integrity(what));
+    }
+    if age < interval {
+        return Ok(Last::Recent(
+            path,
+            interval.saturating_sub(age.unsigned_abs()),
+        ));
+    }
+    Ok(Last::Due(Some(path)))
+}
+
+/// A new set, complete only once it has been read back.
+async fn verified(previous: Option<&Path>) -> Result<PathBuf> {
+    let path = snapshot::create("scheduled", previous).await?;
+    destination(&root())?;
+    Ok(path)
+}
+
 async fn tick(interval: Duration, keep: usize) -> Result<(PathBuf, Duration)> {
-    destination(&root())?;
-    let dir = root().join("scheduled");
-    let sets = complete(&dir)?;
-    if let Some((created, path)) = sets.last() {
-        let age = OffsetDateTime::now_utc() - *created;
-        if age.is_negative() {
-            let what = format!("{} is dated in the future", path.display());
-            return Err(Error::Integrity(what));
-        }
-        if age < interval {
-            return Ok((path.clone(), interval.saturating_sub(age.unsigned_abs())));
-        }
-    }
     let started = Instant::now();
-    let path = snapshot::create("scheduled", sets.last().map(|s| s.1.as_path())).await?;
-    if let Err(error) = verify::inspect(&path).await {
-        fs::remove_file(path.join("manifest.json"))?;
-        return Err(error);
-    }
-    destination(&root())?;
+    let result = match last(interval) {
+        Ok(Last::Recent(path, wait)) => return Ok((path, wait)),
+        Ok(Last::Due(previous)) => verified(previous.as_deref()).await,
+        Err(error) => Err(error),
+    };
+    snapshot::report(&result).await;
+    let path = result?;
     let _ = writeln!(io::stderr(), "verified scheduled backup {}", path.display());
-    prune(&dir, keep)?;
+    prune(&root().join("scheduled"), keep, "scheduled")?;
     Ok((path, interval.saturating_sub(started.elapsed())))
 }
 
@@ -170,9 +191,16 @@ pub(super) async fn run(once: bool) -> Result<PathBuf> {
                         let delay = backoff(failures);
                         failures = failures.saturating_add(1);
                         retry = Instant::now() + delay;
+                        let why = match error {
+                            Error::Full => format!(": {}", super::FULL),
+                            Error::Running => ": another backup is running".to_owned(),
+                            error => format!(
+                                " ({error:?}); check PostgreSQL and reconnect the marked destination"
+                            ),
+                        };
                         let _ = writeln!(
                             io::stderr(),
-                            "scheduled backup failed ({error:?}); check PostgreSQL and reconnect the marked destination. Retry in {} minutes or run docker compose restart backup",
+                            "scheduled backup failed{why}. Retry in {} minutes or run docker compose restart backup",
                             delay.as_secs() / 60
                         );
                     }
@@ -204,7 +232,7 @@ mod tests {
 
     #[test]
     fn retention_preserves_last_good_set_and_unrelated_paths() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::temp()?;
         for day in 1..=4 {
             let path = dir.path().join(day.to_string());
             fs::create_dir(&path)?;
@@ -223,8 +251,8 @@ mod tests {
             }
         }
         fs::create_dir_all(dir.path().join("broken/manifest.json"))?;
-        assert_eq!(complete(dir.path())?.len(), 2);
-        prune(dir.path(), 1)?;
+        assert_eq!(complete(dir.path(), "scheduled")?.len(), 2);
+        prune(dir.path(), 1, "scheduled")?;
         assert!(!dir.path().join("1").exists());
         assert!(dir.path().join("2").exists());
         assert!(dir.path().join("3").exists());

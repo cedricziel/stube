@@ -268,7 +268,50 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: Status while uploading
 
 - **WHEN** a run is uploading the 12th of 40 items
-- **THEN** the backup screen shows "Backing up 12 of 40", the bytes sent of the current item, and the last completed run time
+- **THEN** a card at the top of the backup screen shows a ring with 30% and "28 left", "Backing up 40 items", where it sends ("to" the server's name) and over what (Wi-Fi or mobile data, and whether the phone charges), the bytes so far, and the last run's time
+- **AND** items that failed or that the server never takes are not counted as left, the ring never shows 100% while items are left, and when none is left but some failed it says how many failed
+- **AND** while the total is not known the ring turns without figures
+
+#### Scenario: Everything is backed up
+
+- **WHEN** nothing waits, failed, could not be read or is still to be confirmed, the count of new items is done and found none, the app may read all photos, the backup takes all albums and videos from all time, and no check after a restore is open
+- **THEN** the card says "All backed up" with a check mark and the last run's time
+
+#### Scenario: Less than everything is never "All backed up"
+
+- **WHEN** some items could not be read, or are sent and not confirmed
+- **THEN** the card says "Backed up, except" that many items, or "Sent, waiting for confirmation"
+- **AND** with only selected albums it says they are backed up and that other photos aren't included, and with videos left out it says that videos are not backed up
+- **AND** while new items are counted it says it is checking, and when they cannot be counted or what the backup takes cannot be read, it claims nothing about now or about the last backup
+
+#### Scenario: Where and when, on the Backup screen
+
+- **WHEN** a set-up backup that is on is shown
+- **THEN** below the lists the screen says "Set up to save to Photos/" and the folder's name, and offers the mobile data choice, "Only while charging" and "Include videos", each saved as it is changed
+- **AND** "Include videos" says that videos already backed up stay on the server; turning it on again sends the older videos too
+- **AND** while the setup is unfinished or backup is off none of this is offered
+- **AND** changing one of these writes nothing else; in particular an unreadable choice about phone albums stays as it is
+- **AND** when a change cannot be saved, what is saved is read again and shown, or nothing is offered if it cannot be read
+
+#### Scenario: A changed choice claims nothing until it is counted
+
+- **WHEN** what backup takes is changed
+- **THEN** until the new items are counted, the card says it is checking for photos that are not backed up yet, never "All backed up" or what the last backup took
+
+#### Scenario: Folders on this phone
+
+- **WHEN** a set-up backup that is on is shown
+- **THEN** below "When to back up" are "All photos" and "Selected albums" under "Folders on this phone", on an iPhone "Albums on this iPhone", each album with its item count and a switch
+- **AND** a switched album is saved at once
+- **AND** Android says "folders" where an iPhone says "albums", and each item count is written as the phone's locale writes numbers
+- **AND** with "Selected folders" (on an iPhone "Selected albums") and nothing switched on, backup stays as it was: after all photos the screen says so; after picked ones it says "Backup still uses" the one album or "your last selection" until another is switched on, or backup is turned off
+
+#### Scenario: Asked before a shared album is filled
+
+- **WHEN** switching on a folder, or choosing "All photos", would start to fill an album in Stube that is already shared
+- **THEN** before anything is saved the app says "Photos in “<album>” will be shared with" and who, and that new photos are shared automatically, with the location they carry, with "Cancel" and "Turn on"
+- **AND** when it cannot be found out whether such an album is shared, the app says so and asks the same way
+- **AND** a change that fills no shared album is saved without a question
 
 #### Scenario: Failed items
 
@@ -316,9 +359,20 @@ The app SHALL run at most one backup run per device at a time across isolates an
 - **AND** when the system takes the task back, for example because the person ended it on the system's progress card, a run that is out of sight ends and the rest goes with the next automatic backup, and a run in front of the person goes on and the screen says again that leaving Photos ends it
 - **AND** the system sees progress inside a large item too, not only between items
 
+### Requirement: A locked backup record is waited for
+A read or write of the backup record that meets another connection's lock SHALL try again for a few seconds without blocking the app. A write is one statement or one transaction, so it is applied once or not at all. A run whose write never gets through SHALL end as failed, which a scheduled run answers as not done so that the system tries it again.
+
+#### Scenario: The status is being read as a run starts
+- **WHEN** the Backup screen is reading the record at the moment a run writes to it
+- **THEN** the write waits and the run goes on, with no "Backup stopped because of an error"
+
+#### Scenario: The record stays locked at night
+- **WHEN** a scheduled run cannot write to the record at all
+- **THEN** it uploads nothing, records nothing twice, and the task is asked for again
+
 ### Requirement: The person chooses all photos or selected albums
 
-Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. "All photos" SHALL mean the person's own library; iCloud Shared Albums are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
+Backup setup and the Backup screen SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. "All photos" SHALL mean the person's own library; iCloud Shared Albums are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
 
 #### Scenario: Which albums are offered
 
@@ -372,7 +426,7 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 
 ### Requirement: The person can pick iCloud Shared Albums
 
-On an iPhone, backup setup and the backup settings SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. While none is ticked, the listing, the ledger and every count SHALL be as without them.
+On an iPhone, backup setup and the Backup screen SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. While none is ticked, the listing, the ledger and every count SHALL be as without them.
 
 #### Scenario: Nothing is ticked
 
@@ -479,7 +533,7 @@ An item of a shared album that cannot be read from iCloud SHALL be counted and n
 #### Scenario: An album the phone gives no file for
 
 - **WHEN** the phone offers no file for the items of a ticked shared album
-- **THEN** that album says so in the backup settings
+- **THEN** that album says so on the Backup screen
 
 ### Requirement: A shared item that is gone stops waiting
 
@@ -511,7 +565,7 @@ Saving a new choice, or turning backup off, SHALL apply to work under way: a run
 
 ### Requirement: Backup settings can be changed and backup turned off
 
-The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
+The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
 
 #### Scenario: A changed rule applies to what is next
 
@@ -574,7 +628,7 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 
 ### Requirement: The person is told when backup shares photos
 
-While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with the location they carry. Where a backup lookup is available, the screen SHALL wait for its result before offering new recipients. Removing access SHALL remain available throughout. A phone SHALL say this only of the albums its own backup fills, so not of one made from an iCloud Shared Album that is no longer ticked.
+While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with their location. With a backup lookup, new recipients SHALL wait for its result; removing access stays available. A phone SHALL state this only of albums its own backup fills, not of one from an iCloud Shared Album no longer ticked. Other share screens, the web's included, SHALL say quietly that a phone's backup may fill the album.
 
 #### Scenario: Sharing an album that backup fills
 
@@ -585,12 +639,14 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 
 - **WHEN** the share list is ready and the phone is still checking backup
 - **THEN** the owner can remove access but cannot grant a person or the household access
+- **AND** the screen does not yet say that a phone's backup may fill the album
 - **AND** if backup fills this album, the warning appears before the new recipient actions in reading order when they become available
 
 #### Scenario: Backup cannot be checked
 
 - **WHEN** the phone cannot read its backup record
 - **THEN** the owner sees that the check failed and can retry or remove access, without new recipients being offered until the check succeeds
+- **AND** that error stands alone, without the quiet line about a phone's backup
 
 #### Scenario: Who has access cannot be read
 
@@ -599,23 +655,23 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 
 #### Scenario: The choice changes
 
-- **WHEN** the person saves the backup settings or turns backup on there
-- **THEN** the settings ask again who sees the albums backup fills
+- **WHEN** the person changes the albums on the Backup screen, or saves the backup settings or turns backup on there
+- **THEN** the app asks again who sees the albums backup fills
 
 #### Scenario: Another album
 
 - **WHEN** backup is off, the phone albums setting is off, the phone album is not covered, or this phone did not make the album
-- **THEN** the share screen says nothing about backup
+- **THEN** the share screen says nothing about this phone's backup, only that if a phone's backup fills the album, new photos are added and shared too, with their location
 
-#### Scenario: A shared album in the backup settings
+#### Scenario: A shared album on the Backup screen
 
-- **WHEN** the person opens the backup settings and an album backup fills is shared
-- **THEN** the settings name it with "your household" or the number of people, and say that new photos are shared by themselves, with the location they carry
+- **WHEN** the person opens the Backup screen or the backup settings and an album backup fills is shared, with phone albums in Stube on
+- **THEN** it is named with "your household" or the number of people, and say that new photos are shared by themselves, with the location they carry
 
 #### Scenario: Who sees it cannot be read
 
 - **WHEN** the server cannot be asked
-- **THEN** the settings say that the app could not check whether the albums are shared
+- **THEN** they say that the app could not check whether the albums are shared
 
 ### Requirement: A restored server is checked before anything is called backed up
 

@@ -235,6 +235,9 @@ pub struct Request<'a> {
     pub args: &'a Value,
     /// Their keyed hash.
     pub args_hmac: [u8; 32],
+    /// Whether the call only repeats a stored result. It changes nothing, so the person is
+    /// not asked again, but the approval still has to cover it.
+    pub replayed: bool,
 }
 
 /// How a client can show a question.
@@ -272,13 +275,18 @@ pub enum Decision {
     Ask(Box<InputRequiredResult>),
     /// Do not run it.
     Refuse(Problem),
-    /// The approval stored now does not list the tool.
+    /// The approval stored now does not cover the tool.
     Unapproved,
 }
 
-/// Whether `approval` covers the tool called `name`.
-fn lists(approval: &Approval, name: &str) -> bool {
-    approval.tool_snapshot.iter().any(|tool| tool == name)
+/// Whether `approval` lists the tool of `request` and holds every scope it requires.
+fn covers(approval: &Approval, request: Request<'_>) -> bool {
+    let held: Scopes = approval.scopes.iter().map(String::as_str).collect();
+    approval
+        .tool_snapshot
+        .iter()
+        .any(|tool| tool == request.name)
+        && request.scopes.iter().all(|scope| satisfies(&held, scope))
 }
 
 /// Whether a call of `tool` can put data outside the household; no standing approval
@@ -296,7 +304,7 @@ pub(crate) fn deletes(tool: &ToolSpec) -> bool {
 /// Whether a call of `tool` needs the person's agreement, standing or for this call.
 #[must_use]
 pub fn needs_confirmation(tool: &ToolSpec) -> bool {
-    deletes(tool) || exposes(tool)
+    tool.always_confirm || deletes(tool) || exposes(tool)
 }
 
 /// The refusal for a client that cannot ask, in words the person can act on. A guest is
@@ -306,7 +314,16 @@ pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
             .to_owned()
-    } else if role == Some(Role::Guest) {
+    } else if tool.always_confirm
+        || role == Some(Role::Guest)
+        || matches!(
+            tool.action.as_str(),
+            crate::core_tools::REVOKE_SHARE_LINK
+                | crate::core_tools::SHARE
+                | crate::core_tools::UPDATE_SHARE
+                | crate::core_tools::UNSHARE
+        )
+    {
         "It needs an app that can ask.".to_owned()
     } else {
         format!("To allow it, connect the app to Stube again and tick \"{UNATTENDED_LABEL}\".")
@@ -630,8 +647,11 @@ impl Confirm {
             return Err(Problem::core(CoreProblem::Unauthenticated));
         };
         // The request was let in on a cached approval; the stored one decides as a whole.
-        if !lists(&approval, request.name) {
+        if !covers(&approval, request) {
             return Ok(Decision::Unapproved);
+        }
+        if request.replayed {
+            return Ok(Decision::Run);
         }
         let write = format!("{}:write", request.owner);
         // Guests are not offered the choice, so it stops counting when a member becomes one.
@@ -639,7 +659,11 @@ impl Confirm {
             .principal
             .membership_role()
             .is_some_and(|role| role != Role::Guest);
-        if !exposes(tool)
+        // A core grant alone cannot authorize an unattended change in a
+        // linked module. Its identity is only known inside the transaction.
+        if !tool.always_confirm
+            && !exposes(tool)
+            && !crate::core_tools::always_confirm(request.name)
             && approval.unattended_writes
             && may_leave_unwatched
             && approval.scopes.contains(&write)
@@ -709,6 +733,40 @@ impl Confirm {
     /// The question for `request`, with the names that `principal` may see and its app may
     /// read. An object without one, also when the lookup fails, shows as its ID.
     async fn message(&self, request: Request<'_>, principal: &Principal) -> String {
+        if matches!(
+            request.name,
+            crate::core_tools::SHARE_NAME
+                | crate::core_tools::UPDATE_SHARE_NAME
+                | crate::core_tools::UNSHARE_NAME
+        ) {
+            // Only schema-validated IDs and the role enum, never a user-authored title.
+            let field = |key: &str| request.args[key].as_str().unwrap_or_default();
+            if request.name == crate::core_tools::SHARE_NAME {
+                return format!(
+                    "Give {} {} access to {} without an expiry?",
+                    field("subject"),
+                    field("role"),
+                    field("object")
+                );
+            }
+            if request.name == crate::core_tools::UPDATE_SHARE_NAME {
+                return format!(
+                    "Change grant {} for {} on {} from {} to {} and keep its expiry?",
+                    field("id"),
+                    field("subject"),
+                    field("object"),
+                    field("role"),
+                    field("new_role")
+                );
+            }
+            return format!(
+                "Remove the direct {} grant {} for {} on {}? Other grants may still give access.",
+                field("role"),
+                field("id"),
+                field("subject"),
+                field("object")
+            );
+        }
         let targets = Targets::of(request.args);
         let readable: Vec<GlobalId> = targets
             .single
@@ -749,9 +807,12 @@ impl Confirm {
             .and_then(|parts| parts.extensions.get::<Recheck>())
             .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
         let now = recheck.principal().await?;
-        let covered = |scopes: &Scopes| request.scopes.iter().all(|scope| satisfies(scopes, scope));
+        let covered = request
+            .scopes
+            .iter()
+            .all(|scope| satisfies(now.scopes(), scope));
         // The tool runs as the caller it came in with, so that has to be who they still are.
-        if now.membership_role() != before.membership_role() || !covered(now.scopes()) {
+        if now.membership_role() != before.membership_role() || !covered {
             return Ok(Decision::Refuse(
                 Problem::core(CoreProblem::Forbidden).with_detail(format!(
                     "\"{}\" did not run, because your access changed while the question was \
@@ -766,12 +827,7 @@ impl Confirm {
             return Err(Problem::core(CoreProblem::Internal));
         };
         match self.approvals.lookup(household, account, client).await? {
-            Some(approval)
-                if lists(&approval, request.name)
-                    && covered(&approval.scopes.iter().map(String::as_str).collect()) =>
-            {
-                Ok(Decision::Run)
-            }
+            Some(approval) if covers(&approval, request) => Ok(Decision::Run),
             Some(_) => Ok(Decision::Unapproved),
             None => Err(Problem::core(CoreProblem::Unauthenticated)),
         }

@@ -20,9 +20,33 @@
 ## 5. Refresh a second phone
 
 - [x] 5.1 Start with `second_member_multiget` and `revoked_member_multiget`. Return requested cards and missing statuses with bounded XML parsing and escaped output.
-- [x] 5.2 Start with `contacts_discovery_when_enabled`. Register the module and well-known claim behind the server feature, and update module guidance.
+- [x] 5.2 Start with `default_build_ships_calendar_and_contacts`. Register the module and well-known claim in the default server build, and update module guidance.
 
 ## 6. Demonstrate the household outcome
 
 - [x] 6.1 Start with `two_accounts_share_one_number`. Exercise authenticated import, edit, refresh, export and denied access through the gateway. Document setup and the synthetic two-phone drill, including a private sentinel and independent export inspection.
 - [ ] 6.2 Record the two-phone result before closing #1610. Run focused checks, verify and applicable required CI on every PR.
+
+## 7. Photos
+
+- [x] 7.1 Accept cards of up to 1 MiB (migration 2 relaxes the size check) and bound multiget card data to 16 MiB; prove with `stube` `tests/contacts.rs::a_card_with_an_embedded_photo_is_kept` and `stube-contacts` `a_large_multiget_answers_what_fits_and_the_rest_on_asking_again`
+
+## 8. Browse household contacts
+
+- [x] 8.1 Start with `shared_directory_parity` for two members, denied refresh and a bounded REST and MCP projection of imported vCards.
+
+## 9. Find a number on web
+
+- [x] 9.1 Start with `finds shared numbers and clears on denial` in the mounted module. Declare navigation, search and refresh.
+
+## 10. Maintain a number
+
+- [x] 10.1 Start with `shared_number_parity` for creation, conditional correction, retries, export and denial via REST and MCP.
+
+## 11. Save a shared contact
+
+- [x] 11.1 Start with `creates and corrects a shared number` for in-place forms, conflicts and denied saves. Document cross-client verification.
+
+## 12. Host Contacts inside Hub
+
+- [x] 12.1 Start with `contacts_open_inside_hub` to verify the authenticated in-app view. Request Contacts scopes only on servers advertising the module.

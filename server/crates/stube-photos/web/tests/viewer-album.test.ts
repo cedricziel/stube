@@ -57,7 +57,6 @@ describe("A shared album as its viewer sees it", () => {
     await screen.findByRole("listbox", { name: "Photos in this album" });
 
     expect(screen.queryByRole("button", { name: "Edit album" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
     expect(screen.getByRole("button", { name: "Leave album" })).not.toBeNull();
 
     const view = await viewer(1, label(1));

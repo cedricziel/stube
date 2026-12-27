@@ -18,7 +18,7 @@ use crate::album_items::{
 };
 use crate::album_listing;
 use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumAudience, PhotosAlbumSummary};
-use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
+use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage, PhotosAlbumTotals};
 use crate::http::PhotosTimelineBucketItem;
 
 /// The album tools.
@@ -153,7 +153,10 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
          hidden; in one shared with them, the photos they may see. A clip that belongs to a \
          listed still is not an entry of its own. An album that is unknown, or neither the \
          caller's nor shared with them, is `not-found`, whatever the reason. Pass `next_cursor` \
-         as `cursor` for the next page.",
+         as `cursor` for the next page. The first page also says in `totals` how many photos and \
+         videos all pages hold and their first and last date. An item somebody else added since \
+         the caller's last look has `new`; `totals.new` counts them and `totals.new_since` may \
+         be passed back as `new_since` to count from the same look again.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -161,6 +164,7 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
             "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
             "cursor": {"type": "string", "description": "The `next_cursor` of the previous page."},
             "limit": {"type": "integer", "description": "The page size; 1 to 200, default 50."},
+            "new_since": {"type": "string", "description": "A `totals.new_since` of an earlier read."},
         },
         "required": ["id"],
         "additionalProperties": false,
@@ -267,6 +271,9 @@ fn page_schema() -> serde_json::Value {
 /// The schema of a page of photos, with the item inlined for the same reason.
 fn asset_page_schema() -> serde_json::Value {
     let mut root = serde_json::to_value(PhotosAlbumAssetPage::schema()).unwrap_or_default();
+    if let Some(totals) = root.pointer_mut("/properties/totals/oneOf/0") {
+        *totals = serde_json::to_value(PhotosAlbumTotals::schema()).unwrap_or_default();
+    }
     if let Some(items) = root.pointer_mut("/properties/items/items") {
         *items = serde_json::to_value(PhotosTimelineBucketItem::schema()).unwrap_or_default();
     }
@@ -322,11 +329,21 @@ pub(crate) async fn call_tool(
         }
         "list_album_assets" => {
             let id = album_id(&args, "id")?;
+            let new_since = args
+                .get("new_since")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
             let page: PageRequest = serde_json::from_value(args)
                 .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
-            let page =
-                album_listing::list_album_assets(ctx, tool.scope(), tool.principal(), id, &page)
-                    .await?;
+            let page = album_listing::list_album_assets(
+                ctx,
+                tool.scope(),
+                tool.principal(),
+                id,
+                &page,
+                new_since.as_deref(),
+            )
+            .await?;
             return serde_json::to_value(PhotosAlbumAssetPage::from(page))
                 .map_err(|error| Problem::internal(&error));
         }

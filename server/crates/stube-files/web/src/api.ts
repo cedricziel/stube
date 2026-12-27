@@ -4,6 +4,7 @@
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import type { Share } from "@stube/ui";
+import { send } from "@stube/upload";
 
 export { allowed } from "@stube/ui";
 export type { Share };
@@ -16,6 +17,8 @@ export interface Space {
   /** The space's root folder, a global id `stube:files:folder:<uuid>`. */
   readonly root: string;
   readonly state: string;
+  /** Who a shared space is for; an older server does not say. */
+  readonly audience?: "members" | "everyone";
 }
 
 export interface FileNode {
@@ -32,12 +35,26 @@ export interface FileNode {
   readonly blake3: string | null;
   /** False for entries of an unavailable mount; absent on path ancestors. */
   readonly available?: boolean;
+  /**
+   * What a folder holds, without and with a leading dot; only a listing says it. Each number
+   * stops at 1000, which means 1000 or more.
+   */
+  readonly child_count?: { readonly shown: number; readonly hidden?: number };
 }
 
 export interface Page<T> extends Paged<T> {
   /** The space's change state when the page was read. */
   readonly state: string;
 }
+
+export {
+  appendUpload,
+  send,
+  startUpload,
+  createUpload,
+  deleteUpload,
+  uploadOffset,
+} from "@stube/upload";
 
 const BASE = "/api/files/v1";
 
@@ -61,31 +78,6 @@ export const toProblem = (error: unknown): ProblemError =>
     ? error
     : clientProblem("Files could not be loaded", "Check your connection and try again.");
 
-async function send(
-  api: ApiAccess,
-  path: string,
-  init: Omit<RequestInit, "headers"> & {
-    readonly headers?: Readonly<Record<string, string>>;
-  },
-): Promise<Response> {
-  const response = await api.fetch(path, {
-    ...init,
-    headers: { accept: "application/json", ...init.headers },
-  });
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError(
-        {
-          type: "about:blank",
-          title: `The server answered ${String(response.status)}`,
-        },
-        response,
-      )
-    );
-  return response;
-}
-
 async function get<T>(
   api: ApiAccess,
   path: string,
@@ -94,7 +86,7 @@ async function get<T>(
   return (await (await send(api, path, { signal })).json()) as T;
 }
 
-async function post(
+export async function post(
   api: ApiAccess,
   path: string,
   body: unknown,
@@ -340,6 +332,7 @@ export async function createFile(
     readonly blob: string;
     readonly media_type?: string;
     readonly on_conflict: "fail" | "rename" | "replace";
+    readonly private_home_only?: true;
     readonly modified_at?: string;
   },
   signal: AbortSignal,
@@ -365,8 +358,16 @@ export async function createFolder(
   parent: string,
   name: string,
   signal: AbortSignal,
+  guard?: { key: string },
 ): Promise<string> {
-  const response = await post(api, `${BASE}/folders`, { parent, name }, signal);
+  const response = await post(
+    api,
+    `${BASE}/folders`,
+    { parent, name, ...(guard && { private_home_only: true }) },
+    signal,
+    "POST",
+    guard ? { "Idempotency-Key": guard.key } : {},
+  );
   return ((await response.json()) as { id: string }).id;
 }
 
@@ -390,72 +391,6 @@ export async function ensureFolder(
       return existing;
     throw error;
   }
-}
-
-/** Creates a resumable upload of `length` bytes (spec `resumable-uploads`); answers its URL. */
-export async function createUpload(
-  api: ApiAccess,
-  length: number,
-  blake3: string | null,
-  signal: AbortSignal,
-): Promise<string> {
-  const response = await send(api, "/api/v1/uploads", {
-    method: "POST",
-    headers: {
-      "upload-complete": "?0",
-      "upload-length": String(length),
-      ...(blake3 ? { "stube-blake3": blake3 } : {}),
-    },
-    signal,
-  });
-  const location = response.headers.get("location");
-  if (!location) throw new Error("the upload has no location");
-  return location;
-}
-
-/** Appends `chunk` at `offset`; answers the new offset, or the blob's BLAKE3 once complete. */
-export async function appendUpload(
-  api: ApiAccess,
-  location: string,
-  offset: number,
-  chunk: Blob,
-  last: boolean,
-  signal: AbortSignal,
-): Promise<{ offset: number } | { blake3: string }> {
-  const response = await send(api, location, {
-    method: "PATCH",
-    headers: {
-      "content-type": "application/partial-upload",
-      "upload-offset": String(offset),
-      "upload-complete": last ? "?1" : "?0",
-    },
-    body: chunk,
-    signal,
-  });
-  if (last && response.status === 201)
-    return { blake3: ((await response.json()) as { blake3: string }).blake3 };
-  return {
-    offset: Number(
-      response.headers.get("upload-offset") ?? offset + chunk.size,
-    ),
-  };
-}
-
-/** The bytes the server holds of an upload. */
-export async function uploadOffset(
-  api: ApiAccess,
-  location: string,
-  signal: AbortSignal,
-): Promise<number> {
-  const response = await send(api, location, { method: "HEAD", signal });
-  return Number(response.headers.get("upload-offset") ?? 0);
-}
-
-export async function deleteUpload(
-  api: ApiAccess,
-  location: string,
-): Promise<void> {
-  await send(api, location, { method: "DELETE" });
 }
 
 /** A fresh `Idempotency-Key` value, quoted as the shell and the hosts make theirs. */
@@ -588,13 +523,21 @@ export async function listOpeners(
   );
 }
 
+const archivePath = (id: string): string =>
+  `${BASE}/folders/${pathId(id)}/archive`;
+
+/** Same-origin URL the browser downloads a folder's ZIP from. */
+export function folderArchiveUrl(api: ApiAccess, id: string): string {
+  return api.mediaUrl(archivePath(id));
+}
+
 /** A folder's visible subtree as one ZIP (files design D7). */
 export function folderArchive(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
 ): Promise<Response> {
-  return send(api, `${BASE}/folders/${pathId(id)}/archive`, {
+  return send(api, archivePath(id), {
     headers: { accept: "application/zip" },
     signal,
   });
@@ -634,4 +577,64 @@ export async function restoreVersion(
     { "If-Match": tag, "Idempotency-Key": key },
   );
   return (await response.json()) as FileVersions;
+}
+
+export interface FolderSyncReport {
+  readonly state:
+    "unknown" | "checked" | "pending" | "conflict" | "disconnected";
+  readonly received_at: string | null;
+  readonly stale: boolean;
+}
+
+export async function syncReport(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<FolderSyncReport & {remaining:number}> {
+  const started = performance.now();
+  const response = await send(api, `${BASE}/folders/${pathId(id)}/sync-report`, {signal});
+  const report = (await response.json()) as FolderSyncReport;
+  // HTTP Date has second precision. Charge the full trip and round conservatively.
+  const serverTime = Date.parse(response.headers.get("Date") ?? "");
+  const remaining = Date.parse(report.received_at ?? "") + 120000 - serverTime - 1000 - (performance.now()-started);
+  return {...report, remaining: Number.isFinite(remaining) ? Math.min(120000,remaining) : 0};
+}
+
+export interface SyncPairing {
+  readonly pairing_id: string;
+  /** The preset the member chose on the Mac. */
+  readonly label: string;
+  readonly received_at: string;
+  readonly stale: boolean;
+  readonly state: "reported" | "stop_requested" | "stopped";
+  /** Milliseconds since the last contact when the list was read. */
+  readonly age: number;
+}
+
+/** The Macs that reported for a Home folder. */
+export async function syncPairings(
+  api: ApiAccess,
+  folder: string,
+  signal: AbortSignal,
+): Promise<readonly SyncPairing[]> {
+  const response = await send(api, `${BASE}/folders/${pathId(folder)}/sync-pairings`, {signal});
+  const { items } = (await response.json()) as { items: readonly SyncPairing[] };
+  const now = Date.parse(response.headers.get("Date") ?? "") || Date.now();
+  return items.map((item) => ({ ...item, age: Math.max(0, now - Date.parse(item.received_at)) }));
+}
+
+/** Asks one Mac to stop on its next check; answers the state the server holds. */
+export async function stopSyncPairing(
+  api: ApiAccess,
+  folder: string,
+  pairing: string,
+  key: string,
+  signal: AbortSignal,
+): Promise<SyncPairing["state"]> {
+  const response = await send(
+    api,
+    `${BASE}/folders/${pathId(folder)}/sync-pairings/${pairing}/stop`,
+    { method: "POST", headers: { "Idempotency-Key": key }, signal },
+  );
+  return ((await response.json()) as { state: SyncPairing["state"] }).state;
 }

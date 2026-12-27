@@ -141,8 +141,16 @@ assert any(m["id"] == "files" for m in doc["modules"]), doc
 assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protocols"], doc
 # Photos is compiled in by default (the `photos` feature).
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
+# Calendar and Contacts ship in the default build and the image.
+for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
+    found = next(m for m in doc["modules"] if m["id"] == module)
+    assert protocol in found["protocols"], doc
 print("discovery ok:", doc)
 '
+for pair in caldav:calendar carddav:contacts; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/${pair%:*}" | grep -q '^301$'
+  grep -qi "^location: .*/dav/${pair#*:}/" "$work/h"
+done
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"
 # The OpenAPI document is public, 3.1, and does not document itself.
 curl -sf -D "$work/openapi-headers" -o "$work/openapi.json" "http://127.0.0.1:$port/api/openapi.json"
@@ -154,6 +162,9 @@ assert doc["openapi"].startswith("3.1."), doc
 assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
+assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
+assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
+assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
 assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc
@@ -197,6 +208,9 @@ curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
 grep -qi '^location: /login' "$work/h"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/identity-providers" | grep -q '^401$'
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/me/federated-identities" | grep -q '^401$'
+# The sign-in pages serve their own typeface.
+curl -sf -D "$work/font-headers" -o /dev/null "http://127.0.0.1:$port/static/fonts/atkinson-hyperlegible-next-latin.woff2"
+grep -qi '^content-type: font/woff2' "$work/font-headers"
 # The webview handoff needs the app's bearer token: without one it is a 401 problem,
 # stored nowhere, and never a page.
 curl -s -X POST -D "$work/handoff-headers" -o "$work/handoff" "http://127.0.0.1:$port/bff/handoff"
@@ -240,7 +254,7 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$p
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The web desktop's API, and the token lists, need a signed-in person: a problem,
 # never a page.
-for path in ui/manifest ui/desktop me/tokens me/app-passwords household/former-members; do
+for path in ui/manifest ui/desktop me/tokens me/app-passwords me/recovery-codes household/former-members; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
@@ -297,11 +311,15 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT \
 grep -qi '^content-type: application/problem+json' "$work/h"
 # The Photos timeline routes are registered, documented, and require a signed-in caller.
 for path in \
+  /api/photos/v1/phone-backups \
   /api/photos/v1/timeline/buckets \
   /api/photos/v1/timeline/buckets/2026-07; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Backup status requires a signed-in web or Hub session.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/system/backup" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Asking for a mount rescan needs a signed-in household admin too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   "http://127.0.0.1:$port/api/files/v1/mounts/stube:files:mount:0190aa00-0000-7000-8000-000000000001/scan" | grep -q '^401$'
@@ -312,6 +330,26 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X DELETE \
 # Folder archives require a signed-in reader before any ZIP bytes are streamed.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/archive" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# A file's preview requires a signed-in member before anything is read or queued.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/files/v1/files/0190aa00-0000-7000-8000-000000000001/thumbnail" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Pairing lists and transfer checks both require authentication.
+for suffix in "" "/0190aa00-0000-7000-8000-000000000002"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings$suffix" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# Only a signed-in user can report a Mac pairing.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'content-type: application/json' -d '{"kind":"check"}' \
+  "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/contact" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# A stop request requires authentication even with a valid key.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  -H 'idempotency-key: "verify-stop"' \
+  "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/stop" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # Copying a node requires an authenticated household principal.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
@@ -342,6 +380,8 @@ if grep -qF "$password" "$work/server.log"; then echo "database password leaked 
 echo "verify: ok"
 ```
 
+For Contacts changes, run `cargo test -p stube --test contacts` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
+
 ## Verify Flutter iOS builds
 
 Copy `clients/` into a temporary directory before building. FVM selects the Flutter version in `.fvmrc`. The lanes use Flutter's `--no-codesign` option to build unsigned `.app` products without creating or uploading IPAs.
@@ -371,6 +411,18 @@ These are the Apple Developer account owner's, and no lane makes them. Until the
 1. Register App ID `dev.stube.photos.share` and App Group `group.dev.stube.photos`; enable the group on `dev.stube.photos.share` and on `dev.stube.photos`.
 2. Add only the missing `match` profile for `dev.stube.photos.share` and refresh the app's; never `match nuke` (rule from `ios-fastlane-builds`).
 3. The signed Photos lane takes two bundle ids and its entitlement check covers `PlugIns/*.appex` (task 6.1); it is the change that makes a signed build carry the extension.
+
+## Verify the Mac's remote stop
+
+`scripts/live-server.py` starts a throwaway server with one synthetic member, runs one command against it and removes everything. This test runs Hub's folder check and stop code against it. The native channel and the keystore are fakes and no screen is shown. It is skipped without the server, so CI does not run it.
+
+```bash
+cargo build -p stube
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/apps/general && python3 ../../../scripts/live-server.py "$server" -- flutter test test/mac_stop_live_test.dart)
+```
+
+A `STUBE_MODULES__*` variable reaches the server, for a host without `vips` or the photo sandbox.
 
 ## Keep this current
 

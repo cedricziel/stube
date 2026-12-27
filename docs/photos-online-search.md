@@ -6,7 +6,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Find a photo and a document together on the web
 
-Open **Launcher** with **Ctrl+K** or **Command+K**. Type at least two characters. For example, try a place name that appears in a photo description and a travel itinerary. Up to eight matches appear under **Results**. Use the arrow keys and **Enter**, or select a result to open it in its app.
+Open **Launcher** with **Ctrl+K** or **Command+K**. Type at least two characters. For example, try a place name that appears in a photo description and a travel itinerary. Up to eight matches appear under **Results**. An album whose name or description matches appears first, under **Albums**, and one press of **Enter** opens it. Use the arrow keys and **Enter**, or select a result to open it in its app.
 
 Open Launcher again and repeat the search to see changes to your access. A revoked share disappears from fresh results, and the server checks access again when you open a match.
 
@@ -18,9 +18,12 @@ Search matches words in what the server already knows about a photo or video:
 - the file name, and the words in it: `IMG_0001.jpg` is found by `IMG` and `0001`
 - the camera make, camera model and lens
 - the month and year it was taken, in English words: a photo from July 2026 is found by `July` and `2026`
+- the city, region and country of the place the photo shows, in German and in English: a photo taken in Munich is found by `München`, `Munich`, `Bayern`, `Bavaria`, `Deutschland` and `Germany`. The server finds the place from the photo's coordinates with place names built into it; no coordinate leaves your server. The names come from [GeoNames](https://www.geonames.org/) (see [third-party notices](third-party-notices.md)). A photo gets its place when it is added or when its location changes, and photos already in the library are filled in by themselves in the hours after an update.
 - the word `video`, for videos
 
-Search does not look at people or faces, place names, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no counts and no "similar photos": it is a plain word search.
+Albums are found by their own title and description, as results of their own that open the album, not as photos. The server checks again on every search that you may view the album: an album shared with you is found, and one that was shared and then ended no longer is. A photo is not found by the name of the album it is in. On the phone, up to three matching albums show above the photos as rows with a cover, the number of items and, for an album someone shared with you, who shared it; "Show all albums" lists the rest in place, and a tap opens the album, with Back returning to your results. A cover you may not see shows the photo icon instead.
+
+Search does not look at people or faces, folders or file paths, or coordinates. A word that appears only in one of those finds nothing. It has no filters, no count of matching photos and no "similar photos": it is a plain word search.
 
 ## Whose photos it finds
 
@@ -36,11 +39,11 @@ The screen never shows how many photos matched, how many were left out, or wheth
 
 ## Search from the Library
 
-Open the Library and tap **Search** in the bar at the top. With a keyboard, press **Ctrl+F** or **Command+F** to open Search ready for typing. The action appears only after the Library loaded and the server confirmed that it supports photo search; if the server stops supporting it, the action goes away.
+Open the Library and tap **Search** in the bar at the bottom (on a wide screen, the rail at the side). With a keyboard, press **Ctrl+F** or **Command+F** to open Search ready for typing. The action appears only after the Library loaded and the server confirmed that it supports photo search; if the server stops supporting it, the action goes away.
 
-![The idle search screen on a 390 dp wide screen: the Search title with a Back button, the Search photos field and the message Search your photos, Type a word and press Enter. A real-widget render with synthetic data.](images/photos-online-search/search-idle.png)
+![The idle search screen on a 390 dp wide screen: the Search title with a Back button, the Search photos field and the message Search your photos, Type a word to search. A real-widget render with synthetic data.](images/photos-online-search/search-idle.png)
 
-Type a word and press Enter (the search key on the keyboard). From the results, press **Ctrl+F** or **Command+F** to select the current search text. The results stay in place until you submit a new search. Nothing is sent while you type, and an empty or blank entry sends nothing and leaves the screen as it was.
+Type a word. When you pause for a moment (a fifth of a second) with at least two characters, the search runs, and each pause with new text replaces the search before it; a search that is replaced stops on the network. Pressing Enter (the search key on the keyboard) searches at once and closes the keyboard. Unchanged text sends nothing. While the next answer loads, the previous results stay under a thin progress bar. When the field is cleared or has fewer than two characters, the results go at once and nothing is sent. If the server asks you to wait, typing stays quiet: the results stay and the latest text is searched after the wait; Enter shows the wait. A screen reader hears the new heading, for example "Results for sunset", once the results settle, not for every letter, and never a number. From the results, press **Ctrl+F** or **Command+F** to select the current search text. An empty or blank entry sends nothing and leaves the screen as it was. With two letters the server finds whole words only; the empty message then suggests a whole word or at least three letters. Words you type on the way are not kept anywhere.
 
 Results show as thumbnails in a grid under **Results for "your word"**. On a 390 dp wide screen the grid has three square columns with a 4 dp margin and gap; on a 320 dp wide, short screen it still has three, smaller ones:
 
@@ -67,8 +70,8 @@ Tap a photo to open its preview. Double-tap a detail or choose **Zoom in** to ma
 Each state below is a live region, so a screen reader announces it when it appears. Focus does not move on every announcement. These are the places where the screen moves it:
 
 - When **Can't check whether search is available** appears, and when the screen turns to one of the explanations (Photos turned off, or search not available on this server), focus goes to that heading.
-- While search is being checked, or a search is loading, focus goes to **Checking search** or the loading message if it was on the part of the screen that just went away, such as the disabled field. Typing a word and pressing Enter leaves focus in the field.
-- When **Retry** brings search back, focus goes to the search field. The word is not sent: nothing runs until you press Enter.
+- While search is being checked, or a search is loading, focus goes to **Checking search** or the loading message if it was on the part of the screen that just went away, such as the disabled field. Typing a word, or pressing Enter, leaves focus in the field.
+- When **Retry** brings search back, focus goes to the search field. The word is not sent: nothing runs until you press Enter or change the word.
 - When you tap **Start a new search** (after a page link the server no longer accepts), the old word is selected and focus goes to the field.
 - After the app returns to the foreground and the same word runs again, focus goes to the results heading if results come back. If the check cannot confirm search, or search turns out to be off, that heading takes focus as described above instead. If the word finds nothing or the search fails, focus stays where it was.
 - When you leave a preview with **Back** or **Escape**, focus goes to the tile you opened, or to the results heading if that photo is gone.
@@ -141,7 +144,7 @@ Nothing in this change triggers a reindex, and the app cannot tell whether step 
 
 ## Reproduce the captures
 
-The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the repository root, on a Mac with the system Arial:
+The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the repository root:
 
 ```sh
 cd clients/apps/photos
@@ -153,6 +156,6 @@ for state in idle results no-matches denied preview cannot-confirm turned-off no
 done
 ```
 
-The loop writes 27 PNGs into `/tmp/photos-search-captures`: every state at 390 by 844 and at 320 by 480 in the Day theme, and at 390 by 844 in the Evening theme. `TZ=UTC` makes the held time in the cannot-confirm capture read the same on every machine. Run the loop from `clients/apps/photos`, not from `clients/`: the screens use the app's own assets. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file; text widths differ slightly between fonts, so your render will not match the committed pixels there.
+The loop writes 27 PNGs into `/tmp/photos-search-captures`: every state at 390 by 844 and at 320 by 480 in the Day theme, and at 390 by 844 in the Evening theme. `TZ=UTC` makes the held time in the cannot-confirm capture read the same on every machine. Run the loop from `clients/apps/photos`, not from `clients/`: the screens use the app's own assets. A render draws text with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial, so your render will not match their pixels.
 
 `clients/apps/photos/test/photos_search_capture_test.dart` renders the same states in every normal test run. It checks the three-column grid at 390 dp and at 320 dp, the reachable Back button, that no control is inactive and every disabled field says why, that every string, id, word and request is synthetic, and that no permission or plugin call is made.

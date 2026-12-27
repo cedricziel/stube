@@ -20,6 +20,86 @@ A backup set SHALL be a directory `<backups>/<kind>/<UTC timestamp>-<version>/` 
 - **WHEN** a backup fails, for instance on a full destination
 - **THEN** the run removes the set directory it made and no other
 
+### Requirement: A full destination is named
+
+When a backup fails for lack of room, the command SHALL say that the destination is full and what to do, SHALL remove no earlier set and SHALL leave an empty `.stube-backup-full` file in the destination until an attempt ends otherwise. A failure whose cause is not certain SHALL keep its general message.
+
+#### Scenario: No space left
+
+- **WHEN** a write fails for lack of space, or `pg_dump` fails and under 64 KiB is free
+- **THEN** the message says the destination is full and to free space or choose another
+
+#### Scenario: Another failure
+
+- **WHEN** `pg_dump` fails while the destination has room
+- **THEN** no full mark is made
+
+### Requirement: An instance admin sees how old the last good backup is
+
+`stube backup` SHALL record each attempt when the database accepts the write. `GET /api/v1/system/backup` and MCP `core_backup_status` SHALL return the last attempt, its outcome and the last success only to a current instance admin without an admin sign-in. REST SHALL require a live web or Hub session. MCP SHALL require a separately approved Hub grant. The server SHALL have no access to the destination and SHALL claim nothing about whether a set still exists. A restore SHALL clear the record.
+
+#### Scenario: A full destination after a good backup
+
+- **WHEN** an attempt finds no room
+- **THEN** the admin sees the cause and the age of the last good backup
+
+#### Scenario: A public client ID alone is insufficient
+
+- **WHEN** an instance admin uses a desktop private-use callback or a web handoff from that session
+- **THEN** REST and MCP refuse with 403 `urn:stube:problem:forbidden` because an app grant must originate at Hub’s claimed HTTPS callback
+
+#### Scenario: Another credential
+
+- **WHEN** a household owner or member, a share link, a connected app or a token of the admin that is not their first-party web or app session asks
+- **THEN** the answer is 403 `urn:stube:problem:forbidden`, or 401 for a wrong audience
+
+#### Scenario: An administrator repeats a status read
+
+- **WHEN** an instance admin reads through Hub and web REST sessions and an approved Hub MCP grant and repeats the request without a change in status
+- **THEN** each returns the same recorded times, outcome and alert
+- **AND** after removal as instance admin both refuse with `urn:stube:problem:forbidden` (403) even with the original session
+
+#### Scenario: A manual archive is unreadable
+
+- **WHEN** a manual dump exits successfully but its archive cannot be listed
+- **THEN** the command fails without publishing a complete manifest or advancing the last success
+- **AND** the recorded outcome is `failed` when the database is available
+
+#### Scenario: Recording fails
+
+- **WHEN** the outcome cannot be recorded
+- **THEN** the run keeps its original result and the log warns that the server cannot show it
+- **AND** the command does not replay the outcome later, which could overwrite a newer success
+
+### Requirement: An instance admin is told when backups stop
+
+The answer SHALL name the first applicable alert. Use `stopped` when the last success is older than eight days, `full` for a full destination, and `failing` for failure with no success in 48 hours or ever. Otherwise return no alert. The web shell SHALL show it on every page to instance admins, who can dismiss it for a day or open backups without managing the household.
+
+#### Scenario: One failed attempt
+
+- **WHEN** an attempt fails a day after a good backup
+- **THEN** there is no alert
+
+#### Scenario: The service stops
+
+- **WHEN** the last success is nine days old
+- **THEN** the alert is `stopped`, whatever the last outcome, and the report still names that outcome
+
+#### Scenario: An install without backups
+
+- **WHEN** no attempt was ever recorded
+- **THEN** nothing is shown
+
+#### Scenario: A closed notice
+
+- **WHEN** the admin closed it and the problem lasts a day longer
+- **THEN** it shows again, and it goes after a good backup
+
+#### Scenario: Another alert
+
+- **WHEN** the admin closed `failing` and the destination then becomes full
+- **THEN** the `full` notice shows at once
+
 ### Requirement: A damaged set is named
 
 When a set or a restore does not match what the manifest records, the command SHALL exit 3 and name the file or table that differs.
@@ -97,7 +177,7 @@ With `--with-blobs` (or `[backup] with_blobs = true`), `stube backup create` SHA
 
 ### Requirement: Backup sets are private to the process user
 
-The `backups` directory, every set directory and every file in a set SHALL be created with modes `0700` and `0600` and owned by the process user, because a set holds every household's data. Neither the server nor any REST or MCP endpoint SHALL start, trigger, download or delete a backup. The admin status endpoint reads manifests only.
+The `backups` directory, every set directory and every file in a set SHALL be created with modes `0700` and `0600` and owned by the process user, because a set holds every household's data. Neither the server nor any REST or MCP endpoint SHALL start, trigger, download or delete a backup. The admin status endpoint reads only the database report.
 
 #### Scenario: Modes
 
@@ -130,8 +210,14 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 #### Scenario: Failure is visible
 
-- **WHEN** the dump fails because the database is down
-- **THEN** the scheduler logs the error, retries later, and `GET /api/v1/admin/system` shows the last scheduled backup with its age
+- **WHEN** the destination is unavailable and the database is reachable
+- **THEN** the scheduler logs the error, retries later, and `GET /api/v1/system/backup` shows that the attempt failed and when the last good backup ended
+
+#### Scenario: The database is unavailable throughout the attempt
+
+- **WHEN** the scheduler cannot connect to make the dump or record the failure
+- **THEN** it logs both failures and retries later
+- **AND** after database recovery the report retains the last recorded attempt until another attempt can be recorded
 
 ### Requirement: Backups can be verified, shallowly and deeply
 
@@ -366,3 +452,13 @@ to reconnect and retry without creating an alternate local directory.
 
 - **WHEN** the administrator remounts the destination and restarts the backup service
 - **THEN** a due backup runs, and the log identifies the verified set
+
+### Requirement: Read recovery guidance without leaving Stube
+
+Web Admin and Hub Settings SHALL show a current instance admin the last success, full destination, failure, stopped schedule or absent record and offer a fresh read. They SHALL distinguish a recorded success from a verified copy and describe offline recovery without requesting a key or running host commands.
+
+#### Scenario: Check again after a repair
+
+- **WHEN** an instance admin refreshes in either client after reconnecting storage
+- **THEN** the panel uses the new report and offers the steps for checking a trusted set on an empty replacement
+- **AND** a refusal clears the previous report and guidance, including the web shell notice. Both guides warn about restored credentials and require keeping the replacement offline after any failure

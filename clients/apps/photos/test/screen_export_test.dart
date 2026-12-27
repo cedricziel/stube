@@ -17,11 +17,14 @@ import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/src/album_cover_header.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/bundled_font.dart';
+import 'support/edit_album.dart';
 import 'support/library_capture_fixture.dart';
 import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
@@ -32,6 +35,8 @@ final _screens = {
   'connected-sign-in',
   'albums',
   'album-contents',
+  'album-selection',
+  'album-share-several',
   'album-still-preview',
   'albums-empty',
   'shared-albums',
@@ -69,10 +74,6 @@ final _textScale = double.parse(
   const String.fromEnvironment('PHOTOS_SCREEN_TEXT', defaultValue: '1'),
 );
 const _pixelRatio = 3.0;
-const _fontFamily = 'Atkinson Hyperlegible Next';
-final _fontPath =
-    Platform.environment['PHOTOS_SCREEN_EXPORT_FONT'] ??
-    '/System/Library/Fonts/Supplemental/Arial.ttf';
 const _syntheticThumbnailColors = {
   '00000000-0000-7000-8000-000000000001': 0xffb5122f,
   '00000000-0000-7000-8000-000000000002': 0xff99c62c,
@@ -88,12 +89,7 @@ void main() {
   setUp(() async {
     phone = await Phone.create();
     locks = await Directory.systemTemp.createTemp('photos-screen-locks');
-    final font = await File(_fontPath).readAsBytes();
-    for (final family in [_fontFamily, 'Roboto']) {
-      await (FontLoader(
-        family,
-      )..addFont(Future.value(ByteData.sublistView(font)))).load();
-    }
+    await loadBundledFont();
     final flutterRoot = Platform.environment['FLUTTER_ROOT'];
     if (flutterRoot == null) {
       fail('Run this exporter through flutter so FLUTTER_ROOT is set.');
@@ -285,6 +281,8 @@ void main() {
     } else if (screen == 'albums' ||
         screen.startsWith('albums-tab') ||
         screen == 'album-contents' ||
+        screen == 'album-selection' ||
+        screen == 'album-share-several' ||
         screen == 'album-new' ||
         screen == 'album-edit' ||
         screen == 'album-still-preview' ||
@@ -330,6 +328,8 @@ void main() {
                   copies:
                       screen == 'album-save' ||
                           screen == 'album-still-preview' ||
+                          screen == 'album-selection' ||
+                          screen == 'album-share-several' ||
                           screen == 'shared-album-photo'
                       ? PhotosSendCopyService(
                           sharer: FakeSharer(),
@@ -449,10 +449,7 @@ void main() {
       case 'shared-album-photo':
         await tester.pump();
         await settle(tester);
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .onSelectionChanged!
-            .call({true});
+        await tester.tap(find.text('Shared with me'));
         await tester.pump();
         await settle(tester);
         expect(find.text('Shared by Sam · 3 items'), findsNWidgets(2));
@@ -480,23 +477,38 @@ void main() {
       case 'album-new':
       case 'album-edit':
         await tester.pump();
-        await tester.tap(
-          screen == 'album-new'
-              ? find.text('New album')
-              : find.byTooltip('Edit album Family'),
-        );
-        await tester.pump();
-        await settle(tester);
+        if (screen == 'album-new') {
+          final named = find.text('New album');
+          await tester.tap(
+            named.evaluate().isEmpty ? find.byTooltip('New album') : named,
+          );
+          await tester.pump();
+          await settle(tester);
+        } else {
+          await openAlbumEditor(tester, 'Family', () async {
+            await tester.pump();
+            await settle(tester);
+          });
+        }
         expect(find.byType(StubePageBar), findsOneWidget);
         break;
       case 'album-share':
       case 'album-contents':
+      case 'album-selection':
+      case 'album-share-several':
       case 'album-still-preview':
       case 'album-save':
         await tester.pump();
         await settle(tester);
         tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Family'))
+            .widget<InkWell>(
+              find
+                  .ancestor(
+                    of: find.text('Family'),
+                    matching: find.byType(InkWell),
+                  )
+                  .first,
+            )
             .onTap!
             .call();
         await tester.pump();
@@ -540,6 +552,32 @@ void main() {
           expect(find.text('Sam'), findsOneWidget);
           expect(find.text('Robin'), findsOneWidget);
           expect(find.textContaining('Can view'), findsWidgets);
+        }
+        if (screen == 'album-selection' || screen == 'album-share-several') {
+          // Called directly: the capture has no asset for the tap ripple.
+          tester
+              .widget<AlbumCoverHeader>(find.byType(AlbumCoverHeader))
+              .menu
+              .singleWhere((action) => action.label == 'Select photos')
+              .onPressed!
+              .call();
+          await settle(tester);
+          final grid = tester.widget<StubeMediaGrid>(
+            find.byType(StubeMediaGrid),
+          );
+          for (final item in grid.sections.single.items.take(2)) {
+            grid.onTap!(item);
+          }
+          await settle(tester);
+          expect(find.text('2 selected'), findsOneWidget);
+        }
+        if (screen == 'album-share-several') {
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Share'))
+              .onPressed!
+              .call();
+          await settle(tester);
+          expect(find.text('Choose where to send'), findsOneWidget);
         }
         if (screen == 'album-still-preview' || screen == 'album-save') {
           await _openFirstPhoto(tester);
@@ -607,6 +645,7 @@ Widget _restoredBackup() => MaterialApp(
 bool _onTab(String screen) => const [
   'albums-tab',
   'album-contents',
+  'album-selection',
   'album-new',
   'album-edit',
   'album-still-preview',

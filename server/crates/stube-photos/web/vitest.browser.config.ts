@@ -7,6 +7,7 @@ export default defineProject({
   test: {
     name: "photos-browser",
     include: ["tests/browser/**/*.test.ts"],
+    setupFiles: ["tests/warm-album-page.ts"],
     browser: {
       enabled: true,
       headless: true,

@@ -9,6 +9,21 @@
   let creating = $state(false);
   let codes: readonly string[] | null = $state(null);
   let failure: string | null = $state(null);
+  let none = $state(false);
+
+  $effect(() => {
+    call<{ unused: boolean }>(ctx.api, "GET", "/me/recovery-codes", {
+      signal: ctx.signal,
+    }).then(
+      ({ data }) => {
+        none = !data.unused;
+      },
+      // A reminder only: without an answer the section stays as it is.
+      () => {
+        none = false;
+      },
+    );
+  });
 
   async function create(): Promise<void> {
     if (creating) return;
@@ -22,6 +37,7 @@
         { signal: ctx.signal },
       );
       codes = data.codes;
+      none = false;
     } catch (error) {
       failure = explain(error);
     } finally {
@@ -66,13 +82,22 @@
       Recovery codes sign you in when you have no passkey or authenticator at
       hand.
     </p>
+    {#if none}
+      <p>
+        You have no recovery codes. Without them, a lost passkey or
+        authenticator can leave you locked out.
+      </p>
+    {/if}
     <div>
       <Button
         onclick={() => {
-          confirming = true;
+          // Without a working code there is nothing to warn about.
+          if (none) void create();
+          else confirming = true;
         }}
+        loading={creating && !confirming}
       >
-        Create new recovery codes
+        {none ? "Create recovery codes" : "Create new recovery codes"}
       </Button>
     </div>
   {/if}

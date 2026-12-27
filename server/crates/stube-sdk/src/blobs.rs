@@ -255,6 +255,26 @@ pub enum Grant<'a> {
     Receipt(&'a PutReceipt),
 }
 
+/// What a household's storage holds for a caller and can still take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StorageSpace {
+    /// The bytes the caller's account holds.
+    pub used: u64,
+    /// The bytes that can still be written: what the disk has free after the reserve,
+    /// or what is left of a quota where that is less. A caller who does not manage the
+    /// household is told the disk in whole GiB and only their own account's quota.
+    pub available: u64,
+}
+
+impl StorageSpace {
+    /// `used` bytes held and `available` bytes left.
+    #[must_use]
+    pub const fn new(used: u64, available: u64) -> Self {
+        Self { used, available }
+    }
+}
+
 /// The quota a write would exceed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -368,6 +388,20 @@ pub trait Blobs: Send + Sync {
     /// upload off a connection itself ends it then.
     fn upload_expiry(&self) -> std::time::Duration {
         std::time::Duration::from_secs(24 * 60 * 60)
+    }
+
+    /// The storage used and left in `scope`'s household for its principal; `None`
+    /// where the store cannot tell or nobody is acting.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    fn space<'a>(
+        &'a self,
+        scope: &'a TxScope,
+    ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
+        let _ = scope;
+        Box::pin(async { Ok(None) })
     }
 
     /// Stores `body` in `scope`'s household through the same staged, hashed commit as

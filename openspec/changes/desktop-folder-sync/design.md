@@ -20,3 +20,21 @@ Prove that a person can finish editing one existing document on a train and see 
 ## Risks / Trade-offs
 
 Offline copies remain on a lost or shared computer after revocation. Tell the member before pairing and on disconnect. An interrupted or full disk can leave the journal behind the files. Reconcile from verified contents and pause on uncertainty. Removing the client leaves ordinary documents on both sides.
+
+## Linux window
+
+Reuse the pilot's system browser PKCE login, in-memory credentials, private journal and exclusive lock. The callback returns to the same setup task. Only the server origin, subject and household that own a journal can resume it. Send results to the active window or terminal. Keep all folder choices, consent, checks and disconnect in the app. No new API, MCP tool or schema. Remote monitoring remains separate work.
+
+On disconnect, save immutable pending upload bytes, including new documents, in separate private Unsent directories before removing the journal. If any save fails, leave the journal in place. Do not retry transfers after a failed disconnect without a new member action.
+
+For the window, create a new private child directly inside the Linux home by recording the identity of a new private staging directory and publishing it with RENAME_NOREPLACE on a pinned parent. Keep the staging area and journal separate in the existing private directory. Record the new directory's device and inode in the journal and reject changed identity or widened permissions on subsequent checks. Old terminal journals continue to use their existing paths. No arbitrary tree is imported.
+
+Compare the paired directory's identity on the same descriptor walk used for each local operation. A path check before staging cannot protect a later install. The uploader already handles expired resumable sessions internally. If it returns uploadGone, including a hidden presence check, stop the pass instead of proceeding to other documents.
+
+The Linux window asks separately before enabling the pilot's existing two-way creation mode. Suspend automatic checks during that choice and resume with a fresh listing. A remote action cannot expand the pairing.
+
+## Mac Hub first pass (#1824)
+
+Hub uses its existing account and household session. Share Home enumeration, filename and size exclusions and BLAKE3 verification with Linux through stube_core. A member must confirm a new folder in sandbox Documents. Store one binding per server, account and household in private sandbox preferences, outside the editable folder. Check the directory identity before use. Publish without replacing a destination. Existing different bytes stay local. Stopping forgets only the binding. Finder is for opening the retained documents. No new entitlements, automatic uploads, browser handoff or background service.
+
+The existing Files report operation receives a bounded state and folder UUID only. A report failure cannot undo an offline copy. No new REST, MCP, events, database or SDK contract changes. The report remains visible via GET, files_sync_report, web and embedded Files. Upload, automatic reconciliation, remote control and physical evidence remain open under #1824.

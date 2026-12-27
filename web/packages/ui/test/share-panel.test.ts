@@ -255,6 +255,24 @@ describe("SharePanel", () => {
     });
   });
 
+  it("without_links_listed_an_unshared_album_is_only_said_to_be_unshared_at_home", async () => {
+    panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [],
+          next_cursor: null,
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    // A guest link may exist and is not listed here, so nothing says "Only you".
+    expect(
+      await screen.findByText("Not shared with anyone at home"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Only you")).toBeNull();
+  });
+
   it("people_come_before_everyone_and_one_click_never_shares_with_everyone", async () => {
     const user = userEvent.setup();
     let sent: unknown = null;
@@ -460,6 +478,28 @@ describe("SharePanel", () => {
     [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
       Promise.resolve(Response.json({ items, next_cursor: null })),
   });
+  it("only offers versioned direct member roles in member mode", async () => {
+    const versioned = { ...share, etag: '"1"' };
+    panel(
+      listing([
+        versioned,
+        { ...share, id: "legacy", subject: HEIDI },
+        { ...forAll, etag: '"2"' },
+        { ...versioned, id: "group", subject: "stube:core:group:family" },
+        { ...versioned, id: "unknown", subject: "stube:core:account:former" },
+        { ...versioned, id: "other", role: "uploader" },
+      ]),
+      { changeRoles: "members" },
+    );
+    const role = await screen.findByRole("combobox", {
+      name: "Access for Grace",
+    });
+    expect(screen.getAllByRole("combobox", { name: /Access for/ })).toEqual([
+      role,
+    ]);
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+
   /** The core's shares: a post for the same subject changes the role and keeps the id. */
   function shares(...start: Record<string, unknown>[]) {
     const items = start;
@@ -763,6 +803,108 @@ describe("SharePanel", () => {
       ]);
       expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
       expect(chosen("Grace")).toContain("Can view");
+    });
+
+    it("drops queued changes when an older reload denies access", async () => {
+      const user = userEvent.setup();
+      const onchange = vi.fn();
+      const grace = { ...share, etag: '"1"' };
+      const heidi = {
+        ...grace,
+        subject: HEIDI,
+        id: share.id.replace(/71$/, "72"),
+      };
+      let deny!: (response: Response) => void;
+      let fail!: (error: Error) => void;
+      const reload = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ items: [grace, heidi], next_cursor: null }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              deny = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((_, reject) => {
+              fail = reject;
+            }),
+        );
+      const ctx = panel(
+        {
+          [`GET /api/v1/shares?object=${object}&limit=200`]: reload,
+          ...Object.fromEntries(
+            [grace, heidi].map((item) => [
+              `PATCH /api/v1/shares/${item.id}`,
+              () => Response.json({ ...item, role: "viewer", etag: '"2"' }),
+            ]),
+          ),
+        },
+        { changeRoles: "members", onchange },
+      );
+
+      await choose(user, "Grace", "Can view");
+      await choose(user, "Grace", "Can edit");
+      await choose(user, "Heidi", "Can view");
+      await waitFor(() => {
+        expect(reload).toHaveBeenCalledTimes(3);
+      });
+      deny(
+        Response.json(
+          {
+            type: "urn:stube:problem:forbidden",
+            title: "Not allowed",
+            status: 403,
+          },
+          {
+            status: 403,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      );
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledOnce();
+      });
+      fail(new TypeError("Offline"));
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledTimes(2);
+      });
+      expect(
+        ctx.calls.api.filter((call) => call.startsWith("PATCH")),
+      ).toHaveLength(2);
+      expect(screen.getByText(/Only people who can share/)).toBeTruthy();
+    });
+
+    it("never re-grants a queued member edit if the response loses its version", async () => {
+      const user = userEvent.setup();
+      const onchange = vi.fn();
+      const items = [{ ...share, etag: '"1"' }];
+      let finish!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      const ctx = panel(
+        {
+          ...listing(items),
+          [`PATCH /api/v1/shares/${share.id}`]: () => pending,
+        },
+        { changeRoles: "members", onchange },
+      );
+
+      await choose(user, "Grace", "Can view");
+      await choose(user, "Grace", "Can edit");
+      items.length = 0;
+      finish(Response.json({ ...share, role: "viewer" }));
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledOnce();
+      });
+      expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
+      expect(
+        screen.queryByRole("combobox", { name: "Access for Grace" }),
+      ).toBeNull();
     });
 
     it("a_second_choice_follows_the_first_with_its_new_version", async () => {

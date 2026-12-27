@@ -14,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_session.dart';
+import 'support/vertical_scrollable.dart';
 
 const _april = '2026-04';
 const _forbidden = 'urn:stube:problem:forbidden';
@@ -99,7 +100,7 @@ class _Rig {
   Finder get scrollable => find
       .descendant(
         of: find.byType(CustomScrollView, skipOffstage: false),
-        matching: find.byType(Scrollable),
+        matching: verticalScrollable,
         skipOffstage: false,
       )
       .first;
@@ -347,7 +348,8 @@ class _Rig {
   Future<void> openStill(int n) async {
     final rect = tester.getRect(tile(n));
     final inView =
-        viewport.contains(rect.topLeft) && viewport.contains(rect.bottomRight);
+        viewport.contains(rect.topLeft) &&
+        viewport.contains(rect.bottomRight - const Offset(1, 0));
     if (!inView) await reveal(n);
     await tester.tap(tile(n));
     final before = client.requests.length;
@@ -976,7 +978,10 @@ void main() {
       final offset = rig.pixels;
       final row = tester.getRect(rig.tile(5));
       expect(row.top, greaterThan(rig.viewport.top + 40), reason: 'mid-view');
-      expect(rig.viewport.contains(row.bottomRight), isTrue);
+      expect(
+        rig.viewport.contains(row.bottomRight - const Offset(1, 0)),
+        isTrue,
+      );
       await rig.openStill(4);
       await rig.move(PhotosLibraryStillDirection.next, 1);
       await rig.back();
@@ -1095,7 +1100,7 @@ void main() {
       await rig.openStill(4);
       await rig.move(PhotosLibraryStillDirection.next, 40);
       rig.holdThumbnails = true;
-      (unauthenticated ? rig.unauthorized : rig.retryLater).add(_local(44));
+      (unauthenticated ? rig.unauthorized : rig.retryLater).add(_local(38));
       await rig.back();
       await tester.pump(const Duration(milliseconds: 100));
       final eligible = [
@@ -1107,7 +1112,7 @@ void main() {
       ];
       expect(rig.peakHeld, lessThanOrEqualTo(6), reason: 'six in flight');
       final signIn = find.text('Sign in again to view your library.');
-      final target = _local(44);
+      final target = _local(38);
       bool happened(String event) => rig.events.contains(event);
       // Releasing the held answers one at a time lets the queue reach the
       // tile that is answered with a 401.
@@ -1185,14 +1190,14 @@ void main() {
       expect(rig.fetched.toSet(), hasLength(rig.fetched.length));
 
       final retry = find.widgetWithText(FilledButton, 'Retry');
-      int tries() => rig.fetched.where((id) => id == _local(44)).length;
+      int tries() => rig.fetched.where((id) => id == _local(38)).length;
       expect(retry, findsOneWidget, reason: 'the throttled tile only');
       expect(tester.widget<FilledButton>(retry).onPressed, isNull);
       final t0 = rig.retryDeliveredAt!;
       final grid = tester.widget<PhotosLibraryTimelineThumbnails>(
         find.byType(PhotosLibraryTimelineThumbnails, skipOffstage: false),
       );
-      final throttled = PhotosTimelineBucketItem.fromJson(_item(44));
+      final throttled = PhotosTimelineBucketItem.fromJson(_item(38));
       final failure = rig.thumbnails.single.failureFor(
         throttled,
         scope: grid.scopeOf!(throttled),
@@ -1232,7 +1237,7 @@ void main() {
       expect(retry, findsNothing);
       expect(
         find.descendant(
-          of: rig.tile(44),
+          of: rig.tile(38),
           matching: find.byType(Image),
           skipOffstage: false,
         ),
@@ -1514,7 +1519,9 @@ void main() {
       position.jumpTo(position.pixels - (room - 2));
       await settle(tester, done: () => true);
       expect(
-        rig.viewport.contains(tester.getRect(rig.tile(29)).bottomRight),
+        rig.viewport.contains(
+          tester.getRect(rig.tile(29)).bottomRight - const Offset(1, 0),
+        ),
         isTrue,
       );
       if (rig.tile(30).evaluate().isNotEmpty) {

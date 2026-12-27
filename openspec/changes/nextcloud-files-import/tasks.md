@@ -20,3 +20,18 @@
 - [x] 3.1 Start with `resume_against_running_files`, `resume_after_disconnect_or_full_quota` and `lost_create_reply_reuses_key`. Keep progress locally and resume without duplicates, including a restart halfway through a file.
 - [x] 3.2 Start with `revoked_access_stops_resume` and `switching_households_hides_receipt`. Recheck both accounts, guard saved progress and offer a way to forget it. Document a trial and its limits using synthetic files.
 - [x] 3.3 Run focused client and Files checks, the `verify` skill and all applicable required CI checks on the PR.
+
+## 4. Preview a synced folder in Files web
+
+- [x] 4.1 Start with `previews a synced folder locally`, `refuses partial root listings` and `stops before the next read`. Open the preview from Upload and account for gaps without writing.
+- [ ] 4.2 Run focused Files tests, make web-check, strict spec validation, the verify skill and applicable required CI checks.
+
+## 5. Finish the graphical trial
+
+- [x] 5.1 Start with `confirms private copy`, `stops after sharing` and `retries a lost reply`. Confirm a fresh Home destination, use guarded writes and reconcile all local entries in the open dialog.
+- [ ] 5.1a Run focused tests, verify and required CI for the private copy.
+- [x] 5.1b Start with `resumes after browser restart` and `another account cannot resume`. Restore private progress only after the same account reselects and confirms the source.
+- [ ] 5.1c Run focused checks, verify and required CI for restart recovery.
+- [x] 5.2 Start with `previews in app`, `unsafe archive sends nothing` and `revocation stops transfer`. Read one local ZIP through the existing verified Files picker, reuse private copy and recovery, and document the outstanding device trial.
+- [x] 5.2a Start with `test_starts_read_only_with_cap_drop_all` and `test_runs_as_arbitrary_non_root_user_on_owned_volumes`. Keep the complete Files bundle including OCR and ZIP within the server’s 8 MiB limit and exercise a compressed archive in the built host.
+- [ ] 5.3 Run focused checks, the verify skill and all applicable required CI checks. Document local device proof and outstanding limits.

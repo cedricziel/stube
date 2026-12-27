@@ -233,10 +233,10 @@ export class RetryKey {
 
 /**
  * `POST /api/v1/exports` and `GET /api/v1/exports/{id}`: the statuses of core-foundation's
- * `core.exports`; `download_url` on a complete export is assumed.
+ * `core.exports`. `download` is the archive's URL, present once the export is complete.
  */
 export interface Export {
   readonly id: string;
   readonly status: "pending" | "running" | "complete" | "failed";
-  readonly download_url?: string;
+  readonly download?: string;
 }

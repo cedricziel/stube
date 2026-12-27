@@ -15,6 +15,7 @@ use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::Activity;
+use stube_sdk::Thumbnails;
 use stube_sdk::authz::Authz;
 use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
@@ -315,6 +316,15 @@ pub(crate) fn module_ctx(
                 .for_module(manifest.id, Arc::clone(&services.authz)),
         ),
     )
+    // Registered only when the manifest declares `thumbnails`; bound to this module.
+    .service::<dyn Thumbnails>(
+        Capability::Thumbnails,
+        Arc::new(stube_thumbnails::ModuleThumbnails::new(
+            services.blobs.clone(),
+            manifest.id,
+            Arc::clone(&services.authz),
+        )),
+    )
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(Capability::Mcp, Arc::new(()))
     // Registered only when the manifest declares `events`.
@@ -423,6 +433,7 @@ mod tests {
                 &stube_identity::api::ApiHandle::default(),
                 &stube_web::manifest::ManifestHandle::default(),
                 &stube_blobs::api::BlobsApiHandle::default(),
+                &stube_thumbnails::ThumbnailsHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &crate::household_jobs::InstanceApiHandle::default(),
                 &crate::module_purge::ApiHandle::default(),
@@ -446,6 +457,7 @@ mod tests {
             Capability::Jobs,
             Capability::Mcp,
             Capability::Search,
+            Capability::Scratch,
         ] {
             registry.provide(capability);
         }

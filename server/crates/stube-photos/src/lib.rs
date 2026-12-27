@@ -6,7 +6,9 @@ mod album_delete;
 mod album_edit;
 mod album_items;
 mod album_listing;
+mod album_search;
 mod album_viewer;
+mod album_visits;
 mod albums;
 mod albums_mcp;
 mod albums_rest;
@@ -16,7 +18,12 @@ pub mod config;
 mod copies;
 mod curation;
 mod derive;
+mod download_address;
+mod download_stream;
+mod downloads;
 mod extract;
+mod geocode;
+mod handoff;
 mod handover;
 pub mod http;
 mod identify;
@@ -35,6 +42,8 @@ mod pairing_apply;
 mod pairing_job;
 mod pairing_plan;
 mod pairing_sweep;
+mod phone_backups;
+mod place;
 mod resolver;
 mod search;
 mod sidecar;
@@ -43,6 +52,7 @@ mod summaries;
 pub mod surface;
 #[cfg(test)]
 mod test_support;
+mod thumbnails;
 pub mod timeline;
 
 use std::sync::{Arc, OnceLock};
@@ -58,7 +68,7 @@ pub use manifest::MODULE_ID;
 
 /// The Photos module.
 #[derive(Debug, Default, Clone)]
-pub struct Photos(Arc<OnceLock<ModuleCtx>>);
+pub struct Photos(Arc<OnceLock<ModuleCtx>>, handoff::Store);
 
 impl Module for Photos {
     fn manifest(&self) -> Manifest {
@@ -73,20 +83,30 @@ impl Module for Photos {
             contributions.add(route);
         }
         albums::contribute(contributions);
+        for route in handoff::routes(&self.1) {
+            contributions.add(route);
+        }
+        for tool in handoff::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
         ingest::contribute(contributions, self.0.clone());
+        thumbnails::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         identify::contribute(contributions, self.0.clone());
         for tool in albums_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
         }
         contributions.add(assets::tool().map_err(|error| ModuleError(error.to_string()))?);
+        contributions.add(phone_backups::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
         pairing_sweep::contribute(contributions, self.0.clone());
+        geocode::contribute(contributions, self.0.clone());
         curation::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
         search::contribute(contributions, self.0.clone());
+        album_search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
@@ -113,6 +133,10 @@ impl Module for Photos {
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             match action {
+                "suggest_album" | "get_album_suggestion" => {
+                    self.1.call(module, ctx, action, args).await
+                }
+                "list_phone_backups" => phone_backups::call_tool(module, ctx).await,
                 "lookup" => lookup::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,
                 "create_album" | "list_albums" | "get_album" | "list_album_assets"
@@ -146,7 +170,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn photos_resolves_albums_but_no_asset() {
+    fn photos_resolves_albums_but_no_asset_and_searches_both() {
         let mut registry = Registry::default();
         for capability in manifest::manifest().capabilities {
             registry.provide(*capability);
@@ -157,9 +181,16 @@ mod tests {
         let collected = collect(&order, &test_support::unchecked_validators()).unwrap();
 
         let sources: Vec<_> = collected.contributions.get::<SearchSource>().collect();
-        assert_eq!(sources.len(), 1);
-        let summaries = sources[0].1.summaries.as_ref().unwrap();
-        assert_eq!(summaries.object_type(), "photos/asset");
+        let mut searched: Vec<_> = sources
+            .iter()
+            .map(|(_, source)| {
+                let summaries = source.summaries.as_ref().unwrap();
+                assert_eq!(summaries.object_type(), source.type_name);
+                source.type_name.as_str()
+            })
+            .collect();
+        searched.sort_unstable();
+        assert_eq!(searched, ["photos/album", "photos/asset"]);
         let resolvers = collected.contributions.get::<Box<dyn ObjectResolver>>();
         let types: Vec<_> = resolvers.map(|(_, r)| r.object_type()).collect();
         assert_eq!(types, ["photos/album"]);

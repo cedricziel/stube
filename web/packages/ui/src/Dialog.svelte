@@ -13,6 +13,7 @@
     fullscreen = false,
     fill = false,
     placement = "center",
+    variant = "plain",
   }: {
     open?: boolean;
     title: string;
@@ -33,6 +34,11 @@
     fill?: boolean;
     /** Centred, or along the bottom edge the way a phone's action sheet sits. */
     placement?: "center" | "bottom";
+    /**
+     * `panel`: wide, high on the screen and edge to edge, for content that names itself, such
+     * as a search. The title stays as the accessible name only.
+     */
+    variant?: "plain" | "panel";
   } = $props();
 
   const id = $props.id();
@@ -73,6 +79,7 @@
   class:fullscreen
   class:fill={fullscreen && fill}
   class:bottom={placement === "bottom"}
+  class:panel={variant === "panel"}
   aria-labelledby="{id}-title"
   aria-describedby={description === undefined ? undefined : `${id}-description`}
   tabindex="-1"
@@ -143,6 +150,25 @@
     border-bottom-right-radius: 0;
     border-bottom-left-radius: 0;
   }
+  .dialog.panel {
+    width: min(46rem, calc(100vw - var(--space-8)));
+    max-height: calc(100vh - var(--space-16) * 2);
+    margin-block: var(--space-16) auto;
+    padding: 0;
+  }
+  .dialog.panel.fullscreen {
+    width: 100%;
+    max-height: none;
+    margin: 0;
+  }
+  .panel > .head > .title {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .dialog::backdrop {
     background: var(--scrim);
   }
@@ -171,6 +197,7 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-2);
     margin-top: var(--space-6);

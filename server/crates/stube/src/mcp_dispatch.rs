@@ -11,6 +11,8 @@ use stube_sdk::{BoxFuture, CoreProblem, Module, Problem};
 
 /// The modules a tool call may reach, by id.
 pub(crate) struct McpDispatch {
+    source: stube_db::ModuleTxSource,
+    authz: Arc<dyn stube_sdk::authz::Authz>,
     modules: BTreeMap<&'static str, Arc<dyn Module>>,
 }
 
@@ -18,21 +20,48 @@ impl std::fmt::Debug for McpDispatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpDispatch")
             .field("modules", &self.modules.keys())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl McpDispatch {
     /// A dispatcher over `modules`.
     #[must_use]
-    pub(crate) fn new(modules: impl IntoIterator<Item = (&'static str, Arc<dyn Module>)>) -> Self {
+    pub(crate) fn new(
+        modules: impl IntoIterator<Item = (&'static str, Arc<dyn Module>)>,
+        services: &crate::ctx::SharedServices,
+    ) -> Self {
         Self {
+            source: stube_db::ModuleTxSource::core(services.db.clone()),
+            authz: Arc::clone(&services.authz),
             modules: modules.into_iter().collect(),
         }
     }
 }
 
 impl Dispatch for McpDispatch {
+    fn read_resource<'a>(
+        &'a self,
+        ctx: &'a dyn ToolCallCtx,
+        id: stube_sdk::GlobalId,
+    ) -> BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, Problem>> {
+        use stube_sdk::scope::TxSource as _;
+        Box::pin(async move {
+            let missing = || Problem::core(CoreProblem::NotFound);
+            let module = self.modules.get(id.module()).ok_or_else(missing)?;
+            let mut tx = self.source.begin(ctx.scope()).await?;
+            let allowed = self
+                .authz
+                .check(&mut tx, ctx.principal(), "view", &(&id).into())
+                .await?;
+            tx.rollback().await?;
+            if !allowed {
+                return Err(missing());
+            }
+            module.read_resource(ctx, id).await
+        })
+    }
+
     fn call<'a>(
         &'a self,
         owner: &'a str,

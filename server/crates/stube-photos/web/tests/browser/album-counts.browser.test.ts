@@ -64,9 +64,14 @@ async function openAlbums(width: number, hold: { removal?: Promise<void>; refres
   const present = [1, 2, 3];
   let count = 5;
   let lists = 0;
+  let held = false;
   const posts: string[] = [];
   ctx.api.fetch = async (target, init) => {
     const url = new URL(target, location.origin);
+    // The switch's number reads the shared list beside every visit; these tests are about the own one.
+    // The sidebar's reads, in the largest pages, are not the ones counted here.
+    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/timeline/buckets") return json({ buckets: [] });
     if (url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` && init?.method === "POST") {
       posts.push(typeof init.body === "string" ? init.body : "");
@@ -91,7 +96,11 @@ async function openAlbums(width: number, hold: { removal?: Promise<void>; refres
       });
     if (url.pathname === "/api/photos/v1/albums") {
       lists += 1;
-      if (lists === 2) await hold.refresh;
+      // Coming to the front reads the list too; the read held is the one after the removal.
+      if (posts.length > 0 && !held) {
+        held = true;
+        await hold.refresh;
+      }
       return json({
         items: [
           {

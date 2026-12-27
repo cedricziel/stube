@@ -9,7 +9,7 @@ describe("Albums screen", () => {
   it("albums_route_shows_albums", async () => {
     const app = open("/albums", { albums: () => pageOf([album(1), album(2)]) });
 
-    expect(await screen.findByRole("heading", { name: "Albums" })).not.toBeNull();
+    expect(await screen.findByRole("heading", { level: 1, name: "Albums" })).not.toBeNull();
     expect(await screen.findByText("Album 1")).not.toBeNull();
     expect(screen.getByText("Album 2")).not.toBeNull();
     expect(app.albumRequests()).toEqual(["/api/photos/v1/albums?filter=owned"]);
@@ -21,13 +21,13 @@ describe("Albums screen", () => {
     const app = open("/", { albums: () => pageOf([album(1)]) });
     await screen.findByRole("listbox", { name: "Photo timeline" });
     expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav()).getByRole("button", { name: "Albums" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav()).getByRole("button", { name: "All albums" }).getAttribute("aria-current")).toBeNull();
 
-    await fireEvent.click(within(nav()).getByRole("button", { name: "Albums" }));
+    await fireEvent.click(within(nav()).getByRole("button", { name: "All albums" }));
 
     expect(app.ctx.calls.navigate).toEqual([{ path: "/albums", replace: false }]);
     await screen.findByText("Album 1");
-    expect(within(nav()).getByRole("button", { name: "Albums" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav()).getByRole("button", { name: "All albums" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBeNull();
 
     await fireEvent.click(within(nav()).getByRole("button", { name: "Timeline" }));
@@ -49,7 +49,7 @@ describe("Albums screen", () => {
     open("/", { session: { kind: "user", role: "guest" } });
     await screen.findByRole("listbox", { name: "Photo timeline" });
 
-    expect(screen.queryByRole("navigation", { name: "Photos sections" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /albums?$/i })).toBeNull();
   });
 
   it("direct_albums_entry_for_link_session_shows_timeline", async () => {
@@ -78,7 +78,7 @@ describe("Albums screen", () => {
 
     const region = await screen.findByRole("region", { name: "Albums" });
     expect(region.getAttribute("aria-busy")).toBe("true");
-    expect(within(region).getByRole("progressbar")).not.toBeNull();
+    expect(within(region).getByRole("progressbar", { name: "Loading albums" })).not.toBeNull();
 
     release(pageOf([]));
     expect(await screen.findByText("No albums yet")).not.toBeNull();

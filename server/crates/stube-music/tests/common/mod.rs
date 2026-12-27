@@ -401,7 +401,7 @@ pub fn world_with_production_files(db: &Db, blobs: Arc<dyn stube_sdk::Blobs>) ->
 }
 
 /// The capabilities the test server provides.
-const WORLD_CAPABILITIES: [Capability; 8] = [
+const WORLD_CAPABILITIES: [Capability; 9] = [
     Capability::Db,
     Capability::Blobs,
     Capability::Authz,
@@ -410,18 +410,20 @@ const WORLD_CAPABILITIES: [Capability; 8] = [
     Capability::Mcp,
     Capability::Scratch,
     Capability::Search,
+    Capability::Thumbnails,
 ];
 
-fn world_validators(production_files: bool) -> stube_sdk::contributions::Validators {
+fn world_validators() -> stube_sdk::contributions::Validators {
     let mut validators = stube_sdk::contributions::Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    if production_files {
-        stube_web::WebBundleValidator::register(&mut validators).unwrap();
-        validators
-            .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
-            .unwrap();
-    }
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
+        .unwrap();
     validators
 }
 
@@ -435,12 +437,14 @@ fn world_with_file_module(
     let mut registry = Registry::default();
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(files).unwrap();
-    registry.register(Box::new(stube_music::Music)).unwrap();
+    registry
+        .register(Box::new(stube_music::Music::default()))
+        .unwrap();
     for capability in WORLD_CAPABILITIES {
         registry.provide(capability);
     }
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
-    let validators = world_validators(production_files);
+    let validators = world_validators();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
@@ -564,6 +568,21 @@ fn register_files_content(
     content.register(&ctx);
 }
 
+/// No music test reads a preview.
+struct NoThumbnails;
+
+impl stube_sdk::thumbnails::Thumbnails for NoThumbnails {
+    fn request<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a stube_sdk::BlobHash,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<stube_sdk::thumbnails::Thumbnail, stube_sdk::BlobError>> {
+        Box::pin(async { Ok(stube_sdk::thumbnails::Thumbnail::Unavailable) })
+    }
+}
+
 fn register_production_files_content(
     content: &ContentService,
     db: &Db,
@@ -592,10 +611,18 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .service::<dyn stube_sdk::thumbnails::Thumbnails>(
+        Capability::Thumbnails,
+        Arc::new(NoThumbnails),
+    )
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn stube_sdk::search::Search>(
         Capability::Search,
         Arc::new(RecordedSearch::default()),
+    )
+    .service::<dyn stube_sdk::scratch::Scratch>(
+        Capability::Scratch,
+        Arc::new(stube_testkit::fakes::TempScratch::new()),
     )
     .sealer(Arc::clone(sealer))
     .household_modules(household_modules)

@@ -3,6 +3,7 @@ final class ShareTarget {
   const ShareTarget._({
     required this.moduleId,
     required this.name,
+    required this.icon,
     required this.route,
   });
 
@@ -11,6 +12,9 @@ final class ShareTarget {
 
   /// The module's own name for the person to read.
   final String name;
+
+  /// The navigation icon advertised by the module, if any.
+  final String? icon;
 
   /// The module-qualified route that takes the share, such as `/files/save`.
   final String route;
@@ -103,7 +107,9 @@ ShareTarget? _targetOf(Map<String, Object?> module, List<String> types) {
     });
   final nav = surface['nav'];
   final label = nav is Map<String, Object?> ? nav['name'] : null;
+  final icon = nav is Map<String, Object?> ? nav['icon'] : null;
   return ShareTarget._(
+    icon: icon is String ? icon : null,
     moduleId: id,
     name: label is String && label.trim().isNotEmpty ? label.trim() : id,
     route: routesByFit.first,

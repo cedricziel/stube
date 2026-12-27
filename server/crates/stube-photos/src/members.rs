@@ -277,6 +277,18 @@ async fn forget(
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
+    // A chosen cover that went with them is not kept for another copy of it to revive.
+    sqlx::query(
+        "UPDATE m_photos.albums al SET cover_asset_id = NULL \
+          WHERE al.id = ANY($1) AND al.cover_asset_id IS NOT NULL AND NOT EXISTS ( \
+                SELECT 1 FROM m_photos.album_items i \
+                 WHERE i.household_id = al.household_id AND i.album_id = al.id \
+                   AND i.asset_id = al.cover_asset_id)",
+    )
+    .bind(&added_to)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     let mut left = crate::curation::BUDGET;
     for album in added_to {
         left -= crate::curation::check_album(ctx, tx, scope, album, left).await?;
@@ -287,6 +299,16 @@ async fn forget(
             .await
             .map_err(|error| Problem::internal(&crate::curation::JobFailed(error)))?;
     }
+    sqlx::query("DELETE FROM m_photos.phone_backups WHERE account_id = $1")
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    sqlx::query("DELETE FROM m_photos.album_visits WHERE account_id = $1")
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     sqlx::query("DELETE FROM m_photos.home_spaces WHERE account_id = $1")
         .bind(account)
         .execute(tx.conn())
@@ -412,6 +434,7 @@ mod tests {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Authz,
+                Capability::Search,
             ]);
             let authz: Arc<dyn Authz> =
                 Arc::new(stube_authz::ModuleAuthz::new(Arc::new(engine()), "photos"));
@@ -425,6 +448,7 @@ mod tests {
                 .service(Capability::Events, events)
                 .service(Capability::Jobs, jobs_service)
                 .service(Capability::Authz, authz)
+                .search(Arc::new(crate::search::tests::Queue::default()))
                 .changes(Arc::new(ChangesRecorder::default()))
                 .sealer(Arc::new(stube_testkit::fakes::NoSealer))
                 .household_modules(Arc::new(TestModules(on)))
@@ -913,6 +937,21 @@ mod tests {
         let mine = world.own_photo().await;
         let carols = world.carol_adds().await;
         world.check().await;
+        world
+            .statement(
+                "INSERT INTO m_photos.phone_backups (household_id, account_id, device_id, \
+             observed_ms, completed, done, failed, queued, skipped, unread_shared) \
+             SELECT household_id, $1, $1, 1, false, 1, 2, 3, 4, 5 FROM m_photos.albums LIMIT 1",
+                uuid(&world.carol),
+            )
+            .await;
+        world
+            .statement(
+                "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, looked_at) \
+                 SELECT household_id, $1, id, now() FROM m_photos.albums",
+                uuid(&world.carol),
+            )
+            .await;
 
         world
             .statement(
@@ -924,6 +963,18 @@ mod tests {
             .deliver("dev.stube.core.account.deleted", &world.carol)
             .await;
 
+        assert_eq!(
+            world
+                .count("SELECT count(*) FROM m_photos.phone_backups")
+                .await,
+            0
+        );
+        assert_eq!(
+            world
+                .count("SELECT count(*) FROM m_photos.album_visits")
+                .await,
+            0
+        );
         assert_eq!(world.bob_sees([mine, carols]).await, [true, false]);
         assert_eq!(
             world
@@ -931,6 +982,35 @@ mod tests {
                 .await,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_account_clears_a_cover_it_had_added() {
+        let world = World::new().await;
+        world.own_photo().await;
+        let carols = world.carol_adds().await;
+        world.check().await;
+        let mut tx = world.begin().await;
+        sqlx::query("UPDATE m_photos.albums SET cover_asset_id = $1")
+            .bind(carols)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let chosen = "SELECT count(*) FROM m_photos.albums WHERE cover_asset_id IS NOT NULL";
+        assert_eq!(world.count(chosen).await, 1);
+
+        world
+            .statement(
+                "DELETE FROM core.accounts WHERE id = $1",
+                uuid(&world.carol),
+            )
+            .await;
+        world
+            .deliver("dev.stube.core.account.deleted", &world.carol)
+            .await;
+
+        assert_eq!(world.count(chosen).await, 0);
     }
 
     #[tokio::test]

@@ -167,6 +167,16 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 - **WHEN** files, photos and music are enabled with nav entries
 - **THEN** the bottom bar shows Files, Photos and Music with their icons, and Settings
 
+#### Scenario: Choose from All apps on a short phone
+
+- **WHEN** Files, Music, Photos and Tasks are enabled and the person opens More at large text sizes
+- **THEN** every destination including Settings is reachable with its icon and label
+
+#### Scenario: The picker loses a destination
+
+- **WHEN** a refresh changes the destinations or denies access while All apps is open
+- **THEN** the picker closes without allowing a stale selection
+
 #### Scenario: An iPad window changes width
 
 - **WHEN** a signed-in person resizes the General app from wide to compact in iPad multitasking and then widens it again
@@ -214,7 +224,18 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 
 ### Requirement: Module index
 
-Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively, as web content or only in the browser, and its link base (`<public_url>/app/<module>`). Each row SHALL offer "Open in browser", which opens the link base in the platform browser. The mode shown is the mode the app actually has for the module; the screen never claims native or web support the app lacks.
+Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively, as web content or only in the browser, and its link base (`<public_url>/app/<module>`). Each enabled module's row SHALL offer "Open in browser", which opens the link base in the platform browser. The mode shown is the mode the app actually has for the module; the screen never claims native or web support the app lacks.
+
+#### Scenario: Module that is off
+
+- **WHEN** a person who may turn modules on opens the screen and a module is off for the household
+- **THEN** it is listed after the enabled modules with **Turn on** and no link (change `hub-new-modules`), and no one else sees it
+
+#### Scenario: Recognize protocol modules without tabs
+
+- **WHEN** a module without a navigation entry advertises only CalDAV or only CardDAV
+- **THEN** Modules shows a calendar or address book respectively beside its id without adding a tab
+- **AND** other modules without a navigation entry retain the generic module icon
 
 #### Scenario: Index lists web modules
 
@@ -385,9 +406,20 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 - **WHEN** the person has opened a folder inside Files and presses Back
 - **THEN** Files returns to the previous folder, and only when there is none does Back leave Hub
 
+#### Scenario: Back where the system has none
+
+- **WHEN** the person has opened a folder or a file inside Files on a device without a system Back
+- **THEN** Hub's top bar shows Back, which returns to the previous view and is gone at the first one
+- **AND** Files' own step from a folder to its parent reads Up a folder, so it does not pose as a second Back
+
 ### Requirement: Send a photo copy from Hub
 
-Hub SHALL offer the Photos viewer's Send copy action for a loaded still. It SHALL show the metadata warning and optional JPEG metadata removal before downloading the original. Only confirmation may start the account-bound read. A refusal or a session that ends before handoff SHALL open no share sheet. Hub SHALL use the shared temporary-file cleanup and SHALL NOT request device library access.
+Hub SHALL offer the Photos viewer's Send copy action for a loaded still. It SHALL show the metadata warning and optional JPEG metadata removal before downloading the original. Only confirmation may start the account-bound read. A refusal or a session that ends before handoff SHALL open no share sheet. Hub SHALL use the shared temporary-file cleanup and SHALL NOT itself read or add to the device library.
+
+#### Scenario: Save from the iOS share sheet
+
+- **WHEN** a member picks the share sheet's save action for a copy on an iPhone
+- **THEN** iOS asks to add to Photos with the add-only reason Hub declares, no read access, and Hub keeps running
 
 #### Scenario: Confirm before sending
 
@@ -629,7 +661,7 @@ For iOS builds associated with the server’s domain, Hub SHALL select an enable
 
 ### Requirement: A reviewed app address opens its tab
 
-On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for an enabled destination on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
+Settings SHALL show the shared link icon for Open a link, distinct from Modules and Files. On the existing Open a link screen, Hub SHALL also accept the exact address shown in Modules for an enabled destination on the active server. This action SHALL only select that tab, preserving its current page. Files object links still require manifest and lookup checks.
 
 #### Scenario: App tabs without Files
 
@@ -942,6 +974,12 @@ On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE
 
 - **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`, then reviews the share and chooses Send
 - **THEN** the app uploads the PDF once and hands the completed upload to the files share target route, where the person picks the folder
+
+#### Scenario: Recognize a destination in Send to
+
+- **WHEN** several modules can receive a share
+- **THEN** each eligible row shows its navigation icon beside its name, using the generic module icon for missing or unknown icons
+- **AND** an unauthorized module has no row or icon and selection remains explicit
 
 #### Scenario: Nothing is read or sent before the review
 

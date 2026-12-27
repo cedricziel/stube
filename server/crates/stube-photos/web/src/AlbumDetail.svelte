@@ -1,17 +1,35 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
-  import AddPhotos from "./AddPhotos.svelte";
+  import Download from "./Download.svelte";
+  import { offersDownload } from "./save-original.ts";
+  import Lazy from "./Lazy.svelte";
+  import AlbumCover from "./AlbumCover.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
-  import EditAlbumDialog from "./EditAlbumDialog.svelte";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
+  import { uploading } from "./upload-context.ts";
+  import { uploads } from "./uploads.ts";
   import { callerId, memberNames } from "./members.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
-  import { getAlbum, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import {
+    contentsLine,
+    getAlbum,
+    markSeen,
+    mayContribute,
+    offersAdding,
+    stamp,
+    totalsLine,
+    newVisit,
+    withNews,
+    type AlbumDetail as AlbumDetailData,
+    type AlbumTotals,
+    canUseAlbums,
+  } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -31,6 +49,7 @@
     onremovalsettled,
     onsharechange,
     onadded,
+    onseen,
   }: {
     ctx: ModuleContext;
     api: ApiAccess;
@@ -54,14 +73,40 @@
     onsharechange?: (albumId: string) => void;
     /** Photos were added to the album, also after the screen was left: its entry is out of date. */
     onadded?: (albumId: string) => void;
+    /** The server took note that the member saw the album. */
+    onseen?: (albumId: string) => void;
   } = $props();
+
+  /** The album's photos are on screen. A failure only leaves the album marked as new. */
+  async function shown(): Promise<void> {
+    const at = album;
+    if (!at?.read_at) return;
+    try {
+      if (await markSeen(api, at.id, at.read_at, signal)) onseen?.(at.id);
+    } catch {
+      // The next visit says it again.
+    }
+  }
+
+  /** Kept while the screen is on one album, however often its photos are listed again. */
+  let visit = $state.raw(newVisit());
+  let visited: string | null = null;
 
   let section: HTMLElement | undefined = $state();
   let heading: HTMLElement | undefined = $state();
   let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
   let album: AlbumDetailData | null = $state(null);
+  /** The photos the album shows, as its list has loaded them; Download waits for one. */
+  let listed: readonly TimelineAsset[] = $state.raw([]);
+  /** Whether that is all of the album, so that its dates and counts are known. */
+  let whole = $state(false);
+  /** What the server says the whole album holds, for while not all of it is loaded. */
+  let totals: AlbumTotals | null = $state.raw(null);
   let editing = $state(false);
   let adding = $state(false);
+  /** Files of the computer that wait in the Add photos dialog. */
+  let staged = $state.raw<readonly File[]>([]);
+  const canUpload = uploading();
   /** Counts the adds that worked: the photos are listed again, from the start. */
   let adds = $state(0);
   let problem: ProblemError | null = $state(null);
@@ -71,6 +116,43 @@
     album && album.role !== "owner" && album.owner ? (names?.get(album.owner) ?? null) : null,
   );
   const me = callerId();
+  /** Who else can see the album, by name; told only to whom the server tells it. */
+  const people = $derived.by(() => {
+    if (!album?.audience || album.audience.everyone) return [];
+    const others = new SvelteSet([...(album.owner ? [album.owner] : []), ...album.audience.accounts]);
+    if (me !== null) others.delete(me);
+    return [...others].flatMap((other) => names?.get(other) ?? []);
+  });
+
+  /** A drop only stages: the dialog says who will see the photos before anything is sent. */
+  function drop(event: DragEvent): void {
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length === 0 || !canUpload() || !album || !offersAdding(album)) return;
+    event.preventDefault();
+    staged = [...staged, ...files];
+    adding = true;
+  }
+
+  /**
+   * Uploads into this album finish while the screen is up: once none of them is under way, the
+   * album is listed and read again.
+   */
+  const landed = new SvelteSet<string>();
+  $effect(() => {
+    // What landed before this screen opened is in what it reads anyway.
+    for (const item of uploads.items) if (item.state === "done") landed.add(item.id);
+    return uploads.subscribe(() => {
+      const mine = uploads.items.filter((item) => item.album !== null && item.album === album?.id);
+      const busy = mine.some((item) => ["queued", "uploading", "adding"].includes(item.state));
+      const fresh = mine.filter((item) => item.state === "done" && !landed.has(item.id));
+      if (busy || fresh.length === 0 || !album) return;
+      for (const item of fresh) landed.add(item.id);
+      onadded?.(album.id);
+      adds += 1;
+      onannounce(fresh.length === 1 ? "Added 1 photo." : `Added ${String(fresh.length)} photos.`);
+      void reread();
+    });
+  });
 
   /** Whether a photo is in the member's library; without a name to it, it is the album owner's. */
   const isOwn = (asset: TimelineAsset): boolean =>
@@ -109,9 +191,16 @@
     controller?.abort();
     current += 1;
     const mine = current;
+    if (wanted !== visited) {
+      visit = newVisit();
+      visited = wanted;
+    }
     editing = false;
     adding = false;
     album = null;
+    listed = [];
+    whole = false;
+    totals = null;
     names = null;
     problem = null;
     if (wanted === null) {
@@ -251,6 +340,7 @@
   aria-label="Album"
   aria-busy={status === "loading" || undefined}
   data-album-detail
+  ondrop={drop}
 >
   <div class="head">
     <Button variant="quiet" onclick={onback}>Back to Albums</Button>
@@ -298,40 +388,86 @@
         }}
       />
     {/if}
+    <!-- Last, so that it moves none of the buttons when the photos arrive. -->
+    {#if status === "ready" && album && listed.length > 0 && offersDownload(ctx)}
+      <Download
+        {api}
+        {signal}
+        target={{ album: album.id }}
+        label="Download album"
+        locale={ctx.session.locale}
+      />
+    {/if}
   </div>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading album" /></div>
   {:else if status === "ready" && album}
-    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
+    <AlbumCover
+      {api}
+      title={album.title}
+      cover={album.cover}
+      contents={withNews(
+        whole ? contentsLine(listed, ctx.session.locale) : totalsLine(totals, ctx.session.locale),
+        totals,
+      )}
+      {people}
+      everyone={album.audience?.everyone === true}
+      bind:heading
+    />
     {#if album.role !== "owner" && ownerName}<p class="owner">Shared by {ownerName}</p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
-    <EditAlbumDialog
-      bind:open={editing}
-      {api}
-      {signal}
-      {album}
-      onsaved={saved}
-      onrefresh={reread}
-    />
+    {@const opened = album}
+    <Lazy
+      load={() => import("./EditAlbumDialog.svelte")}
+      wanted={editing}
+      reload={staged.length === 0}
+      onfailed={() => {
+        editing = false;
+      }}
+    >
+      {#snippet children({ default: EditAlbumDialog })}
+        <EditAlbumDialog
+          bind:open={editing}
+          {api}
+          {signal}
+          album={album ?? opened}
+          onsaved={saved}
+          onrefresh={reread}
+        />
+      {/snippet}
+    </Lazy>
     {#if offersAdding(album)}
       {@const target = album.id}
-      <AddPhotos
-        bind:open={adding}
-        {api}
-        {signal}
-        id={target}
-        title={album.title}
-        onadded={(message: string) => {
-          onadded?.(target);
-          if (album?.id !== target) return;
-          adds += 1;
-          onannounce(message);
-          void reread();
+      {@const name = album.title}
+      <Lazy
+        load={() => import("./AddPhotos.svelte")}
+        wanted={adding}
+        reload={staged.length === 0}
+        onfailed={() => {
+          adding = false;
         }}
-        onrefused={() => {
-          if (album?.id === target) void load(target);
-        }}
-      />
+      >
+        {#snippet children({ default: AddPhotos })}
+          <AddPhotos
+            bind:open={adding}
+            bind:staged
+            {api}
+            {signal}
+            id={target}
+            title={name}
+            onadded={(message: string) => {
+              onadded?.(target);
+              if (album?.id !== target) return;
+              adds += 1;
+              onannounce(message);
+              void reread();
+            }}
+            onrefused={() => {
+              if (album?.id === target) void load(target);
+            }}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
     {#key `${album.id}:${album.sort}:${String(adds)}`}
       <AlbumPhotos
@@ -340,8 +476,18 @@
         id={album.id}
         {openFile}
         {onannounce}
+        ontoast={(message: string) => {
+          ctx.toast(message);
+        }}
         ontitle={() => {
           heading?.focus();
+        }}
+        onshown={shown}
+        {visit}
+        oncount={(items: readonly TimelineAsset[], all: boolean, said: AlbumTotals | null) => {
+          listed = items;
+          whole = all;
+          totals = said;
         }}
         onstale={stale}
         {onremovalstart}
@@ -354,6 +500,9 @@
           void reread();
         }}
         canSetCover={album.role === "owner"}
+        canAdd={canUseAlbums(ctx.session)}
+        canDownload={offersDownload(ctx)}
+        locale={ctx.session.locale}
         albumRevision={album.revision}
         onrefresh={reread}
         oncovered={covered}

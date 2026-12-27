@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
   import { Icon } from "@stube/ui";
-  import { coverUrl, type AlbumSummary } from "./albums.ts";
+  import { coverUrl, newLabel, type AlbumSummary } from "./albums.ts";
 
   /** The albums of a list as tiles: cover, title and one line under them. */
   let {
@@ -9,12 +9,15 @@
     items,
     onopen,
     caption,
+    marker = newLabel,
   }: {
     api: ApiAccess;
     items: readonly AlbumSummary[];
     onopen: (id: string) => void;
     /** The line under an album's title. */
     caption: (album: AlbumSummary) => string;
+    /** What the tile says is new, or null. */
+    marker?: (album: AlbumSummary) => string | null;
   } = $props();
 </script>
 
@@ -37,6 +40,7 @@
           {/if}
         </span>
         <span class="title">{album.title}</span>
+        {#if marker(album)}<span class="new" data-new>{marker(album)}</span>{/if}
         <span class="count">{caption(album)}</span>
       </button>
     </li>
@@ -58,6 +62,7 @@
     list-style: none;
   }
   .tile {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -97,6 +102,17 @@
     letter-spacing: var(--type-label-tracking);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .new {
+    position: absolute;
+    inset-block-start: var(--space-2);
+    inset-inline-start: var(--space-2);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-full);
+    background: var(--accent);
+    color: var(--on-accent);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
   }
   .count {
     margin: 0;

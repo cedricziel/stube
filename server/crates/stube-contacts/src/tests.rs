@@ -28,7 +28,7 @@ fn reject_ambiguous_import() {
         CARD.replace("3.0", "4.0"),
         CARD.replace("shop", "x\rprivate"),
         CARD.replace("shop", "x\0"),
-        CARD.replace("unchanged", &"x".repeat(65536)),
+        CARD.replace("unchanged", &"x".repeat(1 << 20)),
     ] {
         assert!(Card::parse(&invalid).is_none());
     }
@@ -50,6 +50,7 @@ use stube_db::{
 };
 use stube_sdk::{
     AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
+    TxScope,
     authz::Authz,
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     principal::{Jti, Role, Scopes},
@@ -64,7 +65,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
             stube_db::core_migrations(),
             stube_identity::migrations(),
             stube_authz::migrations(),
-            MigrationSource::module("contacts", Contacts.migrations()),
+            MigrationSource::module("contacts", Contacts::default().migrations()),
         ],
     )
     .await
@@ -76,13 +77,14 @@ async fn setup() -> (TestDb, ModuleCtx) {
     )
     .unwrap();
     let ctx = ModuleCtxBuilder::new(
-        &Contacts.manifest(),
+        &Contacts::default().manifest(),
         ().into(),
         ModuleMetrics::new("contacts", Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(
         ModuleTxSource::new(db.db().clone(), "contacts").unwrap(),
     ))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
@@ -497,4 +499,125 @@ async fn revoked_member_multiget() {
     )
     .await;
     assert_eq!(response.status(), 403);
+}
+
+#[tokio::test]
+async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), replace($2, 'UID:shop', 'UID:' || i) FROM generate_series(100,199) AS i")
+        .bind(h.uuid()).bind(CARD.replace("unchanged", &"x".repeat(400_000)))
+        .execute(book.0.conn()).await.unwrap();
+    book.commit().await.unwrap();
+    let phone = app(&ctx, user(h, Role::Member));
+
+    let mut wanted: Vec<String> = (100..200).map(|i| i.to_string()).collect();
+    let mut answers = 0;
+    let mut arrived = Vec::new();
+    while !wanted.is_empty() {
+        let hrefs: Vec<_> = wanted
+            .iter()
+            .map(|name| format!("<D:href>/dav/contacts/household/{name}</D:href>"))
+            .collect();
+        let hrefs = hrefs.concat();
+        let query = format!(
+            r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><C:address-data/></D:prop>{hrefs}</C:addressbook-multiget>"#
+        );
+        let response = send(&phone, "REPORT", "/dav/contacts/household/", None, &query).await;
+        assert_eq!(response.status(), 207);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(body.len() < 18 << 20, "{}", body.len());
+        let body = String::from_utf8_lossy(&body);
+        let before = wanted.len();
+        for part in body.split("</D:response>") {
+            if !part.contains("BEGIN:VCARD") {
+                continue;
+            }
+            let name = part
+                .split("/dav/contacts/household/")
+                .nth(1)
+                .and_then(|rest| rest.split('<').next())
+                .unwrap();
+            assert!(part.contains("200 OK"), "{name}");
+            assert!(part.contains(&format!("UID:{name}")), "{name}");
+            assert!(part.contains(&"x".repeat(400_000)), "{name}");
+            arrived.push(name.to_owned());
+        }
+        wanted = body
+            .split("</D:response>")
+            .filter(|part| part.contains("507 Insufficient Storage"))
+            .filter_map(|part| part.split("/dav/contacts/household/").nth(1))
+            .filter_map(|rest| rest.split('<').next())
+            .map(str::to_owned)
+            .collect();
+        assert!(wanted.len() < before, "asking again brought nothing");
+        answers += 1;
+    }
+    assert_eq!(answers, 3);
+    arrived.sort();
+    let all: Vec<_> = (100..200).map(|i| i.to_string()).collect();
+    assert_eq!(arrived, all, "every card exactly once");
+}
+
+#[derive(Default)]
+struct Archive(std::collections::BTreeMap<String, Vec<u8>>);
+
+impl stube_sdk::exports::ExportSink for Archive {
+    fn file<'a>(
+        &'a mut self,
+        path: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::exports::FileWriter<'a>, stube_sdk::Problem>>
+    {
+        let file = self.0.entry(path.to_owned()).or_default();
+        Box::pin(async move { Ok(stube_sdk::exports::FileWriter::new(file)) })
+    }
+}
+
+#[tokio::test]
+async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
+    use stube_sdk::exports::{ExportTarget, Exporter as _};
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    // A card without a final newline must still end where the next one begins.
+    let second = CARD.replace("UID:shop", "UID:school").trim_end().to_owned();
+    let mut members = Vec::new();
+    for (name, cards) in [
+        ("A", vec![("b.vcf", CARD), ("a.vcf", second.as_str())]),
+        ("B", vec![("other.vcf", CARD)]),
+    ] {
+        let member = user(homes.create(name).await.unwrap().id, Role::Member);
+        let mut book = Book::open(&ctx, &member).await.unwrap();
+        for (href, card) in cards {
+            book.create(href, &Card::parse(card).unwrap())
+                .await
+                .unwrap();
+        }
+        book.commit().await.unwrap();
+        members.push(member);
+    }
+    let scope = TxScope::from_principal(&members[0]).unwrap();
+    let mut archive = Archive::default();
+    Contacts::default()
+        .export(&ctx, &scope, ExportTarget::Household, &mut archive)
+        .await
+        .unwrap();
+    assert_eq!(
+        archive.0.into_iter().collect::<Vec<_>>(),
+        [(
+            "contacts/household.vcf".to_owned(),
+            format!("{second}\r\n{CARD}").into_bytes()
+        )]
+    );
+    let mut own = Archive::default();
+    let account = ExportTarget::Account(members[0].account_id().unwrap());
+    Contacts::default()
+        .export(&ctx, &scope, account, &mut own)
+        .await
+        .unwrap();
+    assert!(own.0.is_empty());
 }

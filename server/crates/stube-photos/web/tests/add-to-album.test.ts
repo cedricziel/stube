@@ -78,7 +78,7 @@ describe("Adding to an album", () => {
     await waitFor(() => {
       expect(ondone).toHaveBeenCalledTimes(1);
     });
-    expect(ondone).toHaveBeenCalledWith("Added 3 photos.");
+    expect(ondone).toHaveBeenCalledWith("Added 3 photos.", []);
     expect(screen.queryByRole("dialog", { name: "Add to album" })).toBeNull();
     expect(sent).toHaveLength(1);
     expect(sent[0]?.path).toBe(`/api/photos/v1/albums/${albumId(2)}/assets`);
@@ -223,8 +223,7 @@ describe("Adding to an album", () => {
 
     await waitFor(() => {
       expect(ondone).toHaveBeenCalledWith(
-        "Added 1 photo. 1 photo was already in the album. 2 photos couldn't be added.",
-      );
+        "Added 1 photo. 1 photo was already in the album. 2 photos couldn't be added.", [asset(2), asset(3)]);
     });
   });
 
@@ -260,6 +259,7 @@ describe("Adding to an album", () => {
       count === 1 ? problem("Down", 503) : added(),
     );
     const { ondone } = mountAdd(api);
+    await screen.findByRole("dialog", { name: "Add to album" });
     await within(picker()).findByRole("radio", { name: /Album 1/ });
     await press("New album");
     await fireEvent.input(await screen.findByRole("textbox", { name: /Title/ }), {
@@ -271,7 +271,7 @@ describe("Adding to an album", () => {
     await press("Retry");
 
     await waitFor(() => {
-      expect(ondone).toHaveBeenCalledWith("Added 3 photos.");
+      expect(ondone).toHaveBeenCalledWith("Added 3 photos.", []);
     });
     expect(creates).toHaveLength(1);
     expect(sent).toHaveLength(2);
@@ -334,12 +334,12 @@ describe("A late answer of a closed picker", () => {
 
     await waitFor(() => {
       expect(sent).toHaveLength(3);
+      expect(ondone).toHaveBeenCalledTimes(1);
     });
     expect(sent[1]?.key).toMatch(/^"[^"]+"$/);
     expect(sent[1]?.key).not.toBe(sent[0]?.key);
     expect(sent[2]?.key).toBe(sent[1]?.key);
     expect(sent[2]?.body).toBe(sent[1]?.body);
-    expect(ondone).toHaveBeenCalledTimes(1);
   });
 
   it("another_album_after_that_failure_renews_the_key", async () => {

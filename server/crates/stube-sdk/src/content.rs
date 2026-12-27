@@ -18,12 +18,12 @@ use time::OffsetDateTime;
 
 use crate::BoxFuture;
 use crate::authz::is_valid_type_name;
-use crate::blobs::{ByteRange, ByteStream};
+use crate::blobs::{BlobHash, ByteRange, ByteStream};
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
 use crate::ctx::ModuleCtx;
-use crate::ids::GlobalId;
+use crate::ids::{GlobalId, HouseholdId};
 use crate::problem::Problem;
 use crate::scope::TxScope;
 
@@ -40,6 +40,9 @@ pub struct ContentMeta {
     pub etag: String,
     /// When the content last changed.
     pub modified_at: OffsetDateTime,
+    /// The hash of the content, when the source names it; a reader then gets a
+    /// [`ContentGrant`].
+    pub hash: Option<BlobHash>,
 }
 
 impl ContentMeta {
@@ -56,7 +59,70 @@ impl ContentMeta {
             media_type,
             etag,
             modified_at,
+            hash: None,
         }
+    }
+
+    /// The same metadata, naming the content's `hash`.
+    #[must_use]
+    pub const fn with_hash(mut self, hash: BlobHash) -> Self {
+        self.hash = Some(hash);
+        self
+    }
+}
+
+/// Proof that the host let `module` read the content `hash` of `object`. It has no public
+/// constructor: the host mints it for a [`Content::read`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentGrant {
+    household: HouseholdId,
+    module: &'static str,
+    object: GlobalId,
+    hash: BlobHash,
+}
+
+impl ContentGrant {
+    /// A grant for `module` over `object`'s content `hash` in `household`; only the host
+    /// mints these.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn mint(
+        household: HouseholdId,
+        module: &'static str,
+        object: GlobalId,
+        hash: BlobHash,
+    ) -> Self {
+        Self {
+            household,
+            module,
+            object,
+            hash,
+        }
+    }
+
+    /// The household it was read in.
+    #[must_use]
+    pub const fn household(&self) -> HouseholdId {
+        self.household
+    }
+
+    /// The module that read it.
+    #[must_use]
+    pub const fn module(&self) -> &'static str {
+        self.module
+    }
+
+    /// The object read.
+    #[must_use]
+    pub const fn object(&self) -> &GlobalId {
+        &self.object
+    }
+
+    /// The content read.
+    #[must_use]
+    pub const fn hash(&self) -> &BlobHash {
+        &self.hash
     }
 }
 
@@ -69,6 +135,8 @@ pub struct ContentRead {
     pub range: Range<u64>,
     /// The bytes.
     pub body: ByteStream,
+    /// Set by the host on [`Content::read`] when the source names the content's hash.
+    pub grant: Option<ContentGrant>,
 }
 
 impl ContentRead {
@@ -76,7 +144,12 @@ impl ContentRead {
     #[must_use]
     pub fn new(meta: ContentMeta, range: Range<u64>, body: ByteStream) -> Self {
         debug_assert!(range.start <= range.end && range.end <= meta.size);
-        Self { meta, range, body }
+        Self {
+            meta,
+            range,
+            body,
+            grant: None,
+        }
     }
 }
 

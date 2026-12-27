@@ -27,8 +27,8 @@ String _segment(Map<String, Object?> json) =>
     base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
 
 /// An access token the way the server mints it: unsigned here, with the household claim.
-String accessFor(String household) =>
-    'e30.${_segment({'sub': subject, 'hh': household})}.sig';
+String accessFor(String household, {String account = subject}) =>
+    'e30.${_segment({'sub': account, 'hh': household})}.sig';
 
 /// One module of a household's `GET /household/modules`.
 Map<String, Object?> navModule(
@@ -80,6 +80,51 @@ class HouseholdServer {
 
   /// A problem status for `GET /me/households`, or null to list them.
   int? householdsStatus;
+
+  /// Optional refusal of the current household roster.
+  int? rosterStatus;
+
+  /// Hold a roster read across repeated reload gestures.
+  Completer<void>? holdRoster;
+
+  /// Active household role.
+  String householdRole = 'member';
+
+  /// Response to invitation creation.
+  int? inviteStatus;
+
+  /// Synthetic invitation for a single recipient.
+  String inviteUrl = '$home/invite/test-link';
+
+  /// Attempt keys for identical member requests.
+  final inviteKeys = <String?>[];
+
+  /// Number of creation responses lost in transit.
+  int lostInvites = 0;
+
+  /// Simulates suspension during invitation creation.
+  void Function()? onInvite;
+
+  /// Optional refusal of the session list.
+  int? listSessionsStatus;
+
+  /// Optional refusal of another session’s deletion.
+  int? endSessionStatus;
+
+  /// Authenticated attempts to end the web session.
+  int get sessionDeletes => deleteKeys.length;
+
+  /// Keys sent on initial deletion and any transport retry.
+  final deleteKeys = <String?>[];
+
+  /// Lose both responses after committing sign-out.
+  bool loseDeleteResponses = false;
+
+  /// A second web sign-in, distinguishable by its date.
+  bool sameClient = false;
+
+  /// Whether the web session is still active.
+  bool otherSignedIn = true;
 
   /// A problem status for `GET /household/modules`, or null to list them.
   int? modulesStatus;
@@ -177,10 +222,11 @@ class HouseholdServer {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
     final household = _claim(bearer);
     requests.add((path: request.url.path, household: household));
-    final content = RegExp(r'^/api/files/v1/files/([^/]+)/content$')
-        .firstMatch(request.url.path);
+    final content = RegExp(
+      r'^/api/files/v1/(?:files/([^/]+)/content|folders/([^/]+)/archive)$',
+    ).firstMatch(request.url.path);
     if (content != null) {
-      final id = content.group(1)!;
+      final id = content.group(1) ?? content.group(2)!;
       contentReads.add((
         id: id,
         household: household,
@@ -212,6 +258,82 @@ class HouseholdServer {
         );
       case '/oauth/token':
         return _exchange(request);
+      case '/api/v1/me/sessions':
+        if (household != homeId || request.method != 'GET') {
+          return _problem(403);
+        }
+        if (listSessionsStatus case final status?) return _problem(status);
+        return _json({
+          'items': [
+            if (sameClient)
+              {
+                'id': '00000000-0000-7000-8000-000000000003',
+                'client': 'Stube web',
+                'household': 'Flat',
+                'current': false,
+                'created_at': '2025-01-03T10:00:00Z',
+                'last_used_at': null,
+                'ip': null,
+              },
+            for (final current in [true, if (otherSignedIn) false])
+              {
+                'id': current
+                    ? '00000000-0000-7000-8000-000000000001'
+                    : '00000000-0000-7000-8000-000000000002',
+                'client': current ? 'Stube Hub' : 'Stube web',
+                'household': 'Flat',
+                'current': current,
+                'created_at': '2026-03-10T10:00:00Z',
+                'last_used_at': null,
+                'ip': null,
+              },
+          ],
+          'next_cursor': null,
+        });
+      case '/api/v1/me/sessions/00000000-0000-7000-8000-000000000002':
+        if (household != homeId || request.method != 'DELETE') {
+          return _problem(403);
+        }
+        deleteKeys.add(request.headers['idempotency-key']);
+        if (endSessionStatus case final status?) return _problem(status);
+        otherSignedIn = false;
+        if (loseDeleteResponses) throw http.ClientException('Lost reply');
+        return http.Response('', 204);
+      case '/api/v1/household/invitations':
+        if (household != homeId || request.method != 'POST') {
+          return _problem(403);
+        }
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        if (body['role'] != 'member' ||
+            body['max_uses'] != 1 ||
+            body['expires_in_days'] != 7) {
+          return _problem(400);
+        }
+        inviteKeys.add(request.headers['idempotency-key']);
+        onInvite?.call();
+        if (inviteStatus case final status?) return _problem(status);
+        if (lostInvites > 0) {
+          lostInvites--;
+          throw http.ClientException('Lost reply');
+        }
+        return _json({'role': 'member', 'max_uses': 1, 'url': inviteUrl});
+      case '/api/v1/household/members':
+        if (household != homeId) return _problem(403);
+        if (holdRoster case final gate?) await gate.future;
+        if (rosterStatus case final status?) return _problem(status);
+        return _json({
+          'items': [
+            {
+              'id': 'stube:core:account:00000000-0000-7000-8000-000000000003',
+              'kind': 'person',
+              'username': 'alex',
+              'display_name': 'Alex Lake',
+              'email': 'hidden@example.test',
+              'role': 'admin',
+            },
+          ],
+          'next_cursor': null,
+        });
       case '/api/v1/me/households':
         final status = householdsStatus;
         if (status != null) return _problem(status);
@@ -221,7 +343,7 @@ class HouseholdServer {
               {
                 'id': entry.key,
                 'name': entry.value,
-                'role': 'member',
+                'role': householdRole,
                 'current': entry.key == household,
               },
           ],
@@ -324,6 +446,7 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   Phone phone,
   http.Client client, {
   String household = homeId,
+  String account = subject,
   AccountSignOutHooks hooks = const AccountSignOutHooks.none(),
   Duration signOutLockTimeout = const Duration(seconds: 5),
 }) async {
@@ -341,13 +464,13 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
     serverAt(home),
     SignInSucceeded(
       tokens: TokenSet(
-        accessToken: accessFor(household),
+        accessToken: accessFor(household, account: account),
         refreshToken: refreshToken,
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
-        scopes: const ['openid', 'core:read'],
+        scopes: const ['openid', 'core:read', 'files:read', 'music:read'],
       ),
       account: SignedInAccount(
-        subject: subject,
+        subject: account,
         sessionId: 'session-1',
         name: 'Alex',
         household: household,

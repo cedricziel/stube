@@ -49,13 +49,17 @@ Requires: core-foundation group 7 ("`stube-db`: pool and migration runner"); cor
 
 - [ ] 8.1 Add `plan()` to `stube-db` and the set digests; prove with `tests/plan.rs::plan_lists_pending_without_applying`, `plan::tests::digest_ignores_input_order`, `plan::tests::prefix_check_per_source` and `tests/plan.rs::database_newer_than_binary_is_reported`
 - [ ] 8.2 Implement the preflight and `MIN_UPGRADE_FROM` (deployed record, unrecorded prefix rule); prove with `tests/upgrade.rs::skipped_release_is_refused_naming_the_one_to_install`, `tests/upgrade.rs::supported_step_proceeds`, `tests/upgrade.rs::unrecorded_database_needs_prefix_applied_set`, `tests/upgrade.rs::tools_older_than_database_are_refused` and `tests/upgrade.rs::database_newer_than_binary_exits_2_before_backup`
-- [ ] 8.3 Implement the orchestration (backup, verify, migrate, record, prune; reuse; lock; space check); prove with `tests/upgrade.rs::pending_migrations_take_a_complete_backup_first`, `tests/upgrade.rs::fresh_database_takes_no_backup`, `tests/upgrade.rs::nothing_pending_records_version_only`, `tests/upgrade.rs::backup_failure_applies_no_migration`, `tests/upgrade.rs::crash_after_backup_reuses_it`, `tests/upgrade.rs::crash_mid_migration_reuses_original_backup`, `tests/upgrade.rs::concurrent_runs_apply_once`, `tests/upgrade.rs::low_disk_space_fails_before_dumping` and `tests/upgrade.rs::exit_status_is_2_for_refused_preconditions`
+- [ ] 8.3 Implement the copy step of `stube upgrade` (plan from the backup login, database-only `pre-upgrade` set, lock wait, retention by state of the applied migrations (newest set of each of the newest two states), no destination, full or missing destination, `STUBE_UPGRADE__WITHOUT_COPY`); prove with `upgrade::tests::a_fresh_database_needs_no_copy`, `upgrade::tests::a_pending_migration_needs_a_copy`, `upgrade::tests::a_database_newer_than_the_binary_is_refused`, `upgrade::tests::no_destination_is_a_line_not_a_stop`, `upgrade::tests::a_destination_that_cannot_take_the_copy_stops_unless_switched`, `upgrade::tests::an_update_that_stops_half_way_keeps_the_copy_made_before_it` and `upgrade::tests::only_the_newest_two_states_are_kept_and_other_kinds_are_left_alone` and `deploy/tests/pre_upgrade.sh`
+- [ ] 8.5 `stube restore --keep-files` for a database-only set, listing files missing from the store with exit 3; prove with `restore::tests::a_database_only_set_needs_keep_files`, `restore::tests::missing_files_are_listed` and `deploy/tests/pre_upgrade.sh`
 - [ ] 8.4 Add `--plan` output; prove with `tests/upgrade.rs::plan_flag_prints_and_changes_nothing`
 
-## 9. Upgrade guard in `stube serve`
-Requires: core-foundation group 11 ("Server startup and readiness (`stube`)"); distribution group 8 ("Upgrade command and plan")
+## 9. What the server says about an update
+Requires: distribution group 8 ("Upgrade command and plan")
 
-- [ ] 9.1 Insert the guard between "wait for the database" and "migrate" (D6); prove with `tests/guard.rs::pending_migrations_without_matching_backup_exit_1`, `tests/guard.rs::matching_complete_backup_allows_migration`, `tests/guard.rs::backup_with_foreign_digest_is_refused`, `tests/guard.rs::empty_database_is_not_guarded` and `tests/guard.rs::override_migrates_and_warns_every_start`
+- [x] 9.1 The Compose `upgrade` service runs `stube upgrade` with the destination mounted; prove with `scripts/tests/test_check_deploy.py::test_upgrade_service_runs_the_copy_step`, `::test_backup_overlay_gives_the_copy_step_the_destination` and `::test_the_switch_reaches_the_copy_step`
+- [x] 9.2 `stube upgrade` leaves what became of the update in `update.json` next to the master key file, and `GET /api/v1/system/backup` and MCP `core_backup_status` return it as `last_update`; prove with `upgrade::tests::what_became_of_an_update_is_left_for_the_server` and `tests/system_backup.rs::an_update_without_a_copy_is_reported`
+- [ ] 9.3 The admin overview (`web/system`) says whether the last update had a copy; prove with `web/system/test/admin/overview.test.ts::says_whether_the_last_update_had_a_copy`
+- [ ] 9.4 The server records `no_step` when it migrated a non-empty database and the step did not run for this update; prove with `update_record::tests::a_fresh_database_writes_nothing`, `::nothing_applied_leaves_the_record`, `::an_old_record_is_replaced`, `::a_fresh_record_is_kept`, `::a_restart_after_the_update_leaves_the_record` and `::the_next_update_is_noted_again`, `::a_start_that_dies_half_way_keeps_the_copy_record`, `::a_later_update_without_the_step_is_noted_after_a_half_way_start`, `::a_start_without_the_step_that_dies_half_way_stays_no_step` and `::a_mark_left_when_nothing_is_pending_is_cleared`, `tests/system_backup.rs::an_update_without_the_step_is_reported` and `web/system/test/admin/overview.test.ts::says_when_the_update_ran_without_the_step`
 
 ## 10. Admin system endpoints
 Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)"); api-gateway group 6 ("stube-gateway: authentication and scopes (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); identity group 8 ("First-run bootstrap"); identity group 24 ("`/api/v1/admin` instance administration"); mcp-host group 6 ("Core tools and parity harness")
@@ -122,12 +126,12 @@ Requires: identity group 8 ("First-run bootstrap"); identity group 12 ("Authoriz
 - [ ] 18.3 Add the misconfiguration scenarios (key deleted, plain HTTP, admin password on server); prove with `misconfiguration_key_deleted_names_master_key_file`, `misconfiguration_plain_http_public_url_refused` and `misconfiguration_admin_password_on_server_refused`
 
 ## 19. Smoke test: data, backup, restore, upgrade
-Requires: files group 8 ("Create and replace files from uploads"); files group 9 ("Downloads and archives"); photo-intelligence group 4 ("Image and text embedding inference (`stube-ml`)"); photo-intelligence group 10 ("Asset state, reconcile and the processing job (`photos`)"); photo-intelligence group 12 ("Search documents, person search source and refresh (`photos`)"); distribution group 6 ("Restore"); distribution group 9 ("Upgrade guard in `stube serve`"); distribution group 18 ("Smoke test: harness and first run")
+Requires: files group 8 ("Create and replace files from uploads"); files group 9 ("Downloads and archives"); photo-intelligence group 4 ("Image and text embedding inference (`stube-ml`)"); photo-intelligence group 10 ("Asset state, reconcile and the processing job (`photos`)"); photo-intelligence group 12 ("Search documents, person search source and refresh (`photos`)"); distribution group 6 ("Restore"); distribution group 8 ("Upgrade command and plan"); distribution group 9 ("What the server says about an update"); distribution group 18 ("Smoke test: harness and first run")
 
 - [ ] 19.1 Data and isolation scenarios (upload, second household, restart, force-recreate); prove with `data_survives_restart_and_recreate`, `data_other_household_gets_404` and `external_mount_write_fails_read_only`
 - [ ] 19.2 Full-tier ML scenarios (semantic hit, ML unavailable, no egress); prove with `ml_semantic_hit_for_fixture_photo`, `ml_stopped_upload_still_succeeds`, `ml_container_has_no_egress`, `ml_wrong_token_is_401` and `geo_data_fetch_from_fixture_enables_geocoding`
 - [ ] 19.3 Backup and restore scenarios (round trip, no key, corrupted set); prove with `backup_restore_round_trip`, `restore_without_key_exits_2_and_leaves_database_empty` and `backup_corrupt_set_is_refused`
-- [ ] 19.4 Upgrade scenarios (N-1 to N, guard, rollback, oldest supported on nightly); prove with `upgrade_previous_release_to_current`, `upgrade_guard_blocks_serve_without_upgrade`, `upgrade_rollback_restores_previous_release` and `upgrade_oldest_supported_release`
+- [ ] 19.4 Upgrade scenarios (N-1 to N, guard, rollback, oldest supported on nightly); prove with `upgrade_previous_release_to_current`, `upgrade_without_a_destination_goes_on`, `upgrade_rollback_restores_previous_release` and `upgrade_oldest_supported_release`
 - [ ] 19.5 Add `deploy/upgrade-from.txt` and the PostgreSQL major-bump rehearsal (dump on 17, restore on the next major) as a nightly scenario; prove with `postgres_major_bump_via_restore`
 
 ## 20. Image workflows: build, merge, scan
@@ -205,3 +209,31 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 35. Failed runs and damaged sets
 
 - [x] 35.1 Remove the set a failed `backup create` run made, and only that one; name the file or table in integrity errors. Prove with `deploy/tests/recovery.sh`.
+
+## 36. A full backup destination is named
+
+- [x] 36.1 Say that the destination is full, remove nothing and leave `.stube-backup-full` behind; prove with `stube-ops` `a_full_destination_is_named_only_when_certain` and `the_full_mark_follows_the_last_attempt`
+
+## 37. An admin sees how old the last good backup is
+
+- [x] 37.1 Record each backup attempt in the database, return it from `GET /api/v1/system/backup` and show it in web Admin; prove with `stube` `system_backup` (all five), `stube-db` `backups` (all four), `migrate::tests::the_backup_recorder_is_trusted_by_source_version_and_exact_text`, `migrate::tests::a_module_may_still_not_elevate_a_function`, `stube-ops` `finishing_leaves_every_household_at_an_epoch_the_old_server_cannot_reach`, `web/system/test/admin/overview.test.ts` and `deploy/tests/recovery.sh`.
+
+## 38. An instance admin is told when backups stop
+
+- [x] 38.1 Decide the alert on the server and show it in the web shell, closable for a day; let an instance admin without household management open the backups. Prove with `stube` `system::tests`, `web/shell/test/backup-notice.test.ts`, `web/shell/test/browser/backup-notice.test.ts` and `web/system/test/admin/admin.test.ts`.
+
+## 39. Read backup health in first-party sessions
+
+- [x] 39.1 Share the report between REST and MCP with live admin checks. Prove with `private_redirect_and_its_handoff_are_refused`, `backup_health_matches_across_first_party_sessions`, `household_owners_and_members_are_refused` and `an_instance_admins_other_credentials_are_refused`. Run focused checks, verify and required CI.
+
+## 40. Recheck a backup and plan recovery in web Admin
+
+- [x] 40.1 Show a stopped schedule and host recovery guidance. Prove with `rechecking_clears_a_revoked_notice`, `stopped_backups_can_be_rechecked` and `only_instance_admins_hear_about_backups`. Run web checks, verify and required CI.
+
+## 41. Read backup health in Hub Settings
+
+- [x] 41.1 Show the same report and guarded recovery guidance in Hub. Prove with `backup_health_in_settings` and `backup_health_is_private`. Run Flutter checks, verify and required CI.
+
+## 42. Record only backups that passed inspection
+
+- [x] 42.1 Verify manual and scheduled sets before publishing a manifest. Prove with an unreadable manual dump and a database outage in `deploy/tests/recovery.sh`. Cover every stale outcome in `eight_days_without_a_good_backup_means_they_stopped`. Run verify and required CI.

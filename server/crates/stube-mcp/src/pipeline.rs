@@ -39,6 +39,15 @@ pub struct Output {
 
 /// Routes a tool call to the module that contributed it.
 pub trait Dispatch: Send + Sync {
+    /// Read a registered resource after checking view in the caller's household.
+    fn read_resource<'a>(
+        &'a self,
+        _ctx: &'a dyn ToolCallCtx,
+        _id: stube_sdk::GlobalId,
+    ) -> BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
     /// Calls `action` of the module `owner`.
     fn call<'a>(
         &'a self,
@@ -90,7 +99,7 @@ impl std::error::Error for PipelineError {}
 #[derive(Clone)]
 pub struct Pipeline {
     pub(crate) catalog: Arc<Catalog>,
-    dispatch: Arc<dyn Dispatch>,
+    pub(crate) dispatch: Arc<dyn Dispatch>,
 }
 
 impl std::fmt::Debug for Pipeline {
@@ -108,7 +117,8 @@ impl Pipeline {
 
     /// Calls the tool `name` for `view`, after validating `args` against its input schema
     /// and its result against the output schema. `gate` decides whether a destructive tool
-    /// may run; without one it never does. A stored replay runs nothing, so it passes.
+    /// may run; without one it never does. A stored replay is not asked about
+    /// again, but needs the approval that the call itself would.
     ///
     /// # Errors
     ///
@@ -137,16 +147,15 @@ impl Pipeline {
         if let Some(validator) = entry.input() {
             let errors: Vec<FieldError> = validator
                 .iter_errors(&args)
-                .map(|error| FieldError::new(pointer(&error), error.to_string()))
+                // Invalid input may itself be a bearer URL pasted instead of an ID.
+                .map(|error| FieldError::new(pointer(&error), error.masked().to_string()))
                 .collect();
             if !errors.is_empty() {
                 return Err(PipelineError::Problem(Problem::validation(errors)));
             }
         }
-        let confirmed = match ctx.replay() {
-            Some(ToolReplay::Stored(_)) => None,
-            _ => admit(entry, tool, gate, &args).await?,
-        };
+        let replayed = matches!(ctx.replay(), Some(ToolReplay::Stored(_)));
+        let confirmed = admit(entry, tool, gate, &args, replayed).await?;
         let result = self
             .dispatch
             .call(entry.owner(), &tool.action, ctx, args)
@@ -185,6 +194,7 @@ async fn admit(
     tool: &stube_sdk::mcp::ToolSpec,
     gate: Option<Gate<'_>>,
     args: &Value,
+    replayed: bool,
 ) -> Result<Option<uuid::Uuid>, PipelineError> {
     let Some(gate) = gate else {
         return if needs_confirmation(tool) {
@@ -203,6 +213,7 @@ async fn admit(
             .audit
             .arguments_hmac(args)
             .ok_or(PipelineError::Internal)?,
+        replayed,
     };
     match gate
         .confirm

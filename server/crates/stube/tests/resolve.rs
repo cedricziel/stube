@@ -112,6 +112,21 @@ impl stube_sdk::jobs::Jobs for NoJobs {
     }
 }
 
+/// No test here reads a preview.
+struct NoThumbnails;
+
+impl stube_sdk::thumbnails::Thumbnails for NoThumbnails {
+    fn request<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a stube_sdk::BlobHash,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<stube_sdk::thumbnails::Thumbnail, stube_sdk::BlobError>> {
+        Box::pin(async { Ok(stube_sdk::thumbnails::Thumbnail::Unavailable) })
+    }
+}
+
 /// A Search service that indexes and finds nothing.
 #[derive(Debug)]
 struct NoSearch;
@@ -279,6 +294,8 @@ fn registry() -> Registry {
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
+    registry.provide(Capability::Thumbnails);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -334,6 +351,9 @@ async fn fixture() -> Fixture {
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+        .register::<stube_sdk::mcp::ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator))
         .unwrap();
     let collected = contributions::collect(&order, &validators).unwrap();
     let schema = Arc::new(
@@ -430,8 +450,16 @@ fn register_contexts(
         )
         .service::<dyn stube_sdk::jobs::Jobs>(Capability::Jobs, Arc::new(NoJobs))
         .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents))
+        .service::<dyn stube_sdk::thumbnails::Thumbnails>(
+            Capability::Thumbnails,
+            Arc::new(NoThumbnails),
+        )
         .service::<()>(Capability::Mcp, Arc::new(()))
-        .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch));
+        .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch))
+        .service::<dyn stube_sdk::scratch::Scratch>(
+            Capability::Scratch,
+            Arc::new(stube_testkit::fakes::TempScratch::new()),
+        );
         let builder = if manifest
             .capabilities
             .iter()

@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart' show PhotosPhoneBackup;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
+import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
@@ -15,9 +17,11 @@ import 'backup/foreground_run.dart';
 import 'backup/pending_continue.dart';
 import 'backup/restore_check.dart';
 import 'backup/screen_awake.dart';
+import 'phone_reports.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
+import 'photos_backup_rules.dart';
 import 'photos_backup_settings_page.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
@@ -45,6 +49,7 @@ class PhotosBackupPage extends StatefulWidget {
   const PhotosBackupPage({
     required this.resolve,
     this.backup,
+    this.readReports,
     this.now = DateTime.now,
     this.overdueNotice,
     super.key,
@@ -57,6 +62,9 @@ class PhotosBackupPage extends StatefulWidget {
   /// The account's backup, which the page sets up and starts; none shows the state only. The
   /// caller owns it: the page never closes it.
   final PhotosBackup? backup;
+
+  /// Account-bound reports are available even before this phone is enrolled.
+  final Future<List<PhotosPhoneBackup>> Function()? readReports;
 
   /// Keeps the screen on for a run on Android.
   final ScreenAwake screen;
@@ -86,6 +94,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   // Completes when the check no longer reads the ledger.
   Future<void>? _restoreCheck;
   var _keptOn = false;
+  // What a running backup goes over, read again as it goes on.
+  DeviceConditions? _conditions;
+  var _readingConditions = false;
+  PhotosBackupRange? _range;
+  String? _folder;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
@@ -97,6 +110,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   _Notice? _notice;
   PhotosBackupSettings? _settings;
   var _off = false;
+
+  // How often the settings were left: what they changed is read again here.
+  var _settingsVisits = 0;
   Route<void>? _setupRoute;
   NavigatorState? _setupNavigator;
 
@@ -183,6 +199,48 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (mounted) setState(() {});
   }
 
+  void _statusChanged() {
+    final status = _controller?.status.value;
+    if (status?.phase == PhotosBackupPhase.backingUp) {
+      unawaited(_readConditions());
+    }
+  }
+
+  Future<void> _readConditions() async {
+    final backup = widget.backup;
+    if (backup == null || _readingConditions) return;
+    _readingConditions = true;
+    DeviceConditions? read;
+    try {
+      read = await backup.conditions();
+    } on Object {
+      read = null;
+    }
+    _readingConditions = false;
+    if (mounted) setState(() => _conditions = read);
+  }
+
+  /// "to Home · on Wi-Fi, charging"; only what is known.
+  String? get _destination {
+    final backup = widget.backup;
+    if (backup == null) return null;
+    final conditions = _conditions;
+    final over = [
+      switch (conditions?.network.link) {
+        // The joiner keeps "Wi-Fi" on one line.
+        NetworkLink.wifi => 'on Wi-\u2060Fi',
+        NetworkLink.cellular => 'on mobile data',
+        _ => null,
+      },
+      if (conditions?.charging ?? false) 'charging',
+    ].nonNulls.join(', ');
+    final words = [
+      if (backup.serverName.isNotEmpty) 'to ${backup.serverName}',
+      if (over.isNotEmpty) over,
+    ].join(' · ');
+    return words.isEmpty ? null : words;
+  }
+
   void _startWaitChanged() {
     if (!mounted) return;
     final wait = widget.backup?.startWait.value;
@@ -200,8 +258,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
     final off = await widget.backup?.turnedOff() ?? false;
+    final range = await widget.backup?.range();
     if (!mounted || read != _setupRead || generation != _generation) return;
     setState(() {
+      // With the new choice on screen, the count taken under the old one is not.
+      _forgetCount();
+      _range = range;
       _pending = pending;
       _start = start;
       _selection = selection;
@@ -300,16 +362,23 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     await _readRestore();
   }
 
+  bool get _canCount =>
+      _ledger != null && _deviceId != null && widget.backup != null;
+
+  /// Drops the count, and any still being taken, to be taken again. Inside a `setState`.
+  void _forgetCount() {
+    _countRead++;
+    _notRecorded = null;
+    _counting = _canCount;
+  }
+
   /// Counts what no run has looked at. Nothing is claimed while it does.
   Future<void> _count() async {
-    final read = ++_countRead;
+    setState(_forgetCount);
+    final read = _countRead;
     final ledger = _ledger;
     final deviceId = _deviceId;
     final can = ledger != null && deviceId != null && widget.backup != null;
-    setState(() {
-      _notRecorded = null;
-      _counting = can;
-    });
     if (!can) return;
     bool over() => !mounted || read != _countRead;
     final count = await widget.backup?.notRecorded(
@@ -347,6 +416,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
     final off = await widget.backup?.turnedOff() ?? false;
+    final range = await widget.backup?.range();
     if (!mounted || generation != _generation) {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
@@ -366,6 +436,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             : () => backup.sentConfirming(ledger, deviceId),
       );
       widget.backup?.attach(controller.runObserver);
+      controller.status.addListener(_statusChanged);
       _settings = widget.backup?.settings(found.ledger, found.deviceId);
       controller.showStart(widget.backup?.startWait.value);
       unawaited(controller.refresh());
@@ -373,6 +444,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _restore = null;
     _heldUp = const [];
     _checkingRestore = false;
+    final folder = found is BackupEnrolled
+        ? await _folderName(found.ledger, found.deviceId)
+        : null;
     // Read before anything is shown, so that a pending check is never missed.
     await _readRestore();
     if (!mounted || generation != _generation) {
@@ -381,6 +455,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     }
     setState(() {
       _found = found;
+      _range = range;
+      _folder = folder;
       _pending = pending;
       _start = start;
       _selection = selection;
@@ -402,6 +478,18 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         PendingContinueFound(:final setup) => setup,
         _ => null,
       };
+    } on Object {
+      return null;
+    }
+  }
+
+  static Future<String?> _folderName(
+    BackupLedger ledger,
+    String deviceId,
+  ) async {
+    try {
+      final devices = await ledger.devices();
+      return devices.where((d) => d.id == deviceId).firstOrNull?.name;
     } on Object {
       return null;
     }
@@ -553,6 +641,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       title: 'Backup settings',
       body: (_) => PhotosBackupSettingsPage(settings: settings),
     );
+    if (mounted) setState(() => _settingsVisits++);
   }
 
   @override
@@ -598,11 +687,40 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final found = _found;
     final controller = _controller;
     final backup = widget.backup;
+    final actions = <Widget>[
+      if (widget.readReports case final read?)
+        TextButton(
+          onPressed: () => _openOver(
+            name: 'photos.backup.reports',
+            title: 'Phone backups',
+            body: (_) =>
+                PhoneReports(read: read, now: widget.now, localId: _deviceId),
+          ),
+          child: const Text('Phone backups'),
+        ),
+    ];
     if (found is BackupEnrolled && controller != null) {
       return PhotosBackupStatusScreen(
+        actions: actions,
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        destination: _destination,
+        // Not before the setup is finished, and not while backup is off.
+        rules: _settings == null || _pending != null || _off
+            ? null
+            : PhotosBackupRules(
+                key: ValueKey((_settings, _settingsVisits)),
+                settings: _settings!,
+                folder: _folder,
+                onChanging: () => setState(_forgetCount),
+                onChanged: () {
+                  setState(_forgetCount);
+                  unawaited(_readSetup());
+                },
+              ),
+        // Without a backup to ask, the screen only shows what the record holds.
+        range: backup == null ? const PhotosBackupRange() : _range,
         start: _start,
         selection: _selection,
         notRecorded: _notRecorded,
@@ -650,7 +768,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Backup')),
+      appBar: AppBar(title: const Text('Backup'), actions: actions),
       body: SafeArea(
         child: switch (found) {
           null || BackupEnrolled() => const StubeLoading(

@@ -1,7 +1,7 @@
 // MCP host interface (mcp-host design D3). A module contributes its tools, resources and
 // prompts through the generic contributions import; the host calls back into the
 // `mcp-handler` export this document declares.
-package stube:core@1.18.0;
+package stube:core@1.22.0;
 
 interface mcp-types {
   record tool-annotations {
@@ -13,6 +13,7 @@ interface mcp-types {
   enum exposure { internal, deletes-data, exposes-outside-household }
   enum output-trust { trusted, user-controlled }
   record tool-spec {
+    always-confirm: bool,
     transactional-replay: bool,
     action: string,
     title: string,

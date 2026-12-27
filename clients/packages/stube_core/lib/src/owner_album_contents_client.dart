@@ -259,6 +259,108 @@ class OwnerAlbumContentsClient {
   /// Library reads disable this and return the 401 to their scoped caller.
   final bool endSessionOnAuthenticationFailure;
 
+  /// Opens a fresh ZIP for the visible album, or null when nothing can be saved.
+  /// The short-lived address stays within this call. [onPlan] gets an estimate,
+  /// since the server checks access again when reading each original.
+  Future<Stream<List<int>>?> albumArchive(
+    String albumId, {
+    required ThumbnailTransfer transfer,
+    void Function(int items, int bytes)? onPlan,
+  }) => _archive(
+    () => PhotosDownloadRequest(
+      album: "stube:photos:album:${_localId(albumId, 'album')}",
+    ),
+    transfer,
+    onPlan,
+  );
+
+  /// Plans exactly the selected originals. A smaller plan means access changed.
+  Future<Stream<List<int>>?> selectionArchive(
+    List<String> assetIds, {
+    required ThumbnailTransfer transfer,
+    void Function(int items, int bytes)? onPlan,
+  }) => _archive(
+    () {
+      if (assetIds.length < 2 || assetIds.length > 500) {
+        throw ArgumentError('Select 2 to 500 items');
+      }
+      final assets = [
+        for (final id in assetIds)
+          "stube:photos:asset:${_localId(id, 'asset').toLowerCase()}",
+      ];
+      if (assets.toSet().length != assets.length) {
+        throw ArgumentError('Duplicate selection');
+      }
+      return PhotosDownloadRequest(assets: assets);
+    },
+    transfer,
+    onPlan,
+  );
+
+  Future<Stream<List<int>>?> _archive(
+    PhotosDownloadRequest Function() request,
+    ThumbnailTransfer transfer,
+    void Function(int items, int bytes)? onPlan,
+  ) async {
+    bool fresh() => !transfer.isCancelled;
+    try {
+      final body = request();
+      await _prepareReadForPolicy(isFresh: fresh);
+      final transport = _OwnerAlbumThumbnailSendGuard(
+        httpClient,
+        isCurrent: isCurrent,
+        isFresh: fresh,
+        canSendRequest: fresh,
+        transfer: transfer,
+        archive: true,
+      );
+      final api = PhotosApi(_client(transport: transport, isFresh: fresh));
+      final plan = await api.createDownload(body: body);
+      _checkCurrent(isFresh: fresh);
+      if (body.assets != null && plan.items != body.assets!.length) {
+        throw StateError('Selection no longer available');
+      }
+      if (plan.items == 0) return null;
+      final match = RegExp(r'^/api/photos/v1/downloads/([A-Za-z0-9_-]{43})$')
+          .firstMatch(plan.download);
+      if (match == null || plan.items < 0 || plan.bytes < 0) {
+        throw const FormatException('Invalid album download');
+      }
+      onPlan?.call(plan.items, plan.bytes);
+      _checkCurrent(isFresh: fresh);
+      final stream = await api.openDownload(token: match[1]!);
+      if (!isCurrent() || !fresh()) {
+        unawaited(_cancelStream(stream));
+        throw StateError('Album download ended');
+      }
+      return _guardStream(stream, isFresh: fresh);
+    } finally {
+      transfer._settle();
+    }
+  }
+
+  /// The latest ledger observation from each phone in this account and household.
+  Future<List<PhotosPhoneBackup>> listPhoneBackups() async {
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final page = await api.listPhoneBackups();
+    _checkCurrent();
+    return page.reports;
+  }
+
+  /// Publishes counts only in the household that owns the upload ledger.
+  Future<void> reportPhoneBackup(
+    String household,
+    PhotosPhoneBackup report,
+  ) async {
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    await api.reportPhoneBackup(
+      body: PhotosReportPhoneBackup(household: household, report: report),
+    );
+    _checkCurrent();
+  }
+
   /// Reads the photo or video a link names, as a Library item without its thumbnail version.
   Future<PhotosTimelineBucketItem> linkedPhoto(String assetId) async {
     final id = _localId(assetId, 'asset');
@@ -358,7 +460,12 @@ class OwnerAlbumContentsClient {
           ? '${asset.width} × ${asset.height}'
           : null,
       camera: join([asset.camera.make, asset.camera.model], ' '),
-      place: join([place?.city, place?.region, place?.country], ', '),
+      // The country by its name, the code when the server sent none.
+      place: join([
+        place?.city,
+        place?.region,
+        place?.countryName ?? place?.country,
+      ], ', '),
     );
   }
 
@@ -373,6 +480,50 @@ class OwnerAlbumContentsClient {
       sort: album.sort,
       revision: album.revision,
     );
+  }
+
+  /// Reads the current account's suggestion without requesting any originals.
+  Future<({String album, DateTime expiresAt})> albumSuggestion() async {
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final suggestion = await api.getAlbumSuggestion();
+    _checkCurrent();
+    final id = _localId(suggestion.album, 'album');
+    if (suggestion.album != 'stube:photos:album:$id') {
+      throw StateError('Expected a global Photos album ID');
+    }
+    return (album: suggestion.album, expiresAt: suggestion.expiresAt);
+  }
+
+  /// Opens a destination by ID. The list reloads its count on return.
+  Future<PhotosAlbumSummary> albumForOpening(String id) async =>
+      openingSummary(await album(id));
+
+  /// What the list would say of [detail], for an album opened without it.
+  static PhotosAlbumSummary openingSummary(PhotosAlbum detail) {
+    return PhotosAlbumSummary(
+      id: detail.id,
+      title: detail.title,
+      description: detail.description,
+      role: detail.role,
+      count: 0,
+      shared: detail.role != 'owner',
+      updatedAt: detail.updatedAt,
+      owner: detail.owner,
+    );
+  }
+
+  /// Records that the person saw the album as it was at [through], the time
+  /// its detail was read.
+  Future<void> markAlbumSeen(String albumId, DateTime through) async {
+    final id = _localId(albumId, 'album');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    await api.markAlbumSeen(
+      id: id,
+      body: PhotosAlbumSeen(through: through),
+    );
+    _checkCurrent();
   }
 
   /// Reads one album the account owns or that is shared with it.
@@ -457,27 +608,42 @@ class OwnerAlbumContentsClient {
   }
 
   /// Removes only membership. False means the server skipped this asset.
-  Future<bool> removePhotoFromAlbum(String albumId, String assetId) async {
+  Future<bool> removePhotoFromAlbum(String albumId, String assetId) async =>
+      (await removePhotosFromAlbum(albumId, [assetId])).isEmpty;
+
+  /// Removes only memberships, in one request, and answers which of [assetIds] the server
+  /// skipped.
+  Future<Set<String>> removePhotosFromAlbum(
+    String albumId,
+    List<String> assetIds,
+  ) async {
     final id = _localId(albumId, 'album');
-    final asset = 'stube:photos:asset:${_localId(assetId, 'asset')}';
+    final assets = [
+      for (final asset in assetIds)
+        'stube:photos:asset:${_localId(asset, 'asset')}',
+    ];
+    if (assets.isEmpty ||
+        assets.length > 500 ||
+        assets.toSet().length != assets.length) {
+      throw const FormatException('Expected 1 to 500 distinct photos');
+    }
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     final result = await api.removeAlbumAssets(
       id: id,
-      body: PhotosRemoveAssets(assets: [asset]),
+      body: PhotosRemoveAssets(assets: assets),
     );
     _checkCurrent();
-    if (result.removed.length == 1 &&
-        result.removed.single == asset &&
-        result.skipped.isEmpty) {
-      return true;
+    final skipped = {for (final skip in result.skipped) skip.id};
+    final answered = {...result.removed, ...skipped};
+    if (result.removed.length + result.skipped.length != assets.length ||
+        !assets.every(answered.contains)) {
+      throw const FormatException('Unexpected album removal response');
     }
-    if (result.removed.isEmpty &&
-        result.skipped.length == 1 &&
-        result.skipped.single.id == asset) {
-      return false;
-    }
-    throw const FormatException('Unexpected album removal response');
+    return {
+      for (final (index, asset) in assets.indexed)
+        if (skipped.contains(asset)) assetIds[index],
+    };
   }
 
   /// Changes the supplied album fields, conditional on the revision the owner saw.
@@ -503,6 +669,29 @@ class OwnerAlbumContentsClient {
     _checkCurrent();
   }
 
+  /// Chooses the photo [assetId] as the cover of an owned album, or with null returns the album
+  /// to its newest photo, conditional on the revision the owner saw.
+  Future<PhotosAlbum> setAlbumCover(
+    String albumId,
+    int revision,
+    String? assetId,
+  ) async {
+    final id = _localId(albumId, 'album');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final album = await api.updateAlbum(
+      id: id,
+      ifMatch: '"$revision"',
+      body: PhotosUpdateAlbum(
+        cover: assetId == null
+            ? const Patch<String>.clear()
+            : Patch<String>.set(assetId),
+      ),
+    );
+    _checkCurrent();
+    return album;
+  }
+
   /// Deletes an owned album. Its photos stay in the library.
   Future<void> deleteAlbum(String albumId) async {
     final id = _localId(albumId, 'album');
@@ -515,11 +704,13 @@ class OwnerAlbumContentsClient {
   /// Reads one page of owner-only assets for [albumId].
   ///
   /// A null [cursor] always makes a fresh first-page request. The API does not
-  /// currently support conditional page validators.
+  /// currently support conditional page validators. [newSince], from an earlier
+  /// first page's totals, keeps what is new counted from the same look.
   Future<PhotosAlbumAssetPage> listAlbumAssets({
     required String albumId,
     String? cursor,
     int? limit,
+    String? newSince,
   }) async {
     final localId = _localId(albumId, 'album');
     await _prepareRequest();
@@ -528,6 +719,7 @@ class OwnerAlbumContentsClient {
       id: localId,
       cursor: cursor,
       limit: limit,
+      newSince: newSince,
     );
     _checkCurrent();
     return page;
@@ -535,13 +727,15 @@ class OwnerAlbumContentsClient {
 
   /// Reads the server's current online timeline bucket index.
   Future<PhotosTimelineBucketList> listTimelineBuckets({
+    String? view,
+    String? kind,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
     try {
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
-      ).listTimelineBuckets();
+      ).listTimelineBuckets(view: view, kind: kind);
       _checkCurrent(isFresh: isFresh);
       return result;
     } on Object {
@@ -553,6 +747,8 @@ class OwnerAlbumContentsClient {
   /// Reads one complete online timeline bucket.
   Future<PhotosTimelineBucketContents> getTimelineBucket({
     required String key,
+    String? view,
+    String? kind,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
@@ -560,7 +756,7 @@ class OwnerAlbumContentsClient {
       final transport = _EtagTransport(_guardedTransport(isFresh));
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: transport),
-      ).getTimelineBucket(key: key);
+      ).getTimelineBucket(key: key, view: view, kind: kind);
       _checkCurrent(isFresh: isFresh);
       tagPhotosTimelineBucket(result, transport.etag);
       return result;
@@ -923,8 +1119,10 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
     required this.isFresh,
     required this.canSendRequest,
     this.transfer,
+    this.archive = false,
   });
 
+  final bool archive;
   final http.Client _delegate;
   final ThumbnailTransfer? transfer;
   final bool Function() isCurrent;
@@ -966,7 +1164,7 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
             abortTrigger: transfer._abortTrigger,
           )
           ..headers.addAll(request.headers)
-          ..followRedirects = request.followRedirects
+          ..followRedirects = !archive && request.followRedirects
           ..maxRedirects = request.maxRedirects
           ..persistentConnection = request.persistentConnection
           ..bodyBytes = await request.finalize().toBytes();
@@ -978,11 +1176,35 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
       response = await _delegate.send(copy);
     } on Object {
       transfer._sendFinished();
+      if (archive) {
+        _checkCurrent();
+        throw StateError('Album download failed');
+      }
       rethrow;
     }
     transfer._readFileName(response);
-    final body = transfer._track(response.stream);
+    // A transport exception may include the one-use URL.
+    final body = transfer._track(
+      archive
+          ? response.stream.handleError((Object _) {
+              throw StateError('Album transfer interrupted');
+            })
+          : response.stream,
+    );
     try {
+      if (archive &&
+          request.method == 'GET' &&
+          response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          (response.statusCode != 200 ||
+              response.headers['content-type']
+                      ?.split(';')
+                      .first
+                      .trim()
+                      .toLowerCase() !=
+                  'application/zip')) {
+        throw const FormatException('Expected an album ZIP');
+      }
       // Never read an error body, or refresh and replay, for a stale call.
       _checkCurrent();
     } on Object {

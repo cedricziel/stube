@@ -1,5 +1,9 @@
 import 'package:stube_api/stube_api.dart';
 
+/// Discovery documents and OpenID configurations are small; anything larger is
+/// not one of ours and is not buffered into memory.
+const maxDiscoveryBytes = 256 * 1024;
+
 /// What a Stube server reports about itself at `/.well-known/stube`.
 ///
 /// Members the client does not know, and link or protocol entries of a shape

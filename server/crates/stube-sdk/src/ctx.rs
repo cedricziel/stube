@@ -31,6 +31,7 @@ use crate::sealer::Sealer;
 use crate::search::ModuleSearch;
 use crate::search::Search;
 use crate::settings::{EffectiveSettings, InstanceSettings, Settings};
+use crate::thumbnails::Thumbnails;
 
 /// A service accessor was called for a capability the module cannot use.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -398,6 +399,15 @@ impl ModuleCtx {
     /// [`CapabilityError::NotDeclared`] unless the manifest declares `blobs`.
     pub fn blobs(&self) -> Result<&dyn Blobs, CapabilityError> {
         self.service::<dyn Blobs>(Capability::Blobs)
+    }
+
+    /// Previews of the module's files, bound to this module.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `thumbnails`.
+    pub fn thumbnails(&self) -> Result<&dyn Thumbnails, CapabilityError> {
+        self.service::<dyn Thumbnails>(Capability::Thumbnails)
     }
 
     /// Reads other modules' objects by global ID (files design D15), bound to this

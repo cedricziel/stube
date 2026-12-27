@@ -51,6 +51,13 @@ abstract final class StubeTheme {
     );
     return ThemeData(
       brightness: brightness,
+      // The accent is hard to read on a toast's inverse surface.
+      snackBarTheme: SnackBarThemeData(
+        actionTextColor: scheme.onInverseSurface,
+      ),
+      // For the styles the theme does not set itself, such as a navigation label.
+      fontFamily: _family(StubeFonts.sans),
+      fontFamilyFallback: StubeFonts.sansFallback,
       colorScheme: scheme,
       scaffoldBackgroundColor: Color(colors.surface),
       canvasColor: Color(colors.surfaceRaised),
@@ -62,6 +69,23 @@ abstract final class StubeTheme {
       splashColor: Color(colors.surfaceHover),
       highlightColor: Color(colors.surfaceHover),
       textTheme: _textTheme(Color(colors.ink)),
+      // The current tab sits on the accent's soft fill, as in the web shell's phone tab bar.
+      navigationBarTheme: NavigationBarThemeData(
+        indicatorColor: Color(colors.accentSoft),
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: Color(
+              states.contains(WidgetState.selected)
+                  ? colors.accentInk
+                  : colors.inkMuted,
+            ),
+          ),
+        ),
+      ),
+      navigationRailTheme: NavigationRailThemeData(
+        indicatorColor: Color(colors.accentSoft),
+        selectedIconTheme: IconThemeData(color: Color(colors.accentInk)),
+      ),
       extensions: <ThemeExtension<dynamic>>[StubeTokens(colors: colors)],
     );
   }
@@ -77,9 +101,12 @@ abstract final class StubeTheme {
     labelLarge: _style(StubeText.label, ink),
   );
 
+  /// The bundled font's name. `TextStyle.package` would prefix the system fallbacks too.
+  static String _family(String name) => 'packages/stube_ui/$name';
+
   static TextStyle _style(StubeTextStyle role, Color ink) => TextStyle(
     color: ink,
-    fontFamily: role.fontFamily,
+    fontFamily: _family(role.fontFamily),
     fontFamilyFallback: role.fontFamily == StubeFonts.mono
         ? StubeFonts.monoFallback
         : StubeFonts.sansFallback,

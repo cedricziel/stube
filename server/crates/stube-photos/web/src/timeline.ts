@@ -23,6 +23,8 @@ export interface TimelineAsset {
   readonly thumb_v: string;
   /** In an album's list, the account that added it; absent from a server that does not say. */
   readonly added_by?: string | null;
+  /** In an album's list, new to the caller since their last look. */
+  readonly new?: boolean;
 }
 
 export interface TimelineResponse<T> {
@@ -115,10 +117,13 @@ export function thumbHashDataUrl(encoded: string | null): string | null {
 /** The local UUID of a global asset id, as the module's own REST paths take it. */
 export const localId = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
 
-function mediaVariantUrl(api: ApiAccess, asset: TimelineAsset, variant: "thumb" | "preview"): string {
-  const path = `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/thumbnail/${variant}?v=${encodeURIComponent(asset.thumb_v)}`;
-  return api.mediaUrl(path);
-}
+const mediaVariantPath = (asset: TimelineAsset, variant: "thumb" | "preview"): string =>
+  `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/thumbnail/${variant}?v=${encodeURIComponent(asset.thumb_v)}`;
+
+const mediaVariantUrl = (api: ApiAccess, asset: TimelineAsset, variant: "thumb" | "preview"): string =>
+  api.mediaUrl(mediaVariantPath(asset, variant));
+
+export const thumbnailPath = (asset: TimelineAsset): string => mediaVariantPath(asset, "thumb");
 
 export const thumbnailUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   mediaVariantUrl(api, asset, "thumb");

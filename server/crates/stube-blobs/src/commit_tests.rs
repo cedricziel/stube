@@ -325,7 +325,7 @@ async fn a_failed_finish_leaves_the_upload_whole_and_charges_nothing() {
 async fn a_reservation_left_by_a_crash_goes_with_its_upload() {
     let fx = Fixture::new().await;
     let id = fx.open_with(fx.household, None, b"").await;
-    let mut quota = Quota::new(fx.store.clone(), fx.household, fx.account, id, 0, true);
+    let mut quota = Quota::new(fx.store.clone(), fx.household, fx.account, id, true);
     quota.grow_to(10).await.unwrap();
     // A crash: nothing after the reservation runs, not even the drop.
     std::mem::forget(quota);
@@ -342,7 +342,7 @@ async fn an_append_cancelled_midway_releases_its_reservation_once() {
     let fx = Fixture::new().await;
     fx.open(fx.household, 1 << 30, b"").await;
     let id = fx.open_with(fx.household, None, b"").await;
-    let mut quota = Quota::new(fx.store.clone(), fx.household, fx.account, id, 0, true);
+    let mut quota = Quota::new(fx.store.clone(), fx.household, fx.account, id, true);
     quota.grow_to(10).await.unwrap();
     let scope = stube_sdk::TxScope::for_job(fx.household, "core.blobs.test");
 
