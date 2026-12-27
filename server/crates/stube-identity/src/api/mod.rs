@@ -146,6 +146,27 @@ impl ApiServices {
         self
     }
 
+    /// The caller's account, once it administers the instance: an
+    /// `instance:admin` token of an account that still has the flag.
+    async fn instance_admin(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        let forbidden = || Problem::core(CoreProblem::Forbidden);
+        if principal.household_id().is_some() || !principal.is_instance_admin() {
+            return Err(forbidden());
+        }
+        let id = account_of(principal)?;
+        let account = self.accounts.get(id).await.map_err(account_problem)?;
+        if !account.is_some_and(|account| account.instance_admin) {
+            return Err(forbidden());
+        }
+        Ok(id)
+    }
+
+    /// [`Self::instance_admin`] for a change, which also needs step-up.
+    async fn stepped_up_admin(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        self.instance_admin(principal).await?;
+        self.stepped_up(principal).await
+    }
+
     /// The caller's account, after checking RFC 9470 step-up: a first-party
     /// client's token whose `auth_time` is at most [`STEP_UP_MAX_AGE`] old.
     async fn stepped_up(&self, principal: &Principal) -> Result<AccountId, Problem> {
