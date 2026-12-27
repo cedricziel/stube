@@ -79,6 +79,20 @@ final class HouseholdMembersClient {
   Future<void> revokeInvitation(String id) => _client(httpClient)
       .delete<void>('/api/v1/household/invitations/${Uri.encodeComponent(id)}');
 
+  /// Removes member [id] from [household]; the own id leaves it. The server decides who may.
+  ///
+  /// The path names no household, so nothing is sent once the account is no longer in
+  /// [household].
+  Future<void> removeMember(String id, {required String household}) => CoreApi(
+    _client(
+      _GuardedTransport(httpClient, () {
+        if (!isCurrent() || session.tokens.household != household) {
+          throw StateError('Household changed');
+        }
+      }),
+    ),
+  ).removeHouseholdMember(id: Uri.encodeComponent(id));
+
   /// Starts one single-use member invitation. Reuse it for retries.
   MemberInvitation inviteMember({DateTime Function()? now}) =>
       MemberInvitation._(this, now ?? DateTime.now);
@@ -137,10 +151,15 @@ final class MemberInvitation {
       _household != null &&
       _members.session.tokens.household == _household;
 
+  void _check() {
+    if (!_active) throw StateError('Household changed');
+    if (expired) throw TimeoutException('Invitation retry window ended');
+  }
+
   /// Creates or recovers the same private link. Never log the result.
   Future<String> create() async {
     final response = await _members
-        ._client(_InvitationTransport(this))
+        ._client(_GuardedTransport(_members.httpClient, _check))
         .post<Object?>(
           '/api/v1/household/invitations',
           body: {'role': 'member', 'max_uses': 1, 'expires_in_days': 7},
@@ -164,16 +183,14 @@ final class MemberInvitation {
 
 // StubeClient can replay after a transport failure, a conflict or a token refresh.
 // Check the original household and deadline on every send, including after suspension.
-final class _InvitationTransport extends http.BaseClient {
-  _InvitationTransport(this.attempt);
-  final MemberInvitation attempt;
+final class _GuardedTransport extends http.BaseClient {
+  _GuardedTransport(this.inner, this.check);
+  final http.Client inner;
+  final void Function() check;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (!attempt._active) throw StateError('Household changed');
-    if (attempt.expired) {
-      throw TimeoutException('Invitation retry window ended');
-    }
-    return attempt._members.httpClient.send(request);
+    check();
+    return inner.send(request);
   }
 }
