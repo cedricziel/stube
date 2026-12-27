@@ -185,6 +185,8 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 
 Music uses one bundle for the desktop and Hub. A track route is `/track/<global ID>` inside the window. Keep the ID intact for Music’s `IdPath` reads. Fetch details again on opening and focus, clear metadata on denial and test the phone layout with `pnpm exec vitest run --project music`.
 
+`Player.svelte` holds the window's one audio element until background surfaces exist. Set `src` and call `play()` inside the click handler, or the browser may refuse to start. Tests that check layout import `tokens.css`. Prettier skips module web folders (`.prettierignore`); format them with `--ignore-path /dev/null`.
+
 ## Mac pairings in Files
 
 Folder details list a Home folder's Macs under **Check desktop sync** (`SyncPairings.svelte`, rendered by `SyncReport.svelte`). Hub hosts the same bundle, so never add a second screen for it. Name a Mac as Hub for Mac does, such as **Work Mac · DEF456**: the preset, then the last six characters of the pairing ID in capitals, or the full ID when two match. A refused stop (including 404 or 405 from an older server) must never read as requested. Never preselect a Mac. Clear rows before every read and when the window's signal ends. Keep a stop's `Idempotency-Key` through an uncertain reply and drop it after a refusal. Run `pnpm exec vitest run --project files`, then `make web` and `pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts`.

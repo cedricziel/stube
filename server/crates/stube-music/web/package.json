@@ -18,6 +18,7 @@
     "@testing-library/dom": "10.4.2",
     "@testing-library/svelte": "5.4.2",
     "@vitest/browser-playwright": "5.1.2",
+    "axe-core": "4.14.1",
     "playwright": "1.65.1",
     "vite": "catalog:",
     "vitest": "5.1.2"
