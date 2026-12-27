@@ -599,3 +599,42 @@ export async function syncReport(
   const remaining = Date.parse(report.received_at ?? "") + 120000 - serverTime - 1000 - (performance.now()-started);
   return {...report, remaining: Number.isFinite(remaining) ? Math.min(120000,remaining) : 0};
 }
+
+export interface SyncPairing {
+  readonly pairing_id: string;
+  /** The preset the member chose on the Mac. */
+  readonly label: string;
+  readonly received_at: string;
+  readonly stale: boolean;
+  readonly state: "reported" | "stop_requested" | "stopped";
+  /** Milliseconds since the last contact when the list was read. */
+  readonly age: number;
+}
+
+/** The Macs that reported for a Home folder. */
+export async function syncPairings(
+  api: ApiAccess,
+  folder: string,
+  signal: AbortSignal,
+): Promise<readonly SyncPairing[]> {
+  const response = await send(api, `${BASE}/folders/${pathId(folder)}/sync-pairings`, {signal});
+  const { items } = (await response.json()) as { items: readonly SyncPairing[] };
+  const now = Date.parse(response.headers.get("Date") ?? "") || Date.now();
+  return items.map((item) => ({ ...item, age: Math.max(0, now - Date.parse(item.received_at)) }));
+}
+
+/** Asks one Mac to stop on its next check; answers the state the server holds. */
+export async function stopSyncPairing(
+  api: ApiAccess,
+  folder: string,
+  pairing: string,
+  key: string,
+  signal: AbortSignal,
+): Promise<SyncPairing["state"]> {
+  const response = await send(
+    api,
+    `${BASE}/folders/${pathId(folder)}/sync-pairings/${pairing}/stop`,
+    { method: "POST", headers: { "Idempotency-Key": key }, signal },
+  );
+  return ((await response.json()) as { state: SyncPairing["state"] }).state;
+}

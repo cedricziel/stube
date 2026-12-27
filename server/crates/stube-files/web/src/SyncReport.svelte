@@ -4,12 +4,16 @@
   import { onDestroy } from "svelte";
   import { syncReport } from "./api.ts";
   import type { Formats } from "./format.ts";
+  import SyncPairings from "./SyncPairings.svelte";
 
   let {
     ctx,
     id,
+    label,
     formats,
-  }: { ctx: ModuleContext; id: string; formats: Formats } = $props();
+  }: { ctx: ModuleContext; id: string; label: string; formats: Formats } =
+    $props();
+  let pairings = $state<{ load: () => Promise<void> }>();
   const controller = new AbortController();
   let message = $state("");
   let busy = $state(false);
@@ -23,6 +27,7 @@
     clearTimeout(expiry);
     message = "";
     busy = true;
+    void pairings?.load();
     const signal = AbortSignal.any([ctx.signal, controller.signal]);
     try {
       const report = await syncReport(ctx.api, id, signal);
@@ -62,3 +67,4 @@
   Check desktop sync
 </Button>
 <p role="status">{busy ? "Checking desktop sync…" : message}</p>
+<SyncPairings bind:this={pairings} {ctx} {id} {label} />

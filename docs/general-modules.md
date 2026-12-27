@@ -64,6 +64,34 @@ While Files uploads, Hub shows a row above the tab bar with what is uploading an
 
 ![Hub Settings with the Return to Files arrow beside an upload (real widgets, synthetic data)](images/general-modules/upload-progress.png)
 
+### Stop a Mac from another device
+
+You can ask a Mac to stop syncing a folder in your Home without going to it. This works from Files on the web and from Files inside Hub on iPhone, iPad and Mac. Only the Home owner can do it.
+
+A Mac is listed only after you allow this on that Mac: in Hub, go to **Settings → Offline folder → Stop from another device**, then choose **Allow remote stop** ([Keep a folder on your Mac](#keep-a-folder-on-your-mac)). Until then you can stop the folder only on that Mac.
+
+1. Open the folder's **Details**. For Home itself, open **Home**, then **More**, then **Details**.
+2. Choose **Check desktop sync**. Under **Macs for this folder**, each Mac has the name it was given, such as **Work Mac**, and a short code that matches the one shown on that Mac. If two codes are the same, you see each full ID instead.
+3. Choose **Stop syncing…** under the Mac you mean.
+4. Check the name and code, then choose **Stop syncing**. **Cancel** sends nothing.
+
+<img src="images/general-modules/files-stop-mac-list.png" alt="Folder details listing Home Mac, which can be stopped, and Work Mac, whose stop is requested" width="375">
+
+<img src="images/general-modules/files-stop-mac-confirm.png" alt="Confirmation that names Work Mac · DEF456 and says it keeps its copies" width="354">
+
+**Stop requested** means the Mac hasn't confirmed yet. It may keep syncing until it receives the request, and a closed or offline Mac receives it at its next check. **Stopped** means the Mac reported that it disconnected. Either way, its copies stay on that Mac. A stop can't be undone. To sync the folder again, set it up again on the Mac.
+
+**Last contact** says when the server last heard from that Mac. It doesn't show that the files are in sync, or that a silent Mac is turned off. If Files can't confirm that your stop arrived, it reloads the list and asks no Mac again until you confirm again. A dropped connection may repeat the same request, which has no further effect. If the server refuses the request, for example because it is too old to stop a Mac, Files says so. Check the Mac's state before you try again.
+
+Stopping a folder doesn't sign the Mac out. To end its sign-in, use **Settings → Sessions and devices**.
+
+The pictures use synthetic data. To render them again, run `make web`, then this from the repository root:
+
+```sh
+FILES_PAIRINGS_SHOTS="$PWD/docs/images/general-modules" \
+  pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts
+```
+
 ## Open an app from its address
 
 Choose **Settings → Modules → Copy shortcut link** under an app with a tab. On iPhone, paste the result into **Open URLs** in Shortcuts. On Android, paste it into a shortcut tool that opens custom URLs. When you run it on Android, review the address and choose **Open** to return to the tab. Use **Copy address** for a regular web link.

@@ -1287,6 +1287,7 @@
   function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
     if (inspecting || naming || renameOpen || previewing) return;
+    if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
       event.preventDefault();
@@ -1884,7 +1885,7 @@
       {#snippet history(item: FileNode)}
         {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
           {#key item.id}
-            <SyncReport {ctx} {formats} id={item.id} />
+            <SyncReport {ctx} {formats} id={item.id} label={labelOf(item)} />
           {/key}
         {/if}
         {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}

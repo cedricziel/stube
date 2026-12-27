@@ -8,7 +8,7 @@ Let a member recognize and disconnect one reported Mac pairing while keeping loc
 
 ### Requirement: Identify reported pairings privately
 
-Files SHALL list only the caller's reported pairings for an owned live managed Home folder. Each entry SHALL contain only a pairing UUID, member-selected preset label, last contact receipt time, freshness and control state. Clients SHALL present a localized label and matching Mac code and distinguish reports from live connectivity.
+Files SHALL list only the caller's reported pairings for an owned live managed Home folder. Each entry SHALL contain only a pairing UUID, member-selected preset label, last contact receipt time, freshness and control state. Clients SHALL present a readable label, localized where the client has translations, and matching Mac code and distinguish reports from live connectivity.
 
 #### Scenario: Recognize a Mac away from home
 
