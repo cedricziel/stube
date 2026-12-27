@@ -26,6 +26,7 @@
       ? [...toolbar.querySelectorAll<HTMLElement>(ITEMS)].filter(
           (item) =>
             !item.matches(":disabled") &&
+            !item.closest("[hidden]") &&
             // Controls inside a menu or popover belong to that overlay.
             item.parentElement?.closest("[popover], [role=toolbar]") ===
               toolbar,
@@ -46,7 +47,7 @@
     observer.observe(toolbar, {
       subtree: true,
       childList: true,
-      attributeFilter: ["disabled"],
+      attributeFilter: ["disabled", "hidden"],
     });
     return () => {
       observer.disconnect();

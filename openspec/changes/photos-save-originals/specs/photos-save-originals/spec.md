@@ -20,7 +20,7 @@ Stube Photos on iOS SHALL let the signed-in person export a visible nonempty alb
 
 ### Requirement: Save selected originals in Files
 
-Standalone iOS Photos SHALL offer the same confirmed ZIP export for 2–500 distinct items explicitly selected in the signed-in Library. Only the current accepted selection may be requested, including the original motion component of a Live Photo.
+Stube Photos and the native Photos tab in Hub on iOS SHALL offer the same confirmed ZIP export for 2–500 distinct items explicitly selected in the signed-in Library. Only the current accepted selection may be requested, including the original motion component of a Live Photo.
 
 #### Scenario: Explicit selection across months
 - **WHEN** a person selects two or more items and confirms the location warning
@@ -45,3 +45,19 @@ Hub on iPhone and iPad SHALL offer the same album export in its native Photos ta
 #### Scenario: Access changes during preparation
 - **WHEN** the household or session changes or the archive returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
 - **THEN** Hub offers no archive and removes staged data
+
+### Requirement: Save Photos originals from Hub on Mac
+
+Hub on macOS SHALL offer the same confirmed album and 2–500 item Library export through a native save panel, without a browser. The app SHALL retain its sandbox and use user-selected read/write access only for the chosen ZIP destination in this flow.
+
+#### Scenario: Confirm one destination
+- **WHEN** a signed-in viewer prepares a complete ZIP and confirms an unused ZIP filename in the save panel
+- **THEN** Hub writes only that ZIP to the chosen file and retains no destination path or bookmark
+
+#### Scenario: Cancel, denial or stale access
+- **WHEN** the person cancels, the session becomes stale before publication, the destination already exists or is unsafe or the download returns 403 urn:stube:problem:forbidden or 404 urn:stube:problem:not-found
+- **THEN** Hub reports no success, removes staging and leaves the destination unchanged
+
+#### Scenario: The signed installer lacks permission to save
+- **WHEN** the release lane inspects the signed Hub app inside the exported Mac installer containing this panel
+- **THEN** it rejects a missing or false `com.apple.security.files.user-selected.read-write` entitlement before upload and retains the sandbox, network client, identity and debugger checks

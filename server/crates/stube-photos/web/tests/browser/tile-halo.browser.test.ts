@@ -28,10 +28,11 @@ async function pixel(element: HTMLElement, x: number, y: number): Promise<number
   return [...context.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data].slice(0, 3);
 }
 
-it("the_blurred_placeholder_stays_inside_its_tile", async () => {
+/** A tile with a red placeholder at 50…150 × 20…110 of a white box, showing `source` as its thumbnail. */
+function tile(source: string): HTMLElement {
   const container = document.createElement("div");
   container.style.cssText = "position:relative;width:200px;height:140px;background:rgb(255,255,255)";
-  document.body.append(container);
+  document.body.replaceChildren(container);
   render(PhotoTile, {
     target: container,
     props: {
@@ -47,10 +48,8 @@ it("the_blurred_placeholder_stays_inside_its_tile", async () => {
         thumbhash: red,
         thumb_v: "1",
       },
-      // The thumbnail never shows, so the placeholder is what is seen.
-      api: { fetch: () => new Promise(() => undefined), mediaUrl: () => "data:," } as ApiAccess,
-      // Keeps the tile from giving up on it, which would take the placeholder away.
-      failed: Object.assign(new SvelteSet<string>(), { add: () => undefined }),
+      api: { fetch: () => new Promise(() => undefined), mediaUrl: () => source } as ApiAccess,
+      failed: new SvelteSet<string>(),
       top: 20,
       left: 25,
       width: 50,
@@ -58,13 +57,27 @@ it("the_blurred_placeholder_stays_inside_its_tile", async () => {
       corners: "0",
     },
   });
-  const placeholder = container.querySelector<HTMLImageElement>("img.placeholder");
-  await placeholder?.decode();
+  return container;
+}
+
+const settle = async (container: HTMLElement): Promise<void> => {
+  for (const image of container.querySelectorAll("img")) await image.decode();
+};
+
+it("the_blurred_placeholder_stays_inside_its_tile", async () => {
+  // A thumbnail that is still on its way: nothing is drawn of it, and the tile has not heard of its arrival.
+  const swallow = (event: Event): void => {
+    event.stopPropagation();
+  };
+  document.addEventListener("load", swallow, true);
+  const container = tile("data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==");
+  await settle(container);
+  document.removeEventListener("load", swallow, true);
 
   const [r, g] = await pixel(container, 100, 60);
   expect(r).toBeGreaterThan(200);
   expect(g).toBeLessThan(100);
-  // Just outside each side of the tile (50 to 150, 20 to 110).
+  // Just outside each side of the tile.
   for (const [x, y] of [
     [48, 60],
     [152, 60],
@@ -72,4 +85,19 @@ it("the_blurred_placeholder_stays_inside_its_tile", async () => {
     [100, 112],
   ] as const)
     expect(await pixel(container, x, y), `${String(x)},${String(y)}`).toEqual([255, 255, 255]);
+});
+
+it("a_thumbnail_that_arrived_does_not_show_its_blurred_copy_through", async () => {
+  const canvas = document.createElement("canvas");
+  canvas.width = 32;
+  canvas.height = 32;
+  const paint = canvas.getContext("2d");
+  if (!paint) throw new Error("no canvas");
+  paint.fillStyle = "rgb(0 0 255 / 0.5)";
+  paint.fillRect(0, 0, 32, 32);
+  const container = tile(canvas.toDataURL("image/png"));
+  await settle(container);
+
+  // Half blue over the plain surface, which has green in it; the red placeholder has none.
+  await expect.poll(async () => (await pixel(container, 100, 60))[1]).toBeGreaterThan(90);
 });

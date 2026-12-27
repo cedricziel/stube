@@ -21,8 +21,9 @@
 
 ## 5. Save a selection from Hub on iPhone and iPad
 
-- [ ] 5.1 After groups 3 and 4, prove hub_selection_zip_only_chosen_items and hub_selection_denied through the same picker. Run verify and CI.
+- [x] 5.1 After groups 3 and 4, prove hub_selection_zip_only_chosen_items, hub_selection_cancel_cleans_scratch and hub_selection_denied through the same picker. Run verify and CI.
 
 ## 6. Save from Hub on Mac
 
-- [ ] 6.1 After group 5, use the native Mac save panel for albums and selections. Prove with mac_save_cancel_and_revocation and mac_save_complete_only. Run verify and CI.
+- [x] 6.1 After group 5, use the native Mac save panel for albums and selections. Prove with mac_save_cancel_and_revocation and mac_save_complete_only and mac_save_unsafe_destination. Run verify and CI.
+- [x] 6.2 Ship the destination entitlement check with the panel. Prove with test_native_signed_hub_only covering missing and false user-selected file access in signed metadata.

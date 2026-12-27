@@ -1567,13 +1567,22 @@ void main() {
     expect(find.byType(PhotosLibraryStillPreview), findsNothing);
   });
 
-  Future<void> selectPhotos(WidgetTester tester, {int count = 2}) async {
+  Future<void> selectPhotos(
+    WidgetTester tester, {
+    int count = 2,
+    PlatformSaveDialog? picker,
+  }) async {
     server.preview = preview;
     server.libraryIds = [
       for (var i = 0; i < count; i++)
         '${photosAsset.substring(0, photosAsset.length - 1)}${i.toRadixString(16)}',
     ];
-    await open(tester);
+    await open(
+      tester,
+      nativeModules: picker == null
+          ? hubNativeModules
+          : hubModulesFor(registry, saveDialog: picker),
+    );
     await openPhotos(tester);
     await tester.tap(find.text('Select'));
     await idle(tester);
@@ -1584,6 +1593,136 @@ void main() {
       await tester.pump();
     }
     expect(find.text('$count selected'), findsOneWidget);
+  }
+
+  for (final (name, result, planned, accepted) in [
+    ('hub_selection_zip_only_chosen_items', 'ZIP saved', 2, true),
+    ('hub_selection_cancel_cleans_scratch', 'Save cancelled', 2, false),
+    ('hub_selection_denied', 'Could not save', 1, false),
+  ]) {
+    testWidgets(name, (tester) async {
+      server.downloadItems = planned;
+      final offered = <List<int>>[];
+      final picker = PlatformSaveDialog(
+        cacheDirectory: () async => phone.root,
+        showDialog: (params) async {
+          offered.add(File(params.sourceFilePath!).readAsBytesSync());
+          return accepted ? 'saved' : null;
+        },
+      );
+      await selectPhotos(tester, count: 3, picker: picker);
+      final ids = server.libraryIds;
+      await tester.tap(find.byKey(ValueKey('photos-library-item-${ids[1]}')));
+      await idle(tester);
+      await tester.tap(find.text('Save ZIP to Files'));
+      await idle(tester);
+      expect(find.textContaining('location'), findsOneWidget);
+      expect(server.downloadRequest, isNull);
+      await tester.tap(find.text('Prepare ZIP'));
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(server.downloadRequest, {
+        'assets': [ids.first, ids.last],
+      });
+      expect(
+        server.requests
+            .where((r) => r.path.contains('/downloads'))
+            .map((r) => (r.method, r.household)),
+        [('POST', homeId), if (planned == 2) ('GET', homeId)],
+      );
+      expect(offered, planned == 2 ? equals([NativeServer.zip]) : isEmpty);
+      expect(
+        phone.root.listSync().where((f) => f.path.contains('stube-save-')),
+        isEmpty,
+      );
+      expect(launched, isEmpty);
+      if (!accepted) {
+        expect(find.textContaining('ZIP saved'), findsNothing);
+        await tester.tap(find.text('Done'));
+        await idle(tester);
+        expect(find.text('2 selected'), findsOneWidget);
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
+  for (final (name, selection, result) in [
+    ('mac_save_complete_only', false, 'ZIP saved'),
+    ('mac_save_selection', true, 'ZIP saved'),
+    ('mac_save_cancel_and_revocation', false, 'Save cancelled'),
+    ('mac_save_denied', false, 'Could not save'),
+    ('mac_save_stale_session', false, 'retired'),
+  ]) {
+    testWidgets(name, (tester) async {
+      const channel = MethodChannel('dev.stube.general/photosArchive');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      File? staged;
+      final release = Completer<void>();
+      final authorized = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'save');
+        final file = staged = File(call.arguments! as String);
+        expect(file.readAsBytesSync(), NativeServer.zip);
+        if (result == 'Save cancelled') return false;
+        final other = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(const MethodCall('current', 'other')),
+          null,
+        );
+        expect(channel.codec.decodeEnvelope(other!), isFalse);
+        if (result == 'retired') await release.future;
+        final answer = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('current', file.path)),
+          null,
+        );
+        final current = channel.codec.decodeEnvelope(answer!) as bool;
+        authorized.add(current);
+        return current;
+      });
+      server.revokeDownload = name == 'mac_save_denied';
+      if (selection) {
+        server.downloadItems = 2;
+        await selectPhotos(tester, picker: const PlatformSaveDialog());
+      } else {
+        await openAlbums(tester);
+        await tester.tap(find.text('Hillside'));
+        await idle(tester);
+        await tester.tap(find.byTooltip('More actions'));
+        await idle(tester);
+      }
+      await tester.tap(find.text('Save ZIP…'));
+      await idle(tester);
+      expect(find.textContaining('location'), findsOneWidget);
+      await tester.tap(find.text('Prepare ZIP'));
+      if (result == 'retired') {
+        await settleOrFail(
+          tester,
+          done: () => staged != null,
+          what: 'pending panel',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        release.complete();
+        await settleOrFail(
+          tester,
+          done: () => !staged!.parent.existsSync(),
+          what: 'cleanup',
+        );
+        expect(authorized, [false]);
+        return;
+      }
+      await settleOrFail(
+        tester,
+        done: () => find.textContaining(result).evaluate().isNotEmpty,
+        what: result,
+      );
+      expect(authorized, result == 'ZIP saved' ? [true] : isEmpty);
+      expect(staged == null, server.revokeDownload);
+      expect(staged?.parent.existsSync(), isNot(true));
+      expect(launched, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 
   Future<void> chooseDestination(WidgetTester tester) async {

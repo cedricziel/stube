@@ -63,6 +63,8 @@
   const placeholder = $derived(thumbHashDataUrl(asset.thumbhash));
   const thumbnail = $derived(thumbnailUrl(api, asset));
   const unavailable = $derived(failed.has(thumbnail));
+  /** The thumbnail that has arrived: a picture with holes must not show its blurred copy through them. */
+  let arrived: string | null = $state(null);
 </script>
 
 <div
@@ -91,7 +93,7 @@
       </span>
     </div>
   {:else}
-    {#if placeholder}
+    {#if placeholder && arrived !== thumbnail}
       <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
     {/if}
     <img
@@ -99,7 +101,10 @@
       src={thumbnail}
       alt={assetLabel(asset)}
       loading="lazy"
-      onload={() => failed.delete(thumbnail)}
+      onload={() => {
+        arrived = thumbnail;
+        failed.delete(thumbnail);
+      }}
       onerror={() => failed.add(thumbnail)}
     />
   {/if}
