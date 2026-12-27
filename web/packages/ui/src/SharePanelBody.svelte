@@ -56,8 +56,8 @@
      * people, leaves guests out, and says that people who join later see it too.
      */
     everyone?: boolean;
-    /** Lets the role of a share be changed on its row, when there is more than one role. */
-    changeRoles?: boolean;
+    /** “members” restricts edits to versioned grants naming a household member. */
+    changeRoles?: boolean | "members";
     /**
      * Called after a share was added, changed or removed, or a link made or revoked, and the list
      * was read again. When the panel
@@ -177,6 +177,16 @@
     Object.entries(roles).map(([value, label]) => ({ value, label })),
   );
   const changeable = $derived(changeRoles && roleIds.length > 1);
+  function canChange(share: Share): boolean {
+    if (!changeable || !Object.hasOwn(roles, share.role)) return false;
+    return (
+      changeRoles === true ||
+      (!!share.etag &&
+        share.subject !== undefined &&
+        accounts.has(share.subject))
+    );
+  }
+
   /** The role last chosen for a share, by its id, until the server has it. */
   let wanted = $state.raw<ReadonlyMap<string, string>>(new Map());
 
@@ -326,6 +336,7 @@
    * removed meanwhile. A choice made while one is sent is sent after it, so the last one holds.
    */
   async function changeRole(share: Share, next: string): Promise<void> {
+    const legacy = changeRoles === true;
     const { id, subject } = share;
     if (subject === undefined || removing.has(id)) return;
     // Read before the first wait: once the panel is left, its props may be another object's.
@@ -338,7 +349,8 @@
       for (let sent: string | undefined; wanted.get(id) !== sent;) {
         sent = wanted.get(id) ?? next;
         let now: Partial<Share> = { role: sent };
-        if (etag === undefined)
+        if (etag === undefined) {
+          if (!legacy) break;
           await grant(
             ctx.api,
             about,
@@ -348,7 +360,7 @@
             share.audience,
             share.expires_at,
           );
-        else {
+        } else {
           now = await changeShare(ctx.api, id, etag, sent, untilClosed);
           etag = now.etag;
         }
@@ -532,9 +544,10 @@
                   </div>
                 </li>
               {:else}
-                <li class:changes={changeable} data-share={share.id}>
+                {@const editable = canChange(share)}
+                <li class:changes={editable} data-share={share.id}>
                   <span class="who">{who}</span>
-                  {#if changeable && roles[share.role] !== undefined}
+                  {#if editable}
                     <Select
                       label={`Access for ${who}`}
                       hideLabel

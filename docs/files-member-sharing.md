@@ -1,5 +1,13 @@
 # Check who has access to a file or folder
 
+## Change a person’s role in Files
+
+On the web or in Stube Hub, select the file or folder and open **Details → Sharing**. On a phone, use the item’s actions to open **Details**. Under the person’s name, choose **Can view** or **Can edit**. The change saves immediately and keeps any expiry. Reopen **Details** to check it.
+
+You need permission to share the item. Only direct grants to listed household members with a current share version have a picker. If someone changed or removed the grant, check the refreshed list before deciding what to do. Changing a direct grant leaves access through parent folders, groups, household grants and links intact.
+
+## Check grants with an agent
+
 Ask your approved agent to run `core_list_shares` with the file or folder's global ID as `object`. The agent needs read access to both core and Files, and you need permission to share the item.
 
 Use `core_list_household_members` to match the person's name to their account ID. Look for that ID in `subject` and check the role. Follow `next_cursor` as `cursor` on the same object until it is null. A group or household entry can cover several people. The list shows grants on this item only. A person missing from the list may still have access through a parent folder. Check parent folders separately.

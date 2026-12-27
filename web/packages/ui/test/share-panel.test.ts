@@ -478,6 +478,28 @@ describe("SharePanel", () => {
     [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
       Promise.resolve(Response.json({ items, next_cursor: null })),
   });
+  it("only offers versioned direct member roles in member mode", async () => {
+    const versioned = { ...share, etag: '"1"' };
+    panel(
+      listing([
+        versioned,
+        { ...share, id: "legacy", subject: HEIDI },
+        { ...forAll, etag: '"2"' },
+        { ...versioned, id: "group", subject: "stube:core:group:family" },
+        { ...versioned, id: "unknown", subject: "stube:core:account:former" },
+        { ...versioned, id: "other", role: "uploader" },
+      ]),
+      { changeRoles: "members" },
+    );
+    const role = await screen.findByRole("combobox", {
+      name: "Access for Grace",
+    });
+    expect(screen.getAllByRole("combobox", { name: /Access for/ })).toEqual([
+      role,
+    ]);
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+
   /** The core's shares: a post for the same subject changes the role and keeps the id. */
   function shares(...start: Record<string, unknown>[]) {
     const items = start;
@@ -781,6 +803,35 @@ describe("SharePanel", () => {
       ]);
       expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
       expect(chosen("Grace")).toContain("Can view");
+    });
+
+    it("never re-grants a queued member edit if the response loses its version", async () => {
+      const user = userEvent.setup();
+      const onchange = vi.fn();
+      const items = [{ ...share, etag: '"1"' }];
+      let finish!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      const ctx = panel(
+        {
+          ...listing(items),
+          [`PATCH /api/v1/shares/${share.id}`]: () => pending,
+        },
+        { changeRoles: "members", onchange },
+      );
+
+      await choose(user, "Grace", "Can view");
+      await choose(user, "Grace", "Can edit");
+      items.length = 0;
+      finish(Response.json({ ...share, role: "viewer" }));
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledOnce();
+      });
+      expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
+      expect(
+        screen.queryByRole("combobox", { name: "Access for Grace" }),
+      ).toBeNull();
     });
 
     it("a_second_choice_follows_the_first_with_its_new_version", async () => {
