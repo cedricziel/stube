@@ -9,7 +9,13 @@
   import type { Note, Snapshot } from "./device-draft.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { toProblem, type FileNode } from "./api.ts";
-  import { NOTE_LIMIT, readNote, save as saveNote, type Base } from "./note-save.ts";
+  import {
+    holding,
+    NOTE_LIMIT,
+    readNote,
+    save as saveNote,
+    type Base,
+  } from "./note-save.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
   import { previewOf } from "./open.ts";
   import { uploads } from "./upload.ts";
@@ -66,9 +72,8 @@
   let savedText: string | undefined;
   let notice = $state("");
   // A textarea hands back LF only; a note written with CRLF keeps it.
-  const typed = $derived(
-    base?.text.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text,
-  );
+  let crlf = $state(false);
+  const typed = $derived(crlf ? text.replace(/\r?\n/g, "\r\n") : text);
   let snapshot = $state.raw<Snapshot>();
   let reading = $state(false);
   let map = $state.raw<File>();
@@ -104,6 +109,7 @@
       }
       if (signal.aborted) return;
       await read(new File([found.bytes], item.name));
+      crlf = text.includes("\r\n");
       if (name && found.etag) base = { file: item.id, etag: found.etag, text };
     } catch (failure) {
       if (!signal.aborted) problem = toProblem(failure);
@@ -166,12 +172,27 @@
     if (written && typed === sent) discard();
   }
 
+  /** A note that was just created is saved in place from now on, once its version is known. */
+  async function follow(file: FileNode, sent: string): Promise<void> {
+    saving = true;
+    const next = await holding(ctx.api, file.id, sent, ctx.signal).catch(
+      () => undefined,
+    );
+    saving = false;
+    if (!next || !alive) return;
+    base = next;
+    name = file.name;
+    savedText = sent;
+    inFolder = undefined;
+    notice = `${name} was created in ${label}. Save note now updates it.`;
+  }
+
   function upload(): void {
     const file = new File([text], name, { type: "text/markdown" });
     const sent = text;
     // A new note that reached the folder leaves no draft behind, unless someone is looking at
     // it or has edited it since.
-    const completed = (): void => {
+    const completed = (file: FileNode): void => {
       if (!alive) return;
       if (!open && text === sent) {
         discard();
@@ -179,6 +200,7 @@
       }
       inFolder = sent;
       pending = undefined;
+      void follow(file, sent);
     };
     [pending] = uploads.add(
       [{ parent, file }],
@@ -258,9 +280,11 @@
       {#await recovery then module}
         {#if module}
           {@const DraftCopy = module.default}
-          <DraftCopy {ctx} {parent} {name} {text} bind:busy bind:snapshot restore={(note: Note) => {
+          <DraftCopy {ctx} {parent} {name} text={typed} {base} bind:busy bind:snapshot restore={(note: Note) => {
             name = note.name;
             text = note.text;
+            crlf = note.text.includes("\r\n");
+            base = note.base;
             error = "";
           }} />
         {:else}
@@ -269,7 +293,7 @@
         {/if}
       {/await}
     {/if}
-    {#if inFolder !== undefined && pending === undefined}<p role="status">
+    {#if inFolder !== undefined && pending === undefined && !saving}<p role="status">
         {text === inFolder
           ? `${name} was created in ${label}.`
           : `The first version of ${name} is already in ${label}. Create note saves your changes as a separate copy.`}
@@ -336,7 +360,7 @@
     {:else}
       <Button
         variant="primary"
-        disabled={busy || !name || !text || text === inFolder || pending !== undefined}
+        disabled={busy || saving || !name || !text || text === inFolder || pending !== undefined}
         onclick={upload}
       >
         {created ? "Create note" : "Upload copy"}

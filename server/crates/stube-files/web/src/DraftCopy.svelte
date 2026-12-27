@@ -3,12 +3,14 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
   import { deviceDraft, type Note, type Snapshot } from "./device-draft.ts";
+  import type { Base } from "./note-save.ts";
 
   let {
     ctx,
     parent,
     name,
     text,
+    base,
     busy = $bindable(),
     snapshot = $bindable(),
     restore,
@@ -17,6 +19,7 @@
     parent: string;
     name: string;
     text: string;
+    base: Base | undefined;
     busy: boolean;
     snapshot: Snapshot | undefined;
     restore: (note: Note) => void;
@@ -78,7 +81,8 @@
         }
       } else {
         const edited = text;
-        await draft.save({ name, text }, phrase, saved);
+        const version = base && { base: { file: base.file, etag: base.etag } };
+        await draft.save({ name, text, ...version }, phrase, saved);
         if (draft.saved) snapshot = { text: edited, copy: draft.saved };
       }
       saved = draft.saved !== null;

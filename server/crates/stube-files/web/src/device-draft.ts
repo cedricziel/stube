@@ -10,14 +10,18 @@ export interface Snapshot {
 export interface Note {
   name: string;
   text: string;
+  /** The file and version the text is based on; copies locked earlier have none. */
+  base?: { file: string; etag: string };
 }
 
-function validate({ name, text }: Note) {
+function validate({ name, text, base }: Note) {
   if (
     typeof name !== "string" ||
     !/^[^/\\]+\.(md|markdown)$/iu.test(name) ||
     typeof text !== "string" ||
-    new Blob([text]).size > 1024 * 1024
+    new Blob([text]).size > 1024 * 1024 ||
+    (base !== undefined &&
+      (typeof base.file !== "string" || typeof base.etag !== "string"))
   )
     throw new Error("Invalid note");
 }
@@ -79,7 +83,8 @@ export async function deviceDraft(
       check(copy);
       if (data.owner !== owner) throw new Error("Wrong folder");
       validate(data);
-      return { name: data.name, text: data.text };
+      const { name, text, base } = data;
+      return { name, text, ...(base && { base }) };
     },
     async remove() {
       const copy = saved;

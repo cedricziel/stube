@@ -12,5 +12,5 @@
 
 ## 4. Keep the version with the draft
 
-- [ ] 4.1 Fail `restores_the_base_version` and `continues_from_a_new_note`. Store the version in the locked copy and continue a new or copied note in place.
-- [ ] 4.2 Update the guide, run focused web, Hub host and spec checks, and `verify`.
+- [x] 4.1 Fail `restores_the_base_version` and `continues_from_a_new_note`. Store the version in the locked copy and continue a new or copied note in place.
+- [x] 4.2 Update the guide, run focused web, Hub host and spec checks, and `verify`.

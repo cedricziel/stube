@@ -171,10 +171,12 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
     expect(errors).toEqual([]);
   });
 
-  it("saves a shared note in place by touch", async () => {
-    await openReports(COMPACT);
-    const puts: { ifMatch: string | undefined; key: string | undefined }[] = [];
-    let reachable = false;
+  /** Serves the note with a version, and takes a save once `reachable`. */
+  async function serveNote() {
+    const server = {
+      reachable: false,
+      puts: [] as { ifMatch: string | undefined; key: string | undefined }[],
+    };
     await page.route("**/api/v1/uploads", (route) =>
       route.fulfill({ status: 201, headers: { location: "/api/v1/uploads/u1", "upload-offset": "0" } }),
     );
@@ -185,21 +187,49 @@ describe("the real Files bundle copies a signed-in link in the host page", () =>
       const headers = route.request().headers();
       if (route.request().method() === "GET")
         return route.fulfill({ body: "# Route", contentType: "text/markdown", headers: { etag: '"1"' } });
-      puts.push({ ifMatch: headers["if-match"], key: headers["idempotency-key"] });
-      return reachable
+      server.puts.push({ ifMatch: headers["if-match"], key: headers["idempotency-key"] });
+      return server.reachable
         ? route.fulfill({ json: { ...NOTE, parent: REPORTS.id }, headers: { etag: '"2"' } })
         : route.abort();
     });
+    return server;
+  }
+
+  it("saves a locked draft over its own version after a reload", async () => {
+    await openReports(COMPACT);
+    const server = await serveNote();
+    server.reachable = true;
+    await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
+    const editor = page.getByRole("textbox", { name: "Markdown" });
+    await editor.fill("# Kept detour");
+    await page.getByRole("button", { name: "Keep on device" }).tap({ timeout: 3000 });
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Lock draft" }).tap();
+    await page.getByText("Locked copy saved on this device.").waitFor();
+    await page.reload();
+    await page.getByText("Reports").first().dblclick();
+    await option(NOTE.name).waitFor();
+    await toolbar(page, "Edit offline note");
+    await page.getByLabel("Draft passphrase", { exact: true }).fill("separate synthetic test phrase");
+    await page.getByRole("button", { name: "Unlock draft" }).tap();
+    await page.getByRole("button", { name: "Save note" }).tap();
+    await page.getByText("Saved Trip.md.").waitFor();
+    expect(server.puts.map((put) => put.ifMatch)).toEqual(['"1"']);
+  }, 60000);
+
+  it("saves a shared note in place by touch", async () => {
+    await openReports(COMPACT);
+    const server = await serveNote();
     await (await actions(NOTE.name)).getByRole("button", { name: "Edit note" }).tap();
     await page.getByRole("textbox", { name: "Markdown" }).fill("# Detour");
     const save = page.getByRole("button", { name: "Save note" });
     await save.tap();
     await page.getByText("Stube didn't confirm the save.", { exact: false }).waitFor();
-    reachable = true;
+    server.reachable = true;
     await save.tap();
     await page.getByText("Saved Trip.md.").waitFor();
-    expect(new Set(puts.map((put) => `${put.ifMatch} ${put.key}`)).size).toBe(1);
-    expect(puts[0]?.ifMatch).toBe('"1"');
+    expect(new Set(server.puts.map((put) => `${put.ifMatch} ${put.key}`)).size).toBe(1);
+    expect(server.puts[0]?.ifMatch).toBe('"1"');
     const box = (await save.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(COMPACT.width);
   });
