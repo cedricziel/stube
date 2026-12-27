@@ -91,7 +91,7 @@
   }
 
   /* Touch targets (design D14); `lg` controls are already `--touch-target` tall. */
-  .bottom-bar :global(button) {
+  .bottom-bar :global(button:not([role="switch"])) {
     min-inline-size: var(--touch-target);
     min-block-size: var(--touch-target);
   }
