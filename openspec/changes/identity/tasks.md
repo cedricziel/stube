@@ -239,7 +239,7 @@ An administrator can let a locked-out person back in without a terminal on the s
 
 - [x] 38.1 `POST` and `DELETE /api/v1/admin/accounts/{id}/recovery-link` for instance admins with step-up, on the code path of group 34; prove with `tests/api_recovery_links.rs`: `an_admins_link_lets_the_person_back_in_once_and_ends_other_sign_ins`, `only_an_instance_admin_may_make_or_revoke_a_link`, `a_link_needs_recent_authentication`, `there_is_no_link_for_an_administrator_or_an_unknown_account`, `an_expired_replaced_or_revoked_link_does_nothing`, `a_link_dies_with_the_rights_behind_it`, `tests/recovery_link.rs`: `a_used_link_marks_its_own_audit_entry`, `a_link_from_before_the_update_still_marks_its_audit_entry`, and `stube/tests/admin_recovery_link.rs::a_link_is_never_stored_or_replayed_and_has_no_tool`
 - [x] 38.2 `GET /api/v1/admin/accounts` with a waiting link's expiry, and the audit entry naming the admin; prove with `tests/api_recovery_links.rs::an_admin_sees_waiting_links_and_owners_see_who_made_them`
-- [ ] 38.3 Admin → Sign-in makes, shows once and revokes a link, naming the person, also for an instance admin without a household role; prove with `web/system/test/admin/recovery-links.test.ts`. A stale admin sign-in is renewed as administrator; prove with `web/shell/test/api.test.ts::stale_admin_sign_in_asks_for_admin`
+- [x] 38.3 Admin → Sign-in makes, shows once and revokes a link, naming the person, also for an instance admin without a household role; prove with `web/system/test/admin/recovery-links.test.ts`. A stale admin sign-in is renewed as administrator; prove with `web/shell/test/api.test.ts::stale_admin_sign_in_asks_for_admin`
 
 ## 31. Final verification
 
