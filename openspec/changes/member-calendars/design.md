@@ -162,7 +162,7 @@ visible as any other, and import warns before that happens (decision 10).
 | `occur` 0.2, `kernoid-pim` 0.11 | Built on `jiff`, pass `cargo deny`, each has bounded work. Both are weeks old with almost no users |
 | Our own | Repeat rules with time zones are known for subtle errors. No reason to own them |
 
-Trial on December 27, 2026: 17 sample calendars (clock changes, last Friday, `UNTIL`
+Trial on December 27, 2026: 16 sample calendars (clock changes, last Friday, `UNTIL`
 in UTC and as a date, `BYSETPOS`, left-out, added and moved days, floating times, a
 time zone defined only in the file) gave the same days as the independent reader the
 repository already uses in `docs/calendar`. A file with 5,000 events is parsed in
