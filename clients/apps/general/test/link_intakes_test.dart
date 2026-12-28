@@ -76,6 +76,7 @@ void main() {
   }
 
   Future<void> signIn(WidgetTester tester) async {
+    await passWelcome(tester);
     await tester.enterText(find.byType(TextField), 'home.example.org');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
@@ -102,10 +103,10 @@ void main() {
         tester,
         links: links,
         opened: opened,
-        waitFor: find.text('Find your Stube'),
-        what: 'the connect page',
+        waitFor: find.text('Connect to your Stube'),
+        what: 'the welcome',
       );
-      expect(find.text('Find your Stube'), findsOneWidget);
+      expect(find.text('Connect to your Stube'), findsOneWidget);
       links.arrive('https://home.example.org/app/music');
       await tester.pump();
       await signIn(tester);
@@ -125,10 +126,10 @@ void main() {
       await launch(
         tester,
         links: links,
-        waitFor: find.text('Find your Stube'),
-        what: 'the connect page',
+        waitFor: find.text('Connect to your Stube'),
+        what: 'the welcome',
       );
-      expect(find.text('Find your Stube'), findsOneWidget);
+      expect(find.text('Connect to your Stube'), findsOneWidget);
 
       links.arrive(wrapper);
       await tester.pump();

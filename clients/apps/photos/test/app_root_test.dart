@@ -55,10 +55,16 @@ void main() {
   Finder button(String label) => find.widgetWithText(FilledButton, label);
 
   group('routing', () {
-    testWidgets('nothing_saved_opens_find_your_stube', (tester) async {
+    testWidgets('nothing_saved_opens_welcome', (tester) async {
       await pumpApp(tester);
 
-      expect(text('Find your Stube'), findsOneWidget);
+      expect(text('Stube Photos'), findsOneWidget);
+      expect(
+        text("Your family's photos, kept on your own server at home."),
+        findsOneWidget,
+      );
+      expect(button('Connect to your Stube'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
     });
 
     testWidgets('a_saved_session_opens_the_signed_in_screen', (tester) async {
@@ -106,6 +112,22 @@ void main() {
       );
       expect(button('Sign in'), findsOneWidget);
       expect(phone.secrets.values[phone.secretKeyOf(subject)], refreshToken);
+    });
+
+    testWidgets('a_saved_server_without_an_account_sees_no_welcome', (
+      tester,
+    ) async {
+      await real(
+        tester,
+        () =>
+            FileServerStorage(File('${phone.root.path}/servers.json'))
+                .save([serverAt(home)]),
+      );
+
+      await pumpApp(tester);
+
+      expect(text('Find your Stube'), findsOneWidget);
+      expect(button('Connect to your Stube'), findsNothing);
     });
 
     testWidgets('a_saved_account_on_an_unknown_server_asks_for_the_address', (
@@ -380,7 +402,7 @@ void main() {
 
       await tapAndSettle(tester, button('Try again'));
 
-      expect(text('Find your Stube'), findsOneWidget);
+      expect(button('Connect to your Stube'), findsOneWidget);
       expect(attempts, 2);
     });
 

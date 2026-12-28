@@ -31,6 +31,7 @@ import 'support/search_session.dart';
 import 'support/send_copy_fixture.dart';
 
 final _screens = {
+  'welcome',
   'find-your-stube',
   'found-server',
   'connected-sign-in',
@@ -403,10 +404,15 @@ void main() {
       case 'library-error':
         expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
         break;
+      case 'welcome':
+        expect(find.text('Stube Photos'), findsOneWidget);
+        break;
       case 'find-your-stube':
+        await passWelcome(tester);
         expect(find.text('Find your Stube'), findsOneWidget);
         break;
       case 'found-server':
+        await passWelcome(tester);
         await tester.enterText(find.byType(TextField), home);
         await tester.pump();
         await tester.tap(find.widgetWithText(FilledButton, 'Connect'));

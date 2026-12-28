@@ -30,6 +30,20 @@ Lets the Flutter apps find a Stube server and sign a person in through the serve
 - **WHEN** discovery at `https://192.168.1.10` reports `public_url` `https://home.example.org`
 - **THEN** the app asks whether to use `https://home.example.org` and, if confirmed, stores that origin
 
+### Requirement: A first launch says what the app is
+
+With no saved server or account and nothing pending, each app SHALL open on a welcome with its name, one line about it and "Connect to your Stube"; Hub SHALL also offer guest sending where it supports it. The address form SHALL have a Back to the welcome. A person who is set up, signed out or sent back with a notice SHALL NOT see the welcome.
+
+#### Scenario: First launch
+
+- **WHEN** Photos starts with nothing saved
+- **THEN** it shows "Stube Photos" and "Connect to your Stube", and no address field
+
+#### Scenario: Signed out
+
+- **WHEN** an app starts with a signed-out account
+- **THEN** it does not show the welcome
+
 ### Requirement: A checked server is shown as found
 
 The connect screen of each app SHALL ask for the address the person uses at home. After a successful check it SHALL show the server's origin in one row marked "Found" with an icon, offer "Sign in with browser" as the main action, say that this opens a browser window where passkeys and saved sign-ins work, and move focus to the found row. It SHALL NOT show a household name that the server does not give to signed-out visitors.

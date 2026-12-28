@@ -380,14 +380,15 @@ void main() {
       await launch(
         tester,
         source,
-        waitFor: find.text('Find your Stube'),
-        what: 'the connect page',
+        waitFor: find.text('Connect to your Stube'),
+        what: 'the welcome',
       );
-      expect(find.text('Find your Stube'), findsOneWidget);
+      expect(find.text('Connect to your Stube'), findsOneWidget);
 
       source.deliver(_wrapped);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
+      await passWelcome(tester);
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));

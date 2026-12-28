@@ -291,16 +291,17 @@ void main() {
       await launch(
         tester,
         source,
-        waitFor: find.text('Find your Stube'),
-        what: 'the connect page',
+        waitFor: find.text('Connect to your Stube'),
+        what: 'the welcome',
       );
-      expect(find.text('Find your Stube'), findsOneWidget);
+      expect(find.text('Connect to your Stube'), findsOneWidget);
 
       source.share('https://home.example.org/app/files/x');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(delivered, findsNothing);
 
+      await passWelcome(tester);
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));

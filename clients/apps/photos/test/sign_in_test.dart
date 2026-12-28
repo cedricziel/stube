@@ -384,6 +384,7 @@ void main() {
       tester,
     ) async {
       await pumpApp(tester);
+      await passWelcome(tester);
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(button('Connect'));

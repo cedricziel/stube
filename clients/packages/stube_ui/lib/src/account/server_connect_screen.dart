@@ -12,6 +12,7 @@ import '../states/stube_message_block.dart';
 import '../theme/tokens.dart';
 import 'found_server_scope.dart';
 import 'server_switch_dialog.dart';
+import 'welcome_page.dart';
 
 /// The first screen: the person types the address of their Stube server and the app checks it
 /// (mobile-apps group 17, "Find your Stube").
@@ -26,6 +27,7 @@ class ServerConnectScreen extends StatefulWidget {
     this.intro =
         'Type the address you use at home. Whoever set up Stube can tell you.',
     this.notice,
+    this.welcome,
     this.onAdded,
     this.onBack,
     this.onGuestUpload,
@@ -55,6 +57,11 @@ class ServerConnectScreen extends StatefulWidget {
 
   /// Why the person is here instead of signed in, when the app sent them back; null otherwise.
   final String? notice;
+
+  /// What a first launch says before the address form, which then has a Back to it; null opens
+  /// the form at once. The app decides: only someone with nothing set up and no [notice] or
+  /// [onBack] is new.
+  final ({String title, String line})? welcome;
 
   /// Called with a server the registry saved, before the sign-in step shows. What it returns is
   /// said quietly on that step; null says nothing.
@@ -93,6 +100,11 @@ class ServerConnectScreen extends StatefulWidget {
 class _ServerConnectScreenState extends State<ServerConnectScreen> {
   late final _address = TextEditingController(text: widget.initialAddress);
   final _addressFocus = FocusNode();
+  final _welcomeFocus = FocusNode();
+  final _headingFocus = FocusNode();
+
+  /// Whether the person went on from the welcome.
+  bool _started = false;
   bool _busy = false;
   String? _error;
   Server? _connected;
@@ -102,6 +114,8 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   void dispose() {
     _address.dispose();
     _addressFocus.dispose();
+    _welcomeFocus.dispose();
+    _headingFocus.dispose();
     super.dispose();
   }
 
@@ -243,6 +257,17 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     widget.onAddressChanged?.call(address);
   }
 
+  void _go({required bool started}) {
+    setState(() {
+      _started = started;
+      _error = null;
+    });
+    // Once the page it belongs to is built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) (started ? _headingFocus : _welcomeFocus).requestFocus();
+    });
+  }
+
   void _useAnotherAddress() {
     setState(() {
       _connected = null;
@@ -255,7 +280,23 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final connected = _connected;
-    final onBack = widget.onBack;
+    final welcome = widget.welcome;
+    if (welcome != null && !_started && connected == null) {
+      return Scaffold(
+        body: WelcomePage(
+          title: welcome.title,
+          line: welcome.line,
+          headingFocus: _welcomeFocus,
+          onConnect: () => _go(started: true),
+          onGuestUpload: widget.holdBack ? null : widget.onGuestUpload,
+        ),
+      );
+    }
+    final onBack =
+        widget.onBack ??
+        (welcome != null && connected == null
+            ? () => _go(started: false)
+            : null);
     return PopScope(
       canPop: onBack == null && !_busy && !widget.holdBack,
       onPopInvokedWithResult: (didPop, _) {
@@ -322,9 +363,12 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Semantics(
-          header: true,
-          child: Text('Find your Stube', style: text.titleLarge),
+        Focus(
+          focusNode: _headingFocus,
+          child: Semantics(
+            header: true,
+            child: Text('Find your Stube', style: text.titleLarge),
+          ),
         ),
         SizedBox(height: tokens.space2),
         Text(widget.intro, style: text.bodyLarge),

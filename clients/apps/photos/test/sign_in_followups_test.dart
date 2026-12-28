@@ -319,6 +319,7 @@ void main() {
   group('the system Back on the first-run address screen', () {
     /// First run: no server and no account saved, so the screen has nowhere to go back to.
     Future<void> typeAndConnect(WidgetTester tester) async {
+      await passWelcome(tester);
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));

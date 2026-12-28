@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/general_storage.dart';
@@ -73,11 +75,7 @@ void main() {
   }
 
   testWidgets('app_switcher_names_stube_hub', (tester) async {
-    await launch(
-      tester,
-      waitFor: find.text('Find your Stube'),
-      what: 'the connect page',
-    );
+    await launch(tester, waitFor: find.text('Stube Hub'), what: 'the welcome');
     expect(
       tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
       'Stube Hub',
@@ -89,8 +87,8 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Find your Stube'),
-      what: 'the macOS Hub connect page',
+      waitFor: find.text('Connect to your Stube'),
+      what: 'the macOS Hub welcome',
     );
 
     await tester.tap(find.text('Send a file as a guest'));
@@ -99,7 +97,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(checks(), 1);
-    expect(find.text('Find your Stube'), findsOneWidget);
+    expect(find.text('Connect to your Stube'), findsOneWidget);
     expect(
       tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
       'Stube Hub',
@@ -113,8 +111,8 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Find your Stube'),
-      what: 'the macOS Hub connect page',
+      waitFor: find.text('Connect to your Stube'),
+      what: 'the macOS Hub welcome',
     );
 
     expect(checks(), 1);
@@ -210,12 +208,12 @@ void main() {
     await tester.tap(find.text('Try again'));
     await settleOrFail(
       tester,
-      done: () => find.text('Find your Stube').evaluate().isNotEmpty,
-      what: 'the connect page',
+      done: () => find.text('Connect to your Stube').evaluate().isNotEmpty,
+      what: 'the welcome',
     );
 
     expect(checks(), 2, reason: 'one check per attempt');
-    expect(find.text('Find your Stube'), findsOneWidget);
+    expect(find.text('Connect to your Stube'), findsOneWidget);
   });
 
   testWidgets('an_unavailable_account_deletes_nothing_and_offers_retry', (
@@ -265,17 +263,42 @@ void main() {
     expect(phone.files(), before, reason: 'the record and folder are kept');
   });
 
-  testWidgets('no_saved_server_shows_the_connect_page', (tester) async {
+  testWidgets('a_signed_out_account_without_its_server_sees_no_welcome', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+    phone.secrets.values.clear();
+    await real(
+      tester,
+      () => File('${phone.accounts.parent.path}/servers.json').delete(),
+    );
+
+    await launch(
+      tester,
+      waitFor: find.byType(FilledButton),
+      what: 'a page with a way on',
+    );
+
+    expect(find.text('Connect to your Stube'), findsNothing);
+  });
+
+  testWidgets('no_saved_server_shows_the_welcome', (tester) async {
     platform(TargetPlatform.android);
 
     await launch(
       tester,
-      waitFor: find.text('Find your Stube'),
-      what: 'the connect page',
+      waitFor: find.text('Connect to your Stube'),
+      what: 'the welcome',
     );
 
-    expect(find.text('Find your Stube'), findsOneWidget);
-    expect(find.byType(TextField), findsOneWidget);
+    expect(
+      find.text(
+        "Your family's files and apps, kept on your own server at home.",
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(TextField), findsNothing);
     expect(phone.files(), isEmpty, reason: 'nothing is stored before a server');
   });
 
@@ -289,13 +312,13 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Find your Stube'),
-      what: 'the connect page',
+      waitFor: find.text('Connect to your Stube'),
+      what: 'the welcome',
     );
 
     expect(tester.takeException(), isNull);
     expect(find.byType(MaterialApp), findsOneWidget);
-    expect(find.text('Find your Stube'), findsOneWidget);
+    expect(find.text('Connect to your Stube'), findsOneWidget);
 
     final message = const JSONMethodCodec().encodeMethodCall(
       const MethodCall('pushRouteInformation', {'location': route}),
@@ -308,6 +331,6 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Find your Stube'), findsOneWidget);
+    expect(find.text('Connect to your Stube'), findsOneWidget);
   });
 }

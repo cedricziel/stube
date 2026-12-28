@@ -51,7 +51,10 @@ class _TryAgain extends _Page {
 }
 
 class _Connect extends _Page {
-  const _Connect({this.back});
+  const _Connect({this.back, this.firstLaunch = false});
+
+  /// Nothing is set up on this phone, so the app says what it is first.
+  final bool firstLaunch;
 
   /// The server whose sign-in the person came from, when there is one to go back to.
   final Server? back;
@@ -67,6 +70,11 @@ class _SignedIn extends _Page {
   const _SignedIn(this.session);
   final AccountSession session;
 }
+
+const _welcome = (
+  title: 'Stube Hub',
+  line: "Your family's files and apps, kept on your own server at home.",
+);
 
 class _Services {
   const _Services(this.registry, this.sessions);
@@ -339,7 +347,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       }
     }
     final saved = registry.servers;
-    return saved.isEmpty ? const _Connect() : _SignIn(saved.first);
+    if (saved.isNotEmpty) return _SignIn(saved.first);
+    // An account that was signed out, even with its server gone, is not a first launch.
+    return _Connect(firstLaunch: result.signedOut.isEmpty);
   }
 
   static Server? _serverOf(AccountRecord record, ServerRegistry registry) {
@@ -385,7 +395,8 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           ],
         ),
       ),
-      _Connect(:final back) => ServerConnectScreen(
+      _Connect(:final back, :final firstLaunch) => ServerConnectScreen(
+        welcome: firstLaunch ? _welcome : null,
         showSavedServers: true,
         onGuestUpload: switch (Theme.of(context).platform) {
           TargetPlatform.iOS || TargetPlatform.macOS => () => Navigator.push(

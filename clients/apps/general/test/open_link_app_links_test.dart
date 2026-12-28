@@ -338,7 +338,7 @@ void main() {
 
     final reviewed = find.textContaining("Files isn't available here");
     final shell = find.byType(NavigationBar);
-    final connect = find.text('Find your Stube');
+    final connect = find.text('Connect to your Stube');
 
     testWidgets('a_web_link_that_started_the_app_waits_for_the_account', (
       tester,
@@ -395,12 +395,13 @@ void main() {
     testWidgets('a_web_link_with_no_one_signed_in_is_dropped', (tester) async {
       platform(TargetPlatform.android);
       final source = _FakeSharedText();
-      await launch(tester, source, waitFor: connect, what: 'the connect page');
+      await launch(tester, source, waitFor: connect, what: 'the welcome');
       expect(connect, findsOneWidget);
 
       source.deliver(_folder);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
+      await passWelcome(tester);
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));

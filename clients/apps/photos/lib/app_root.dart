@@ -69,6 +69,12 @@ const photosOAuthApp = OAuthApp(
   modules: ['photos', 'files'],
 );
 
+/// What Photos says on a first launch.
+const photosWelcome = (
+  title: 'Stube Photos',
+  line: "Your family's photos, kept on your own server at home.",
+);
+
 /// What the app has once account storage is granted.
 class _Services {
   _Services(
@@ -154,7 +160,18 @@ class _Connect extends _Page {
     this.back,
     this.pending,
     this.initialAddress,
-  ]);
+  ]) : firstLaunch = false;
+
+  /// Nothing is set up on this phone, so the app says what it is first.
+  const _Connect.firstLaunch()
+    : firstLaunch = true,
+      notice = null,
+      openable = const [],
+      back = null,
+      pending = null,
+      initialAddress = null;
+
+  final bool firstLaunch;
 
   final String? notice;
 
@@ -173,8 +190,9 @@ class _Connect extends _Page {
   final List<_Open> openable;
 
   @override
-  _Page withOpenable(List<_Open> openable) =>
-      _Connect(notice, openable, back, pending, initialAddress);
+  _Page withOpenable(List<_Open> openable) => openable.isEmpty
+      ? this
+      : _Connect(notice, openable, back, pending, initialAddress);
 }
 
 class _SignIn extends _Page {
@@ -2520,6 +2538,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             ? const _Connect(
                 "Some saved account data on this phone couldn't be read.",
               )
+            : registry.servers.isEmpty
+            ? const _Connect.firstLaunch()
             : const _Connect());
   }
 
@@ -4303,6 +4323,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _Connect(:final notice, :final back, :final pending) =>
         ServerConnectScreen(
           registry: services!.registry,
+          welcome: page.firstLaunch ? photosWelcome : null,
           signIn: (server, title, notice, useAnotherAddress) =>
               _panel(services, server, title, notice, useAnotherAddress),
           notice: notice,

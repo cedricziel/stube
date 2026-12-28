@@ -85,11 +85,7 @@ void main() {
         themeMode: ThemeMode.light,
       ),
     );
-    await settleOrFail(
-      tester,
-      done: () => find.byType(TextField).evaluate().isNotEmpty,
-      what: 'the connect page',
-    );
+    await passWelcome(tester);
     await tester.enterText(find.byType(TextField), 'home.example.org');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
