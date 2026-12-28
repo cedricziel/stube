@@ -9,16 +9,60 @@ import Sessions from "./Sessions.svelte";
 import Storage from "./Storage.svelte";
 
 export const SECTIONS: Sections = [
-  { path: "/profile", label: "Profile", view: Profile },
-  { path: "/security", label: "Security", view: Security },
-  { path: "/sessions", label: "Sessions and devices", view: Sessions },
+  {
+    path: "/profile",
+    label: "Profile",
+    group: "You",
+    icon: "user",
+    view: Profile,
+  },
+  {
+    path: "/security",
+    label: "Security",
+    group: "You",
+    icon: "lock",
+    view: Security,
+  },
+  {
+    path: "/sessions",
+    label: "Sessions and devices",
+    group: "You",
+    icon: "list",
+    view: Sessions,
+  },
   {
     path: "/app-passwords",
     label: "App passwords and tokens",
+    group: "You",
+    icon: "key",
     view: Access,
   },
-  { path: "/households", label: "Households", view: Households },
-  { path: "/storage", label: "Storage", view: Storage },
-  { path: "/appearance", label: "Appearance", view: Appearance },
-  { path: "/data", label: "My data", view: MyData },
+  {
+    path: "/households",
+    label: "Households",
+    group: "This home",
+    icon: "household",
+    view: Households,
+  },
+  {
+    path: "/storage",
+    label: "Storage",
+    group: "This home",
+    icon: "archive",
+    view: Storage,
+  },
+  {
+    path: "/appearance",
+    label: "Appearance",
+    group: "Stube",
+    icon: "settings",
+    view: Appearance,
+  },
+  {
+    path: "/data",
+    label: "My data",
+    group: "Stube",
+    icon: "download",
+    view: MyData,
+  },
 ];
