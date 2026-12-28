@@ -516,6 +516,28 @@ pub trait Blobs: Send + Sync {
         Box::pin(async { Err(BlobError::NotFound) })
     }
 
+    /// Attaches `hash`, held by `source`, to `owner` with no account: the household
+    /// pays, and no member can claim the bytes through it. For keeping what a shared
+    /// object held before. Both objects must belong to this module. Returns
+    /// authoritative metadata.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::NotFound`] when the actor cannot view `source`, `source` does not
+    /// reference `hash`, or the blob is unavailable; [`BlobError::ForeignOwner`] when
+    /// either object belongs to another module. The default refuses every call.
+    fn keep<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        let _ = (tx, p, hash, source, owner);
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
     /// Removes `owner`'s reference to `hash`, or all of its references with `None`, in
     /// the caller's transaction; returns how many were removed.
     ///

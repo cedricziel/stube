@@ -21,7 +21,7 @@ its members. Proof: two people edit one note; the first save updates it, the
 second keeps both texts.
 
 Non-goals: rendered Markdown, live co-editing, a notes list, encrypted bills,
-search, more version history than `files-version-history` keeps.
+search, version history (`files-note-keep-versions`).
 
 ## Capabilities
 

@@ -6,7 +6,7 @@ Let a household member recover the previous contents of a file in their own Home
 
 ### Requirement: Keep the last distinct contents
 
-Files SHALL retain exactly the most recent displaced contents of each managed Home file after successful replacement through any supported writer. The Home owner with current view and edit rights SHALL see the replacement time, size and one-version limit in file details.
+Files SHALL retain exactly the most recent displaced contents of each managed Home file, other than a Markdown note (see `files-note-versions`), after successful replacement through any supported writer. The Home owner with current view and edit rights SHALL see the replacement time, size and one-version limit in file details.
 
 #### Scenario: An editor overwrites the budget
 
