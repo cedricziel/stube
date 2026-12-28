@@ -1,6 +1,6 @@
 # When does the dishwasher warranty end?
 
-[P2 discovery · #1616](https://github.com/cedricziel/stube/issues/1616) · [Household paperwork](roadmap.md#p1--find-household-paperwork-and-take-action-on-it-1613)
+[P2 discovery · #1616](https://github.com/cedricziel/stube/issues/1616) · [Household paperwork](roadmap.md#p0--find-household-paperwork-and-take-action-on-it-1613)
 
 A household member has the warranty somewhere in their scans. They want to
 check the expiry date against the paperwork and decide whether to set a

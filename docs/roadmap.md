@@ -14,7 +14,7 @@ These are delivery priorities. The Linux pilot is still the reference for safe f
 
 ## Finish core tasks on all four surfaces
 
-[Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Start with a verified backup and a clean restore. Verify file history before rolling out two-way sync. Phone checks and import previews can proceed independently. P1 work started on December 27, 2026, while the remaining P0 device checks stay open. Require evidence for every other P0 outcome before recruiting households for the [trial](switching-trial.md), and exclude households that depend on Android until it is checked.
+[Track coverage in #1823](https://github.com/cedricziel/stube/issues/1823). A person should be able to start a task on one client and see the result on another. The priorities below take precedence over the original delivery order. Start with a verified backup and a clean restore. Verify file history before rolling out two-way sync. Phone checks and import previews can proceed independently. On December 29, 2026, opening common files, notes, paperwork and search moved ahead of the trial, because a household uses them every day. P1 work started on December 27, 2026, while the remaining P0 device checks stay open. Require evidence for every other P0 outcome before recruiting households for the [trial](switching-trial.md), and exclude households that depend on Android until it is checked.
 
 | Priority | What a household can do | Work |
 | --- | --- | --- |
@@ -22,8 +22,9 @@ These are delivery priorities. The Linux pilot is still the reference for safe f
 | P0 | Preview a move from Nextcloud, verify the copy and sync a laptop folder | [Import](https://github.com/cedricziel/stube/issues/1825) · [Folder sync](https://github.com/cedricziel/stube/issues/1824) |
 | P0 | Manage family events and contacts while keeping personal entries private | [Calendar](https://github.com/cedricziel/stube/issues/1829) · [Contacts](https://github.com/cedricziel/stube/issues/1828) |
 | P0 | Undo a save, share and export files, check phone backups and contribute photos | [Files](https://github.com/cedricziel/stube/issues/1834) · [Photos](https://github.com/cedricziel/stube/issues/1833) |
-| P1 | Edit notes offline, find scanned bills and complete shared chores | [Notes](https://github.com/cedricziel/stube/issues/1827) · [Documents](https://github.com/cedricziel/stube/issues/1831) · [Tasks](https://github.com/cedricziel/stube/issues/1830) |
-| P1 | Find items across apps, manage access and browse a music library | [Search](https://github.com/cedricziel/stube/issues/1832) · [Administration](https://github.com/cedricziel/stube/issues/1835) · [Music](https://github.com/cedricziel/stube/issues/1836) |
+| P0 | Open common files in place, use notes daily, and find paperwork and everything else in one search | [Files](https://github.com/cedricziel/stube/issues/1834) · [Notes](https://github.com/cedricziel/stube/issues/1827) · [Documents](https://github.com/cedricziel/stube/issues/1831) · [Search](https://github.com/cedricziel/stube/issues/1832) |
+| P1 | Complete shared shopping and chores | [Tasks](https://github.com/cedricziel/stube/issues/1830) |
+| P1 | Manage access and browse a music library | [Administration](https://github.com/cedricziel/stube/issues/1835) · [Music](https://github.com/cedricziel/stube/issues/1836) |
 
 ### When a workflow is ready
 
@@ -78,21 +79,21 @@ Sharing a whole library to get a few holiday photos gives away too much. Partici
 - **P0 · Collect holiday photos from multiple family members** [#1606](https://github.com/cedricziel/stube/issues/1606). Invite a contributor, see their name beside a photo, let them remove it and verify an unrelated private photo stays hidden. [OpenSpec](../openspec/changes/photos-album-contributors/proposal.md)
 - **P0 · Request files from a guest and review active shares** [#1607](https://github.com/cedricziel/stube/issues/1607). Create an expiring upload-only request, collect two submissions and revoke it from a central list. Neither guest can list or retrieve submissions.
 
-### P0 Calendar and Contacts · P1 Tasks and Notes [#1608](https://github.com/cedricziel/stube/issues/1608)
+### P0 Calendar, Contacts and Notes · P1 Tasks [#1608](https://github.com/cedricziel/stube/issues/1608)
 
 Families coordinate across separate apps with different sharing rules. Two people coordinate a week using their usual phones and keep personal information private.
 
 - **P0 · Share a calendar with the phone apps people already use** [#1609](https://github.com/cedricziel/stube/issues/1609). Share a recurring event, edit one occurrence across time zones and verify it on a second phone. Keep personal events private. Include calendar import and export. [OpenSpec](../openspec/changes/member-calendars/proposal.md)
 - **P0 · Keep a shared address book alongside private contacts** [#1610](https://github.com/cedricziel/stube/issues/1610). [Two-phone drill](household-contacts.md) · [OpenSpec](../openspec/changes/member-address-books/proposal.md). Import contacts, update one shared number, verify it on another phone and export it. Exclude personal contacts.
 - **P1 · Share shopping lists and assign recurring household chores** [#1611](https://github.com/cedricziel/stube/issues/1611). Check off an item on a second phone and verify both see it. Complete a recurring chore and show the next due date and assignee.
-- **P1 · Keep shared notes and attachments readable offline** [#1612](https://github.com/cedricziel/stube/issues/1612). Open a saved note offline, edit it and reconnect without losing another edit. Export readable Markdown and attachments. [OpenSpec](../openspec/specs/files-offline-notes/spec.md) · [Guide](offline-directions.md)
+- **P0 · Keep shared notes and attachments readable offline** [#1612](https://github.com/cedricziel/stube/issues/1612). Open a saved note offline, edit it and reconnect without losing another edit. Export readable Markdown and attachments. [OpenSpec](../openspec/specs/files-offline-notes/spec.md) · [Guide](offline-directions.md)
 
-### P1 · Find household paperwork and take action on it [#1613](https://github.com/cedricziel/stube/issues/1613)
+### P0 · Find household paperwork and take action on it [#1613](https://github.com/cedricziel/stube/issues/1613)
 
 Bills, receipts and memories are scattered across devices. A member finds a scanned invoice by its contents and can take action without exposing private records.
 
-- **P1 · Scan and find a bill by its contents while keeping the original** [#1614](https://github.com/cedricziel/stube/issues/1614). Scan, recognize text locally, correct the suggested supplier and find the bill by a printed phrase. Export the original and exclude private results from other accounts. [OpenSpec](../openspec/changes/private-bill-scan/proposal.md) [Linux guide](private-bill-scan.md)
-- **P1 · Search across family files, photos and plans in one place** [#1615](https://github.com/cedricziel/stube/issues/1615). Search for one trip, open a matching photo and document, and verify revoked results disappear from previews and counts. Add events and notes as available. [OpenSpec](../openspec/changes/search-and-activity/proposal.md)
+- **P0 · Scan and find a bill by its contents while keeping the original** [#1614](https://github.com/cedricziel/stube/issues/1614). Scan, recognize text locally, correct the suggested supplier and find the bill by a printed phrase. Export the original and exclude private results from other accounts. [OpenSpec](../openspec/changes/private-bill-scan/proposal.md) [Linux guide](private-bill-scan.md)
+- **P0 · Search across family files, photos and plans in one place** [#1615](https://github.com/cedricziel/stube/issues/1615). Search for one trip, open a matching photo and document, and verify revoked results disappear from previews and counts. Add events and notes as available. [OpenSpec](../openspec/changes/search-and-activity/proposal.md)
 - **P2 · Ask an assistant about warranties and approve reminders** [#1616](https://github.com/cedricziel/stube/issues/1616). Find the source document, confirm a proposed reminder before saving and verify declining leaves no change. Keep manual use available with AI off. [Discovery proposal](warranty-reminders.md)
 
 ### P2 · Collaborate with guests and small groups [#1617](https://github.com/cedricziel/stube/issues/1617)
