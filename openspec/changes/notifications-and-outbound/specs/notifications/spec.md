@@ -274,7 +274,7 @@ A notification SHALL exist for a token only if the token may read the module of 
 
 ### Requirement: Dismissal
 
-`DELETE /api/v1/notifications/{id}` SHALL delete the caller's own notification and its authorization tuple, publish `dev.stube.core.notification.dismissed`, and return 204; any other id SHALL return 404 with problem type `urn:stube:problem:not-found`.
+`DELETE /api/v1/notifications/{id}` SHALL take the caller's own notification out of the list, `unread_count` and marking read, and return 204; any other id SHALL return 404 with problem type `urn:stube:problem:not-found`. It SHALL keep the dedup key until retention, so the same event does not deliver the notice again.
 
 #### Scenario: Dismiss
 
@@ -289,7 +289,12 @@ A notification SHALL exist for a token only if the token may read the module of 
 #### Scenario: Retried dismissal
 
 - **WHEN** the request is retried with the same `Idempotency-Key`
-- **THEN** the stored 204 response is returned and one `dismissed` event exists
+- **THEN** the stored 204 response is returned
+
+#### Scenario: A dismissed notice does not come back
+
+- **WHEN** the event behind a dismissed notification is delivered again
+- **THEN** the send is deduplicated and the inbox stays without it
 
 ### Requirement: Per-recipient event stream
 

@@ -57,7 +57,7 @@ Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"); api-gateway 
 
 Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)")
 
-- [ ] 18.1 Register `POST /api/v1/notifications/read` and `DELETE /api/v1/notifications/{id}` with `Replay`, regenerating the client; prove with failing tests `http::tests::mark_selected_returns_updated_and_unread_count`, `http::tests::someone_elses_id_is_skipped`, `http::tests::hidden_item_is_skipped_and_its_dismissal_is_404`, `http::tests::two_selectors_is_validation_problem`, `http::tests::dismissing_another_members_notification_is_404`, `http::tests::retried_dismissal_replays_204`
+- [x] 18.1 Register `POST /api/v1/notifications/read` and `DELETE /api/v1/notifications/{id}` with `Replay`, regenerating the client; prove with failing tests `http::tests::mark_selected_returns_updated_and_unread_count`, `http::tests::someone_elses_id_is_skipped`, `http::tests::hidden_item_is_skipped_and_its_dismissal_is_404`, `http::tests::two_selectors_is_validation_problem`, `http::tests::dismissing_another_members_notification_is_404`, `http::tests::retried_dismissal_replays_204`
 
 ## 22. `stube-notify`: retention and lifecycle
 

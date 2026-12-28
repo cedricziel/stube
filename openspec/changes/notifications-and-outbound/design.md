@@ -490,7 +490,7 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 | A share is removed, or the person leaves a household share | Hidden, by the read check |
 | The same access is given again | Shown again |
 | The subject is deleted | Deleted (`*.deleted` subscriber) |
-| The recipient dismisses it | Deleted |
+| The recipient dismisses it | Kept and marked dismissed, unseen everywhere, so its dedup key still stops a redelivered event; retention deletes it |
 | The person leaves the household | Deleted, with their preferences |
 | The household is deleted, or a module's data is purged | Deleted |
 | 90 days pass | Deleted by the daily job |

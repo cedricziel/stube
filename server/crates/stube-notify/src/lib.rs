@@ -8,15 +8,23 @@ pub mod http;
 pub mod kinds;
 pub mod prefs;
 mod send;
+pub mod write;
 
 pub use kinds::Catalog;
 pub use send::NotifyService;
 
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "notify",
-    sql: include_str!("../migrations/0001_notify.sql"),
-}];
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "notify",
+        sql: include_str!("../migrations/0001_notify.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "dismissed",
+        sql: include_str!("../migrations/0002_dismissed.sql"),
+    },
+];
 
 /// The migrations of `core/notify`, applied after `core/identity`.
 #[must_use]

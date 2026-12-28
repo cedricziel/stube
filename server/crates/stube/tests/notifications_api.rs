@@ -378,5 +378,138 @@ mod http {
             );
             f.stop().await;
         }
+
+        fn writer(f: &Fixture) -> String {
+            f.token("user", "core:read core:write notes:read", "/api", f.home)
+        }
+
+        fn mark(f: &Fixture, body: Value) -> Value {
+            let reply = f.rest(&writer(f), "POST", &format!("{PATH}/read"), Some(body));
+            assert_eq!(reply.status, 200, "{}", reply.text);
+            reply.body
+        }
+
+        fn dismiss(f: &Fixture, token: &str, id: &str) -> u16 {
+            let reply = f.rest(token, "DELETE", &format!("{PATH}/{id}"), None);
+            if reply.status == 404 {
+                assert_eq!(reply.problem(), "urn:stube:problem:not-found");
+            }
+            reply.status
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn mark_selected_returns_updated_and_unread_count() {
+            let f = fixture().await;
+            let mut ids = Vec::new();
+            for _ in 0..5 {
+                ids.push(notice(&f, None).await);
+            }
+
+            let marked = mark(&f, json!({"ids": [ids[0], ids[1]]}));
+
+            assert_eq!(marked, json!({"updated": 2, "unread_count": 3}));
+            assert_eq!(
+                mark(&f, json!({"ids": [ids[0]]})),
+                json!({"updated": 0, "unread_count": 3})
+            );
+            assert_eq!(
+                mark(&f, json!({"before": ids[2]})),
+                json!({"updated": 1, "unread_count": 2})
+            );
+            assert_eq!(
+                mark(&f, json!({"all": true})),
+                json!({"updated": 2, "unread_count": 0})
+            );
+            assert!(list(&f, "")["items"][0]["read_at"].is_string());
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn someone_elses_id_is_skipped() {
+            let f = fixture().await;
+            let other = f.new_member().await;
+            let theirs = global(f.seed_notification(other, "notes.new", None).await);
+
+            let marked = mark(&f, json!({"ids": [theirs]}));
+
+            assert_eq!(marked, json!({"updated": 0, "unread_count": 0}));
+            assert_eq!(mark(&f, json!({"before": theirs}))["updated"], 0);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn hidden_item_is_skipped_and_its_dismissal_is_404() {
+            let f = fixture().await;
+            let note = f.seed_search_note("Private", "body").await;
+            let id = notice(&f, Some(&note)).await;
+            let narrow = f.token("user", "core:read core:write", "/api", f.home);
+            let reply = f.rest(
+                &narrow,
+                "POST",
+                &format!("{PATH}/read"),
+                Some(json!({"all": true})),
+            );
+            assert_eq!(reply.body["updated"], 0, "{}", reply.text);
+            assert_eq!(dismiss(&f, &narrow, &id), 404, "a module not granted");
+            f.unshare_note(&note).await;
+
+            assert_eq!(mark(&f, json!({"ids": [id]}))["updated"], 0);
+            assert_eq!(mark(&f, json!({"all": true}))["updated"], 0);
+            assert_eq!(dismiss(&f, &writer(&f), &id), 404);
+            f.share_note(&note).await;
+            assert_eq!(list(&f, "")["unread_count"], 1, "kept, and still unread");
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn two_selectors_is_validation_problem() {
+            let f = fixture().await;
+            let id = notice(&f, None).await;
+            let many: Vec<&String> = std::iter::repeat_n(&id, 101).collect();
+
+            for body in [
+                json!({"ids": [id], "all": true}),
+                json!({}),
+                json!({"all": false}),
+                json!({"ids": many}),
+                json!({"ids": ["nonsense"]}),
+            ] {
+                let reply = f.rest(&writer(&f), "POST", &format!("{PATH}/read"), Some(body));
+
+                assert_eq!(reply.status, 400, "{}", reply.text);
+                assert_eq!(reply.problem(), "urn:stube:problem:validation");
+            }
+            assert_eq!(list(&f, "")["unread_count"], 1);
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn dismissing_another_members_notification_is_404() {
+            let f = fixture().await;
+            let other = f.new_member().await;
+            let theirs = global(f.seed_notification(other, "notes.new", None).await);
+            let mine = notice(&f, None).await;
+
+            assert_eq!(dismiss(&f, &writer(&f), &theirs), 404);
+            assert_eq!(dismiss(&f, &writer(&f), "nonsense"), 404);
+            assert_eq!(dismiss(&f, &writer(&f), &mine), 204);
+            assert_eq!(dismiss(&f, &writer(&f), &mine), 404);
+            assert_eq!(list(&f, ""), json!({"items": [], "unread_count": 0}));
+            f.stop().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn retried_dismissal_replays_204() {
+            let f = fixture().await;
+            let id = notice(&f, None).await;
+            let path = format!("{PATH}/{id}");
+
+            for attempt in 0..2 {
+                let reply =
+                    f.rest_with_idempotency(&writer(&f), "DELETE", &path, None, "dismiss-1");
+                assert_eq!(reply.status, 204, "{attempt}: {}", reply.text);
+            }
+            f.stop().await;
+        }
     }
 }

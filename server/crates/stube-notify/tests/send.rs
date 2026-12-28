@@ -340,3 +340,25 @@ async fn subject_read_without_a_module_is_refused() {
 
     assert!(matches!(marked, Err(NotifyError::Invalid(_))), "{marked:?}");
 }
+
+#[tokio::test]
+async fn dismissed_notice_does_not_come_back() {
+    let world = world().await;
+    let ann = member(&world, world.household).await;
+    let service = service(true);
+    let mut tx = begin(&world, world.household).await;
+    let first = service.send(&mut tx, notice(ann).dedup_key("k")).await;
+    let Ok(SendOutcome::Stored(id)) = first else {
+        panic!("{first:?}");
+    };
+    sqlx::query("UPDATE core.notifications SET dismissed_at = now()")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+    let redelivered = service.send(&mut tx, notice(ann).dedup_key("k")).await;
+
+    assert_eq!(redelivered, Ok(SendOutcome::Deduplicated(id)));
+    tx.commit().await.unwrap();
+    assert_eq!(rows(&world).await, 1);
+}

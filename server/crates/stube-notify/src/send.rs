@@ -126,7 +126,7 @@ async fn mark_read(tx: &mut HouseholdTx, read: SubjectRead) -> Result<u64, Notif
     let marked = sqlx::query(
         "UPDATE core.notifications SET read_at = now() \
          WHERE household_id = $1 AND account_id = $2 AND subject = $3 \
-         AND read_at IS NULL AND starts_with(kind, $4)",
+         AND read_at IS NULL AND dismissed_at IS NULL AND starts_with(kind, $4)",
     )
     .bind(household.uuid())
     .bind(read.recipient.uuid())
