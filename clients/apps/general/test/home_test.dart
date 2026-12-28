@@ -258,6 +258,10 @@ void main() {
     ('large text', const Size(834, 1194), 2.0, false),
   ]) {
     testWidgets('home_fits_small_wide_large_and_dark ($name)', (tester) async {
+      hostFiles();
+      server.tripHits = [
+        hit(file, 'A long name for a lease agreement.pdf', changed: now),
+      ];
       await open(
         tester,
         size: size,
@@ -266,9 +270,16 @@ void main() {
       );
       await settle(tester);
       expect(tester.takeException(), isNull);
+      await waitFor(tester, find.text('Pick up where you left off'));
       await tester.ensureVisible(tile('search'));
       await tester.pump();
       expect(tile('search').hitTestable(), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('lease agreement'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(tester.takeException(), isNull);
     });
   }
 
