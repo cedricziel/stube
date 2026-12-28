@@ -3,19 +3,16 @@ import Flutter
 import UIKit
 
 struct AuthenticationCallbackExpectation {
-  let host: String
+  let scheme: String
   let path: String
   let state: String
 
   func matches(_ url: URL) -> Bool {
     guard
       let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-      parts.scheme?.lowercased() == "https",
-      parts.host?.lowercased() == host.lowercased(),
-      parts.path == path,
-      parts.port == nil || parts.port == 443,
-      parts.user == nil,
-      parts.password == nil
+      parts.scheme?.lowercased() == scheme.lowercased(),
+      (parts.host ?? "").isEmpty,
+      parts.path == path
     else {
       return false
     }
@@ -57,22 +54,12 @@ final class AuthenticationSessionCoordinator {
   typealias Completion = (Outcome) -> Void
   typealias SessionFactory = (@escaping Completion) -> NativeAuthenticationSession?
 
-  private enum DeliverySource: Equatable {
-    case session
-    case userActivity
-  }
-
-  private struct DeferredOutcome {
-    let outcome: Outcome
-    let source: DeliverySource
-  }
-
   private final class Attempt {
     let expectation: AuthenticationCallbackExpectation
     let completion: Completion
     var session: NativeAuthenticationSession?
     var isStarting = false
-    var deferredOutcome: DeferredOutcome?
+    var deferredOutcome: Outcome?
 
     init(expectation: AuthenticationCallbackExpectation, completion: @escaping Completion) {
       self.expectation = expectation
@@ -81,7 +68,6 @@ final class AuthenticationSessionCoordinator {
   }
 
   private var attempts: [UUID: Attempt] = [:]
-  private var finishedExpectations: [AuthenticationCallbackExpectation] = []
 
   func start(
     presentationAnchorAvailable: Bool,
@@ -98,7 +84,7 @@ final class AuthenticationSessionCoordinator {
     let attempt = Attempt(expectation: expectation, completion: completion)
     attempts[id] = attempt
     let sessionCompletion: Completion = { [weak self] outcome in
-      self?.receive(outcome, for: id, source: .session)
+      self?.receive(outcome, for: id)
     }
     attempt.isStarting = true
     guard let session = makeSession(sessionCompletion) else {
@@ -115,37 +101,11 @@ final class AuthenticationSessionCoordinator {
     }
     attempt.isStarting = false
     if let deferredOutcome = attempt.deferredOutcome {
-      finish(
-        deferredOutcome.outcome,
-        for: id,
-        cancelSession: deferredOutcome.source == .userActivity
-      )
+      finish(deferredOutcome, for: id)
     }
   }
 
-  @discardableResult
-  func handleUserActivity(_ activity: NSUserActivity) -> Bool {
-    guard
-      activity.activityType == NSUserActivityTypeBrowsingWeb,
-      let url = activity.webpageURL
-    else {
-      return false
-    }
-    if finishedExpectations.contains(where: { $0.matches(url) }) {
-      return true
-    }
-    guard let (id, _) = attempts.first(where: { $0.value.expectation.matches(url) }) else {
-      return false
-    }
-    receive(.success(url), for: id, source: .userActivity)
-    return true
-  }
-
-  private func receive(
-    _ receivedOutcome: Outcome,
-    for id: UUID,
-    source: DeliverySource
-  ) {
+  private func receive(_ receivedOutcome: Outcome, for id: UUID) {
     guard let attempt = attempts[id] else {
       return
     }
@@ -157,27 +117,16 @@ final class AuthenticationSessionCoordinator {
     }
     if attempt.isStarting {
       if attempt.deferredOutcome == nil {
-        attempt.deferredOutcome = DeferredOutcome(outcome: outcome, source: source)
+        attempt.deferredOutcome = outcome
       }
       return
     }
-    finish(outcome, for: id, cancelSession: source == .userActivity)
+    finish(outcome, for: id)
   }
 
-  private func finish(
-    _ outcome: Outcome,
-    for id: UUID,
-    cancelSession: Bool = false
-  ) {
+  private func finish(_ outcome: Outcome, for id: UUID) {
     guard let attempt = attempts.removeValue(forKey: id) else {
       return
-    }
-    finishedExpectations.append(attempt.expectation)
-    if finishedExpectations.count > 16 {
-      finishedExpectations.removeFirst()
-    }
-    if cancelSession {
-      attempt.session?.cancel()
     }
     attempt.completion(outcome)
   }
@@ -202,22 +151,14 @@ final class AuthenticationMethodHandler {
     }
   }
 
-  @discardableResult
-  func handleUserActivity(_ activity: NSUserActivity) -> Bool {
-    coordinator.handleUserActivity(activity)
-  }
-
   private func authenticate(_ arguments: Any?, result: @escaping FlutterResult) {
     guard
       let arguments = arguments as? [String: Any],
       let urlValue = arguments["url"] as? String,
       let url = URL(string: urlValue),
       let callbackUrlScheme = arguments["callbackUrlScheme"] as? String,
-      let options = arguments["options"] as? [String: Any],
-      callbackUrlScheme == "https",
-      let host = options["httpsHost"] as? String,
-      !host.isEmpty,
-      let path = options["httpsPath"] as? String,
+      callbackUrlScheme.contains("."),
+      let path = arguments["callbackPath"] as? String,
       path.hasPrefix("/"),
       let states = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter({
         $0.name == "state"
@@ -231,7 +172,11 @@ final class AuthenticationMethodHandler {
     }
 
     let anchor = activePresentationWindow()
-    let expected = AuthenticationCallbackExpectation(host: host, path: path, state: state)
+    let expected = AuthenticationCallbackExpectation(
+      scheme: callbackUrlScheme,
+      path: path,
+      state: state
+    )
     coordinator.start(
       presentationAnchorAvailable: anchor != nil,
       expectation: expected,
@@ -241,7 +186,7 @@ final class AuthenticationMethodHandler {
         }
         return WebAuthenticationSessionHandle(
           url: url,
-          callback: .https(host: host, path: path),
+          callback: .customScheme(callbackUrlScheme),
           anchor: anchor,
           completion: completion
         )

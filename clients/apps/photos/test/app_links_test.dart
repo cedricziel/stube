@@ -1,14 +1,12 @@
-// The app declares exactly its own claimed sign-in callback, on the one
-// build-time app-link domain, and no private-use scheme (mobile-apps design
-// D2, amendment A1).
+// The app declares exactly its own sign-in callback scheme (mobile-apps design
+// D2, amendment A39).
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 const _domain = 'stube.58lab.org';
-const _callbackPath = '/oauth/app-callback/photos';
-const _otherPath = '/oauth/app-callback/general';
+const _callbackScheme = 'dev.stube.photos.auth';
 
 /// The `<activity>` element naming [name], as raw text.
 String _activity(String manifest, String name) =>
@@ -17,7 +15,7 @@ String _activity(String manifest, String name) =>
         .group(0)!;
 
 void main() {
-  test('photos_app_declares_only_its_callback_path_and_no_oauth_scheme', () {
+  test('photos_app_declares_only_its_own_callback_scheme', () {
     final manifest = File('android/app/src/main/AndroidManifest.xml')
         .readAsStringSync();
 
@@ -28,19 +26,15 @@ void main() {
       'com.linusu.flutter_web_auth_2.CallbackActivity',
     );
     expect(filter, contains('android:exported="true"'));
-    expect(filter, contains('android:autoVerify="true"'));
     expect(filter, contains('android.intent.category.BROWSABLE'));
-    expect(filter, contains('android:scheme="https"'));
-    expect(filter, contains('android:path="$_callbackPath"'));
     expect(
-      filter,
-      isNot(contains(_otherPath)),
-      reason: 'the General app claims the other path',
+      RegExp('android:scheme="([^"]+)"').allMatches(filter).map((m) => m[1]),
+      [_callbackScheme],
     );
     expect(
-      filter,
-      contains(r'android:host="${appLinkDomain}"'),
-      reason: 'the host is a build setting, not a literal',
+      RegExp('android:(host|path)').hasMatch(filter),
+      isFalse,
+      reason: 'Android ignores a path without a host, so none is suggested',
     );
     expect(
       _activity(manifest, '.MainActivity'),
@@ -48,9 +42,9 @@ void main() {
       reason: 'the OAuth callback does not land on MainActivity',
     );
     expect(
-      RegExp(r'android:scheme="(?!https")').hasMatch(manifest),
-      isFalse,
-      reason: 'no private-use scheme: any app could register it',
+      'android:scheme='.allMatches(manifest),
+      hasLength(1),
+      reason: 'Photos takes no links',
     );
 
     final entitlements = File('ios/Runner/Runner.entitlements')
@@ -59,7 +53,6 @@ void main() {
       expect(
         entitlements,
         contains('<string>$service:\$(APP_LINK_DOMAIN)</string>'),
-        reason: '$service is what iOS needs to hand the callback back',
       );
     }
     expect(
@@ -74,10 +67,5 @@ void main() {
         contains('APP_LINK_DOMAIN = $_domain'),
       );
     }
-    expect(
-      File('android/app/build.gradle.kts').readAsStringSync(),
-      contains('manifestPlaceholders["appLinkDomain"] = "$_domain"'),
-      reason: 'both platforms read one build-time default',
-    );
   });
 }

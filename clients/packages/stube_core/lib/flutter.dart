@@ -60,9 +60,8 @@ Future<Directory> stubeAuthDirectory() async {
 ///
 /// `ASWebAuthenticationSession` on iOS 17.4 and newer (not ephemeral, so the
 /// server session and saved passkeys are reused) and the Android Auth Tab,
-/// with Custom Tabs as the fallback. The claimed `https` callback comes back to
-/// this app only, because the server's association files name it for its own
-/// path; no webview and no private-use scheme are involved.
+/// with Custom Tabs as the fallback; no webview is involved. The callback is
+/// the app's own private-use scheme.
 class FlutterBrowserAuthenticator implements BrowserAuthenticator {
   /// Creates the authenticator.
   const FlutterBrowserAuthenticator();
@@ -72,11 +71,11 @@ class FlutterBrowserAuthenticator implements BrowserAuthenticator {
     final redirect = Uri.parse(
       authorizationUrl.queryParameters['redirect_uri'] ?? '',
     );
-    if (redirect.host.isEmpty) {
+    if (!redirect.scheme.contains('.')) {
       throw ArgumentError.value(
         authorizationUrl,
         'authorizationUrl',
-        'carries no https redirect_uri',
+        'carries no private-use redirect_uri',
       );
     }
     try {
@@ -89,8 +88,6 @@ class FlutterBrowserAuthenticator implements BrowserAuthenticator {
           preferEphemeral: false,
           // Never an embedded webview (RFC 8252 §8.12).
           useWebview: false,
-          httpsHost: redirect.host,
-          httpsPath: redirect.path,
         ),
       );
       return Uri.tryParse(callback);

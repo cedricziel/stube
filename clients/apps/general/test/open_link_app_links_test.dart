@@ -160,8 +160,8 @@ void main() {
       expect(matches('https', 'evil.example', '/app/files/folder/x'), isFalse);
     });
 
-    test('the_sign_in_callback_stays_on_its_own_activity_and_path', () {
-      expect(callback, contains('android:path="/oauth/app-callback/general"'));
+    test('the_sign_in_callback_stays_on_its_own_activity_and_scheme', () {
+      expect(callback, contains('android:scheme="dev.stube.general.auth"'));
       expect(callback, isNot(contains('/app/')));
       expect(callback, isNot(contains('pathPrefix')));
       expect(
@@ -175,11 +175,9 @@ void main() {
         reason: 'no activity was added for a web link',
       );
       expect(
-        RegExp(r'android:host="\$\{appLinkDomain\}"').allMatches(manifest),
-        hasLength(1),
-        reason: 'the registered OAuth domain belongs only to the callback',
+        generalOAuthApp.redirect,
+        'dev.stube.general.auth:/oauth/callback',
       );
-      expect(generalOAuthApp.callbackPath, '/oauth/app-callback/general');
     });
 
     test('flutter_does_not_route_a_web_link_to_the_navigator_by_itself', () {

@@ -383,7 +383,7 @@ gallery app with a few pictures, a video and a Live/motion photo.
       running. Turn Wi-Fi off during an upload: it pauses for the connection and
       goes on by itself within a few seconds of Wi-Fi returning.
 - [x] **password sign-in returns** (emulator, Android 16, first build) — sign in
-      through the browser with a password and return through the app link: the
+      through the browser with a password and return to the app: the
       code reaches Photos.
 - [ ] **a picture and a video of one family type together** — share a JPEG and a
       PNG together, then a JPEG with a video: the sheet lists them all, Add
@@ -516,16 +516,17 @@ The Photos app starts sign-in from its onboarding (group 17); the General app st
       first with a passkey, then with the upstream federation provider, then
       with password + TOTP. Each must open the platform browser (never an
       in-app webview), return through
-      `https://stube.58lab.org/oauth/app-callback/photos`, and land on the
+      `dev.stube.photos.auth:/oauth/callback`, and land on the
       signed-in household. Repeat for the General app and its
-      `/oauth/app-callback/general` path.
+      `dev.stube.general.auth:` scheme. Use a server on your own domain, and
+      repeat for Hub on a Mac.
 - [ ] **both apps installed** — with Photos and General installed on the same
       device, sign in to one and confirm the code comes back to that app only.
 - [ ] **cancel** — close the browser sheet; the app returns to the sign-in
       screen with no error and nothing stored.
 - [ ] **Android browser without Auth Tab** — on a device whose default browser
       lacks Auth Tab support, sign-in still completes through Custom Tabs and
-      the verified App Link.
+      the app's scheme.
 
 ## Hub server address (mobile-apps 25.2g)
 

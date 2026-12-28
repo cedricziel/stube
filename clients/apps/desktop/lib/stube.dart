@@ -59,12 +59,12 @@ final class BoundClient extends http.BaseClient {
 class LoopbackBrowser extends OAuthApp implements BrowserAuthenticator {
   /// Capture the port before consuming the single callback.
   LoopbackBrowser(this._listener, String id)
-    : redirectUri = Uri.http('127.0.0.1:${_listener.port}', '/cb'),
-      super(callbackPath: '/cb', modules: const ['files'], clientId: id);
+    : super(
+        redirect: 'http://127.0.0.1:${_listener.port}/cb',
+        modules: const ['files'],
+        clientId: id,
+      );
   final HttpServer _listener;
-
-  @override
-  final Uri redirectUri;
 
   @override
   Future<Uri?> authenticate(Uri authorizationUrl) async {
@@ -80,7 +80,7 @@ class LoopbackBrowser extends OAuthApp implements BrowserAuthenticator {
       final uri = request.requestedUri;
       final valid =
           request.method == 'GET' &&
-          uri.path == callbackPath &&
+          uri.path == redirectUri.path &&
           uri.origin == redirectUri.origin;
       request.response.statusCode = valid ? 200 : 400;
       request.response.write('Return to Stube Files.');

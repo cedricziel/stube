@@ -15,7 +15,7 @@ const home = 'https://home.example.org';
 const subject = 'stube:identity:account:alex';
 const refreshToken = 'refresh-SECRET-1';
 const accessToken = 'access-SECRET-1';
-const callback = 'https://stube.58lab.org/oauth/app-callback/general';
+const callback = 'dev.stube.general.auth:/oauth/callback';
 
 /// A keystore in memory that can be made to fail.
 class FakeSecrets implements SecretStore {

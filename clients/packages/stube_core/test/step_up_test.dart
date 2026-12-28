@@ -13,7 +13,10 @@ const _alex = 'stube:core:account:alex';
 const _sam = 'stube:core:account:sam';
 const _flat = 'stube:core:household:flat';
 const _cabin = 'stube:core:household:cabin';
-const _app = OAuthApp(callbackPath: '/oauth/app-callback/general', modules: []);
+const _app = OAuthApp(
+  redirect: 'dev.stube.general.auth:/oauth/callback',
+  modules: [],
+);
 
 String _segment(Object json) =>
     base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');

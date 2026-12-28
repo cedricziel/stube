@@ -62,10 +62,10 @@ import 'sign_out_import_hook.dart';
 import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
 
-/// What Photos asks the server for when it signs in: its own claimed callback and the scopes of
+/// What Photos asks the server for when it signs in: its own callback and the scopes of
 /// the modules it shows.
 const photosOAuthApp = OAuthApp(
-  callbackPath: '/oauth/app-callback/photos',
+  redirect: 'dev.stube.photos.auth:/oauth/callback',
   modules: ['photos', 'files'],
 );
 

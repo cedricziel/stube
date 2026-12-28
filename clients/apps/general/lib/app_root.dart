@@ -23,17 +23,17 @@ import 'sharing/shared_files.dart';
 import 'sharing/shared_uploads_host.dart';
 import 'web_session_cleanup.dart';
 
-/// What General asks the server for when it signs in: its own claimed callback and the scopes of
+/// What General asks the server for when it signs in: its own callback and the scopes of
 /// the modules it hosts.
 const generalOAuthApp = OAuthApp(
-  callbackPath: '/oauth/app-callback/general',
+  redirect: 'dev.stube.general.auth:/oauth/callback',
   modules: ['files', 'photos', 'music', 'tasks', 'calendar', 'contacts'],
   refreshesModules: true,
 );
 
 /// A fresh sign-in confirms one household action, so it asks for no module scopes.
 final _stepUpOAuthApp = OAuthApp(
-  callbackPath: generalOAuthApp.callbackPath,
+  redirect: generalOAuthApp.redirect,
   modules: const [],
 );
 

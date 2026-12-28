@@ -122,7 +122,7 @@ void main() {
       expect(request.queryParameters['client_id'], appClientId);
       expect(
         request.queryParameters['redirect_uri'],
-        'https://stube.58lab.org/oauth/app-callback/photos',
+        'dev.stube.photos.auth:/oauth/callback',
       );
       expect(request.queryParameters['code_challenge_method'], 'S256');
       expect(

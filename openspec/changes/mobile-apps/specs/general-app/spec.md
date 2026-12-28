@@ -42,7 +42,7 @@ The General app SHALL verify its private folder is excluded from device backups 
 
 ### Requirement: General signs in through the server's own pages
 
-The General app SHALL ask for sign-in with its own claimed callback `/oauth/app-callback/general` and the scopes of the modules it hosts, through the platform browser, and SHALL keep the account only when the whole sign-in checks out. A sign-in that ends without an account SHALL say so in one plain line and change nothing that was saved.
+The General app SHALL ask for sign-in with its own callback `dev.stube.general.auth:/oauth/callback` and the scopes of the modules it hosts, through the platform browser, and SHALL keep the account only when the whole sign-in checks out. A sign-in that ends without an account SHALL say so in one plain line and change nothing that was saved.
 
 #### Scenario: Sign in
 

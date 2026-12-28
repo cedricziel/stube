@@ -50,7 +50,7 @@ Sign-in SHALL use authorization code flow with PKCE S256, `state`, `nonce` and `
 
 #### Scenario: Passkey sign-in
 
-- **WHEN** the person taps "Sign in", picks a passkey on the server's login page in the platform browser, and the browser returns to `https://stube.58lab.org/oauth/app-callback/photos` with a code
+- **WHEN** the person taps "Sign in", picks a passkey on the server's login page in the platform browser, and the browser returns to `dev.stube.photos.auth:/oauth/callback` with a code
 - **THEN** the app exchanges the code with its `code_verifier`, stores the refresh token in the platform keystore, and shows the signed-in household
 
 #### Scenario: Upstream federation
@@ -88,14 +88,9 @@ Sign-in SHALL use authorization code flow with PKCE S256, `state`, `nonce` and `
 - **WHEN** an accepted Photos iOS authentication session completes with Apple's `canceledLogin` result
 - **THEN** the sign-in step says the sign-in did not complete and may be retried, without claiming the browser was visible or that the person dismissed it; nothing is kept
 
-#### Scenario: Photos receives the claimed callback as a browsing-web activity
-
-- **WHEN** iOS delivers a browsing-web activity through the Photos scene or application delegate while a sign-in is active
-- **THEN** the same native coordinator accepts it only when its HTTPS origin, exact callback path and single `state` value match the active attempt; completes at most once across activity and session routes; and forwards unclaimed scene activities to Flutter scene plugins and unclaimed application activities to the superclass
-
 #### Scenario: Terminal authentication callback is invalid
 
-- **WHEN** the authentication session completes with a URL from the wrong origin or path, or with missing, duplicate or wrong `state`
+- **WHEN** the authentication session completes with a URL with the wrong scheme, host or path, or with missing, duplicate or wrong `state`
 - **THEN** the coordinator resolves once with fixed code `AUTH_CALLBACK_INVALID`, and OAuth makes no token request or account write
 
 #### Scenario: Invalid callbacks keep OAuth validation unchanged
@@ -113,9 +108,9 @@ Sign-in SHALL use authorization code flow with PKCE S256, `state`, `nonce` and `
 - **WHEN** the callback carries `error=access_denied`
 - **THEN** the app says the server did not let the person in, stores nothing and offers to try again
 
-### Requirement: Sign-in redirects are claimed per app
+### Requirement: Each app has its own sign-in redirect
 
-Each app SHALL use only its own claimed `https` redirect on the app-link domain (`/oauth/app-callback/photos` for the Photos app, `/oauth/app-callback/general` for the General app), whose association files name only that app for that path. The apps SHALL NOT use a private-use scheme redirect, and SHALL NOT request `instance:admin`.
+Each app SHALL use only its own private-use redirect (`dev.stube.photos.auth:/oauth/callback` for the Photos app, `dev.stube.general.auth:/oauth/callback` for the General app), so sign-in needs no host but the person's own server. The General app's link scheme `dev.stube.general:` SHALL NOT carry a sign-in. The apps SHALL refuse a callback whose scheme, host, path or `state` is not the one they asked for, and SHALL NOT request `instance:admin`.
 
 #### Scenario: Both apps installed
 
@@ -124,8 +119,13 @@ Each app SHALL use only its own claimed `https` redirect on the app-link domain 
 
 #### Scenario: Android browser without Auth Tab
 
-- **WHEN** the default Android browser cannot hand an `https` redirect back through Auth Tab
-- **THEN** the Photos app still uses `redirect_uri=https://stube.58lab.org/oauth/app-callback/photos` in Custom Tabs, Android delivers it as a verified App Link to the Photos app only, and another app that registers a custom scheme cannot receive the code
+- **WHEN** the default Android browser has no Auth Tab
+- **THEN** the Photos app uses the same `redirect_uri` in Custom Tabs, and another app that registered the scheme and gets the code cannot exchange it without the `code_verifier`
+
+#### Scenario: Another app asks as Stube
+
+- **WHEN** another app starts its own sign-in as `stube-app` with a Stube app's redirect
+- **THEN** no code is issued until the person signs in or continues on the server's "Continue as" page
 
 #### Scenario: Admin scope refused
 

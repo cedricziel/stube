@@ -86,7 +86,7 @@ Your server and your build both have to opt in. Do these steps once.
 
 Hub claims only `https` links to a `/app/…` path, with no sign-in in the address and no port but 443; it leaves everything else to iOS. It never fetches the link or follows a redirect, and the link never signs you in. It never repeats the link in a message or a log, and it sends your sign-in only to your own server. When Hub starts, it waits up to a minute to restore your session and load your household’s apps. If you’re signed out, Hub discards the link immediately. Tap it again after signing in. Tapping the same link twice opens it once.
 
-If iOS hands a link back to Hub right after Hub sent it to the browser, Hub ignores it for ten seconds, so a link cannot bounce between the two. Sign-in is not affected: the sign-in callback keeps its own path and is handled first.
+If iOS hands a link back to Hub right after Hub sent it to the browser, Hub ignores it for ten seconds, so a link cannot bounce between the two. Sign-in is not affected: it doesn’t use these links.
 
 ## Limits
 

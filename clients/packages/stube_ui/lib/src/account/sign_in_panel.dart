@@ -149,7 +149,7 @@ class SignInPanel extends StatefulWidget {
   /// The heading of the step.
   final String title;
 
-  /// What the app asks the server for: its own claimed callback and the scopes of the modules it
+  /// What the app asks the server for: its own callback and the scopes of the modules it
   /// shows.
   final OAuthApp app;
 

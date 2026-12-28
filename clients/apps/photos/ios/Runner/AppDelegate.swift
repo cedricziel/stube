@@ -63,22 +63,6 @@ import UIKit
     )
   }
 
-  @available(iOS, deprecated: 26.0)
-  override func application(
-    _ application: UIApplication,
-    continue userActivity: NSUserActivity,
-    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
-  ) -> Bool {
-    if AuthenticationMethodHandler.shared.handleUserActivity(userActivity) {
-      return true
-    }
-    return super.application(
-      application,
-      continue: userActivity,
-      restorationHandler: restorationHandler
-    )
-  }
-
   /// Answers Dart's writer of the Share extension's snapshot: where the App Group's folder is,
   /// and the backup exclusion of a file in it. Without the group in the build's entitlements
   /// (every build today) there is no folder: `groupDirectory` answers null and Dart writes
