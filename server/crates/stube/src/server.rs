@@ -103,6 +103,8 @@ pub struct Loaded {
     source_types: Vec<String>,
     /// The search service's handle, filled once the core started.
     search: stube_search::ApiHandle,
+    /// The notification inbox's handle, filled once the core started.
+    notify: stube_notify::http::ApiHandle,
     /// Every contributed MCP tool, by its full name.
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
@@ -432,6 +434,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         authz_http,
         objects,
         search,
+        notify,
     ) = handles;
     let scratch_modules: Vec<&'static str> = registry
         .manifests()
@@ -547,6 +550,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         query_spaces,
         source_types,
         search,
+        notify,
         mcp_catalog,
         openapi,
         schemas,
@@ -722,6 +726,7 @@ type CoreHandles = (
     stube_authz::http::ApiHandle,
     crate::objects::ApiHandle,
     stube_search::ApiHandle,
+    stube_notify::http::ApiHandle,
 );
 
 /// A registry with the core's capabilities provided and its pseudo-module registered,
@@ -755,6 +760,7 @@ pub(crate) fn registry_with_core(
     let authz_http = stube_authz::http::ApiHandle::default();
     let objects = crate::objects::ApiHandle::default();
     let search = stube_search::ApiHandle::default();
+    let notify = stube_notify::http::ApiHandle::default();
     registry.register_core(Box::new(core_module(
         &identity_api,
         &manifest,
@@ -768,6 +774,7 @@ pub(crate) fn registry_with_core(
         &authz_http,
         &objects,
         &search,
+        &notify,
         blobs_max,
         public_url,
     )))?;
@@ -789,6 +796,7 @@ pub(crate) fn registry_with_core(
             authz_http,
             objects,
             search,
+            notify,
         ),
     ))
 }
@@ -873,6 +881,7 @@ pub(crate) fn core_module(
     authz_http: &stube_authz::http::ApiHandle,
     objects: &crate::objects::ApiHandle,
     search: &stube_search::ApiHandle,
+    notify: &stube_notify::http::ApiHandle,
     blobs_max: u64,
     public_url: Option<&url::Url>,
 ) -> CoreModule {
@@ -914,12 +923,14 @@ pub(crate) fn core_module(
             crate::activity::contribute(search, activity_public_url.clone()),
         )
         .with_part("mcp", stube_mcp::contribute)
+        .with_part("notify", stube_notify::http::contribute(notify))
         .with_tools(crate::core_module::CoreTools::new(
             authz_http.clone(),
             identity_api.clone(),
             objects.clone(),
             search.clone(),
             household_jobs.clone(),
+            notify.clone(),
             activity_public_url,
         ))
 }
@@ -1046,6 +1057,7 @@ pub async fn serve(
         query_spaces,
         source_types,
         search,
+        notify,
         mcp_catalog,
         schemas,
         ..
@@ -1165,6 +1177,10 @@ pub async fn serve(
     }
     objects.set(services.objects.clone());
     search.set(Arc::clone(&services.search));
+    notify.set(
+        Arc::new(ObjectCatalog(services.objects.clone())),
+        services.db.clone(),
+    );
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let snapshot_contexts = Arc::new(OnceLock::new());
@@ -1281,6 +1297,28 @@ impl stube_authz::shares::ShareObjects for ObjectCatalog {
         Box::pin(async move {
             let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
             Ok(summaries)
+        })
+    }
+}
+
+impl stube_notify::http::Subjects for ObjectCatalog {
+    fn summaries<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        ids: &'a [stube_sdk::GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<(stube_sdk::GlobalId, Value)>, stube_sdk::Problem>>
+    {
+        Box::pin(async move {
+            let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
+            summaries
+                .into_iter()
+                .map(|summary| {
+                    let id = summary.id.clone();
+                    serde_json::to_value(crate::objects::SummaryDto::from(summary))
+                        .map(|summary| (id, summary))
+                        .map_err(|error| stube_sdk::Problem::internal(&error))
+                })
+                .collect()
         })
     }
 }

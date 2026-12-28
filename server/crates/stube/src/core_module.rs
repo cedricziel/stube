@@ -32,6 +32,7 @@ pub(crate) struct CoreTools {
     objects: crate::objects::ApiHandle,
     search: stube_search::ApiHandle,
     instance: crate::household_jobs::InstanceApiHandle,
+    notify: stube_notify::http::ApiHandle,
     activity_public_url: String,
 }
 
@@ -49,6 +50,7 @@ impl CoreTools {
         objects: crate::objects::ApiHandle,
         search: stube_search::ApiHandle,
         instance: crate::household_jobs::InstanceApiHandle,
+        notify: stube_notify::http::ApiHandle,
         activity_public_url: String,
     ) -> Self {
         Self {
@@ -58,6 +60,7 @@ impl CoreTools {
             objects,
             search,
             instance,
+            notify,
             activity_public_url,
         }
     }
@@ -160,6 +163,30 @@ impl CoreTools {
             .await
     }
 
+    async fn activity(
+        &self,
+        principal: &stube_sdk::Principal,
+        args: Value,
+    ) -> Result<Value, Problem> {
+        let query = crate::activity::parse_json(args)?;
+        let response =
+            crate::activity::execute(&self.search, principal, query, &self.activity_public_url)
+                .await?;
+        serde_json::to_value(response).map_err(|error| Problem::internal(&error))
+    }
+
+    async fn notifications(
+        &self,
+        principal: &stube_sdk::Principal,
+        args: Value,
+    ) -> Result<Value, Problem> {
+        let query = serde_json::from_value(args)
+            .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+        let list =
+            stube_notify::http::list(self.context()?, &self.notify, principal, &query).await?;
+        serde_json::to_value(list).map_err(|error| Problem::internal(&error))
+    }
+
     /// Answers one core tool call.
     fn call<'a>(
         &'a self,
@@ -254,16 +281,9 @@ impl CoreTools {
                             .await?;
                     serde_json::to_value(response).map_err(|error| Problem::internal(&error))
                 }
-                stube_mcp::core_tools::ACTIVITY => {
-                    let query = crate::activity::parse_json(args)?;
-                    let response = crate::activity::execute(
-                        &self.search,
-                        principal,
-                        query,
-                        &self.activity_public_url,
-                    )
-                    .await?;
-                    serde_json::to_value(response).map_err(|error| Problem::internal(&error))
+                stube_mcp::core_tools::ACTIVITY => self.activity(principal, args).await,
+                stube_mcp::core_tools::LIST_NOTIFICATIONS => {
+                    self.notifications(principal, args).await
                 }
                 _ => Err(Problem::core(CoreProblem::NotFound)),
             }

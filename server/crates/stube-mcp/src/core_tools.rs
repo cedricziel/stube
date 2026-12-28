@@ -23,6 +23,9 @@ pub const SEARCH: &str = "search";
 /// Reads the caller's `ActivityStreams` household feed.
 pub const ACTIVITY: &str = "activity";
 
+/// Lists the caller's notifications.
+pub const LIST_NOTIFICATIONS: &str = "list_notifications";
+
 /// Lists direct shares of one Files object.
 pub const LIST_SHARES: &str = "list_shares";
 
@@ -195,6 +198,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         revoke_link_tool()?,
         search_tool(annotations)?,
         activity_tool(annotations)?,
+        notifications_tool(annotations)?,
     ])
 }
 
@@ -232,6 +236,45 @@ fn members_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp
     .annotations(annotations)
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/household/members")
+    .build()
+}
+
+fn notifications_tool(
+    annotations: ToolAnnotations,
+) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        LIST_NOTIFICATIONS,
+        "Notifications",
+        "Lists your own notifications in this household, newest first, with the unread count.",
+    )
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "unread": {"type": "boolean", "description": "Only unread notifications"},
+            "category": {"type": "string", "description": "Only one category"},
+            "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Items per page; values outside 1 to 100 are clamped, as in REST"
+            },
+            "cursor": {"type": "string"}
+        },
+        "additionalProperties": false
+    }))
+    .output_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "items": {"type": "array", "items": {"type": "object"}},
+            "next_cursor": {"type": "string"},
+            "unread_count": {"type": "integer"}
+        },
+        "required": ["items", "unread_count"],
+        "additionalProperties": false
+    }))
+    .annotations(annotations)
+    .extra_scopes(["core:read"])
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/notifications")
     .build()
 }
 
