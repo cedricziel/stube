@@ -1,4 +1,4 @@
-//! Conditional transfers at the native address book endpoint.
+//! `CardDAV`: the address books as collections of files, with conditional transfers.
 
 use crate::{Books, Card, MAX_CARD_BYTES, Place};
 use axum::{
@@ -15,7 +15,9 @@ use http::{
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
 use uuid::Uuid;
 
-const BOOK: &str = "/dav/contacts/household/";
+const HOUSEHOLD: &str = "/dav/contacts/household/";
+/// Everyone's own book has this address. Whose it is depends on who asks.
+const PRIVATE: &str = "/dav/contacts/private/";
 const VCARD: &str = "text/vcard; charset=utf-8";
 
 pub(super) fn routes() -> Vec<ProtocolSpec> {
@@ -25,14 +27,46 @@ pub(super) fn routes() -> Vec<ProtocolSpec> {
     ]
 }
 
-fn resource(path: &str) -> Option<&str> {
-    let name = path.strip_prefix(BOOK)?;
-    (name.len() <= 255
+/// An address book that the caller may use, at its address.
+#[derive(Clone, Copy)]
+struct Folder {
+    place: Place,
+    path: &'static str,
+}
+
+impl Folder {
+    /// The book that `path` is in. `None` for the pages above the books.
+    fn of(books: &Books, path: &str) -> Result<Option<Self>, Status> {
+        let (path, place) = if path.starts_with(HOUSEHOLD) {
+            (HOUSEHOLD, books.shared)
+        } else if path.starts_with(PRIVATE) {
+            (PRIVATE, books.private)
+        } else {
+            return Ok(None);
+        };
+        let place = place.ok_or(Status::FORBIDDEN)?;
+        Ok(Some(Self { place, path }))
+    }
+
+    /// The name of a contact in this book.
+    fn name(self, path: &str) -> Option<&str> {
+        path.strip_prefix(self.path).filter(|name| is_name(name))
+    }
+}
+
+fn is_name(name: &str) -> bool {
+    name.len() <= 255
         && !matches!(name, "" | "." | "..")
         && name
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"-_.~".contains(&c)))
-    .then_some(name)
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.~".contains(&c))
+}
+
+/// The book and the name in it that a request is about.
+fn resource(folder: Option<Folder>, path: &str) -> Result<(Folder, &str), Response> {
+    folder
+        .and_then(|folder| Some((folder, folder.name(path)?)))
+        .ok_or_else(|| Status::NOT_FOUND.into_response())
 }
 
 fn error(element: &str) -> Response {
@@ -40,10 +74,29 @@ fn error(element: &str) -> Response {
         format!(r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">{element}</D:error>"#)).into_response()
 }
 
-fn conflict(href: &str) -> Response {
+fn conflict(folder: Folder, href: &str) -> Response {
     error(&format!(
-        "<C:no-uid-conflict><D:href>{BOOK}{href}</D:href></C:no-uid-conflict>"
+        "<C:no-uid-conflict><D:href>{}{href}</D:href></C:no-uid-conflict>",
+        folder.path
     ))
+}
+
+/// Only vCard 3.0 is stored and served.
+fn other_version() -> Response {
+    error("<C:supported-address-data/>")
+}
+
+/// Why the body of a PUT is not saved.
+fn unreadable(source: &str) -> Response {
+    let version = source.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("VERSION").then(|| value.trim())
+    });
+    if version.is_some_and(|version| version != "3.0") {
+        other_version()
+    } else {
+        error("<C:valid-address-data/>")
+    }
 }
 
 fn tag(id: Uuid) -> ETag {
@@ -84,9 +137,9 @@ async fn handle(
         Ok(books) => books,
         Err(p) => return p.status().into_response(),
     };
-    let place = match books.shared() {
-        Ok(place) => place,
-        Err(p) => return p.status().into_response(),
+    let folder = match Folder::of(&books, request.uri.path()) {
+        Ok(folder) => folder,
+        Err(status) => return status.into_response(),
     };
     // The conditions of a PUT and its conflicts tell which contacts exist.
     if request.method == Method::PUT
@@ -96,9 +149,12 @@ async fn handle(
     }
     let result = match request.method.as_str() {
         "OPTIONS" => Ok(discovery::options()),
-        "REPORT" if request.uri.path() == BOOK => report::multiget(&mut books, place, &bytes).await,
-        "PROPFIND" => discovery::find(&mut books, place, &request, &bytes).await,
-        _ => transfer(&mut books, place, &request, &bytes).await,
+        "REPORT" => match folder.filter(|folder| folder.path == request.uri.path()) {
+            Some(folder) => report::multiget(&mut books, folder, &bytes).await,
+            None => Err(Status::METHOD_NOT_ALLOWED.into_response()),
+        },
+        "PROPFIND" => discovery::find(&mut books, folder, &request, &bytes).await,
+        _ => transfer(&mut books, folder, &request, &bytes).await,
     };
     match result {
         Ok(response) => match books.commit().await {
@@ -111,11 +167,12 @@ async fn handle(
 
 async fn transfer(
     books: &mut Books,
-    place: Place,
+    folder: Option<Folder>,
     req: &Request,
     body: &[u8],
 ) -> Result<Response, Response> {
-    let href = resource(req.uri.path()).ok_or_else(|| Status::NOT_FOUND.into_response())?;
+    let (folder, href) = resource(folder, req.uri.path())?;
+    let place = folder.place;
     if !matches!(
         req.method,
         Method::GET | Method::HEAD | Method::PUT | Method::DELETE
@@ -171,10 +228,8 @@ async fn transfer(
             .map_err(|p| p.status().into_response())?;
         return Ok(Status::NO_CONTENT.into_response());
     }
-    let card = std::str::from_utf8(body)
-        .ok()
-        .and_then(Card::parse)
-        .ok_or_else(|| error("<C:valid-address-data/>"))?;
+    let source = std::str::from_utf8(body).map_err(|_| error("<C:valid-address-data/>"))?;
+    let card = Card::parse(source).ok_or_else(|| unreadable(source))?;
     let (status, result) = match expected {
         Some(id) => (
             Status::NO_CONTENT,
@@ -191,9 +246,9 @@ async fn transfer(
                 .map_err(|p| p.status().into_response())?;
             let target = existing
                 .as_deref()
-                .filter(|name| resource(&format!("{BOOK}{name}")).is_some())
+                .filter(|name| is_name(name))
                 .unwrap_or(href);
-            return Err(conflict(target));
+            return Err(conflict(folder, target));
         }
         Err(p) => return Err(p.status().into_response()),
     };

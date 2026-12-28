@@ -136,7 +136,11 @@ const ACCOUNTS: [(&str, &str, &[&str]); 2] = [
         "/dav/calendar/",
         &["/dav/calendar/household/", "/dav/calendar/private/"],
     ),
-    ("CardDAV", "/dav/contacts/", &["/dav/contacts/household/"]),
+    (
+        "CardDAV",
+        "/dav/contacts/",
+        &["/dav/contacts/household/", "/dav/contacts/private/"],
+    ),
 ];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -16,6 +16,8 @@ mod parity;
 use household::{BOOK, BOOKS, CARDS, PHONE_A, Phone, books, demote, enabled};
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use stube_identity::{clock::SystemClock, tokens::app_passwords::AppPasswords};
 use stube_sdk::{AccountId, GlobalId, db::sqlx, events::NewEvent};
 use uuid::Uuid;
 
@@ -593,8 +595,8 @@ async fn guest_keeps_their_private_book_only() {
     assert_eq!(listed.body, only);
     let tool = anna.tool(&f, "list_books", &json!({}));
     assert_eq!(tool.structured(), &only);
-    let found = anna.list(&f, &private, "");
-    assert_eq!(found.body["items"].as_array().unwrap().len(), 1);
+    let listed = anna.list(&f, &private, "");
+    assert_eq!(listed.body["items"].as_array().unwrap().len(), 1);
     let change = json!({"notes": "Monday"});
     let changed = anna.rest(&f, "PATCH", &at(&mine, &private), &revision, &change);
     assert_eq!(changed.status, 200, "{}", changed.text);
@@ -615,6 +617,20 @@ async fn guest_keeps_their_private_book_only() {
     });
     let made = anna.rest(&f, "POST", CARDS, "", &contact(&shared, "Baker"));
     assert_eq!(made.status, 404);
+
+    assert_eq!(found(&anna.phone), [PRIVATE]);
+    let name = format!("{BOOK}{ours}");
+    for (method, path) in [
+        ("PROPFIND", BOOK),
+        ("REPORT", BOOK),
+        ("GET", &name),
+        ("PUT", &name),
+        ("DELETE", &name),
+    ] {
+        let denied = anna.phone.send(method, path, &NEW, PHONE_A);
+        assert_eq!((denied.status, denied.text.as_str()), (403, ""), "{method}");
+        assert!(!denied.headers.contains_key("etag"));
+    }
 
     set_role(&f, anna.account, "member").await;
     publish(&f, "membership.updated", anna.account).await;
@@ -678,6 +694,221 @@ async fn calendar_and_contacts_work_without_each_other() {
         join(&f, account, "member").await;
         reaches(&f, gone, 0).await;
         assert_eq!(&own(path), wanted, "{off} is off");
+    }
+    f.stop().await;
+}
+
+const HOME: &str = "/dav/contacts/";
+const PRIVATE: &str = "/dav/contacts/private/";
+const VCARD: (&str, &str) = ("Content-Type", "text/vcard");
+const NEW: [(&str, &str); 2] = [("If-None-Match", "*"), VCARD];
+
+/// A phone's question for one contact.
+fn multiget(path: &str, attributes: &str) -> String {
+    format!(
+        r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><D:getetag/><C:address-data{attributes}/></D:prop><D:href>{path}</D:href></C:addressbook-multiget>"#
+    )
+}
+
+/// The addresses of the books that a phone finds under the account's home.
+fn found(phone: &Phone) -> Vec<&'static str> {
+    let home = phone.send("PROPFIND", HOME, &[("Depth", "1")], "");
+    assert_eq!(home.status, 207, "{}", home.text);
+    [(BOOK, "Household"), (PRIVATE, "Private")]
+        .into_iter()
+        .filter(|(path, name)| {
+            let listed = home.text.contains(&format!("<D:href>{path}</D:href>"));
+            let name = format!("<D:displayname>{name}</D:displayname>");
+            assert_eq!(listed, home.text.contains(&name), "{}", home.text);
+            listed
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_finds_both_books() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let phone = &anna.phone;
+    assert_eq!(found(phone), [BOOK, PRIVATE]);
+
+    let source = PHONE_A.replace("FN:", &format!("FN:{SECRET} "));
+    let mine = format!("{PRIVATE}ada.vcf");
+    let ours = format!("{BOOK}ada.vcf");
+    let made = phone.send("PUT", &mine, &NEW, &source);
+    assert_eq!(made.status, 201, "{}", made.text);
+    // The same name and UID are free in the other book.
+    assert_eq!(phone.send("PUT", &ours, &NEW, PHONE_A).status, 201);
+    let [shared, private] = anna.books(&f);
+    for (book, path, stored, count) in [
+        (&private, &mine, source.as_str(), 1),
+        (&shared, &ours, PHONE_A, 0),
+    ] {
+        assert_eq!(
+            anna.list(&f, book, "").body["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let clinic = anna.list(&f, book, "clinic").body;
+        assert_eq!(clinic["items"].as_array().unwrap().len(), count);
+        let collection = path.strip_suffix("ada.vcf").unwrap();
+        assert_eq!(phone.send("GET", path, &[], "").text, stored);
+        let listing = phone.send("PROPFIND", collection, &[("Depth", "1")], "");
+        assert_eq!(listing.text.matches("ada.vcf").count(), 1);
+        assert!(listing.text.contains(path), "{}", listing.text);
+        let report = phone.send("REPORT", collection, &[], &multiget(path, ""));
+        assert_eq!(report.status, 207, "{}", report.text);
+        assert_eq!(report.text.contains(SECRET), count == 1);
+        let other = if *path == mine { &ours } else { &mine };
+        let other = phone.send("REPORT", collection, &[], &multiget(other, ""));
+        assert_eq!(other.status, 400);
+        // Names the contact with this UID in the same book.
+        let twice = phone.send("PUT", &format!("{collection}twice.vcf"), &NEW, stored);
+        assert_eq!(twice.status, 403);
+        assert!(twice.text.contains(&format!("<D:href>{path}</D:href>")));
+    }
+    let edit = [("If-Match", made.headers["etag"].as_str()), VCARD];
+    let saved = phone.send(
+        "PUT",
+        &mine,
+        &edit,
+        &source.replace("Clinic", "Late clinic"),
+    );
+    assert_eq!(saved.status, 204, "{}", saved.text);
+    assert_eq!(phone.send("GET", &ours, &[], "").text, PHONE_A);
+    let tag = [("If-Match", saved.headers["etag"].as_str())];
+    assert_eq!(phone.send("DELETE", &mine, &tag, "").status, 204);
+    assert_eq!(phone.send("GET", &mine, &[], "").status, 404);
+    assert_eq!(phone.send("GET", &ours, &[], "").status, 200);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_address_shows_each_member_their_own() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.account).await;
+    let admin = Person::new(&f, f.new_member().await).await;
+    let guest = Person::new(&f, f.new_member().await).await;
+    let source = PHONE_A.replace("FN:", &format!("FN:{SECRET} "));
+    let path = format!("{PRIVATE}ada.vcf");
+    let made = anna.phone.send("PUT", &path, &NEW, &source);
+    assert_eq!(made.status, 201);
+    let tag = made.headers["etag"].as_str();
+    role(&f, owner.account, "owner").await;
+    role(&f, admin.account, "admin").await;
+    set_role(&f, guest.account, "guest").await;
+
+    let unknown = format!("{PRIVATE}unknown.vcf");
+    for other in [&owner, &admin, &guest] {
+        let phone = &other.phone;
+        for (method, headers) in [
+            ("GET", vec![]),
+            ("HEAD", vec![]),
+            ("PROPFIND", vec![("Depth", "0")]),
+            ("PUT", vec![("If-Match", tag), VCARD]),
+            ("DELETE", vec![("If-Match", tag)]),
+        ] {
+            let body = if method == "PUT" { PHONE_A } else { "" };
+            let taken = phone.send(method, &path, &headers, body);
+            let free = phone.send(method, &unknown, &headers, body);
+            assert_eq!(shape(&taken, "-"), shape(&free, "-"), "{method}");
+            assert!(matches!(taken.status, 404 | 412), "{method}");
+        }
+        let listing = phone.send("PROPFIND", PRIVATE, &[("Depth", "1")], "");
+        assert!(!listing.text.contains(".vcf"), "{}", listing.text);
+        let report = phone.send("REPORT", PRIVATE, &[], &multiget(&path, ""));
+        assert_eq!(report.status, 207, "{}", report.text);
+        assert!(!report.text.contains("getetag"), "{}", report.text);
+        assert!(!report.text.contains(SECRET), "{}", report.text);
+        // Nothing says that somebody else has this name and UID.
+        assert_eq!(phone.send("PUT", &path, &NEW, PHONE_A).status, 201);
+        assert_eq!(phone.send("GET", &path, &[], "").text, PHONE_A);
+    }
+    assert_eq!(found(&guest.phone), [PRIVATE]);
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, source);
+
+    demote(&f, guest.account).await;
+    for path in [HOME, PRIVATE, &path, &unknown, BOOK] {
+        let denied = guest.phone.send("PROPFIND", path, &[("Depth", "1")], "");
+        assert_eq!((denied.status, denied.text.as_str()), (403, ""));
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoked_password_opens_neither_book() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let path = format!("{PRIVATE}ada.vcf");
+    assert_eq!(anna.phone.send("PUT", &path, &NEW, PHONE_A).status, 201);
+    let passwords = AppPasswords::new(f.db().clone(), Arc::new(SystemClock));
+    for password in passwords.list(anna.account).await.unwrap() {
+        passwords.revoke(anna.account, password.id).await.unwrap();
+    }
+    for path in [HOME, BOOK, PRIVATE, &path] {
+        let denied = anna.phone.send("PROPFIND", path, &[("Depth", "1")], "");
+        assert_eq!(denied.status, 401);
+        assert!(!denied.text.contains(PRIVATE));
+        assert!(!denied.headers.contains_key("etag"));
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn household_book_keeps_its_address() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let revision = phone.save("ada.vcf", PHONE_A);
+    let before = phone.send("PROPFIND", BOOK, &[("Depth", "1")], "");
+    let [_, private] = anna.books(&f);
+    anna.create(&f, &private, SECRET);
+
+    let after = phone.send("PROPFIND", BOOK, &[("Depth", "1")], "");
+    assert_eq!(after.text, before.text);
+    assert!(
+        after
+            .text
+            .contains("<D:displayname>Household</D:displayname>")
+    );
+    assert!(after.text.contains(&revision));
+    let tag = format!("\"{revision}\"");
+    let path = format!("{BOOK}ada.vcf");
+    let unchanged = phone.send("GET", &path, &[("If-None-Match", &tag)], "");
+    assert_eq!(unchanged.status, 304);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_with_another_version_learns_why_it_is_refused() {
+    const REFUSED: &str = "<C:supported-address-data/>";
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    for book in [BOOK, PRIVATE] {
+        let path = format!("{book}ada.vcf");
+        for version in ["4.0", "2.1"] {
+            let card = PHONE_A.replace("VERSION:3.0", &format!("VERSION:{version}"));
+            let refused = anna.phone.send("PUT", &path, &NEW, &card);
+            assert_eq!(refused.status, 403);
+            assert!(refused.text.contains(REFUSED), "{}", refused.text);
+        }
+        let broken = anna.phone.send("PUT", &path, &NEW, "BEGIN:VCARD");
+        assert!(broken.text.contains("valid-address-data"));
+        assert_eq!(anna.phone.send("PUT", &path, &NEW, PHONE_A).status, 201);
+        for (attributes, status) in [
+            (r#" content-type="text/vcard" version="4.0""#, 403),
+            (r#" content-type="application/vcard+json""#, 403),
+            (r#" content-type="text/vcard" version="3.0""#, 207),
+        ] {
+            let asked = multiget(&path, attributes);
+            let report = anna.phone.send("REPORT", book, &[], &asked);
+            assert_eq!(report.status, status, "{}", report.text);
+            assert_eq!(report.text.contains(REFUSED), status == 403);
+        }
     }
     f.stop().await;
 }

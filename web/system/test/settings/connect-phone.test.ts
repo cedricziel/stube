@@ -101,8 +101,7 @@ describe("Settings: connect a phone", () => {
     expect(screen.getByText(/Add CardDAV Account/)).toBeTruthy();
     await user.click(screen.getByRole("tab", { name: "Android" }));
     expect(screen.getByText(/needs an extra app/)).toBeTruthy();
-    expect(screen.getByText(/Select Household and let/)).toBeTruthy();
-    expect(screen.queryByText(/Private/)).toBeNull();
+    expect(screen.getByText(/Select Private and Household/)).toBeTruthy();
     expect(await axeViolations(el)).toEqual([]);
   });
 
@@ -337,6 +336,8 @@ describe("Settings: connect a phone", () => {
     await user.click(screen.getByRole("tab", { name: "Mac" }));
     expect(screen.getByText(/Internet Accounts/)).toBeTruthy();
     expect(screen.getByText(/then CardDAV account/)).toBeTruthy();
+    expect(screen.getByText(/Private for your own contacts/)).toBeTruthy();
+    expect(screen.getByText(/look in Stube whether/)).toBeTruthy();
   });
 
   it.each([

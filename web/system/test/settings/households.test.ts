@@ -39,7 +39,9 @@ async function leave(user: ReturnType<typeof userEvent.setup>) {
   );
   const dialog = within(screen.getByRole("dialog"));
   expect(
-    dialog.getByText(/private calendar is deleted after 30 days/),
+    dialog.getByText(
+      /private calendar and private contacts are deleted after 30 days/,
+    ),
   ).toBeTruthy();
   await user.click(dialog.getByRole("button", { name: "Leave household" }));
   return dialog;

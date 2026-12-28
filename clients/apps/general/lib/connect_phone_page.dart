@@ -353,36 +353,41 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     final (accounts, other) = account == 'CardDAV'
         ? ('Contact Accounts', 'Other')
         : ('Calendar Accounts', 'Add Other Account');
-    // Calendar has two collections, Contacts one.
-    final (use, select) = account == 'CardDAV'
-        ? (
-            'use Household',
-            'Select Household and let the app sync. It then appears',
-          )
-        : (
-            'use Private for your own events and Household for shared ones',
-            'Select Private and Household and let the app sync. They then '
-                'appear',
-          );
+    final use =
+        'In $app, use Private for your own '
+        '${account == 'CardDAV' ? 'contacts' : 'events'} and Household for '
+        'shared ones. Decline any offer to merge or upload.';
+    // A phone saves a new contact where it likes. Only a look in Stube shows where.
+    const check =
+        'Save a test contact on the device, then look in Stube whether it is '
+        'in Private or in Household.';
+    final apple = [
+      use,
+      if (account == 'CardDAV')
+        '$check To change it, choose another Default Account in the settings '
+            'of $app.',
+    ];
     final steps = switch (_device) {
       _Device.android => [
         'Install an app that syncs $account from your app store.',
         'In that app, add an account with the server address, username and '
             'app password.',
-        '$select in your phone’s ${app.toLowerCase()} app.',
+        'Select Private and Household and let the app sync. They then appear '
+            'in your phone’s ${app.toLowerCase()} app.',
+        if (account == 'CardDAV') check,
       ],
       _Device.mac => [
         'Open System Settings on the Mac, then Internet Accounts.',
         'Click Add Account, then Add Other Account, then $account account.',
         'Enter the username, app password and server address. If the Mac '
             'asks for an account type, choose Manual.',
-        'In $app, $use. Decline any offer to merge or upload.',
+        ...apple,
       ],
       _Device.iphone => [
         'Open the iPhone’s Settings, then Apps, $app and $accounts.',
         'Tap Add Account, then $other, then Add $account Account.',
         'Enter the server address, username and app password, then save.',
-        'In $app, $use. Decline any offer to merge or upload.',
+        ...apple,
       ],
     };
     final first = _Device.current;
@@ -451,7 +456,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   List<Widget> _body(PhoneSetup setup) => [
     if (_password == null && _easy(setup)) ...[
       const Text(
-        'Set up this device adds the calendars and the household’s contacts to '
+        'Set up this device adds your calendars and contacts to '
         'the apps that are already on it. You type no address and no password. '
         'Photos and Files have their own Stube apps.',
       ),
