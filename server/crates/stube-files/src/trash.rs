@@ -456,7 +456,7 @@ async fn restore_in(
         ));
     }
     if target_space != space {
-        crate::history::discard(ctx, tx, id).await?;
+        crate::history::leave_space(ctx, tx, id).await?;
     }
     write_restore(tx, principal, id, target, target_space, &name).await?;
     swap_parent(authz, tx, principal, kind, id, old_parent, target).await?;

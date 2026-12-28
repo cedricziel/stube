@@ -24,6 +24,9 @@ const TOKEN: &str = "test-token";
 const FILES: &str = "/api/files/v1/files";
 
 /// A household whose space root `alice` owns and `bob` only exists in.
+#[path = "uploads/note_versions.rs"]
+mod note_versions;
+
 struct World {
     db: TestDb,
     storage: Storage,

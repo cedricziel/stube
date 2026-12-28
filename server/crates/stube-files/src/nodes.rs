@@ -528,7 +528,7 @@ async fn patch_change_in(
         crate::dav::locks::check_rest_lock(tx, principal, parent).await?;
     }
     if source.space != space {
-        crate::history::discard(ctx, tx, id).await?;
+        crate::history::leave_space(ctx, tx, id).await?;
     }
     write_node(tx, principal, id, parent, space, &name).await?;
     if moved {
