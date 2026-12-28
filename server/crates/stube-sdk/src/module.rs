@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 25, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 26, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -281,6 +281,23 @@ pub trait Module: Send + Sync {
         _args: serde_json::Value,
     ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
         Box::pin(async { Err(Problem::core(crate::problem::CoreProblem::NotFound)) })
+    }
+
+    /// What to call the one object that a call of `action` changes, for the question that
+    /// the host asks a person before a destructive tool runs. Only needed when `args` do
+    /// not name the object by a global ID with an [`crate::ObjectResolver`].
+    ///
+    /// Read it as the caller and change nothing. A caller who may not read the object gets
+    /// the same answer whether it exists or not, such as the place that they named. The host
+    /// shows the text first, in quotes, on one line and shortened. Global IDs elsewhere in
+    /// `args` never replace it.
+    fn call_target<'a>(
+        &'a self,
+        _ctx: &'a dyn crate::mcp::ToolCallCtx,
+        _action: &'a str,
+        _args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
     }
 
     /// Reads one MCP resource this module owns.

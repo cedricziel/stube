@@ -23,7 +23,7 @@ pub const PROVENANCE_META: &str = "dev.stube/provenance";
 
 use crate::audit::Verdict;
 use crate::catalog::{Catalog, View};
-use crate::confirm::{Caller, Confirm, Decision, Request, needs_confirmation, required};
+use crate::confirm::{Caller, Confirm, Decision, Request, Target, needs_confirmation, required};
 
 /// What a tool returned: the structured value, and the same value as the mirrored text
 /// block MCP requires next to `structuredContent`.
@@ -46,6 +46,17 @@ pub trait Dispatch: Send + Sync {
         _id: stube_sdk::GlobalId,
     ) -> BoxFuture<'a, Result<stube_sdk::mcp::ResourceContents, Problem>> {
         Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
+    /// What the module `owner` calls the object that `action` changes.
+    fn target<'a>(
+        &'a self,
+        _owner: &'a str,
+        _action: &'a str,
+        _ctx: &'a dyn ToolCallCtx,
+        _args: &'a Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
     }
 
     /// Calls `action` of the module `owner`.
@@ -154,8 +165,7 @@ impl Pipeline {
                 return Err(PipelineError::Problem(Problem::validation(errors)));
             }
         }
-        let replayed = matches!(ctx.replay(), Some(ToolReplay::Stored(_)));
-        let confirmed = admit(entry, tool, gate, &args, replayed).await?;
+        let confirmed = admit(entry, tool, gate, &args, (self.dispatch.as_ref(), ctx)).await?;
         let result = self
             .dispatch
             .call(entry.owner(), &tool.action, ctx, args)
@@ -194,7 +204,7 @@ async fn admit(
     tool: &stube_sdk::mcp::ToolSpec,
     gate: Option<Gate<'_>>,
     args: &Value,
-    replayed: bool,
+    (dispatch, ctx): (&dyn Dispatch, &dyn ToolCallCtx),
 ) -> Result<Option<uuid::Uuid>, PipelineError> {
     let Some(gate) = gate else {
         return if needs_confirmation(tool) {
@@ -213,7 +223,8 @@ async fn admit(
             .audit
             .arguments_hmac(args)
             .ok_or(PipelineError::Internal)?,
-        replayed,
+        replayed: matches!(ctx.replay(), Some(ToolReplay::Stored(_))),
+        target: Some(Target { dispatch, ctx }),
     };
     match gate
         .confirm

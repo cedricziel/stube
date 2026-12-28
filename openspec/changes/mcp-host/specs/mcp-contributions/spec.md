@@ -186,6 +186,16 @@ Tools with `destructiveHint` true SHALL require confirmation. Unattended approva
 - **WHEN** a client that declares `elicitation` calls `files_delete` without unattended-write approval
 - **THEN** the server returns `resultType` `input_required` with one `elicitation/create` input request and a `requestState`, and nothing is deleted
 
+#### Scenario: Question names an object without a global ID
+
+- **WHEN** a destructive tool's arguments name an object in the module's own way, such as a contact by its place in the address book
+- **THEN** the question shows, in quotes, on one line and shortened, the name that the module gives for it through `Module::call_target`, read as the caller; a caller who may not read the object gets the same answer whether it exists or not
+
+#### Scenario: Assistant puts an ID into a text
+
+- **WHEN** the module names what a destructive call changes, and a note, name or other argument also holds a global ID
+- **THEN** the question names the changed object first, and other objects only after it as "Also named"
+
 #### Scenario: Accepted confirmation runs the tool
 
 - **WHEN** the client retries the same call with the `requestState` and an `inputResponses` entry whose `action` is `accept` and `content.confirm` is true
