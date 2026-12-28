@@ -24,6 +24,7 @@ pub mod pdf_text;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
+pub mod scan_text;
 pub mod search;
 pub mod settings;
 pub mod snapshot;
@@ -125,6 +126,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 14,
         name: "sync_pairings",
         sql: include_str!("../migrations/0014_sync_pairings.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "scan_text",
+        sql: include_str!("../migrations/0015_scan_text.sql"),
     },
 ];
 

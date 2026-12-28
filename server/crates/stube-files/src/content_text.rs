@@ -12,7 +12,7 @@ pub const EXTRACTOR_VERSION: i16 = 1;
 
 const _: () = assert!(
     EXTRACTOR_VERSION > 0 && EXTRACTOR_VERSION < 16,
-    "the search revision of a document spans 16 extractor versions (search::REVISIONS_PER_VERSION)"
+    "the search revision of a document holds 16 extractor versions beside its scan steps"
 );
 
 /// The largest PDF read, in bytes.

@@ -13,9 +13,10 @@ pub mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::capture;
+use common::{begin, capture, household, migrated};
 use stube_files::FilesConfig;
 use stube_files::page_reader::{Page, ReadPage as _, SandboxReader};
+use stube_files::scan_text::{self, Scanned, Status};
 
 const LETTER: &[u8] = include_bytes!("../testdata/pdf/scan-letter.pdf");
 const SIDEWAYS: &[u8] = include_bytes!("../testdata/pdf/scan-sideways.pdf");
@@ -31,6 +32,50 @@ async fn read_page(reader: &SandboxReader, pdf: &[u8], page: u32) -> (Page, temp
     let never = || -> stube_sdk::BoxFuture<'static, ()> { Box::pin(std::future::pending()) };
     let read = reader.read(&input, &work, page, &never).await;
     (read, dir)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_is_held_per_household_and_hash() {
+    const HASH: [u8; 32] = [7; 32];
+    let db = migrated().await;
+    let (a, b) = (household(db.db(), "A").await, household(db.db(), "B").await);
+    let scanned = |text: &str, step| {
+        Some(Scanned {
+            text: text.to_owned(),
+            step,
+        })
+    };
+
+    let mut tx = begin(db.db(), a).await;
+    let store = scan_text::store(&mut tx, &HASH, Status::Read, "Zaunpfosten", 1).await;
+    assert!(store.unwrap());
+    tx.commit().await.unwrap();
+
+    // The same scan in another household has no row, and its own row changes nothing here.
+    let mut tx = begin(db.db(), b).await;
+    assert_eq!(scan_text::scanned(&mut tx, &HASH).await.unwrap(), None);
+    let store = scan_text::store(&mut tx, &HASH, Status::Failed, "", 1).await;
+    assert!(!store.unwrap(), "no words, nothing to index");
+    assert_eq!(
+        scan_text::scanned(&mut tx, &HASH).await.unwrap(),
+        scanned("", 0)
+    );
+    tx.commit().await.unwrap();
+
+    let mut tx = begin(db.db(), a).await;
+    let same = scan_text::store(&mut tx, &HASH, Status::Read, "Zaunpfosten", 2).await;
+    assert!(!same.unwrap(), "the same words are no change");
+    assert_eq!(
+        scan_text::scanned(&mut tx, &HASH).await.unwrap(),
+        scanned("Zaunpfosten", 1)
+    );
+    let other = scan_text::store(&mut tx, &HASH, Status::Partial, "Hecke", 2).await;
+    assert!(other.unwrap());
+    assert_eq!(
+        scan_text::scanned(&mut tx, &HASH).await.unwrap(),
+        scanned("Hecke", 2)
+    );
+    tx.commit().await.unwrap();
 }
 
 #[tokio::test]
