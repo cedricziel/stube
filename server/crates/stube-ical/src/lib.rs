@@ -1,7 +1,8 @@
 //! What Calendar needs to know about an iCalendar event (RFC 5545) that came from
 //! outside. This is the only crate that uses `calcard-next`: size, nesting and part
 //! limits come before the library, a panic inside it becomes "unreadable", and nothing
-//! it writes is ever stored. The stored bytes are always the ones a client sent.
+//! it writes is ever stored. Stored bytes are the ones a client sent, or lines that this
+//! crate wrote from the fields of a form.
 
 use calcard_next::{
     Entry, Parser,
@@ -12,14 +13,23 @@ use stube_content_lines::{Line, lines};
 
 mod budget;
 mod days;
+mod fields;
 mod guard;
 mod span;
+mod zone_text;
 mod zones;
 
 pub use budget::Budget;
 pub use days::{Moment, Occurrence, Window, occurrences};
+pub use fields::{End, Fault, Fields, Frequency, Point, Repeat, Rule, code, create, day};
+pub use jiff::{
+    Timestamp,
+    civil::{Date, Weekday},
+};
 pub use span::Span;
 
+#[cfg(test)]
+mod create_tests;
 #[cfg(test)]
 mod day_tests;
 #[cfg(test)]

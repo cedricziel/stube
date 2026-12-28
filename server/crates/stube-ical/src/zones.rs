@@ -148,6 +148,19 @@ fn read_changes(
     Some(())
 }
 
+/// The zone that the file defines under this name. `None` when it does not, or when the
+/// definition cannot be read.
+#[cfg(test)]
+pub(crate) fn own_zone(calendar: &ICalendar, name: &str, window: &Window) -> Option<Zone> {
+    let part = calendar.timezones().find(|part| {
+        part.property(&ICalendarProperty::Tzid)
+            .and_then(|entry| entry.values.first()?.as_text())
+            == Some(name)
+    })?;
+    let budget = Budget::new(std::time::Duration::from_secs(2), 0);
+    Zone::read(calendar, part, window, &mut Steps::new(), &budget)
+}
+
 /// A zone whose changes cannot be worked out.
 #[derive(Debug)]
 pub(crate) struct Unreadable;

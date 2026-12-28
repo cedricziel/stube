@@ -92,7 +92,7 @@ fn days_match_the_independent_reader() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!(samples, 17);
+    assert_eq!(samples, 20);
 }
 
 #[test]

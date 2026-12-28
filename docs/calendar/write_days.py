@@ -10,6 +10,7 @@
 
 from datetime import UTC, date, datetime
 from pathlib import Path
+import re
 import sys
 from zoneinfo import ZoneInfo
 
@@ -33,7 +34,11 @@ def moment(value):
 def days():
     lines = [f"# {FROM} to {TO}, read in {HERE}: sample, start, end, title"]
     for path in sorted(SAMPLES.glob("*.ics")):
-        calendar = Calendar.from_ical(path.read_bytes())
+        data = path.read_bytes()
+        if path.stem.startswith("made-"):
+            # Stube wrote these. Under a name that nobody knows, only the definition counts.
+            data = re.sub(rb"(TZID[=:])[A-Za-z/_]+", rb"\1" + path.stem.encode(), data)
+        calendar = Calendar.from_ical(data)
         start, end = (datetime(d.year, d.month, d.day, tzinfo=HERE) for d in (FROM, TO))
         found = recurring_ical_events.of(calendar).between(start, end)
         rows = sorted((moment(e.start), moment(e.end), str(e["SUMMARY"])) for e in found)
