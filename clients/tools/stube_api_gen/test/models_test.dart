@@ -127,6 +127,25 @@ void main() {
     expect(source, isNot(contains('All({})')));
   });
 
+  test('only a GET is paged through', () {
+    // A change may answer with the first page; asking for the next one is the
+    // list's job, at another method and often another path.
+    final paths = pagedWithoutParametersDocument['paths']! as Map;
+    final list = (paths['/api/notes/v1/notes'] as Map)['get'] as Map;
+    final source = emitOperations({
+      ...pagedWithoutParametersDocument,
+      'paths': {
+        ...paths,
+        '/api/notes/v1/notes/restore': {
+          'post': {...list, 'operationId': 'restoreNote'},
+        },
+      },
+    })['notes.dart']!;
+
+    expect(source, contains('restoreNote('));
+    expect(source, isNot(contains('restoreNoteAll')));
+  });
+
   test('activity streams response media type generates its response model', () {
     final document = <String, Object?>{
       'openapi': '3.1.0',

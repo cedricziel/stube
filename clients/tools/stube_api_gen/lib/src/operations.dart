@@ -475,7 +475,8 @@ void _emitMethod(StringBuffer body, _Operation operation) {
   body
     ..writeln('  /// ${operation.operationId}')
     ..writeln('  Future<$returnType> ${operation.name}($signature) => $call;');
-  if (operation.pageItem != null) {
+  // Pages are fetched with GET, so only a GET can be continued at its own path.
+  if (operation.pageItem != null && operation.method == 'get') {
     _emitPages(body, operation, operation.pageItem!);
   }
 }
