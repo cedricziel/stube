@@ -119,6 +119,10 @@ class PullRequestJobs(unittest.TestCase):
         self.assertIn("if: always()", jobs["ci"])
         self.assertIn("changes", jobs["ci"])
         self.assertIn("decoder-tests", jobs["ci"])
+        # Without a status function GitHub adds `success()`, which is false once a run is
+        # cancelled: the steps would be skipped and the required check would pass.
+        for condition in re.findall(r"- if: (?:>-\n\s+)?(.*)", jobs["ci"]):
+            self.assertTrue(condition.startswith("always() && "), condition)
         self.assertNotIn("decoder-tests", ALL, "a push to main does not run it; the schedule does")
         for job in ALL | {"decoder-tests"}:
             self.assertIn("needs: changes", jobs[job])

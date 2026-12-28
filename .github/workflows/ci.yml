@@ -352,10 +352,11 @@ jobs:
     needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, api, web, specs, semver, image, decoder-tests]
     runs-on: ubuntu-latest
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      # always(): cancelling a run skips a step without it, and this check would pass.
+      - if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
         run: exit 1
       # A selected Rust run must have passed in every shard, not merely not failed.
       - if: >-
-          contains(fromJSON(needs.changes.outputs.jobs || '[]'), 'rust') && needs.rust.result != 'success' &&
+          always() && contains(fromJSON(needs.changes.outputs.jobs || '[]'), 'rust') && needs.rust.result != 'success' &&
           !((github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--branches--main')) || (github.event_name == 'workflow_dispatch' && inputs.release_validation))
         run: exit 1
