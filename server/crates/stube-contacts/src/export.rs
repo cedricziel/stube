@@ -1,5 +1,6 @@
-//! Household export: the shared book as one `.vcf` file, which address books import.
-use crate::Contacts;
+//! An address book as one `.vcf` file, which address books import: the shared one for a
+//! household, and the private one for the person whose it is.
+use crate::{COLLECTIONS, Contacts};
 use futures_util::TryStreamExt as _;
 use stube_sdk::{
     BoxFuture, CoreProblem, ModuleCtx, Problem, TxScope,
@@ -8,6 +9,9 @@ use stube_sdk::{
 };
 
 const FORMATS: &[ExportFormat] = &[ExportFormat::new("vcard", "RFC 2426", "vcf")];
+/// The same in every household, so that it does not tell whether anyone has a private contact.
+const NOTE: &str = "Private address books are not part of a household export. \
+Each member can export their own under their account.\n";
 
 impl Exporter for Contacts {
     fn formats(&self) -> &'static [ExportFormat] {
@@ -22,17 +26,28 @@ impl Exporter for Contacts {
         out: &'a mut dyn ExportSink,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
-            // The book belongs to the household, not to one of its accounts.
-            if target != ExportTarget::Household {
-                return Ok(());
-            }
             let mut tx = ctx.begin(scope).await?;
             let household = tx.household().uuid();
-            let mut file = out.file("contacts/household.vcf").await?;
+            let (path, book) = match target {
+                ExportTarget::Household => ("contacts/household.vcf", None),
+                ExportTarget::Account(account) => {
+                    let own = COLLECTIONS.private_of(ctx, &mut tx, account).await?;
+                    let Some(own) = own else { return Ok(()) };
+                    ("contacts/private.vcf", Some(own))
+                }
+                _ => return Ok(()),
+            };
+            if book.is_none() {
+                let mut note = out.file("contacts/private.txt").await?;
+                note.write_all(NOTE.as_bytes())?;
+            }
+            let mut file = out.file(path).await?;
             let mut cards = sqlx::query_scalar::<_, String>(
-                "SELECT payload FROM cards WHERE household_id=$1 AND book_id IS NULL ORDER BY href",
+                "SELECT payload FROM cards
+                 WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2 ORDER BY href",
             )
             .bind(household)
+            .bind(book)
             .fetch(tx.conn());
             while let Some(card) = cards
                 .try_next()

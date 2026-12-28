@@ -601,48 +601,122 @@ impl stube_sdk::exports::ExportSink for Archive {
     }
 }
 
-#[tokio::test]
-async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
-    use stube_sdk::exports::{ExportTarget, Exporter as _};
-    let (db, ctx) = setup().await;
-    let homes = Households::new(db.db().clone());
-    // A card without a final newline must still end where the next one begins.
-    let second = CARD.replace("UID:shop", "UID:school").trim_end().to_owned();
-    let mut members = Vec::new();
-    for (name, cards) in [
-        ("A", vec![("b.vcf", CARD), ("a.vcf", second.as_str())]),
-        ("B", vec![("other.vcf", CARD)]),
-    ] {
-        let member = user(homes.create(name).await.unwrap().id, Role::Member);
-        let mut book = Books::open(&ctx, &member, true).await.unwrap();
-        for (href, card) in cards {
-            book.create(book.shared().unwrap(), href, &Card::parse(card).unwrap())
-                .await
-                .unwrap();
-        }
-        book.commit().await.unwrap();
-        members.push(member);
-    }
-    let scope = TxScope::from_principal(&members[0]).unwrap();
+/// An account that belongs to the household in the database, which exports look up.
+async fn joined(db: &TestDb, home: HouseholdId) -> Principal {
+    let person = user(home, Role::Member);
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.accounts (id,kind,username,display_name,created_at)
+         VALUES ($1,'person',$1::text,'Person',now())",
+    )
+    .bind(person.account_id().unwrap())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id,account_id,role,created_at)
+         VALUES ($1,$2,'member',now())",
+    )
+    .bind(home)
+    .bind(person.account_id().unwrap())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    person
+}
+
+async fn exported(
+    ctx: &ModuleCtx,
+    home: HouseholdId,
+    target: stube_sdk::exports::ExportTarget,
+) -> Vec<(String, String)> {
+    use stube_sdk::exports::Exporter as _;
+    let scope = TxScope::for_job(home, "core.export");
     let mut archive = Archive::default();
     Contacts::default()
-        .export(&ctx, &scope, ExportTarget::Household, &mut archive)
+        .export(ctx, &scope, target, &mut archive)
         .await
         .unwrap();
-    assert_eq!(
-        archive.0.into_iter().collect::<Vec<_>>(),
-        [(
-            "contacts/household.vcf".to_owned(),
-            format!("{second}\r\n{CARD}").into_bytes()
-        )]
-    );
-    let mut own = Archive::default();
-    let account = ExportTarget::Account(members[0].account_id().unwrap());
-    Contacts::default()
-        .export(&ctx, &scope, account, &mut own)
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    archive.0.into_iter().map(|(k, v)| (k, text(v))).collect()
+}
+
+fn card(uid: &str) -> String {
+    CARD.replace("UID:shop", &format!("UID:{uid}"))
+}
+
+/// A household where Anna has a private contact and two shared ones, and Bert a private one.
+async fn exporting() -> (TestDb, ModuleCtx, HouseholdId, [Principal; 2]) {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let home = homes.create("Home").await.unwrap().id;
+    let away = homes.create("Away").await.unwrap().id;
+    let people = [
+        joined(&db, home).await,
+        joined(&db, home).await,
+        joined(&db, away).await,
+    ];
+    for (person, private, uid) in [
+        (0, true, "anna"),
+        (0, false, "b"),
+        (0, false, "a"),
+        (1, true, "bert"),
+        (2, true, "away"),
+        (2, false, "other"),
+    ] {
+        let mut books = Books::open(&ctx, &people[person], true).await.unwrap();
+        let place = if private {
+            books.private.unwrap()
+        } else {
+            books.shared().unwrap()
+        };
+        // A card without a final newline must still end where the next one begins.
+        let source = card(uid);
+        let card = Card::parse(source.trim_end()).unwrap();
+        let href = format!("{uid}.vcf");
+        books.create(place, &href, &card).await.unwrap();
+        books.commit().await.unwrap();
+    }
+    let [anna, bert, _] = people;
+    (db, ctx, home, [anna, bert])
+}
+
+#[tokio::test]
+async fn household_export_leaves_private_out_with_a_fixed_note() {
+    use stube_sdk::exports::ExportTarget::Household;
+    let (db, ctx, home, _) = exporting().await;
+    let files = exported(&ctx, home, Household).await;
+    let shared = card("a") + &card("b");
+    assert_eq!(files[0], ("contacts/household.vcf".to_owned(), shared));
+    assert_eq!(files[1].0, "contacts/private.txt");
+    // The same words where nobody has a private contact.
+    let empty = Households::new(db.db().clone())
+        .create("Empty")
         .await
         .unwrap();
-    assert!(own.0.is_empty());
+    let note = exported(&ctx, empty.id, Household).await;
+    assert_eq!(note[1..], files[1..]);
+}
+
+#[tokio::test]
+async fn account_export_holds_only_my_private_book() {
+    use stube_sdk::exports::ExportTarget::Account;
+    let (db, ctx, home, [anna, bert]) = exporting().await;
+    for (person, uid) in [(&anna, "anna"), (&bert, "bert")] {
+        let files = exported(&ctx, home, Account(person.account_id().unwrap())).await;
+        assert_eq!(files, [("contacts/private.vcf".to_owned(), card(uid))]);
+    }
+    // An export that was asked for before its owner left.
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE account_id=$1")
+        .bind(anna.account_id().unwrap())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let left = exported(&ctx, home, Account(anna.account_id().unwrap())).await;
+    assert_eq!(left, []);
 }
 
 async fn put(ctx: &ModuleCtx, h: HouseholdId, href: &str, source: &str) {

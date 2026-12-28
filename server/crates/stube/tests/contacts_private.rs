@@ -428,3 +428,23 @@ async fn a_lost_book_ends_repeated_answers() {
     assert_eq!(anna.read(&f, &private, &own.0).status, 200);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_write_leaves_no_event_activity_or_search_document() {
+    const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
+        + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
+        + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let [_, private] = anna.books(&f);
+    let before = count(&f, TRACES).await;
+    let (href, revision) = anna.create(&f, &private, SECRET);
+    let path = at(&href, &private);
+    let changed = anna.rest(&f, "PATCH", &path, &revision, &json!({"notes": "Monday"}));
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let revision = changed.body["revision"].as_str().unwrap();
+    let gone = anna.rest(&f, "DELETE", &path, revision, &Value::Null);
+    assert_eq!(gone.status, 204);
+    assert_eq!(count(&f, TRACES).await, before);
+    f.stop().await;
+}
