@@ -112,6 +112,15 @@ class CoreApi {
   Future<void> createAppPassword() =>
       _client.post<void>('/api/v1/me/app-passwords');
 
+  /// createDeviceSetup
+  Future<CreatedDeviceSetup> createDeviceSetup({
+    required DeviceSetupRequest body,
+  }) => _client.post<CreatedDeviceSetup>(
+    '/api/v1/me/device-setups',
+    body: body.toJson(),
+    decode: (json) => CreatedDeviceSetup.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createExport
   Future<ExportSummary> createExport({required CreateExport body}) =>
       _client.post<ExportSummary>(

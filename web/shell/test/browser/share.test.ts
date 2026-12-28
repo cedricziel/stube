@@ -40,6 +40,7 @@ interface Sent {
 async function withPage(
   send: (sent: Sent) => Response | Promise<Response>,
   check: (target: HTMLElement, sent: readonly Sent[]) => Promise<void>,
+  secret = "secret",
 ) {
   const sent: Sent[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
@@ -48,7 +49,7 @@ async function withPage(
   });
   const target = document.createElement("div");
   document.body.append(target);
-  const view = mount(GuestPage, { target, props: { initial: "secret" } });
+  const view = mount(GuestPage, { target, props: { initial: secret } });
   try {
     await check(target, sent);
   } finally {
@@ -187,5 +188,20 @@ it("a link into an app without a page says it does not work", async () => {
       await says(target, "This link does not work");
       await says(target, "Ask the person who sent it to you for a new one.");
     },
+  );
+});
+
+/** The secret left the address bar, so a reload arrives without it. */
+it("a reloaded page asks to open the link again, not for a new one", async () => {
+  await withPage(
+    () => new Response(null, { status: 404 }),
+    async (target, sent) => {
+      await says(target, "Open your link again");
+      await says(target, "Open it again from the message you got.");
+      expect(words(target)).not.toContain("does not work");
+      expect(words(target)).not.toContain("new one");
+      expect(sent).toEqual([]);
+    },
+    "",
   );
 });

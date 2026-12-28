@@ -1488,6 +1488,18 @@ fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confi
     confirm
 }
 
+/// The scopes the MCP challenge names: read scopes only, as its authorization spec asks.
+fn challenge_scopes(modules: &[&str]) -> Vec<String> {
+    let mut scopes = vec!["core:read".to_owned()];
+    scopes.extend(
+        modules
+            .iter()
+            .filter(|module| **module != stube_sdk::CORE_ID)
+            .map(|module| format!("{module}:read")),
+    );
+    scopes
+}
+
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), registers the declared recurring jobs, and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
@@ -1514,13 +1526,15 @@ async fn start_identity_and_modules<'a>(
     )>,
     startup_state: ModuleStartupState<'a, '_>,
 ) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
-    let modules = order
-        .ids()
-        .filter(|id| *id != "core")
-        .map(str::to_owned)
-        .collect();
-    let (identity, bff) =
-        start_identity(services, core, identity_config, identity_pages, modules).await?;
+    let (identity, bff) = start_identity(
+        services,
+        core,
+        identity_config,
+        identity_pages,
+        order,
+        startup_state.contributions,
+    )
+    .await?;
     identity_api.set(identity.api_services());
     let approvals = Arc::new(stube_mcp::approvals::Cache::new(Arc::new(
         stube_mcp::approvals::PgApprovals::new(services.db.clone()),
@@ -1574,19 +1588,11 @@ async fn start_identity_and_modules<'a>(
     ));
     if let Some((config, late, modules, catalog)) = mcp {
         let origin = core.public_url.origin().ascii_serialization();
-        // The challenge names the read scopes only, as the MCP authorization spec asks.
-        let mut scopes = vec!["core:read".to_owned()];
-        scopes.extend(
-            modules
-                .iter()
-                .filter(|module| **module != stube_sdk::CORE_ID)
-                .map(|module| format!("{module}:read")),
-        );
         let verifier = identity.token_verifier(stube_identity::tokens::verify::Resource::Mcp);
         let state = stube_mcp::auth::AuthState::new(
             Arc::clone(&verifier),
             Arc::new(binding),
-            &scopes,
+            &challenge_scopes(modules),
             &origin,
             Arc::new(stube_mcp::limits::KeyedLimit::new(
                 config.rate_limit.requests_per_minute,
@@ -1776,6 +1782,27 @@ fn page_routes(
     (pages, routes)
 }
 
+/// The modules of `order` that a device's own apps can use, by their protocols.
+fn device_apps(
+    order: &stube_sdk::StartupOrder<'_>,
+    contributions: &AllContributions,
+) -> Vec<stube_identity::device_setup::DeviceApp> {
+    use stube_identity::device_setup::{DeviceApp, Protocol};
+
+    order
+        .iter()
+        .filter_map(|(manifest, _)| {
+            let protocol = manifest.protocols.iter().find_map(|p| Protocol::named(p))?;
+            let name = contributions
+                .get::<stube_sdk::surface::ClientSurface>()
+                .find(|(module, _)| *module == manifest.id)
+                .and_then(|(_, surface)| surface.nav.as_ref())
+                .map_or(manifest.id, |nav| nav.name);
+            Some(DeviceApp::new(manifest.id, name, protocol))
+        })
+        .collect()
+}
+
 /// Starts identity on the migrated database and fills its page routes and the
 /// backend-for-frontend's; returns identity and the BFF's services, whose web
 /// sessions the gateway authenticates with.
@@ -1784,15 +1811,22 @@ async fn start_identity(
     core: &CoreConfig,
     config: &stube_identity::IdentityConfig,
     pages: &LateRouter,
-    modules: BTreeSet<String>,
+    order: &stube_sdk::StartupOrder<'_>,
+    contributions: &AllContributions,
 ) -> Result<(stube_identity::Identity, stube_web::BffServices), StartupError> {
     let mut server =
         stube_identity::ServerSettings::new(core.public_url.clone(), core.server.data_dir.clone());
     server
         .trusted_proxies
         .clone_from(&core.server.trusted_proxies);
-    server.modules = modules.clone();
+    server.modules = order
+        .ids()
+        .filter(|id| *id != "core")
+        .map(str::to_owned)
+        .collect();
+    let modules = server.modules.iter().cloned().collect();
     server.household_modules = Some(Arc::clone(&services.household_modules));
+    server.device_apps = device_apps(order, contributions);
     let clock = Arc::new(stube_identity::clock::SystemClock);
     let identity = stube_identity::Identity::start(
         services.db.clone(),
@@ -1811,7 +1845,7 @@ async fn start_identity(
         Arc::clone(&services.sealer),
         identity.web_token_service(),
         core.public_url.clone(),
-        modules.into_iter().collect(),
+        modules,
         clock,
         identity.token_verifier(stube_identity::tokens::verify::Resource::Api),
     );

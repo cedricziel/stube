@@ -4,6 +4,7 @@
 //! rules (step-up, ownership, invariants).
 
 mod credentials;
+mod device_setup;
 mod document;
 mod household;
 mod identity_providers;
@@ -40,6 +41,7 @@ use crate::authn::password::Passwords;
 use crate::authn::recovery::RecoveryCodes;
 use crate::clock::Clock;
 use crate::config::HouseholdCreation;
+use crate::device_setup::DeviceSetups;
 use crate::federation::flow::Federation;
 use crate::household::HouseholdStore;
 use crate::invitations::Invitations;
@@ -69,6 +71,7 @@ pub struct ApiServices {
     app_passwords: AppPasswords,
     household_creation: HouseholdCreation,
     federation: Option<Federation>,
+    device_setups: DeviceSetups,
 }
 
 impl std::fmt::Debug for ApiServices {
@@ -116,6 +119,7 @@ impl ApiServices {
             app_passwords: AppPasswords::new(db.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
             federation: None,
+            device_setups: DeviceSetups::new(db.clone(), public_url.clone(), clock.clone()),
             public_url: public_url.clone(),
             db,
             clock,
@@ -132,6 +136,14 @@ impl ApiServices {
     #[must_use]
     pub fn with_federation(mut self, federation: Federation) -> Self {
         self.federation = Some(federation);
+        self
+    }
+
+    /// The services making device setup links through `setups`; without them no app can
+    /// be set up.
+    #[must_use]
+    pub fn with_device_setups(mut self, setups: DeviceSetups) -> Self {
+        self.device_setups = setups;
         self
     }
 
@@ -269,6 +281,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(join_rules::routes())
         .chain(service_accounts::routes())
         .chain(tokens::routes())
+        .chain(device_setup::routes())
         .chain(sign_out::routes())
         .map(|route| spec(handle, route))
         .chain(admin)
@@ -322,7 +335,10 @@ const SEALED: [(&str, &str); 6] = [
 
 /// Routes whose secret is not even kept sealed: a retry runs again, and its result replaces
 /// the first one's.
-const UNSTORED: [(&str, &str); 1] = [("POST", "/accounts/{id}/recovery-link")];
+const UNSTORED: [(&str, &str); 2] = [
+    ("POST", "/accounts/{id}/recovery-link"),
+    ("POST", "/me/device-setups"),
+];
 
 /// Requests an `instance:admin` token may make although it carries no
 /// household scope: the gateway leaves the scope check to the handler

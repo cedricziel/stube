@@ -2251,6 +2251,20 @@ class CreateTaskList {
   Map<String, dynamic> toJson() => {'name': name};
 }
 
+class CreatedDeviceSetup {
+  const CreatedDeviceSetup({required this.expiresAt, required this.url});
+
+  factory CreatedDeviceSetup.fromJson(Map<String, dynamic> json) =>
+      CreatedDeviceSetup(
+        expiresAt: json['expires_at'] as String,
+        url: json['url'] as String,
+      );
+
+  final String expiresAt;
+  final String url;
+  Map<String, dynamic> toJson() => {'expires_at': expiresAt, 'url': url};
+}
+
 /// A link as its creation returns it: the only time the token appears.
 class CreatedLink {
   const CreatedLink({
@@ -2348,6 +2362,36 @@ class DetachAccepted {
 
   final String job;
   Map<String, dynamic> toJson() => {'job': job};
+}
+
+class DeviceSetupRequest {
+  const DeviceSetupRequest({
+    required this.apps,
+    required this.name,
+    this.replaces,
+  });
+
+  factory DeviceSetupRequest.fromJson(Map<String, dynamic> json) =>
+      DeviceSetupRequest(
+        apps: (json['apps'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        name: json['name'] as String,
+        replaces: json['replaces'] == null
+            ? null
+            : (json['replaces'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final List<String> apps;
+  final String name;
+  final List<String>? replaces;
+  Map<String, dynamic> toJson() => {
+    'apps': apps.map((item) => item).toList(),
+    'name': name,
+    if (replaces != null) 'replaces': replaces!.map((item) => item).toList(),
+  };
 }
 
 /// One disc in an album.

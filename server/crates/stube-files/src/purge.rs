@@ -253,7 +253,11 @@ async fn delete_batch(
     scope: &TxScope,
     root: Option<Uuid>,
 ) -> Result<usize, Problem> {
-    let rows = purge_rows(tx, root).await?;
+    let mut rows = purge_rows(tx, root).await?;
+    // Another purge can delete some of them first; the next read leaves those out.
+    while !lock_rows(tx, &rows).await? {
+        rows = purge_rows(tx, root).await?;
+    }
     if rows.is_empty() {
         return Ok(0);
     }
@@ -370,6 +374,26 @@ async fn purge_rows(
     rows.into_iter()
         .map(|(id, kind, space, blob_hash)| Ok((id, Kind::parse(&kind)?, space, blob_hash)))
         .collect()
+}
+
+/// Locks `rows` before their last state is read, so that a subtree sync cannot raise a version
+/// between the `deleted` event and the delete: subscribers pass over an event that is older
+/// than what they know. `false` when one of them is gone.
+async fn lock_rows(
+    tx: &mut HouseholdTx,
+    rows: &[(Uuid, Kind, Uuid, Option<Vec<u8>>)],
+) -> Result<bool, Problem> {
+    let ids: Vec<Uuid> = rows.iter().map(|(id, ..)| *id).collect();
+    let locked: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1) \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(&ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(locked.len() == ids.len())
 }
 
 /// How many nodes `id`'s subtree holds, `id` included.

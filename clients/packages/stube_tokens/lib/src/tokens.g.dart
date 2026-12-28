@@ -11,6 +11,9 @@ final class StubeColors {
     required this.appMusic,
     required this.appSearch,
     required this.appTasks,
+    required this.appCalendar,
+    required this.appContacts,
+    required this.appNotes,
     required this.appSettings,
     required this.snapPreview,
     required this.dropTarget,
@@ -67,6 +70,15 @@ final class StubeColors {
 
   /// Tasks app tile. White glyph.
   final int appTasks;
+
+  /// Calendar app tile. White glyph.
+  final int appCalendar;
+
+  /// Contacts app tile. White glyph.
+  final int appContacts;
+
+  /// Notes app tile. White glyph.
+  final int appNotes;
 
   /// Settings and Admin app tiles. White glyph.
   final int appSettings;
@@ -187,6 +199,9 @@ final class StubeColors {
     appMusic: 0xFF6B4A8E,
     appSearch: 0xFF2F5B86,
     appTasks: 0xFF9A3D54,
+    appCalendar: 0xFF4676C4,
+    appContacts: 0xFF9A6494,
+    appNotes: 0xFF6A7C52,
     appSettings: 0xFF5E564C,
     snapPreview: 0xFFD8EAE5,
     dropTarget: 0xFFD8EAE5,
@@ -234,6 +249,9 @@ final class StubeColors {
     appMusic: 0xFF6B4A8E,
     appSearch: 0xFF2F5B86,
     appTasks: 0xFF9A3D54,
+    appCalendar: 0xFF4676C4,
+    appContacts: 0xFF9A6494,
+    appNotes: 0xFF6A7C52,
     appSettings: 0xFF5E564C,
     snapPreview: 0xFF1D3632,
     dropTarget: 0xFF1D3632,

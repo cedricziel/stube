@@ -40,11 +40,15 @@ pub enum Bucket {
     /// Webview handoff codes issued per account: 10 per minute. Every code
     /// counts, used or not.
     WebHandoff,
+    /// Device setup links made per account: 10 per minute, used or not.
+    DeviceSetupAccount,
+    /// Failed `/device-setup` attempts per client IP: 20 per 15 minutes.
+    DeviceSetupIp,
 }
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::AppPasswordUsername,
@@ -56,6 +60,8 @@ impl Bucket {
         Self::CimdIp,
         Self::ClientAuth,
         Self::WebHandoff,
+        Self::DeviceSetupAccount,
+        Self::DeviceSetupIp,
     ];
 
     /// The `scope` column value.
@@ -73,6 +79,8 @@ impl Bucket {
             Self::CimdIp => "cimd:ip",
             Self::ClientAuth => "client_auth:client",
             Self::WebHandoff => "web_handoff:account",
+            Self::DeviceSetupAccount => "device_setup:account",
+            Self::DeviceSetupIp => "device_setup:ip",
         }
     }
 
@@ -81,8 +89,8 @@ impl Bucket {
     pub const fn limit(self) -> i32 {
         match self {
             Self::LoginUsername | Self::AppPasswordUsername | Self::SetupIp => 5,
-            Self::DcrIp | Self::ClientAuth | Self::WebHandoff => 10,
-            Self::CimdIp | Self::InviteIp => 20,
+            Self::DcrIp | Self::ClientAuth | Self::WebHandoff | Self::DeviceSetupAccount => 10,
+            Self::CimdIp | Self::InviteIp | Self::DeviceSetupIp => 20,
             Self::LoginIp => 30,
             Self::PasskeyStartIp | Self::FederatedStartIp => 60,
         }
@@ -98,9 +106,10 @@ impl Bucket {
             | Self::PasskeyStartIp
             | Self::FederatedStartIp
             | Self::SetupIp
-            | Self::InviteIp => Duration::minutes(15),
+            | Self::InviteIp
+            | Self::DeviceSetupIp => Duration::minutes(15),
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
-            Self::ClientAuth | Self::WebHandoff => Duration::minutes(1),
+            Self::ClientAuth | Self::WebHandoff | Self::DeviceSetupAccount => Duration::minutes(1),
         }
     }
 }

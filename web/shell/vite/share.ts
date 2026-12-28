@@ -26,7 +26,9 @@ export async function buildSharePage(
   try {
     await build(config(map, runtimeStyles, outDir, budget));
   } finally {
-    process.env["NODE_ENV"] = env;
+    // Assigning `undefined` would store that word.
+    if (env === undefined) delete process.env["NODE_ENV"];
+    else process.env["NODE_ENV"] = env;
   }
 }
 

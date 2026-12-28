@@ -6,11 +6,12 @@
 //! request other than `GET`/`HEAD` needs an `Origin` equal to the origin of
 //! `public_url`; session-bound forms also carry a CSRF token (`csrf`). A
 //! restricted session (signed in with a recovery code) reaches only
-//! `/account/security` and `/logout`.
+//! `/account/security` and `/logout`, and `/device-setup`, which uses no session.
 
 pub(crate) mod app_links;
 mod authorize;
 pub mod csrf;
+mod device_setup;
 mod federation;
 mod invite;
 mod resume;
@@ -137,6 +138,8 @@ pub struct PageServices {
     pub invitations: Option<crate::invitations::Invitations>,
     /// Upstream sign-in; without it `/login/federated/{slug}` is not found.
     pub federation: Option<crate::federation::flow::Federation>,
+    /// Device setup links; without them none can be redeemed.
+    pub device_setups: Option<crate::device_setup::DeviceSetups>,
 }
 
 impl std::fmt::Debug for PageServices {
@@ -168,6 +171,7 @@ impl PageServices {
             authorizer: None,
             invitations: None,
             federation: None,
+            device_setups: None,
         }
     }
 
@@ -182,6 +186,13 @@ impl PageServices {
     #[must_use]
     pub fn with_federation(mut self, federation: crate::federation::flow::Federation) -> Self {
         self.federation = Some(federation);
+        self
+    }
+
+    /// The same services serving `/device-setup` through `setups`.
+    #[must_use]
+    pub fn with_device_setups(mut self, setups: crate::device_setup::DeviceSetups) -> Self {
+        self.device_setups = Some(setups);
         self
     }
 
@@ -206,6 +217,7 @@ struct Inner {
     authorizer: Option<crate::oauth::authorize::Authorizer>,
     invitations: Option<crate::invitations::Invitations>,
     federation: Option<crate::federation::flow::Federation>,
+    device_setups: Option<crate::device_setup::DeviceSetups>,
 }
 
 /// The sign-in pages.
@@ -236,6 +248,7 @@ impl Pages {
             authorizer,
             invitations,
             federation,
+            device_setups,
         } = services;
         Self(Arc::new(Inner {
             config,
@@ -250,6 +263,7 @@ impl Pages {
             authorizer,
             invitations,
             federation,
+            device_setups,
         }))
     }
 
@@ -275,6 +289,11 @@ impl Pages {
                 post(invite::passkey_finish),
             )
             .route("/recover/{token}", get(recover_page).post(recover))
+            .route(
+                "/device-setup",
+                get(device_setup::page).post(device_setup::redeem),
+            )
+            .route("/device-setup/details", post(device_setup::details))
             .route("/account/security", get(account_security))
             .route(
                 "/account/security/passkeys/start",
@@ -310,6 +329,7 @@ impl Pages {
             .route("/static/fonts/{file}", get(font))
             .route("/static/webauthn.js", get(script))
             .route("/static/codes.js", get(codes_script))
+            .route("/static/device-setup.js", get(device_setup::script))
             .fallback(page_not_found)
             .method_not_allowed_fallback(method_not_allowed)
             .layer(middleware::from_fn_with_state(self.clone(), session_gate))
@@ -534,6 +554,9 @@ async fn session_gate(State(pages): State<Pages>, request: Request, next: Next) 
     let allowed = path == "/account/security"
         || path.starts_with("/account/security/")
         || path == "/logout"
+        // Its token is its whole authority; a session changes nothing there.
+        || path == "/device-setup"
+        || path.starts_with("/device-setup/")
         || path.starts_with("/static/");
     if !allowed {
         match pages.session(request.headers()).await {
