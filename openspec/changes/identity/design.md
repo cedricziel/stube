@@ -250,7 +250,7 @@ Identity writes no tuples for roles: authorization derives `core/household` rela
 | `PATCH /household`                           | `manage`                                             |
 | `DELETE /household`                          | `delete`                                             |
 | member role change / removal (member, guest) | `manage_members`                                     |
-| grant or change `owner`/`admin`              | `manage_owners`                                      |
+| grant or change `owner`/`admin`              | `manage_owners` (step-up for a promotion)            |
 | invitations                                  | `manage_members` (`manage_owners` and step-up for owner and admin invites) |
 | join rules                                   | `manage_join_rules`                                  |
 | service accounts                             | `manage_service_accounts` (step-up for a new secret) |

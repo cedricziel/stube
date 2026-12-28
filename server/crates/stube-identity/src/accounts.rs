@@ -175,6 +175,10 @@ pub enum AccountError {
     /// its role does not allow the change.
     #[error("the account may not make this change")]
     Forbidden,
+    /// The change would make the member an owner or admin with more rights than
+    /// before, and the caller did not allow a promotion.
+    #[error("a promotion to owner or admin needs a recent sign-in")]
+    Promotion,
     /// The account is already a member of the household.
     #[error("already a member")]
     AlreadyMember,
@@ -571,6 +575,33 @@ impl Accounts {
         target: AccountId,
         role: Role,
     ) -> Result<(), AccountError> {
+        self.set_role(household, actor, target, role, true).await
+    }
+
+    /// [`Self::change_role`] for an `actor` without a recent sign-in: every
+    /// change but a promotion to owner or admin.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::change_role`], and [`AccountError::Promotion`].
+    pub async fn change_role_without_promotion(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+        role: Role,
+    ) -> Result<(), AccountError> {
+        self.set_role(household, actor, target, role, false).await
+    }
+
+    async fn set_role(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+        role: Role,
+        may_promote: bool,
+    ) -> Result<(), AccountError> {
         let mut tx = self.db.instance_tx().await?;
         lock_household(&mut tx, household).await?;
         let (actor_role, current) = managed_roles(&mut tx, household, actor, target).await?;
@@ -588,6 +619,10 @@ impl Accounts {
             if kind.as_deref() == Some("service") {
                 return Err(AccountError::Forbidden);
             }
+        }
+        // Under the lock: a demotion that lands meanwhile must not be undone.
+        if !may_promote && promotes(current, role) {
+            return Err(AccountError::Promotion);
         }
         if current == Role::Owner && role != Role::Owner {
             ensure_other_owner(&mut tx, household, target).await?;
@@ -890,6 +925,15 @@ const fn may_manage(actor: Role, role: Role) -> bool {
     match actor {
         Role::Owner => true,
         Role::Admin => matches!(role, Role::Member | Role::Guest),
+        Role::Member | Role::Guest => false,
+    }
+}
+
+/// Whether going from `current` to `role` gives new rights as owner or admin.
+const fn promotes(current: Role, role: Role) -> bool {
+    match role {
+        Role::Owner => !matches!(current, Role::Owner),
+        Role::Admin => matches!(current, Role::Member | Role::Guest),
         Role::Member | Role::Guest => false,
     }
 }
