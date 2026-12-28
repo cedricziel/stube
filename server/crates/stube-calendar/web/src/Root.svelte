@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Dialog, IconButton, ProblemView, Spinner } from "@stube/ui";
-  import { asked, read, request, signedOut, type Opened } from "./api.ts";
+  import { asked, FORM, read, request, signedOut, type Opened } from "./api.ts";
   import Day from "./Day.svelte";
   import EventForm from "./EventForm.svelte";
   import type { Result } from "./form.ts";
@@ -43,6 +43,10 @@
   let opening = $state(false);
   /** A background load found that the sign-in ended while the form is open. */
   let out = $state(false);
+  /** The route behind the form. */
+  let home = "/";
+  /** The history holds a step to the month that nobody needs. The next form takes it. */
+  let spare = false;
   let root = $state<HTMLElement>();
   let notice = $state<string>();
   let generation = 0;
@@ -50,6 +54,7 @@
   /** Everything that a person without access must not see any more. */
   function clear() {
     generation++;
+    if (form) void leaveForm();
     events = undefined;
     loaded = undefined;
     incomplete = false;
@@ -180,8 +185,21 @@
   }
 
   function openForm(what: { opened?: Opened }) {
+    const { path, query } = ctx.route;
+    home = path + (query.size ? "?" + query.toString() : "");
     out = false;
     form = what;
+    ctx.navigate(FORM, { replace: spare });
+    spare = false;
+  }
+
+  /** The form listens for Back until it is gone from the page. */
+  async function leaveForm() {
+    form = undefined;
+    await tick();
+    if (ctx.signal.aborted || isOpen() || ctx.route.path !== FORM) return;
+    ctx.navigate(home, { replace: true });
+    spare = true;
   }
 
   const show = (denied: ProblemError) => (problem = denied);
@@ -214,7 +232,7 @@
       return;
     }
     if (about) selected = about;
-    form = undefined;
+    await leaveForm();
     const loading = refresh();
     await tick();
     focusOn(opened);
@@ -240,9 +258,15 @@
       problem = undefined;
     }
     ctx.signal.addEventListener("abort", end);
+    // A form that was open before a reload is empty now.
+    if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
+    const offRoute = ctx.onRouteChange(() => {
+      if (!form) spare = false;
+    });
     void refresh();
     return () => {
       stop();
+      offRoute();
       ctx.signal.removeEventListener("abort", end);
       end();
     };
