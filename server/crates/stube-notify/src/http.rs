@@ -13,6 +13,7 @@ use serde_json::Value;
 use sqlx::FromRow;
 use stube_db::Db;
 use stube_db::households::member_names;
+use stube_jobs::KindRegistry;
 use stube_mcp::catalog::satisfies;
 use stube_sdk::exports::Exporter;
 use stube_sdk::http::HouseholdPrincipal;
@@ -65,6 +66,8 @@ pub(crate) struct Api {
     pub(crate) db: Db,
     /// For the categories a person can switch.
     pub(crate) catalog: Catalog,
+    /// For the household purge a deletion queues.
+    pub(crate) jobs: Arc<KindRegistry>,
 }
 
 impl std::fmt::Debug for ApiHandle {
@@ -75,11 +78,18 @@ impl std::fmt::Debug for ApiHandle {
 
 impl ApiHandle {
     /// Fills the slot.
-    pub fn set(&self, subjects: Arc<dyn Subjects>, db: Db, catalog: Catalog) {
+    pub fn set(
+        &self,
+        subjects: Arc<dyn Subjects>,
+        db: Db,
+        catalog: Catalog,
+        jobs: Arc<KindRegistry>,
+    ) {
         let _ = self.0.set(Api {
             subjects,
             db,
             catalog,
+            jobs,
         });
     }
 
@@ -651,6 +661,7 @@ pub fn contribute(
             contributions.add(route);
         }
         contributions.add::<Box<dyn Exporter>>(Box::new(PreferencesExport));
+        crate::lifecycle::contribute(&handle, contributions);
         Ok(())
     }
 }

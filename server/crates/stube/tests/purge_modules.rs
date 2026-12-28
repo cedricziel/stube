@@ -212,6 +212,7 @@ async fn default_purge_empties_every_shipped_module_for_one_household() {
         stube_jobs::migrations(),
         // Installs `btree_gin`, which Music indexes with.
         stube_search::migrations(),
+        stube_notify::migrations(),
     ];
     sources.extend(
         modules
