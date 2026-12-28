@@ -64,7 +64,7 @@ Library tiles ask for a thumbnail when they enter the screen (`onThumbnailDemand
 
 Store the Library still viewer’s zoom pivot relative to the image. Test the painted image against its clip after resizing so a stale pixel offset cannot move the photo out of view.
 
-Keep Photo info inside the Library still preview’s session and paint gate. Both apps use the same panel and request metadata only when it opens. Drop late replies on close and retire the preview if access is lost. Offer Open in Files only with a source file and a host opener. Hub checks the Files manifest and resolves the exact object on tap. A Files refusal leaves the authorized preview alone.
+Keep Photo info inside the Library still preview’s session and paint gate. Both apps use the same panel and request metadata only when it opens. On a compact window (shorter side) it is a sheet inside the viewer’s route, never a route of its own; a wider window gets a page. Drop late replies on close and retire the preview if access is lost. Offer Open in Files only with a source file and a host opener. Hub checks the Files manifest and resolves the exact object on tap. A Files refusal leaves the authorized preview alone.
 
 In Library selection mode, keep the count in one live region. Give each still its capture day, selected state and next action (Select photo or Deselect photo).
 

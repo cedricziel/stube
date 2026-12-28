@@ -21,6 +21,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_removal_question.dart';
+import 'byte_size.dart';
 
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
@@ -994,31 +995,149 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       );
     }
     if (info == null) return const StubeLoading(label: 'Loading photo info');
-    final taken = photoCaptureTime(info.takenLocal) ?? info.takenLocal;
-    Widget row(String label, String value) =>
-        ListTile(title: Text(label), subtitle: Text(value));
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final taken = _takenWords(context, info.takenLocal);
+    final size = [?info.dimensions, byteSize(info.bytes)].join(' · ');
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        row('File name', info.name),
+        if (taken != null || info.place.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (taken != null)
+                  Text(taken, style: theme.textTheme.titleMedium),
+                if (info.place.isNotEmpty)
+                  Text(
+                    info.place,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (info.camera.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: Text(info.camera),
+          ),
+        ListTile(
+          leading: const Icon(Icons.image_outlined),
+          title: Text(info.name),
+          subtitle: Text(size),
+        ),
         if (widget.openSourceFile != null && info.sourceFile != null)
-          TextButton(
-            onPressed: _openingFile ? null : () => _openFile(info.sourceFile!),
-            child: Text(_openingFile ? 'Opening Files…' : 'Open in Files'),
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            child: OutlinedButton.icon(
+              onPressed: _openingFile
+                  ? null
+                  : () => _openFile(info.sourceFile!),
+              icon: const Icon(Icons.folder_outlined),
+              label: Text(_openingFile ? 'Opening Files…' : 'Open in Files'),
+            ),
           ),
         if (_fileFailed)
           Semantics(
             liveRegion: true,
-            child: const Text('Could not open this file.'),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+              child: const Text('Could not open this file.'),
+            ),
           ),
-        row('Taken', taken),
-        if (info.place.isNotEmpty) row('Place', info.place),
-        if (info.camera.isNotEmpty) row('Camera', info.camera),
-        if (info.dimensions case final dimensions?) row('Pixels', dimensions),
-        row(
-          'File size',
-          '${MaterialLocalizations.of(context).formatDecimal(info.bytes)} bytes',
-        ),
+        SizedBox(height: tokens.space4),
       ],
+    );
+  }
+
+  /// The day and the clock where the photo was taken, in the phone's language; null without one.
+  String? _takenWords(BuildContext context, String takenLocal) {
+    final clock = photoCaptureTime(takenLocal);
+    final at = clock == null ? null : DateTime.tryParse(clock);
+    if (at == null) return null;
+    final words = MaterialLocalizations.of(context);
+    final time = words.formatTimeOfDay(
+      TimeOfDay.fromDateTime(at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return '${words.formatFullDate(at)} · $time';
+  }
+
+  /// The info over the lower part of the photo, on a phone: pulled or tapped away, or closed.
+  Widget _infoSheet(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final request = _infoRequest;
+    void close() {
+      if (identical(request, _infoRequest)) _closeInfo();
+    }
+
+    return PhotosLibraryPreviewPaintGate(
+      revocation: _paintRevocation,
+      child: Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        explicitChildNodes: true,
+        label: 'Photo info',
+        child: Stack(
+          children: [
+            ModalBarrier(
+              color: theme.colorScheme.scrim.withValues(alpha: 0.32),
+              semanticsLabel: 'Close photo info',
+              onDismiss: close,
+            ),
+            NotificationListener<DraggableScrollableNotification>(
+              onNotification: (drag) {
+                if (drag.extent <= drag.minExtent) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) => close());
+                }
+                return false;
+              },
+              child: DraggableScrollableSheet(
+                key: ObjectKey(request),
+                initialChildSize: 0.55,
+                minChildSize: 0.25,
+                maxChildSize: 0.92,
+                builder: (context, scroll) => Material(
+                  key: const ValueKey('photos-info-sheet'),
+                  color: theme.colorScheme.surfaceContainerLow,
+                  clipBehavior: Clip.antiAlias,
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(tokens.radiusLg),
+                  ),
+                  child: CustomScrollView(
+                    controller: scroll,
+                    slivers: [
+                      SliverAppBar(
+                        pinned: true,
+                        primary: false,
+                        automaticallyImplyLeading: false,
+                        backgroundColor: theme.colorScheme.surfaceContainerLow,
+                        title: const Text('Photo info'),
+                        actions: [
+                          IconButton(
+                            autofocus: true,
+                            tooltip: 'Close photo info',
+                            onPressed: close,
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                      SliverToBoxAdapter(
+                        child: SafeArea(top: false, child: _infoPanel(context)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1135,6 +1254,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _onPopInvoked(bool didPop) {
     if (didPop) {
       _close();
+    } else if (_infoRequest != null) {
+      _closeInfo();
     } else if (_askingRemoval) {
       _keepInAlbum();
     } else if (widget.beside && widget.visible) {
@@ -1444,16 +1565,21 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final order = canRender ? _shownOrder(widget.order) : null;
     final showImage = canRender && !_loading && _image != null;
     final removal = showImage && _askingRemoval ? widget.removal : null;
-    if (showImage && _infoRequest != null) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final info = showImage && _infoRequest != null;
+    // A phone either way up; a wider window has room for a page of its own.
+    final sheet =
+        info &&
+        MediaQuery.sizeOf(context).shortestSide < tokens.breakpointCompact;
+    if (info && !sheet) {
       return _panel('Photo info', _closeInfo, _infoPanel(context));
     }
     if (showImage && _choosingAlbum) return _albumPicker();
     final motion = showImage && widget.item.hasMotion;
     final showReset = showImage && _zoomed;
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final beside = widget.beside;
-    return PopScope<void>(
-      canPop: !_askingRemoval && (!beside || !widget.visible),
+    final viewer = PopScope<void>(
+      canPop: !sheet && !_askingRemoval && (!beside || !widget.visible),
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
       child: Scaffold(
         appBar: AppBar(
@@ -1632,6 +1758,17 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           ],
         ),
       ),
+    );
+    // The viewer keeps its place in the tree, so its zoom and focus outlive the sheet.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ExcludeFocus(
+          excluding: sheet,
+          child: ExcludeSemantics(excluding: sheet, child: viewer),
+        ),
+        if (sheet) _infoSheet(context),
+      ],
     );
   }
 

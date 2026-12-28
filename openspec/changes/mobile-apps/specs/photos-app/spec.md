@@ -261,8 +261,16 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 #### Scenario: Library photo info on demand
 
 - **WHEN** a member opens Photo info on a loaded Library still in Hub or Photos
-- **THEN** the viewer reads only that asset through the active session and shows the file name, capture wall clock, size and available dimensions, camera and place text without fetching the original
-- **AND** Back returns to the same preview without reloading it
+- **THEN** the viewer reads only that asset through the active session and shows, in this order, the capture date and time where the photo was taken, the place, the camera, and the file name with its dimensions and size, without fetching the original
+- **AND** a detail the server did not send is left out, so a person who was not told the place or given the file sees neither
+- **AND** date and time follow the phone's language and its 12 or 24 hour setting
+- **AND** closing returns to the same preview without reloading it, with focus on the info button
+
+#### Scenario: Info on a phone and on a wider screen
+
+- **WHEN** the shorter side of the window is compact
+- **THEN** the info is a sheet over the lower part of the photo that scrolls at large text sizes and closes by swiping it down, by its close button, by tapping the photo, by system Back and by Escape
+- **AND** on a wider window it is a page with Back, as before
 
 #### Scenario: Open a Library still in Files from Hub
 
