@@ -96,14 +96,16 @@ without disclosing secrets, deleting files or needing household administration.
 ### Requirement: Bounded requests
 
 Each upload link SHALL accept at most 500 files, 500 MiB and 60 files a minute,
-links that already exist included. The count SHALL be checked and recorded in the
-transaction that publishes the file. A full link SHALL answer 507 without saying
-how much it took, and a refusal SHALL NOT be replayed to a retry.
+links that already exist included. Bytes on the way SHALL count like stored ones.
+The count SHALL be checked and recorded in the transaction that publishes the file.
+A full link SHALL answer 507 without saying how much it took. An upload that fits
+only once another on the way has ended SHALL answer 429 with Retry-After. A refusal
+SHALL NOT be replayed to a retry.
 
 #### Scenario: Uploads at the edge of the budget
 
 - **WHEN** a link has room for one file and four are submitted at once
-- **THEN** one is stored and the others return 507 urn:stube:problem:insufficient-storage
+- **THEN** one is stored and the others return 507 urn:stube:problem:insufficient-storage, or 429 while that one is on the way
 
 #### Scenario: Refused upload
 
@@ -115,6 +117,67 @@ how much it took, and a refusal SHALL NOT be replayed to a retry.
 - **WHEN** one link is full and a second link exists for the same folder
 - **THEN** the second still accepts files
 - **AND** a revoked or expired link answers as closed, full or not
+
+### Requirement: Large files arrive as a stream
+
+A guest SHALL be able to send a file of up to 100 MiB, and no other route SHALL
+take a larger body for it. The server SHALL stage the body as it arrives and hold
+no database connection or transaction meanwhile. It SHALL refuse a declared length
+that cannot be taken before reading, and stop a body of unknown length once it
+passes what the file or the link may take.
+
+#### Scenario: A photo
+
+- **WHEN** a guest sends a 3 MiB file
+- **THEN** return 204 and charge the link 3 MiB
+
+#### Scenario: Too large
+
+- **WHEN** a request declares more than 100 MiB or more than the link has left
+- **THEN** return 413 or 507 without reading the body
+
+### Requirement: Uploads on the way are bounded
+
+A link SHALL receive at most 3 uploads at once and all links of a server process 8.
+The request time limit SHALL NOT apply, but a body that brings nothing for 60
+seconds, or is not done after two hours, SHALL end. A broken or abandoned upload
+SHALL leave nothing and give back what it held, after a crash once its lease of 3
+minutes runs out. The publishing transaction SHALL check again that the link is
+live, that the folder takes files and that the upload still owns its hold.
+
+#### Scenario: Parallel uploads
+
+- **WHEN** an upload on the way holds most of what the link has left and another does not fit beside it
+- **THEN** return 429 for the second
+
+#### Scenario: Broken off
+
+- **WHEN** the connection ends during the body
+- **THEN** no file or blob exists and nothing is held or charged
+
+#### Scenario: Gone before the end
+
+- **WHEN** the link is revoked or expires, the folder is trashed or the hold is taken back during the body
+- **THEN** nothing is published
+
+### Requirement: A retry is recognised by its key
+
+Idempotency keys of submissions SHALL be scoped to the link. A repeat of a
+delivered file with the same bytes SHALL answer 204 without storing or charging
+it again, even when the link is full, and counts towards the 3 at once and 60 a
+minute. Other bytes under the key SHALL answer 422, and a repeat while the first
+is on the way 409. Keys, hashes and file names SHALL NOT be logged or returned.
+They SHALL be removed with the folder or the household.
+
+#### Scenario: Retry of a full link
+
+- **WHEN** a delivered file is sent again with its key after the link became full
+- **THEN** return 204 and store nothing
+
+#### Scenario: Another file under the key
+
+- **WHEN** other bytes are sent with a used key
+- **THEN** return 422 urn:stube:problem:idempotency-key-reused
 
 ### Requirement: A refusal that passes is not kept
 

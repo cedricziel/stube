@@ -34,7 +34,7 @@ No ModuleCtx or web contract change.
    Treat token-bearing and binary routes as documented parity exemptions.
    Share the creator list service across REST and MCP. Revocation keeps the
    existing REST authorization until the host supports confirmed mutations.
-5. The public form accepts the existing 1 MiB request limit. Redemption returns
+5. The submission route alone takes 100 MiB, streamed (decision 7). Redemption returns
    a relative submission URL only for submit credentials. A module offering
    submit links handles POST /api/{module}/v1/submissions/{id}. The shell
    rejects redirects and destinations outside this route family.
@@ -44,6 +44,17 @@ No ModuleCtx or web contract change.
    lock and the name before the bytes are stored, and check and count again in the
    publishing transaction under the row lock. Files received before this migration
    are not counted.
+
+7. A streamed body cannot be fingerprinted or replayed by the gateway, so Files
+   recognises retries itself. m_files.link_uploads holds one row per upload on the
+   way (bytes held, lease) and per file delivered under a key (key, content hash).
+   Admission, growth and publication take the link's budget row lock; bytes arrive
+   outside any transaction. A declared length is held at once, an unknown one in
+   8 MiB steps. The lease is renewed while the request lives; an expired hold is
+   removed at the next admission and can no longer publish. The limit over all
+   links is per server process, a constant. A share link is never deleted or given
+   a new password, so delivered rows go with the folder or the household; there
+   are at most 500 per link.
 
 ## Risks / Trade-offs
 

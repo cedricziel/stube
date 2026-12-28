@@ -11240,7 +11240,7 @@
             }
           },
           {
-            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "description": "A quoted string that makes a retry of the same file safe",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
