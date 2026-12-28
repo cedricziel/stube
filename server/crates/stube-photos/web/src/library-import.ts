@@ -16,7 +16,15 @@ import {
   NotPrivate,
   privateFolder,
 } from "./library-destination.ts";
-import { type Details, type ExportAlbum, type ExportItem, type Line, readExport, xmpFor } from "./library-export.ts";
+import {
+  type Details,
+  type ExportAlbum,
+  type ExportItem,
+  type Line,
+  NO_PICTURE,
+  readExport,
+  xmpFor,
+} from "./library-export.ts";
 import { readSelection, TooManyEntries } from "./library-source.ts";
 import { granted, homeRoot, inSessionHousehold, NAME_CONFLICT } from "./upload-destination.ts";
 
@@ -53,6 +61,12 @@ export interface Summary {
   readonly trash: number;
   readonly leftOut: number;
   readonly entries: number;
+  /** ZIP files that could not be read: nobody knows what is missing. */
+  readonly unreadable: readonly string[];
+  /** Files of the export that are not imported and should be. */
+  readonly refused: number;
+  /** Details whose picture is not in the selection. */
+  readonly orphans: number;
   readonly albums: readonly AlbumView[];
   readonly attention: readonly {
     readonly path: string;
@@ -68,6 +82,7 @@ export interface ImportView {
   readonly total: number;
   /** Why it stopped or could not start. */
   readonly reason: string | null;
+  /** Null while reading and importing: it counts every file, and progress is told for every chunk. */
   readonly summary: Summary | null;
   /** Something is left that another try may finish. */
   readonly unfinished: boolean;
@@ -126,7 +141,7 @@ const SWITCHED = "You switched to another account or household. Reload this page
 const SHARED =
   "Other people can see your home space or the import folder, so nothing more was imported. Stop sharing it in Files, then try again.";
 const SIGNED_OUT = 
-  "Your session ended. Reload this page, sign in, then choose the same export again. What was imported stays.";
+  "Your session ended. Reload this page, sign in, then choose the same export again.";
 const LATE = "Imported, but not in Photos yet";
 
 /** Ends the run: going on would fail the same way or do harm. */
@@ -183,6 +198,7 @@ export class LibraryImport {
   #groups: Group[] = [];
   #albums: Album[] = [];
   #lines: readonly Line[] = [];
+  #unreadable: readonly string[] = [];
   /** The person's own copy of each content; for the video of a Live Photo, its photo. */
   #assets = new Map<string, string>();
   /** Content that Photos shows the person from someone else's space only. */
@@ -214,6 +230,10 @@ export class LibraryImport {
     return () => this.#landed.delete(cb);
   }
 
+  get phase(): Phase {
+    return this.#phase;
+  }
+
   get busy(): boolean {
     return ["reading", "checking", "running"].includes(this.#phase);
   }
@@ -223,8 +243,9 @@ export class LibraryImport {
       phase: this.#phase,
       ...this.#count,
       reason: this.#reason,
-      summary: ["ready", "running", "stopped", "finished"].includes(this.#phase) ? this.#summary() : null,
+      summary: ["ready", "stopped", "finished"].includes(this.#phase) ? this.#summary() : null,
       unfinished:
+        this.#phase === "running" ||
         this.#rows.some((row) => row.outcome === "waiting" || (row.outcome === "failed" && row.item.source.size > 0)) ||
         this.#late().length > 0 ||
         this.#albums.some((album) => !album.filled),
@@ -237,6 +258,12 @@ export class LibraryImport {
     const count = (test: (row: Row) => boolean): number => rows.filter(test).length;
     const fresh = this.#groups.filter((group) => !group.stored);
     const lines = (outcome: Line["outcome"]): number => this.#lines.filter((l) => l.outcome === outcome).length;
+    const noted = (line: Line): { path: string; note: string }[] =>
+      line.note && line.outcome !== "trash" ? [{ path: line.path, note: line.note }] : [];
+    const told = (row: Row): { path: string; note: string }[] => {
+      const note = row.failure ?? row.note;
+      return note ? [{ path: row.item.source.path, note }] : [];
+    };
     return {
       photos: count((row) => row.item.kind === "photo"),
       videos: count((row) => row.item.kind === "video"),
@@ -250,6 +277,9 @@ export class LibraryImport {
       trash: lines("trash"),
       leftOut: lines("other"),
       entries: rows.length + this.#lines.length,
+      unreadable: this.#unreadable,
+      refused: lines("refused") - this.#unreadable.length + count((row) => row.outcome === "failed"),
+      orphans: this.#lines.filter((line) => line.note === NO_PICTURE).length,
       albums: this.#albums.map((album) => ({
         title: album.plan.title,
         count: new Set(album.rows.map((row) => row.hash ?? row)).size,
@@ -257,11 +287,11 @@ export class LibraryImport {
         note: album.note,
       })),
       attention: [
-        ...rows.flatMap((row) => {
-          const note = row.failure ?? row.note;
-          return note ? [{ path: row.item.source.path, note }] : [];
-        }),
-        ...this.#lines.flatMap(({ path, outcome, note }) => (note && outcome !== "trash" ? [{ path, note }] : [])),
+        // What is missing comes first: the dialog shows only the start of a long list.
+        ...this.#lines.filter((line) => line.outcome === "refused").flatMap(noted),
+        ...rows.filter((row) => row.failure).flatMap(told),
+        ...rows.filter((row) => !row.failure).flatMap(told),
+        ...this.#lines.filter((line) => line.outcome !== "refused").flatMap(noted),
       ],
     };
   }
@@ -294,6 +324,7 @@ export class LibraryImport {
     this.#groups = [];
     this.#albums = [];
     this.#lines = [];
+    this.#unreadable = [];
     this.#assets.clear();
     this.#theirs.clear();
     this.#folders.clear();
@@ -313,9 +344,11 @@ export class LibraryImport {
       this.#home = (await homeRoot(api, signal)) ?? null;
       // Read after the home space, so a switch between the two is seen.
       if (!this.#home || !(await inSessionHousehold(api, household, signal))) throw new Halt(SWITCHED);
-      const found = await readExport(await readSelection(files, signal), signal, (done, total) => {
+      const selection = await readSelection(files, signal);
+      const found = await readExport(selection, signal, (done, total) => {
         this.#progress(done, total, done / total);
       });
+      this.#unreadable = selection.unreadable;
       const albums = new Set(found.albums.map((album) => album.folder));
       this.#lines = found.lines;
       this.#rows = found.items.map((item) => ({
@@ -336,7 +369,12 @@ export class LibraryImport {
         filled: false,
         note: null,
       }));
-      if (this.#rows.length === 0) throw new Halt("There are no photos or videos in this selection.");
+      if (this.#rows.length === 0)
+        throw new Halt(
+          this.#unreadable.length > 0
+            ? `${this.#unreadable.join(", ")} could not be read. Download it again, then choose all parts together.`
+            : "There are no photos or videos in this selection.",
+        );
       this.#to("checking");
       await this.#check(api, signal);
       this.#to("ready");
@@ -427,6 +465,7 @@ export class LibraryImport {
     // They may have been shared or changed since.
     this.#folders.clear();
     this.#to("running");
+    this.#progress(0, this.#groups.filter((group) => !group.stored).length, 0);
     try {
       await this.#sameHome(api, signal);
       for (const row of this.#rows)

@@ -70,7 +70,7 @@ const MP4 = /\.(?:m4v|mp)$/i;
 const MAC = /(?:^|\/)(?:__MACOSX\/|\._[^/]*$)/;
 const NO_DETAILS = "No details found in the export";
 const BROKEN = "Its details could not be read";
-const NO_PICTURE = "No picture for these details. A part of the export may be missing.";
+export const NO_PICTURE = "No picture for these details. A part of the export may be missing.";
 
 const YEAR_ALBUM =
   /^(?:(?:photos from|photos de|photos du|fotos von|fotos aus|fotos de|fotos del|foto del|foto dal|foto['’]s uit|zdjęcia z|foton från|bilder från|bilder fra|billeder fra|kuvat vuodelta|fotky z) (?:19|20)\d\d|(?:19|20)\d\d\s?年の写真)$/i;

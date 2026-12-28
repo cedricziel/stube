@@ -27,6 +27,7 @@ const read = (files: Readonly<Record<string, string | null>>): Promise<LibraryEx
     {
       sources: Object.entries(files).map(([path, text]) => source(path, text ?? path)),
       refused: [],
+      unreadable: [],
     },
     signal,
   );
@@ -37,6 +38,7 @@ const readParts = (...parts: readonly Readonly<Record<string, string>>[]): Promi
     {
       sources: parts.flatMap((files, part) => Object.entries(files).map(([path, text]) => source(path, text, part))),
       refused: [],
+      unreadable: [],
     },
     signal,
   );

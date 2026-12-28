@@ -81,6 +81,11 @@ The same path in several ZIP parts SHALL count as one picture with the details o
 
 The preview SHALL show the number of photos and videos, the albums, what is already in Stube, identical copies, what is left out and what needs attention, each by name. It SHALL say that trashed items are skipped and archived items are imported, that albums are private and that sharing is not carried over.
 
+#### Scenario: Something others share
+
+- **WHEN** one picture is visible to the person only because another member shares it
+- **THEN** the preview counts it as new and says that the person gets their own copy
+
 #### Scenario: Trash and archive
 
 - **WHEN** one item is marked trashed and one archived
@@ -179,7 +184,22 @@ A stopped import SHALL continue where it stopped. After a reload, picking the sa
 
 ### Requirement: Receipt
 
-At the end the client SHALL show a receipt that accounts for every entry of the selection exactly once, with a reason for each that was not imported, and SHALL let the person save it.
+At the end the client SHALL show a receipt that accounts for every entry of the selection exactly once, with a reason for each that was not imported, and SHALL let the person save it. It SHALL say that everything is done only when every part could be read and no file was refused, failed or missing.
+
+#### Scenario: A damaged part
+
+- **WHEN** one of the chosen ZIP files cannot be read
+- **THEN** the preview and the end name it in an alert, and nowhere say that everything is done or already in Stube
+
+#### Scenario: A file is not imported
+
+- **WHEN** a file is refused, empty or cannot be read, or a description in the export fits no picture in the selection
+- **THEN** the preview and the end say so in an alert, and the end does not say that everything is done
+
+#### Scenario: Progress for a screen reader
+
+- **WHEN** an import of many files runs
+- **THEN** each phase is announced once and the counts are not announced
 
 #### Scenario: Counts add up
 

@@ -57,6 +57,10 @@ The lookup therefore answers a second map, `own`: the hash and the asset of the 
 
 A picture that is only shared with the person is imported as their own copy. The preview says how many. Photos shows identical copies once.
 
+A person deletes their old copy because of what this dialog says, so it claims nothing it does not know. The preview and the end carry an alert when a ZIP part could not be read, when a file was refused or could not be imported, or when the export holds descriptions that fit no picture in the selection. Then neither "Everything is done" nor "Everything in this export is already in Stube" appears, and the receipt no longer claims to account for the whole export when a part was unreadable. Refused and failed files come first under Needs attention, because the dialog shows only the start of a long list.
+
+Screen readers hear each phase once, not every count. The summary counts every file, so it is made when a phase ends and not on each progress event.
+
 ### D7: Details beside the picture
 
 The client writes `<file name>.xmp` with `exif:DateTimeOriginal` (UTC), GPS and `dc:description`, and `stube:supplement` set to `True`. Photos then uses each of the three only when embedded XMP, EXIF and the video container state none. The supplement's time comes before a date guessed from the file name and before the file time. An override by the person stays first. Without the property an XMP file ranks as before, so files from photo editors keep winning.
@@ -92,6 +96,16 @@ The import lives in module scope, so closing the Photos window does not end it. 
 ### D11: Receipt
 
 Every entry of the selection has exactly one line: imported, already in Stube, identical to another item, saved to Files only, details used, left out, refused or failed, with a reason where there is one. The counts add up to the number of entries. The receipt can be saved as CSV. It is made in the browser and sent nowhere. Cells that a spreadsheet would run as a formula are escaped.
+
+## Spec amendments
+
+An independent review of the first five parts found claims that were not true. These decisions changed with the fixes:
+
+- D2, D3 and D4: parts with equal paths are merged, a cut-off name needs the title to agree, an edited copy takes the details of its own original, and album titles do not depend on the parts chosen.
+- D5: a Mac's own files in a ZIP are left out.
+- D6: "already in Stube" means the person's own copy. The lookup gained `own`, so the change is no longer free of API changes.
+- D6 and D11: an incomplete import is said to be incomplete.
+- D8 to D10: the end of the session stops the import, and files that Photos does not show yet keep it unfinished.
 
 ## Portability
 

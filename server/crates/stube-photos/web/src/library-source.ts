@@ -25,6 +25,8 @@ export interface Refused {
 export interface Selection {
   readonly sources: readonly Source[];
   readonly refused: readonly Refused[];
+  /** The names of ZIP files that could not be read to their end; what they hold is not known. */
+  readonly unreadable: readonly string[];
 }
 
 /** The most entries one selection may have. */
@@ -85,6 +87,7 @@ const isZip = (file: File): boolean => /\.zip$/i.test(file.name);
 export async function readSelection(files: readonly File[], signal: AbortSignal): Promise<Selection> {
   const sources: Source[] = [];
   const refused: Refused[] = [];
+  const unreadable: string[] = [];
   const count = (): void => {
     if (sources.length + refused.length >= MAX_ENTRIES) throw new TooManyEntries();
   };
@@ -133,11 +136,10 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof TooManyEntries) throw error;
-      refused.push({
-        path: shown(file.name),
-        reason: "This ZIP could not be read",
-      });
+      const path = shown(file.name);
+      unreadable.push(path);
+      refused.push({ path, reason: "This ZIP could not be read" });
     }
   }
-  return { sources, refused };
+  return { sources, refused, unreadable };
 }

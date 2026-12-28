@@ -68,6 +68,7 @@
 
   const busy = $derived(["reading", "checking", "running"].includes(view.phase));
   const summary = $derived(view.summary);
+  const existing = $derived(summary?.albums.filter((album) => album.existing).length ?? 0);
   const found = $derived(
     summary
       ? [
@@ -79,6 +80,10 @@
           { label: "Identical copies", value: summary.copies },
         ]
       : [],
+  );
+  /** Whether everything the export should hold was there and could be imported. */
+  const whole = $derived(
+    summary !== null && summary.unreadable.length === 0 && summary.refused === 0 && summary.orphans === 0,
   );
   const results = $derived(view.phase === "finished" ? tally(library.receipt()) : []);
   const waiting = $derived(
@@ -106,6 +111,37 @@
         {/each}
       </ul>
     </details>
+  {/if}
+{/snippet}
+
+{#snippet missing()}
+  {#if summary && !whole}
+    <div role="alert">
+      {#if summary.unreadable.length > 0}
+        <p>
+          {summary.unreadable.join(", ")} could not be read, so this import is not complete. Download {summary
+            .unreadable.length === 1
+            ? "it"
+            : "them"} again, then choose all parts together. Keep your old library until then.
+        </p>
+      {/if}
+      {#if summary.refused > 0}
+        <p>
+          {things(summary.refused, "file")}
+          {view.phase === "finished"
+            ? summary.refused === 1
+              ? "was not"
+              : "were not"
+            : "cannot be"} imported. The names are under Needs attention.
+        </p>
+      {/if}
+      {#if summary.orphans > 0}
+        <p>
+          {things(summary.orphans, "description")} in the export {summary.orphans === 1 ? "fits" : "fit"} no picture in this
+          selection. A part may be missing.
+        </p>
+      {/if}
+    </div>
   {/if}
 {/snippet}
 
@@ -150,30 +186,46 @@
       <p>It is read on this computer. Nothing is stored in Stube until you confirm.</p>
     {:else if busy}
       <ProgressBar label={waiting} value={view.fraction ?? undefined} />
-      <p role="status">
-        {waiting}{view.total > 0 ? `: ${number.format(view.done)} of ${number.format(view.total)}` : "…"}
-      </p>
+      <!-- Only the phase is announced; the count would speak for every file. -->
+      <p role="status">{waiting}</p>
+      {#if view.total > 0}<p>{number.format(view.done)} of {number.format(view.total)}</p>{/if}
       {#if view.phase === "running"}
         <p>You can close this dialog. Keep this browser tab open until the import is done.</p>
       {/if}
     {:else if summary && view.phase === "finished"}
       <StatGrid stats={results} variant="compact" />
+      {@render missing()}
       <p role="status">
-        {view.unfinished ? "Some items are not done yet." : "Everything is done."} The receipt accounts for all {things(
-          summary.entries,
-          "file",
-        )} in the export.
+        {view.unfinished
+          ? "Some items are not done yet."
+          : !whole
+            ? "The import ended, but it is not complete."
+            : summary.attention.length > 0
+              ? "Everything is done. Look at what needs attention."
+              : "Everything is done."}
+        {summary.unreadable.length > 0
+          ? "The receipt lists only what could be read."
+          : `The receipt accounts for all ${things(summary.entries, "file")} in the export.`}
       </p>
       {@render albums()}
       {@render attention()}
     {:else if summary}
       {#if view.phase === "stopped"}
+        {@render missing()}
         <p role="status">
-          The import stopped. What was imported stays. Continue now, or choose the same export again later.
+          The import stopped. What was imported stays.
+          <!-- A reason says itself what to do. -->
+          {view.reason ? "" : "Continue now, or choose the same export again later."}
         </p>
       {:else}
         <StatGrid stats={found} variant="compact" />
-        {#if !view.unfinished}<p role="status">Everything in this export is already in Stube.</p>{/if}
+        {@render missing()}
+        {#if !view.unfinished && whole}
+          <p role="status">
+            {summary.trash + summary.leftOut > 0 ? "Everything that is not left out" : "Everything in this export"} is already
+            in Stube.
+          </p>
+        {/if}
         <ul class="facts">
           <li>Only you can see the imported photos and albums. Sharing is not carried over.</li>
           {#if summary.trash > 0}<li>
@@ -191,6 +243,18 @@
           {/if}
           {#if summary.leftOut > 0}
             <li>{things(summary.leftOut, "other file")} will be left out.</li>
+          {/if}
+          {#if summary.shared > 0}
+            <li>
+              {things(summary.shared, "item")} that you see in Stube {summary.shared === 1 ? "is" : "are"} not in your own space,
+              for example because others share {summary.shared === 1 ? "it" : "them"} with you. You get your own copy.
+            </li>
+          {/if}
+          {#if existing > 0}
+            <li>
+              {things(existing, "album")} will be added to {existing === 1 ? "an album" : "albums"} you already have with the
+              same name.
+            </li>
           {/if}
           {#if summary.known > 0}<li>Photos already in Stube are not changed. They still join their albums.</li>{/if}
         </ul>
