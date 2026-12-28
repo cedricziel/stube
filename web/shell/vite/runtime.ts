@@ -73,6 +73,24 @@ export function importMapFrom(
 const isHtmlEntry = (chunk: Rolldown.OutputChunk): boolean =>
   chunk.isEntry && (chunk.facadeModuleId?.endsWith(".html") ?? false);
 
+/** The stylesheets of the runtime chunks: the styles of the components a module renders. */
+export function runtimeStyles(bundle: Rolldown.OutputBundle): string[] {
+  const seen = new Set<string>();
+  const styles = new Set<string>();
+  const visit = (name: string): void => {
+    const chunk = bundle[name];
+    if (chunk?.type !== "chunk" || seen.has(name)) return;
+    seen.add(name);
+    for (const file of chunk.viteMetadata?.importedCss ?? [])
+      styles.add(`/${file}`);
+    chunk.imports.forEach(visit);
+  };
+  for (const file of Object.values(bundle))
+    if (file.type === "chunk" && file.name.startsWith(RUNTIME_PREFIX))
+      visit(file.fileName);
+  return [...styles].sort();
+}
+
 /** Builds the runtime chunks, writes the import map and checks the initial-load budget. */
 export function shellRuntime(
   list: SharedSpecifiers,
@@ -80,6 +98,7 @@ export function shellRuntime(
 ): Plugin {
   let map: ImportMap | undefined;
   let outDir = "";
+  let styles: readonly string[] = [];
   const mapFor = (bundle: Rolldown.OutputBundle): ImportMap =>
     (map ??= importMapFrom(list.specifiers, bundle));
   return {
@@ -89,7 +108,7 @@ export function shellRuntime(
       outDir = resolve(config.root, config.build.outDir);
     },
     async writeBundle() {
-      if (map) await buildSharePage(map, outDir, options.shareBudget);
+      if (map) await buildSharePage(map, styles, outDir, options.shareBudget);
     },
     buildStart() {
       map = undefined;
@@ -119,6 +138,7 @@ export function shellRuntime(
           isHtmlEntry,
         );
         if (overBudget) this.error(overBudget);
+        styles = runtimeStyles(bundle);
         this.emitFile({
           type: "asset",
           fileName: "importmap.json",

@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { Grant } from "./share/redeem.ts";
   import Submission from "./Submission.svelte";
 
   let { initial }: { initial: string } = $props();
   let secret = $state<string>();
+  /** Set once the link turned out to be one to look at. */
+  let view = $state.raw<{ grant: Grant; password: string | undefined }>();
   function changeRequest() {
     secret = location.hash.slice(1);
+    view = undefined;
     history.replaceState(null, "", location.pathname + location.search);
   }
   onMount(() => {
@@ -17,6 +21,16 @@
 <svelte:window onhashchange={changeRequest} />
 {#if secret !== undefined}
   {#key secret}
-    <Submission {secret} />
+    {#if view}
+      {#await import("./share/View.svelte") then { default: View }}
+        <View {secret} {...view} />
+      {/await}
+    {:else}
+      <Submission
+        {secret}
+        onview={(grant: Grant, password: string | undefined) =>
+          (view = { grant, password })}
+      />
+    {/if}
   {/key}
 {/if}

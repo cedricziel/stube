@@ -28,12 +28,17 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 #### Scenario: Revoked link
 
 - **WHEN** the redeem answers 404 with problem type `urn:stube:problem:not-found`
-- **THEN** the page says the link is not available and mounts nothing
+- **THEN** the page says the link does not work and to ask the sender for a new one, and mounts nothing
 
 #### Scenario: Signed-in visitor
 
 - **WHEN** a member with a web session opens a share link
 - **THEN** the redeem and every module request carry the link token and no session cookie
+
+#### Scenario: Name of what was shared
+
+- **WHEN** a visitor opens a file or folder inside the shared folder
+- **THEN** the page's header keeps the name of the shared folder
 
 ### Requirement: Link credentials stay in memory
 
@@ -47,7 +52,7 @@ The link token, the access token and any password SHALL be held in page memory o
 #### Scenario: Link revoked while open
 
 - **WHEN** the owner revokes the link while the visitor has it open
-- **THEN** the next module request answers 401, the renewal answers 404, and the page says the link is no longer available
+- **THEN** the next module request answers 401, the page redeems at once, the redeem answers 404, and the page says the link does not work
 
 ### Requirement: A link shows nothing about the household
 
