@@ -747,11 +747,11 @@ void main() {
 
       await launch(
         tester,
-        waitFor: find.text('Find your Stube'),
-        what: 'the connect page',
+        waitFor: find.text('Connect to your Stube'),
+        what: 'the welcome',
       );
 
-      expect(find.text('Find your Stube'), findsOneWidget);
+      expect(find.text('Connect to your Stube'), findsOneWidget);
       expect(source.describes, 0);
       expect(source.stages, 0);
       expect(source.discards, greaterThan(0));

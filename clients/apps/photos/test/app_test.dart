@@ -15,7 +15,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearLocalesTestValue);
     await _launchPhotosApp(tester);
 
-    final context = tester.element(find.text('Find your Stube'));
+    final context = tester.element(find.text('Stube Photos'));
     expect(Localizations.localeOf(context), const Locale('fr', 'FR'));
     final localizations = MaterialLocalizations.of(context);
     expect(localizations.formatMonthYear(DateTime(2026, 4)), 'avril 2026');
@@ -34,7 +34,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocalesTestValue);
       await _launchPhotosApp(tester);
 
-      final context = tester.element(find.text('Find your Stube'));
+      final context = tester.element(find.text('Stube Photos'));
       expect(Localizations.localeOf(context), const Locale('en', 'US'));
       final localizations = MaterialLocalizations.of(context);
       expect(localizations.formatMonthYear(DateTime(2026, 4)), 'April 2026');
@@ -65,5 +65,5 @@ Future<void> _launchPhotosApp(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 50));
     if (find.byType(StubeLoading).evaluate().isEmpty) break;
   }
-  expect(find.text('Find your Stube'), findsOneWidget);
+  expect(find.text('Connect to your Stube'), findsOneWidget);
 }

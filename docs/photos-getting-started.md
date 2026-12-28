@@ -11,6 +11,10 @@ The Build 3 screens below are synthetic real-widget renders of the shipped Photo
 
 ## Connect to your Stube server
 
+On first launch, choose **Connect to your Stube**.
+
+![Welcome screen of Stube Photos](images/photos-getting-started/welcome.png)
+
 On **Find your Stube**, type the address you use at home, then choose **Connect**. When the server shows as **Found**, choose **Sign in with browser**. It opens a browser window, where your passkeys and saved sign-ins work. Return to Photos after signing in.
 
 ![Find your Stube server address screen](images/photos-getting-started/find-your-stube.png)
@@ -277,7 +281,7 @@ The pictures are real renders of the web page with synthetic photos. Regenerate 
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. The committed ones used macOS system Arial; a new render draws text with the app's bundled Atkinson Hyperlegible, on any system. Icons come from the active Flutter SDK's cached Material Icons font; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `found-server`, `connected-sign-in`, `albums`, `album-contents`, `album-selection`, `album-share-several`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `welcome`, `find-your-stube`, `found-server`, `connected-sign-in`, `albums`, `album-contents`, `album-selection`, `album-share-several`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty

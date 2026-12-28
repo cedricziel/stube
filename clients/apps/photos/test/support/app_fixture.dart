@@ -299,3 +299,15 @@ class ExclusionRunner {
     );
   }
 }
+
+/// Goes on from a first launch's welcome to the address form.
+Future<void> passWelcome(WidgetTester tester) async {
+  final connect = find.text('Connect to your Stube');
+  await settleOrFail(
+    tester,
+    done: () => connect.evaluate().isNotEmpty,
+    what: 'the welcome',
+  );
+  await tester.tap(connect);
+  await tester.pumpAndSettle();
+}

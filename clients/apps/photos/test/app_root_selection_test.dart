@@ -110,6 +110,17 @@ void main() {
   Finder text(String value) => find.text(value);
 
   group('the selected account wins', () {
+    testWidgets('a_stored_choice_of_a_lost_server_is_not_a_first_launch', (
+      tester,
+    ) async {
+      writeSelection(pending: _second);
+
+      await pump(tester, const RestoreResult(), servers: []);
+
+      expect(find.text('Find your Stube'), findsOneWidget);
+      expect(find.text('Connect to your Stube'), findsNothing);
+    });
+
     testWidgets(
       'a_selected_account_beats_an_older_live_one_and_stays_after_a_restart',
       (tester) async {
