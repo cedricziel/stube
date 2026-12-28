@@ -345,6 +345,7 @@ final class BackupLedger {
   ) => _tx(() async {
     await _requireDevice(deviceId);
     var added = 0, changed = 0, unchanged = 0;
+    final due = <AssetKey>[];
     for (final r in resources) {
       final key = AssetKey(
         deviceId: deviceId,
@@ -376,8 +377,10 @@ final class BackupLedger {
               ),
             );
         added++;
+        due.add(key);
       } else if (row.modifiedAt == modifiedAt) {
         unchanged++;
+        if (row.status == 'pending' || row.status == 'hashing') due.add(key);
       } else {
         await _update(
           key,
@@ -397,9 +400,15 @@ final class BackupLedger {
           ),
         );
         changed++;
+        due.add(key);
       }
     }
-    return ScanSummary(added: added, changed: changed, unchanged: unchanged);
+    return ScanSummary(
+      added: added,
+      changed: changed,
+      unchanged: unchanged,
+      due: due,
+    );
   });
 
   /// What [deviceId] has recorded of the items [localIds], resource by resource: the

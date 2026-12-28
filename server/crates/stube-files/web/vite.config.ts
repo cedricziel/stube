@@ -3,7 +3,8 @@ import { stube } from "@stube/vite-plugin";
 
 export default defineConfig({
   // The server counts all emitted files, including lazy ZIP chunks and the OCR worker.
-  build: { rolldownOptions: { output: { minify: true } } },
+  // Annotations such as `@__PURE__` only serve a later bundler; licence comments stay.
+  build: { rolldownOptions: { output: { minify: true, comments: { annotation: false } } } },
   plugins: [
     stube({
       id: "files",

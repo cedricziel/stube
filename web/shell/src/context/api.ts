@@ -59,13 +59,19 @@ async function reauthPurpose(
 }
 
 export function createApi(env: ApiEnv): ApiAccess {
+  /**
+   * The key now used for a caller's key whose stored answer is a refusal. A caller that repeats
+   * its request after a lost reply sends its own key, and must reach the attempt that may have run.
+   */
+  const replaced = new Map<string, string>();
+
   async function send(path: string, init: RequestInit, method: string) {
     const unsafe = !SAFE.has(method);
     const headers = new Headers(init.headers);
     if (unsafe) {
       headers.set("X-Stube-CSRF", env.csrfToken());
-      if (!headers.has("Idempotency-Key"))
-        headers.set("Idempotency-Key", env.newKey());
+      const key = headers.get("Idempotency-Key") ?? env.newKey();
+      headers.set("Idempotency-Key", replaced.get(key) ?? key);
     }
     const request: RequestInit = {
       ...init,
@@ -112,9 +118,9 @@ export function createApi(env: ApiEnv): ApiAccess {
       const purpose = await reauthPurpose(path, response, env.moduleIds());
       if (!purpose || !(await env.reauth(...purpose))) return response;
       // The refused attempt's response is stored under its key, so the retry gets a new one.
-      const headers = new Headers(init.headers);
-      headers.delete("Idempotency-Key");
-      return send(path, { ...init, headers }, method);
+      const own = new Headers(init.headers).get("Idempotency-Key");
+      if (own !== null) replaced.set(own, env.newKey());
+      return send(path, init, method);
     },
   };
 }

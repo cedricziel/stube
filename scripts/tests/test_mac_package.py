@@ -31,8 +31,9 @@ class MacPackageTest(unittest.TestCase):
             "com.apple.security.files.user-selected.read-write": True,
             "com.apple.developer.team-identifier": "TEAM",
             "com.apple.application-identifier": "TEAM.dev.stube.general",
+            "com.apple.developer.associated-domains": ["webcredentials:home.example.org"],
         }
-        args = ("dev.stube.general", "TEAM", "0.1.0", "7")
+        args = ("dev.stube.general", "TEAM", "0.1.0", "7", "home.example.org")
         verify_metadata(info, rights, *args)
         for key, value in info.items():
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -46,3 +47,7 @@ class MacPackageTest(unittest.TestCase):
                 verify_metadata(info, {**rights, key: False}, *args)
         with self.assertRaises(ValueError):
             verify_metadata(info, {**rights, "com.apple.security.get-task-allow": True}, *args)
+        for domains in ([], ["applinks:home.example.org"], ["webcredentials:other.example.org"],
+                        "webcredentials:home.example.org"):
+            with self.subTest(domains=domains), self.assertRaises(ValueError):
+                verify_metadata(info, {**rights, "com.apple.developer.associated-domains": domains}, *args)

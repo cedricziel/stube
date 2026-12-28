@@ -153,6 +153,9 @@ class NativeServer extends http.BaseClient {
   /// How often it was read.
   int countReads = 0;
 
+  /// Whether discovery says the server has a notification list.
+  bool notifications = false;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final bearer = request.headers['authorization']?.split(' ').last ?? '';
@@ -230,6 +233,7 @@ class NativeServer extends http.BaseClient {
             'openid-configuration':
                 '${request.url.origin}/.well-known/openid-configuration',
           },
+          if (notifications) 'notifications': {'href': '/api/v1/notifications'},
           if (searchable)
             'search': {
               'source_types': ['photos/asset'],

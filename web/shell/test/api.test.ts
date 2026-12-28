@@ -160,6 +160,61 @@ describe("ctx.api.fetch", () => {
     expect(requests[1]?.headers.get("idempotency-key")).toBe("key-2");
   });
 
+  it("a_lost_reply_after_step_up_repeats_the_key_that_was_used", async () => {
+    let attempt = 0;
+    const reauth = vi.fn(() => Promise.resolve(true));
+    const { api: access, requests } = api(
+      () => {
+        attempt++;
+        if (attempt === 1)
+          return problem(401, "urn:stube:problem:step-up-required");
+        if (attempt < 5) throw new TypeError("reply lost");
+        return new Response(null, { status: 201 });
+      },
+      { reauth },
+    );
+    const create = () =>
+      access.fetch("/api/v1/me/app-passwords", {
+        method: "POST",
+        headers: { "Idempotency-Key": '"mine"' },
+      });
+    await expect(create()).rejects.toThrow("reply lost");
+    // The caller knows only its own key; the server may have answered under the new one.
+    expect((await create()).status).toBe(201);
+    expect(requests.map((r) => r.headers.get("idempotency-key"))).toEqual([
+      '"mine"',
+      "key-1",
+      "key-1",
+      "key-1",
+      "key-1",
+    ]);
+    expect(reauth).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_stored_refusal_is_never_replayed_after_reauth", async () => {
+    let attempt = 0;
+    const { api: access, requests } = api(
+      () =>
+        ++attempt < 4
+          ? problem(401, "urn:stube:problem:step-up-required")
+          : new Response(null, { status: 201 }),
+      { reauth: () => Promise.resolve(true) },
+    );
+    const create = () =>
+      access.fetch("/api/v1/me/app-passwords", {
+        method: "POST",
+        headers: { "Idempotency-Key": '"mine"' },
+      });
+    expect((await create()).status).toBe(401);
+    expect((await create()).status).toBe(201);
+    expect(requests.map((r) => r.headers.get("idempotency-key"))).toEqual([
+      '"mine"',
+      "key-1",
+      "key-1",
+      "key-2",
+    ]);
+  });
+
   it("retries_after_reauth_only_once", async () => {
     const reauth = vi.fn(() => Promise.resolve(true));
     const { api: access, requests } = api(

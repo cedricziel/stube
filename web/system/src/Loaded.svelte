@@ -1,5 +1,5 @@
 <script lang="ts" generics="T">
-  import { ProblemView, Spinner } from "@stube/ui";
+  import { Button, ProblemView, Spinner } from "@stube/ui";
   import { type Snippet, untrack } from "svelte";
   import { asProblem } from "./api.ts";
 
@@ -13,6 +13,9 @@
   } = $props();
 
   let loading = $state(untrack(() => load()));
+  const again = () => {
+    loading = load();
+  };
 </script>
 
 {#await loading}
@@ -20,10 +23,10 @@
 {:then data}
   {@render children(data)}
 {:catch error}
-  <ProblemView
-    problem={asProblem(error)}
-    onretry={() => {
-      loading = load();
-    }}
-  />
+  {@const problem = asProblem(error)}
+  <ProblemView {problem} onretry={again} />
+  <!-- An unreachable server or a plain failure answer, for which `ProblemView` offers nothing. -->
+  {#if problem.type === "about:blank"}
+    <Button onclick={again}>Try again</Button>
+  {/if}
 {/await}

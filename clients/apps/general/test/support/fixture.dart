@@ -246,6 +246,9 @@ class FakeServer {
 
   final JsonWebKey key;
 
+  /// The notices `GET /api/v1/notifications` lists. Null is a server without the list.
+  List<Map<String, Object?>>? notifications;
+
   /// The browser whose last request holds the `nonce` the ID token must echo.
   late FakeBrowser browser;
 
@@ -272,6 +275,8 @@ class FakeServer {
           'name': 'Home',
           'version': '0.1.0',
           'public_url': origin,
+          if (notifications != null)
+            'notifications': {'href': '/api/v1/notifications'},
           'modules': [
             {'id': 'files', 'version': '0.1.0', 'api': '/api/files/v1'},
             {'id': 'photos', 'version': '0.1.0', 'api': '/api/photos/v1'},
@@ -303,6 +308,11 @@ class FakeServer {
               'current': true,
             },
           ],
+        });
+      case '/api/v1/notifications':
+        return _json({
+          'items': notifications,
+          'unread_count': notifications!.length,
         });
       case '/api/v1/household/modules':
         moduleAuthorizations.add(request.headers['authorization']);

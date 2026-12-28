@@ -417,6 +417,15 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         key: ValueKey(session.record.accountKey),
         session: session,
         sessions: _services!.sessions,
+        discovery: () => DiscoveryAvailability(registry: _services!.registry),
+        notifications:
+            (session, {required isCurrent, required onAuthenticationFailure}) =>
+                NotificationsClient(
+                  session: session,
+                  httpClient: widget.httpClient,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: onAuthenticationFailure,
+                ),
         httpClient: widget.httpClient,
         webSession: _webSession,
         openInBrowser: widget.openInBrowser,

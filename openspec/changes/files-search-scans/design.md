@@ -44,8 +44,8 @@ On 2026-12-27 Debian listed 14 open Tesseract issues for trixie, all marked mino
 
 ## D2: From a file to its words
 
-1. Take a content with a `no-text` row, a live managed file and no current `scan_text` row. Newest files first, those never tried before those tried again.
-2. Copy it to scratch as the PDF reader does, sharing its code.
+1. Take a content with a `no-text` row, a live managed file and no current `scan_text` row. A file is live when neither it nor a folder above it is in the trash. Newest files first, those never tried before those tried again.
+2. Copy it to scratch as the PDF reader does, sharing its code. An encrypted copy ends here as `protected`: no program is given it.
 3. For each page, run two sandboxed programs:
    - Stage `page-image`: `pdftoppm -q -gray -scale-to 3508 -f N -l N -singlefile`. The longest side is 3508 pixels (A4 at 300 dpi) whatever page size the file claims, so a page is at most about 12 MB.
    - Stage `page-text`: `tesseract <page> stdout -l deu --psm 1 --dpi 300`. The input is the grey bitmap Stube just rendered, checked for its `P5` header first. Tesseract never opens the original file.
@@ -69,6 +69,8 @@ A file where no page could be read is `failed`.
 
 Between the two stages the launcher itself, already confined, estimates the angle of the text lines on a page reduced to a quarter and rotates the bitmap when it is off by 0.2 degrees or more, up to 7 degrees. It needs no image library: the bitmap is plain grey bytes. In a prototype this estimated 12 pages between -4 and 2.5 degrees to within 0.2 degrees and raised the average from 88% to 100% of the words, with no loss on straight pages.
 
+The launcher does this at the end of the `page-image` stage, when `pdftoppm` succeeded, and rewrites the bitmap in the output directory; a bitmap it cannot parse is left for the reader to refuse, and a failure here counts against the page, never as a missing sandbox. It measures the rows of the print, and the columns for a page scanned on its side, and turns a page only when the lines become at least 5% sharper, so blank, black, noisy and pictured pages stay as they are. The turned page gets a canvas that keeps its corners, so a turned bitmap is at most about 15 MB.
+
 This is its own task group. It raises `READER_VERSION`, so scans read before it are read again and keep their words until then.
 
 ## D4: Storage and the search revision
@@ -77,7 +79,7 @@ A new table under forced row-level security, by a schema-only migration with the
 
 `m_files.scan_text(household_id uuid, blob_hash bytea, status text, reader_version smallint, step integer, text text, read_at timestamptz, retry_after timestamptz, PRIMARY KEY (household_id, blob_hash))`
 
-`status` is `read`, `partial`, `no-words`, `failed`, `later` or `off`. Text is present only with `read` and `partial`. A separate table keeps the versions of the two readers independent: raising one does not redo the other.
+`status` is `read`, `partial`, `no-words`, `protected`, `failed`, `later` or `off`. Text is present only with `read` and `partial`. A separate table keeps the versions of the two readers independent: raising one does not redo the other.
 
 The core replaces a search document only by a higher revision, and today a node version has room for 16. Erasing words must also win, and a household may switch more than once. So `step` rises by one whenever the stored text changes or is erased, and a node version gets room for 1,024 revisions: `version * 1024 + extractor version (0 without a text layer) + step`, with removals at 1,023, the top of the range. Every new revision is above every old one of the same node, so no reindex is needed. The row stays while a live file holds the hash, so `step` never falls back.
 
@@ -94,9 +96,11 @@ No CloudEvent is added, and no event carries text. Files keeps its present subsc
 
 The recurring job `files.scan-text` runs per household every minute in its own queue `files-scan`, at priority -1. A run starts new files for 45 s and finishes the one it is on. A process-wide gate lets one page be read at a time on the server, whatever the number of households. The gate is separate from the one for text PDFs, so a long scan never delays them.
 
+A run takes the gate for one page at a time and gives it back, and waiting runs are served in the order they asked. So a household with nothing to read never holds it, and the slow scans of one household delay another by a page, not by a file. A run waits at most five minutes for a page, then leaves the file to a later run. The five minutes of a file count its pages, not the waiting. One run at a time reads the scans of a household.
+
 - **Existing scans** are the first backlog, newest first, with no action by anyone. At 1.3 s a page, 1,000 one-page scans take about 25 minutes on the measured processor. Expect several times that on a small server.
 - **Retry:** a file that storage cannot give waits one hour (`later`). Short scratch space or a missing sandbox pauses the job for 15 minutes. `failed`, `partial` and `no-words` are final until the content or `READER_VERSION` changes.
-- **Restart:** an interrupted file starts again from its first page, which costs at most five minutes of work.
+- **Restart:** an interrupted file starts again from its first page, which costs at most five minutes of work. A shutdown stores nothing for the file in hand, also while it looks for a page past the limit.
 - **Engine missing:** the job logs once that reading scans is unavailable and idles. Search by name goes on.
 
 The counter `stube_files_scan_text_total{status}` has no household label.
@@ -110,20 +114,26 @@ The words go only into the file's own search document. The core checks `view` fo
 | Share ended                          | Hidden from that person at the next search                                    |
 | New version                          | The old words leave with the new search document, the old row at the next run |
 | Rename or move                       | Kept                                                                          |
-| File to trash                        | Out of search at once, the row at the next run. Read again after a restore    |
+| File or a folder above it to trash   | Out of search at once, the row at the next run. Read again after a restore    |
 | Same scan in another household       | Read and stored there separately                                              |
 | Files data deleted for the household | Deleted with every Files table                                                |
 | Reading turned off                   | Erased within minutes, see D7                                                 |
 
 **Backups** contain the table, like all of the database. Stube does not encrypt a backup, so its storage must be encrypted, as the backup guide already says. Turning reading off does not change older backups; their text goes when they expire. Restoring one brings the text back, and the job erases it again if the restored setting is off.
 
-**Encrypted files:** `protected` and `not-pdf` are never selected. Private bills are saved as `.age` files and are not PDFs at all.
+**Encrypted files:** neither reader gives an encrypted PDF to a program, also one that opens without a password, as a PDF with only an owner password does. Stube recognizes it by the name `/Encrypt`, which every encrypted PDF carries in its trailer, and records it as `protected`. A PDF that only quotes that name is treated the same. The text PDF reader raises its extractor version to 2, so files it read before are checked again and encrypted ones lose their words. `protected` and `not-pdf` are never selected. Private bills are saved as `.age` files and are not PDFs at all.
 
 ## D7: The household switch
 
 `read_scans` (boolean, default `true`) joins the Files household settings. The existing route needs `manage` on the household. Files shows the switch **Read scans** to household owners and admins in the folder tools, on the web and in Hub, through the same call. Other members do not see it, and their request is refused.
 
-When it is off, the job reads nothing new and erases stored text in batches of 200 rows (`off`, empty text, next `step`), enqueueing the index job for each. The setting is checked again in the transaction that stores a result, and every later run erases anything left. Turned on again, the files count as never read.
+When it is off, the job reads nothing new and erases stored text in batches of 200 rows (`off`, empty text, next `step`), one transaction per batch, enqueueing the index job for each. One run goes on until no row is left; a shutdown stops it between batches, and the next run goes on. Erasing needs no sandbox, so it also runs while reading is paused or the programs are missing. Turned on again, the files count as never read.
+
+A module reads its settings in a transaction of their own, so a result cannot be stored and the setting checked in one. The setting is checked before a result is stored and again right after. A switch that lands in between erases at once, and every later run erases anything left.
+
+An index job for words that changed while the file did not is never merged into a waiting job: that job may read the old words before the change is committed, and then nothing would ask again.
+
+The job's schedule arrives in the same change as the erasing, so no build reads scans without being able to erase their words.
 
 No MCP tool changes module settings today, for any module, and this change does not add one. An agent sees the effect as `scan_text: "off"`.
 

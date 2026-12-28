@@ -242,6 +242,24 @@ export async function getSettings(
   }
 }
 
+/** Whether the household's scanned PDFs are read for their printed words. */
+export async function getReadScans(api: ApiAccess, signal: AbortSignal): Promise<boolean> {
+  const { household } = await get<{ household: { read_scans?: boolean } }>(
+    api,
+    "/api/v1/settings/files",
+    signal,
+  );
+  return household.read_scans !== false;
+}
+
+export async function setReadScans(
+  api: ApiAccess,
+  on: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  await post(api, "/api/v1/settings/files/household", { read_scans: on }, signal, "PATCH");
+}
+
 interface Paged<T> {
   readonly items: readonly T[];
   readonly next_cursor: string | null;

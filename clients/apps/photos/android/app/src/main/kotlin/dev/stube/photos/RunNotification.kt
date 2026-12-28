@@ -4,12 +4,16 @@ package dev.stube.photos
 // hides the text line of a collapsed notification that has a bar, so the count goes beside the
 // title, where it shows without being opened.
 object RunNotification {
-    // How far one run is: [done] of [total] files, and [bytes] of [bytesTotal] inside them.
+    // How far one run is: [done] of [total] files, and [bytes] of [bytesTotal] inside them. A
+    // backup brings its own [words] (how many items are left, or what it waits for) and its
+    // [bar] of a million, null while that is not known.
     data class Reading(
         val done: Int,
         val total: Int?,
         val bytes: Long = 0,
         val bytesTotal: Long? = null,
+        val words: String? = null,
+        val bar: Int? = null,
     )
 
     data class Bar(val max: Int, val progress: Int)
@@ -19,6 +23,7 @@ object RunNotification {
     data class Text(val title: String, val count: String, val detail: String, val bar: Bar?)
 
     private const val FINE = 1000
+    private const val STEPS = 1_000_000
 
     // [runs] by owner: "backup", "share" or both.
     fun text(runs: Map<String, Reading>): Text {
@@ -31,7 +36,7 @@ object RunNotification {
             val total = backup.total?.let { first -> share.total?.let { first + it } }
             return Text(
                 "Backing up and sharing",
-                total?.let { "$done of $it" } ?: "$done done",
+                total?.let { "${it - done} left" } ?: "$done done",
                 "Backup: ${count(backup)} · Shared: ${count(share)}",
                 null,
             )
@@ -42,10 +47,11 @@ object RunNotification {
     }
 
     private fun count(run: Reading) =
-        run.total?.let { "${run.done} of $it" } ?: "${run.done} done so far"
+        run.words ?: run.total?.let { "${run.done} of $it" } ?: "Starting"
 
     // By the bytes where they are known, so that one large video moves it.
     private fun bar(run: Reading): Bar? {
+        if (run.words != null) return run.bar?.let { Bar(STEPS, it) }
         val bytes = run.bytesTotal
         if (bytes != null && bytes > 0) {
             return Bar(FINE, (run.bytes.coerceIn(0, bytes) * FINE / bytes).toInt())

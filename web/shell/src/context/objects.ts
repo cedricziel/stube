@@ -17,7 +17,7 @@ import { qualify, type Windows } from "./windows.ts";
 
 export interface ObjectsOptions {
   readonly api: ApiAccess;
-  /** Enabled modules in dock order. */
+  /** What windows can show: enabled modules in dock order, then system apps. */
   modules(): readonly ManifestModule[];
   readonly windows: Windows;
   readonly toasts: Toasts;
@@ -130,7 +130,11 @@ export function createObjects(
           route: path === undefined ? undefined : qualify(moduleId, path),
           newWindow: opts.newWindow,
         });
-        if (opened === null) throw new Error("the window limit is reached");
+        if (opened === null)
+          throw new DOMException(
+            "the window limit is reached",
+            "QuotaExceededError",
+          );
         resolve();
       }),
   };
