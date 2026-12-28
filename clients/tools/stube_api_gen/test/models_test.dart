@@ -158,6 +158,44 @@ void main() {
     expect(source, contains("'limit': limit?.toString()"));
   });
 
+  test('a nullable value is encoded without a promotion', () {
+    final source = emitModels({
+      'openapi': '3.1.0',
+      'paths': <String, Object?>{},
+      'components': {
+        'schemas': {
+          'Repeat': {
+            'type': 'object',
+            'required': ['count'],
+            'properties': {
+              'count': {'type': 'integer'},
+            },
+          },
+          'Event': {
+            'type': 'object',
+            'required': ['repeat', 'days'],
+            'properties': {
+              'repeat': {
+                'oneOf': [
+                  {'type': 'null'},
+                  {r'$ref': '#/components/schemas/Repeat'},
+                ],
+              },
+              'days': {
+                'type': ['array', 'null'],
+                'items': {r'$ref': '#/components/schemas/Repeat'},
+              },
+            },
+          },
+        },
+      },
+    });
+
+    // Dart does not promote a public field after a null check.
+    expect(source, contains("'repeat': repeat?.toJson()"));
+    expect(source, contains("'days': days?.map((item) => item.toJson())"));
+  });
+
   test('a required query parameter is never null', () {
     final source = emitOperations({
       ...pagedWithoutParametersDocument,

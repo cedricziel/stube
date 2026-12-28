@@ -1162,8 +1162,8 @@ class CalendarOccurrence {
     'end': end,
     'etag': etag,
     'id': id,
-    'place': place == null ? null : place,
-    'recurrence_id': recurrenceId == null ? null : recurrenceId,
+    'place': place,
+    'recurrence_id': recurrenceId,
     'repeats': repeats,
     'start': start,
     'title': title,
@@ -1199,7 +1199,7 @@ class CalendarOccurrences {
   Map<String, dynamic> toJson() => {
     'incomplete': incomplete,
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -1309,7 +1309,7 @@ class ChorePage {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -2007,7 +2007,7 @@ class FormerHouseholdMembers {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -2100,7 +2100,7 @@ class HouseholdMember {
   final String username;
   Map<String, dynamic> toJson() => {
     'display_name': displayName,
-    'email': email == null ? null : email,
+    'email': email,
     'id': id,
     if (kind != null) 'kind': kind!,
     'role': role,
@@ -2127,7 +2127,7 @@ class HouseholdMembers {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -2851,7 +2851,7 @@ class MyHouseholds {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -4368,7 +4368,7 @@ class RecoveryAudit {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -5012,7 +5012,7 @@ class ShoppingPage {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -5256,7 +5256,7 @@ class TaskList {
   Map<String, dynamic> toJson() => {
     if (deletable != null) 'deletable': deletable!,
     'id': id,
-    'legacy': legacy == null ? null : legacy,
+    'legacy': legacy,
     'name': name,
     'revision': revision,
   };
@@ -5278,7 +5278,7 @@ class TaskListPage {
   final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor == null ? null : nextCursor,
+    'next_cursor': nextCursor,
   };
 }
 
@@ -5495,7 +5495,7 @@ class WeeklyChore {
   final int? revision;
   final String title;
   Map<String, dynamic> toJson() => {
-    'assignee': assignee == null ? null : assignee,
+    'assignee': assignee,
     'due_on': dueOn,
     'id': id,
     if (revision != null) 'revision': revision!,
