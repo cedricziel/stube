@@ -9,7 +9,8 @@ const warn = (event: BeforeUnloadEvent): void => {
 };
 let warning = false;
 libraryImport.subscribe(() => {
-  const running = libraryImport.view.phase === "running";
+  // Told for every chunk, so only the phase is asked for: the view counts every file.
+  const running = libraryImport.phase === "running";
   if (running === warning) return;
   warning = running;
   if (warning) window.addEventListener("beforeunload", warn);

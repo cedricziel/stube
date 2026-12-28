@@ -1,8 +1,10 @@
 import { fireEvent, screen, waitFor } from "@testing-library/svelte";
 import type { ModuleContext } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { blake3Hex } from "@stube/upload";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
+import { LibraryImport } from "../src/library-import.ts";
 import { libraryImport } from "../src/library-imports.ts";
 import { receiptCsv, tally } from "../src/library-receipt.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
@@ -85,6 +87,111 @@ describe("Import an exported library", () => {
     server.state.shared.clear();
     await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findByText(/Everything is done/);
+  });
+
+  const alerts = (): string =>
+    screen
+      .queryAllByRole("alert")
+      .map((alert) => alert.textContent.replace(/\s+/g, " "))
+      .join(" ");
+
+  it("a_damaged_part_is_said_at_every_step", async () => {
+    const { server } = open();
+    const damaged = new File(["not a ZIP any more"], "part-2.zip");
+    await choose([...files, damaged]);
+    const confirm = await screen.findByRole("button", { name: /^Import 2 items/ });
+    expect(alerts()).toContain("part-2.zip could not be read");
+    await fireEvent.click(confirm);
+    await screen.findByRole("button", { name: "Save receipt" });
+    expect(alerts()).toContain("part-2.zip could not be read");
+    expect(screen.queryByText(/Everything is done/)).toBeNull();
+    expect(screen.queryByText(/accounts for all/)).toBeNull();
+
+    // The rest is there now, without an album to fill.
+    await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
+    server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
+    await fireEvent.change(await screen.findByLabelText("Export folder"), {
+      target: { files: [picked("z.jpg", "Z"), damaged] },
+    });
+    await waitFor(() => {
+      expect(alerts()).toContain("part-2.zip could not be read");
+    });
+    expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
+  });
+
+  it("only_damaged_parts_are_not_called_empty", async () => {
+    open();
+    await choose([new File(["broken"], "part-1.zip")]);
+    expect((await screen.findByRole("alert")).textContent).toContain("part-1.zip could not be read");
+  });
+
+  it("a_file_that_is_not_imported_is_said_at_every_step", async () => {
+    open();
+    await choose([...files, picked("Export/Holiday/empty.jpg", "")]);
+    const confirm = await screen.findByRole("button", { name: /^Import 2 items/ });
+    expect(alerts()).toContain("1 file cannot be imported");
+    await fireEvent.click(confirm);
+    await screen.findByText(/The receipt accounts for all 5 files/);
+    expect(alerts()).toContain("1 file was not imported");
+    expect(screen.queryByText(/Everything is done/)).toBeNull();
+  });
+
+  it("details_without_their_picture_are_said", async () => {
+    open();
+    await choose([...files, picked("Export/Holiday/gone.jpg.json", json())]);
+    await fireEvent.click(await screen.findByRole("button", { name: /^Import 2 items/ }));
+    await screen.findByText(/The receipt accounts for all 5 files/);
+    expect(alerts()).toContain("1 description in the export fits no picture in this selection");
+    expect(screen.queryByText(/Everything is done/)).toBeNull();
+  });
+
+  it("nothing_new_is_said_only_for_what_is_there", async () => {
+    const { server } = open();
+    server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
+    await choose([picked("z.jpg", "Z"), picked("z.jpg.json", json())]);
+    await screen.findByText("Everything in this export is already in Stube.");
+    await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
+    await fireEvent.change(await screen.findByLabelText("Export folder"), {
+      target: { files: [picked("z.jpg", "Z"), picked("Trash/t.jpg", "T")] },
+    });
+    await screen.findByText("Everything that is not left out is already in Stube.");
+  });
+
+  it("only_phases_are_announced_and_progress_stays_cheap", async () => {
+    const view = vi.spyOn(LibraryImport.prototype, "view", "get");
+    // Slow enough for the dialog to draw in between.
+    open((c) => ({
+      ...c,
+      api: {
+        ...c.api,
+        fetch: async (path: string, init?: RequestInit) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return c.api.fetch(path, init);
+        },
+      },
+    }));
+    const said = new Set<string>();
+    const shown = new Set<string>();
+    const watch = new MutationObserver(() => {
+      for (const status of document.querySelectorAll("dialog [role=status]")) said.add(status.textContent.trim());
+      shown.add(document.body.textContent);
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    await choose(files);
+    await fireEvent.click(await screen.findByRole("button", { name: /^Import 2 items/ }));
+    await screen.findByText(/Everything is done/);
+    watch.disconnect();
+    expect([...shown].some((text) => /\d of \d/.test(text))).toBe(true);
+    expect([...said].filter((text) => /\d of \d/.test(text))).toEqual([]);
+    expect([...said]).toContain("Importing");
+    // Nobody looks: a progress event asks for the phase only.
+    view.mockClear();
+    mounted.splice(0).forEach((cleanup) => {
+      cleanup();
+    });
+    libraryImport.reset();
+    expect(view).not.toHaveBeenCalled();
+    view.mockRestore();
   });
 
   it("hub_and_people_without_a_home_get_no_way_in", async () => {

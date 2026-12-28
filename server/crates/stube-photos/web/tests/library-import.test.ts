@@ -384,6 +384,18 @@ describe("interruptions", () => {
   });
 });
 
+it("the_summary_waits_for_the_end_of_a_run", async () => {
+  const made = await ready();
+  const seen: unknown[] = [];
+  made.subscribe(() => {
+    if (made.view.phase === "running") seen.push(made.view.summary);
+  });
+  await made.start();
+  expect(seen.length).toBeGreaterThan(3);
+  expect(seen.every((summary) => summary === null)).toBe(true);
+  expect(made.view.summary).not.toBeNull();
+});
+
 it("receipt_adds_up", async () => {
   const files = [
     ...library(),

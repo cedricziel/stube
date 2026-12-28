@@ -76,10 +76,11 @@ it("stops_at_the_claimed_size", async () => {
 });
 
 it("names_a_broken_zip", async () => {
-  const { sources, refused } = await readSelection(
+  const { sources, refused, unreadable } = await readSelection(
     [new File(["no zip"], "part-2.zip"), await zip("a.zip", { "A/a.jpg": "x" })],
     signal,
   );
   expect(sources).toHaveLength(1);
   expect(refused).toEqual([{ path: "part-2.zip", reason: "This ZIP could not be read" }]);
+  expect(unreadable).toEqual(["part-2.zip"]);
 });
