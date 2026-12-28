@@ -1287,6 +1287,126 @@ class CalendarImport {
   };
 }
 
+/// The parts of the file that are left out for one reason.
+class CalendarImportLeftOut {
+  const CalendarImportLeftOut({
+    required this.count,
+    required this.parts,
+    required this.reason,
+  });
+
+  factory CalendarImportLeftOut.fromJson(Map<String, dynamic> json) =>
+      CalendarImportLeftOut(
+        count: json['count'] as int,
+        parts: (json['parts'] as List<dynamic>)
+            .map(
+              (item) =>
+                  CalendarImportPart.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        reason: CalendarImportReason.fromJson(json['reason'] as String),
+      );
+
+  final int count;
+  final List<CalendarImportPart> parts;
+  final CalendarImportReason reason;
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    'parts': parts.map((item) => item.toJson()).toList(),
+    'reason': reason.toJson(),
+  };
+}
+
+/// A part of the file that is not imported.
+class CalendarImportPart {
+  const CalendarImportPart({required this.line, required this.title});
+
+  factory CalendarImportPart.fromJson(Map<String, dynamic> json) =>
+      CalendarImportPart(
+        line: json['line'] as int,
+        title: json['title'] == null ? null : json['title'] as String,
+      );
+
+  final int line;
+  final String? title;
+  Map<String, dynamic> toJson() => {'line': line, 'title': title};
+}
+
+/// Why a part of the file is not imported.
+enum CalendarImportReason {
+  private('private'),
+  task('task'),
+  journal('journal'),
+  repeated('repeated'),
+  tooLarge('too_large'),
+  unreadable('unreadable'),
+  other('other');
+
+  const CalendarImportReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarImportReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarImportReason: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What an import does, or did. The counts are of events with all their days.
+class CalendarImportReport {
+  const CalendarImportReport({
+    required this.calendar,
+    required this.different,
+    required this.dryRun,
+    required this.leftOut,
+    required this.new_,
+    required this.private,
+    required this.replaced,
+    required this.same,
+  });
+
+  factory CalendarImportReport.fromJson(Map<String, dynamic> json) =>
+      CalendarImportReport(
+        calendar: json['calendar'] as String,
+        different: json['different'] as int,
+        dryRun: json['dry_run'] as bool,
+        leftOut: (json['left_out'] as List<dynamic>)
+            .map(
+              (item) =>
+                  CalendarImportLeftOut.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        new_: json['new'] as int,
+        private: json['private'] as int,
+        replaced: json['replaced'] as int,
+        same: json['same'] as int,
+      );
+
+  final String calendar;
+  final int different;
+  final bool dryRun;
+  final List<CalendarImportLeftOut> leftOut;
+  final int new_;
+  final int private;
+  final int replaced;
+  final int same;
+  Map<String, dynamic> toJson() => {
+    'calendar': calendar,
+    'different': different,
+    'dry_run': dryRun,
+    'left_out': leftOut.map((item) => item.toJson()).toList(),
+    'new': new_,
+    'private': private,
+    'replaced': replaced,
+    'same': same,
+  };
+}
+
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({required this.id, required this.kind});

@@ -1,6 +1,6 @@
 //! `CalDAV` discovery, and the calendars as collections of files.
 mod report;
-use crate::{Store, calendars::Place};
+use crate::{Store, calendars::Place, import::MAX_EVENTS};
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, db::sqlx};
 use uuid::Uuid;
 const ICAL: &str = "text/calendar; charset=utf-8";
@@ -288,14 +288,15 @@ impl Store {
         let rows = sqlx::query_as(
             "SELECT href,etag FROM events
              WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2
-             ORDER BY href LIMIT 2001",
+             ORDER BY href LIMIT $3",
         )
         .bind(self.tx.household().uuid())
         .bind(folder.place.column())
+        .bind(MAX_EVENTS + 1)
         .fetch_all(self.tx.conn())
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
-        if rows.len() > 2000 {
+        if i64::try_from(rows.len()).is_ok_and(|rows| rows > MAX_EVENTS) {
             return Err(Status::INSUFFICIENT_STORAGE);
         }
         Ok(rows)

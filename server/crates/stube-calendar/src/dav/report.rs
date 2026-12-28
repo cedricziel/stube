@@ -1,6 +1,6 @@
 //! Whole-event multiget, and collection queries for all events or a time range.
 use super::{CAL, Folder, Response, Status, Store, calendar_error, entry, properties, xml};
-use crate::occurrences::budget;
+use crate::{import::MAX_EVENTS, occurrences::budget};
 use futures_util::TryStreamExt as _;
 use quick_xml::{
     NsReader,
@@ -206,21 +206,24 @@ pub(super) async fn report(
         SELECT s.href,e.etag,CASE WHEN $3 THEN e.payload END FROM selected s
         LEFT JOIN events e ON e.household_id=$1 AND e.calendar_id IS NOT DISTINCT FROM $4
           AND e.href=s.href
-        ORDER BY s.href LIMIT 2001",
+        ORDER BY s.href LIMIT $5",
     )
     .bind(store.tx.household().uuid())
     .bind(requested)
     .bind(include)
     .bind(folder.place.column())
+    .bind(MAX_EVENTS + 1)
     .fetch(store.tx.conn());
     let mut result = Multistatus::new();
     let mut remaining = 8_usize << 20;
+    let mut count = 0;
     while let Some((href, tag, source)) = rows
         .try_next()
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
     {
-        if result.responses().len() >= 2000 {
+        count += 1;
+        if count > MAX_EVENTS {
             return Err(Status::INSUFFICIENT_STORAGE);
         }
         let path = format!("{}{href}", folder.path);

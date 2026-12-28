@@ -260,7 +260,7 @@ are a test that a replacement must pass. `chrono` leaves `stube-ical`.
   `incomplete: true` with the days found, and
   the screen says so. An event is never missing in silence.
 - 20,000 events for each calendar. One import file has at most 32 MiB and 50,000
-  components.
+  events, tasks and other entries. The parts of a time zone or of an event do not count.
 
 `first_start` and `last_end` on each row let the database leave out events outside
 the range. `last_end` is null for a series without an end, and for one whose end cannot be
@@ -331,9 +331,24 @@ in the file, with the time zones they use. Line ends become CRLF. An event witho
 UID gets one derived from its bytes, so importing the file again does not duplicate
 it. A `METHOD` line is dropped. An import is one transaction: all or nothing.
 
+The order of work is: check the calendar, take one of two places for reading files, read
+the file, parse it off the request threads, then lock the calendar, compare and store.
+Someone who may not use the calendar gets their 404 before a byte is read. Without a free
+place the answer is 429 with `Retry-After`; there is no queue. A file has two minutes to
+arrive, and a silence of 15 seconds ends the request.
+
+The route ignores an `Idempotency-Key`. With one, the gateway would hold the whole file
+before the calendar is checked. A repeat is safe without it: an event is known by its UID
+and a digest of its text, compared under the lock that also guards the writing. So a
+repeated or simultaneous import adds nothing twice, and a repeated replacement writes no
+new revision. Its report says that the events are already there. The digest ignores
+`DTSTAMP`, folding and `PRODID`, which some programs change with every export.
+
 The report counts events that are new, already there and identical, and already there
 but different, and lists what is left out with the line, the title and a reason:
-tasks and journals, unreadable events, too large, over the limit. Different ones are
+tasks and journals, unreadable events, too large, a second event with the same UID, and
+other entries. It names the first 200 for each reason and counts all. Too many events for
+the calendar answer 507 with the numbers, also in the preview. Different ones are
 kept as they are in Stube unless the person chooses to replace them. When the target
 is the shared calendar, events marked private or confidential are left out unless the
 person includes them.
@@ -427,6 +442,7 @@ what was added since the backup first.
 | `urn:stube:problem:calendar:changed-days` | 409 | The change would lose changed or left-out days |
 | `urn:stube:problem:precondition-failed` | 412 | Someone saved a newer version |
 | `urn:stube:problem:payload-too-large` | 413 | Event or import file above its limit |
+| `urn:stube:problem:rate-limited` | 429 | Two other files are being read |
 | `urn:stube:problem:insufficient-storage` | 507 | The calendar holds 20,000 events |
 
 CalDAV answers with its own status codes and XML preconditions.
