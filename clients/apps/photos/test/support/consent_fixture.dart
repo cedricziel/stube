@@ -178,7 +178,11 @@ class Consent {
       : value.startsWith('Account, ')
       ? find.bySemanticsLabel(value)
       : find.text(value);
-  Finder signIn() => find.widgetWithText(FilledButton, 'Sign in');
+  // "Sign in with browser" right after connecting, "Sign in" for a saved server.
+  Finder signIn() => find.ancestor(
+    of: find.textContaining(RegExp(r'^Sign in( with browser)?$')),
+    matching: find.byType(FilledButton),
+  );
   Finder textButton(String label) => find.widgetWithText(TextButton, label);
   Finder textContaining(String value) => value == 'Signed in as'
       ? find.byTooltip('Account')
@@ -219,10 +223,7 @@ class Consent {
     await tester.enterText(find.byType(TextField), 'home.example.org');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-    await settle(
-      tester,
-      done: () => text('Connected to $home').evaluate().isNotEmpty,
-    );
+    await settle(tester, done: () => text('Found').evaluate().isNotEmpty);
   }
 
   /// No code, state, verifier, token, session or address of the sign-in is in a log or on screen.

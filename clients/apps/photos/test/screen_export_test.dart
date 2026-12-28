@@ -32,6 +32,7 @@ import 'support/send_copy_fixture.dart';
 
 final _screens = {
   'find-your-stube',
+  'found-server',
   'connected-sign-in',
   'albums',
   'album-contents',
@@ -162,6 +163,32 @@ void main() {
     final client = MockClient((request) async {
       if (screen == 'albums-tab-loading') await held.future;
       if (screen == 'albums-tab-sign-in') return http.Response('{}', 401);
+      if (request.url.path == '/.well-known/stube') {
+        return http.Response(
+          jsonEncode({
+            'name': 'stube',
+            'version': '0.1.0',
+            'modules': const <Object?>[],
+            'links': {
+              'openid-configuration': '$home/.well-known/openid-configuration',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/.well-known/openid-configuration') {
+        return http.Response(
+          jsonEncode({
+            'issuer': home,
+            'authorization_endpoint': '$home/oauth/authorize',
+            'token_endpoint': '$home/oauth/token',
+            'jwks_uri': '$home/.well-known/jwks.json',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
       if (request.url.path == '/api/v1/household/members') {
         return _json([
           {
@@ -310,7 +337,7 @@ void main() {
                 debugShowCheckedModeBanner: false,
                 theme: StubeTheme.light(),
                 darkTheme: StubeTheme.dark(),
-                themeMode: ThemeMode.light,
+                themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
                 home: AppRoot(
                   httpClient: client,
                   openStorage: phone.open,
@@ -378,6 +405,15 @@ void main() {
         break;
       case 'find-your-stube':
         expect(find.text('Find your Stube'), findsOneWidget);
+        break;
+      case 'found-server':
+        await tester.enterText(find.byType(TextField), home);
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+        await settle(
+          tester,
+          done: () => find.text('Found').evaluate().isNotEmpty,
+        );
         break;
       case 'connected-sign-in':
         expect(find.text('Sign in to $home'), findsOneWidget);

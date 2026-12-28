@@ -3,12 +3,15 @@ import 'package:stube_core/stube_core.dart';
 
 import '../layout/stube_action_page.dart';
 import '../states/stube_message_block.dart';
+import '../stube_icon.dart';
 import '../theme/tokens.dart';
+import 'found_server_scope.dart';
 
 /// The step between knowing a server and being signed in to it: which server, why the person is
 /// here, and the button that opens its sign-in (mobile-apps group 17).
 ///
-/// The heading takes focus when the step appears, and [notice] is read out with it.
+/// The heading takes focus when the step appears, and [notice] is read out with it. Right after
+/// the server was checked, on the connect screen, a row shows it as found and takes the focus.
 class SignInStep extends StatelessWidget {
   /// Creates the step for [server].
   const SignInStep({
@@ -27,7 +30,7 @@ class SignInStep extends StatelessWidget {
   /// The server the person signs in to.
   final Server server;
 
-  /// The heading, for example "Connected to https://home.example.org".
+  /// The heading, for example "Sign in to https://home.example.org".
   final String title;
 
   /// Why the person is here, in plain words; null when nothing needs saying.
@@ -58,19 +61,24 @@ class SignInStep extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final name = server.info.name.trim();
     final notice = this.notice;
+    final found = FoundServerScope.of(context);
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Focus(
-            autofocus: true,
+            autofocus: !found,
+            canRequestFocus: !found,
             child: Semantics(
               header: true,
-              liveRegion: true,
+              liveRegion: !found,
               child: Text(title, style: text.titleLarge),
             ),
           ),
-          if (name.isNotEmpty) ...<Widget>[
+          if (found) ...<Widget>[
+            SizedBox(height: tokens.space6),
+            _FoundRow(address: '${canonicalOrigin(server.origin)}'),
+          ] else if (name.isNotEmpty) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(name, style: text.bodyLarge),
           ],
@@ -87,8 +95,17 @@ class SignInStep extends StatelessWidget {
         FilledButton(
           focusNode: signInFocus,
           onPressed: onSignIn,
-          child: const Text('Sign in'),
+          child: Text(found ? 'Sign in with browser' : 'Sign in'),
         ),
+        if (found)
+          Text(
+            'It opens in a browser window, where your passkeys and saved '
+            'sign-ins work.',
+            style: text.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
         if (declineLabel case final label?)
           TextButton(onPressed: busy ? null : onDecline, child: Text(label)),
         if (onUseAnotherAddress case final leave?)
@@ -97,6 +114,65 @@ class SignInStep extends StatelessWidget {
             child: const Text('Use a different address'),
           ),
       ],
+    );
+  }
+}
+
+/// The found server: house mark, address and "Found", read and focused as one.
+class _FoundRow extends StatelessWidget {
+  const _FoundRow({required this.address});
+
+  final String address;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    return MergeSemantics(
+      child: Focus(
+        autofocus: true,
+        child: Semantics(
+          liveRegion: true,
+          child: Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: EdgeInsets.all(tokens.space4),
+              child: Row(
+                children: <Widget>[
+                  const StubeIcon('household'),
+                  SizedBox(width: tokens.space3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(address, style: theme.textTheme.bodyLarge),
+                        SizedBox(height: tokens.space1),
+                        Row(
+                          children: <Widget>[
+                            StubeIcon(
+                              'check',
+                              color: theme.colorScheme.primary,
+                            ),
+                            SizedBox(width: tokens.space1),
+                            Flexible(
+                              child: Text(
+                                'Found',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

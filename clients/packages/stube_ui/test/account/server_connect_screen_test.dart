@@ -440,7 +440,7 @@ void main() {
 
       await connect(tester, _home);
 
-      expect(find.text('Connected to $_home'), findsOneWidget);
+      expect(find.text(_home), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect((await storage.load()).single.origin, Uri.parse(_home));
     });
@@ -466,8 +466,8 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Connected to $_public'), findsOneWidget);
-      expect(find.text('Public home'), findsOneWidget);
+      expect(find.text(_public), findsOneWidget);
+      expect(find.text('Found'), findsOneWidget);
       expect((await storage.load()).single.origin, Uri.parse(_public));
       expect(
         network.requests.map((url) => url.origin),
@@ -488,7 +488,7 @@ void main() {
         tester.widget<TextField>(field()).controller!.text,
         'entered.example.org',
       );
-      expect(find.textContaining('Connected'), findsNothing);
+      expect(find.text('Found'), findsNothing);
       expect(disabled(tester, connectButton()), isFalse, reason: 'not busy');
       expect(await storage.load(), isEmpty);
       expect(
@@ -548,7 +548,7 @@ void main() {
         await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Connected to $_public'), findsOneWidget);
+        expect(find.text(_public), findsOneWidget);
         expect((await storage.load()).single.origin, Uri.parse(_public));
       });
     }
@@ -615,36 +615,21 @@ void main() {
       await connect(tester, _longPublic);
 
       expect(tester.takeException(), isNull);
-      await expectWrapped(tester, 'Connected to $_longPublic');
+      await expectWrapped(tester, _longPublic);
     });
   });
 
   group('a connected server', () {
-    testWidgets('shows_the_origin_and_name_and_offers_sign_in', (tester) async {
+    testWidgets('shows_the_origin_and_offers_sign_in', (tester) async {
       await pumpScreen(tester, _Network());
 
       await connect(tester, 'HOME.example.org:443');
 
-      expect(find.text('Connected to $_home'), findsOneWidget);
-      expect(find.text('Home'), findsOneWidget);
-      final signIn = find.widgetWithText(FilledButton, 'Sign in');
+      expect(find.text(_home), findsOneWidget);
+      final signIn = find.widgetWithText(FilledButton, 'Sign in with browser');
       expect(tester.widget<FilledButton>(signIn).onPressed, isNotNull);
       expect(field(), findsNothing);
       expect((await storage.load()).single.origin, Uri.parse(_home));
-    });
-
-    testWidgets('a_server_without_a_name_shows_only_its_origin', (
-      tester,
-    ) async {
-      await pumpScreen(
-        tester,
-        _Network(discovery: {_home: _discovery(_home, name: ' ')}),
-      );
-
-      await connect(tester, 'home.example.org');
-
-      expect(find.text('Connected to $_home'), findsOneWidget);
-      expect(find.text(' '), findsNothing);
     });
 
     testWidgets('focus_moves_to_the_result_and_back_to_the_field', (
@@ -656,7 +641,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byWidget(focused.context!.widget),
-          matching: find.textContaining('Connected to'),
+          matching: find.text(_home),
         ),
         findsOneWidget,
       );
@@ -762,7 +747,7 @@ void main() {
       network.gate!.complete();
       await tester.pumpAndSettle();
       expect(network.discoveryRequests, 1);
-      expect(find.text('Connected to $_home'), findsOneWidget);
+      expect(find.text(_home), findsOneWidget);
     });
   });
 

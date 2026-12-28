@@ -30,6 +30,15 @@ Lets the Flutter apps find a Stube server and sign a person in through the serve
 - **WHEN** discovery at `https://192.168.1.10` reports `public_url` `https://home.example.org`
 - **THEN** the app asks whether to use `https://home.example.org` and, if confirmed, stores that origin
 
+### Requirement: A checked server is shown as found
+
+The connect screen of each app SHALL ask for the address the person uses at home. After a successful check it SHALL show the server's origin in one row marked "Found" with an icon, offer "Sign in with browser" as the main action, say that this opens a browser window where passkeys and saved sign-ins work, and move focus to the found row. It SHALL NOT show a household name that the server does not give to signed-out visitors.
+
+#### Scenario: Server found
+
+- **WHEN** a person connects to `home.example.org` and the check succeeds
+- **THEN** the screen shows `https://home.example.org` marked "Found", focuses that row and offers "Sign in with browser"
+
 ### Requirement: OpenID metadata comes from the confirmed origin
 
 After the person confirms a switch to `public_url`, the app SHALL discard every document fetched from the entered origin and fetch discovery and the OpenID configuration again from `public_url`. It SHALL use OpenID metadata only when `issuer` equals `public_url` and `authorization_endpoint`, `token_endpoint` and `jwks_uri` are same-origin with it.

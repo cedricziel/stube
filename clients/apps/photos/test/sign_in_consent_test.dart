@@ -240,10 +240,7 @@ void main() {
         await tester.enterText(find.byType(TextField), 'home.example.org');
         await tester.pump();
         await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-        await settle(
-          tester,
-          done: () => c.text('Connected to $home').evaluate().isNotEmpty,
-        );
+        await settle(tester, done: () => c.text('Found').evaluate().isNotEmpty);
         expect(
           c.signInEnabled(tester),
           isTrue,
