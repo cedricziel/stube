@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
@@ -34,13 +33,17 @@ Future<GuestSelection?> _pick() async {
 /// The content of `file`, at most what the server takes from a guest.
 Future<Uint8List> readGuestFile(File file) async {
   const limit = 100 * 1024 * 1024;
-  if (await file.length() > limit) throw GuestFailure.refused;
-  final bytes = BytesBuilder(copy: false);
-  await for (final chunk in file.openRead(0, limit + 1)) {
-    bytes.add(chunk);
+  final length = await file.length();
+  if (length > limit) throw GuestFailure.refused;
+  // One buffer of the whole size, so that the file is never held twice.
+  final bytes = Uint8List(length);
+  var read = 0;
+  await for (final chunk in file.openRead(0, length + 1)) {
+    // It grew while it was read.
+    if (read + chunk.length > length) throw GuestFailure.refused;
+    bytes.setRange(read, read += chunk.length, chunk);
   }
-  if (bytes.length > limit) throw GuestFailure.refused;
-  return bytes.takeBytes();
+  return Uint8List.sublistView(bytes, 0, read);
 }
 
 /// One guest visit, independent of Hub's registry, browser and member client.

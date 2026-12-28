@@ -221,6 +221,26 @@ void main() {
     expect(sent.last, 1);
   });
 
+  test(
+    'a prepared upload takes the file buffer over instead of copying it',
+    () async {
+      late List<int> sent;
+      final grant = await GuestRequest.parse(_link)!.open(
+        MockClient((r) async {
+          if (r.url.path != _path) return _grant(_path);
+          sent = r.bodyBytes;
+          return http.Response('', 204);
+        }),
+      );
+      final bytes = Uint8List.fromList([1, 2]);
+      final send = grant.prepare('a', bytes);
+      // Only a second copy would still hold the old byte.
+      bytes[0] = 9;
+      await send();
+      expect(sent, [9, 2]);
+    },
+  );
+
   testWidgets('an upload that stops moving is given up', (tester) async {
     var aborted = false;
     final client = MockClient.streaming((request, body) async {

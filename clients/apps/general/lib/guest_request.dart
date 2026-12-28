@@ -178,7 +178,9 @@ final class GuestGrant {
   /// Destination object ID supplied by the share service.
   String get folder => _target.pathSegments.last;
 
-  /// Bind retries to one snapshot and one quoted idempotency key.
+  /// Bind retries to one snapshot and one quoted idempotency key. A [Uint8List]
+  /// becomes the snapshot itself, so the caller must not change it afterwards: a
+  /// second copy of a large file is more than a phone should spend.
   Future<void> Function() prepare(
     String name,
     List<int> bytes, {
@@ -188,7 +190,8 @@ final class GuestGrant {
     final key = jsonEncode(
       base64Url.encode(List.generate(24, (_) => random.nextInt(256))),
     );
-    final snapshot = Uint8List.fromList(bytes).asUnmodifiableView();
+    final snapshot = (bytes is Uint8List ? bytes : Uint8List.fromList(bytes))
+        .asUnmodifiableView();
     final url = _target.replace(queryParameters: {'name': name});
     return () async {
       final int status;
