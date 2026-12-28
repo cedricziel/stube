@@ -46,12 +46,13 @@ totp-rs = { workspace = true, default-features = false, features = ["otpauth", "
 tower-http = { workspace = true, default-features = false, features = ["cors"] }
 tracing = { workspace = true }
 url = { workspace = true }
-uuid = { workspace = true, features = ["v7"] }
+uuid = { workspace = true, features = ["v7", "v8"] }
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation", "conditional-ui"] }
 zeroize.workspace = true
 
 [dev-dependencies]
 http-body-util = { workspace = true }
+quick-xml.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-authz.workspace = true

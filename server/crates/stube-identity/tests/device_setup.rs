@@ -8,9 +8,11 @@ pub mod common;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Body;
 use common::Fixture;
 use common::api::{Api, Response};
-use http::{Method, StatusCode};
+use http::{HeaderMap, Method, Request, StatusCode, header};
+use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
 use stube_identity::accounts::Accounts;
 use stube_identity::authn::totp::TotpSecret;
@@ -18,12 +20,14 @@ use stube_identity::clock::Clock as _;
 use stube_identity::device_setup::{
     Account, DeviceApp, DeviceSetupError, DeviceSetups, Protocol, Redeemed,
 };
+use stube_identity::pages::{Pages, PagesConfig};
 use stube_identity::tokens::app_passwords::{
     AppPassword, AppPasswords, CreatedAppPassword, NewAppPassword,
 };
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::{AccountId, BoxFuture, HouseholdId, Principal, Problem, Role, SessionId};
 use time::Duration;
+use tower::ServiceExt as _;
 
 const PATH: &str = "/me/device-setups";
 
@@ -184,6 +188,43 @@ impl Home {
             .is_ok()
     }
 
+    /// An answer of the setup page's routes to a browser with the origin `from`.
+    async fn page(&self, method: Method, path: &str, from: &str, body: &str) -> Page {
+        let pages = Pages::new(
+            PagesConfig::new("https://home.example".parse().unwrap()),
+            self.fx
+                .page_services()
+                .with_device_setups(self.setups.clone()),
+        )
+        .router();
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::ORIGIN, from)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [192, 0, 2, 10],
+                40000,
+            ))))
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        let answer = pages.oneshot(request).await.unwrap();
+        let (status, headers) = (answer.status(), answer.headers().clone());
+        let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        Page {
+            status,
+            headers,
+            text,
+        }
+    }
+
+    /// Sends the page's form, or asks for the details.
+    async fn submit(&self, path: &str, token: &str) -> Page {
+        self.page(Method::POST, path, HOME, &format!("token={token}"))
+            .await
+    }
+
     async fn listed(&self) -> Vec<uuid::Uuid> {
         let list = self.passwords.list(self.alice).await.unwrap();
         list.iter().map(|password| password.id).collect()
@@ -214,6 +255,15 @@ impl Home {
         assert!(matches!(details, Err(DeviceSetupError::Dead)), "{why}");
         assert_eq!(self.listed().await, before, "{why}");
     }
+}
+
+const HOME: &str = "https://home.example";
+const DETAILS: &str = "/device-setup/details";
+
+struct Page {
+    status: StatusCode,
+    headers: HeaderMap,
+    text: String,
 }
 
 fn token(made: &Response) -> String {
@@ -653,4 +703,162 @@ async fn access_that_ends_midway_makes_no_password() {
 
     assert!(matches!(redeemed, Err(DeviceSetupError::Dead)));
     assert_eq!(home.listed().await, Vec::<uuid::Uuid>::new());
+}
+
+#[tokio::test]
+async fn a_preview_does_not_use_the_link() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+
+    for _ in 0..30 {
+        let page = home.page(Method::GET, "/device-setup", HOME, "").await;
+        assert_eq!(page.status, StatusCode::OK);
+        assert!(!page.text.contains("Home") && !page.text.contains("alice"));
+    }
+
+    let file = home.submit("/device-setup", &token).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(
+        file.headers[header::CONTENT_TYPE],
+        "application/x-apple-aspen-config"
+    );
+    assert_eq!(
+        file.headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"stube.mobileconfig\""
+    );
+    assert_eq!(file.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(home.listed().await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_details_need_a_living_token() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+
+    // More often than wrong tokens are allowed: a living one never counts.
+    for _ in 0..25 {
+        let details = home.submit(DETAILS, &token).await;
+        assert_eq!(details.status, StatusCode::OK);
+        assert_eq!(details.headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            serde_json::from_str::<Value>(&details.text).unwrap(),
+            json!({
+                "server": HOME, "household": "Home", "username": "alice",
+                "device": "iPhone", "apps": ["Calendar", "Contacts"],
+            })
+        );
+    }
+    home.setups.redeem(&token).await.unwrap();
+
+    for (path, body) in [
+        (DETAILS, format!("token={token}")),
+        (DETAILS, "token=wrong".to_owned()),
+        (DETAILS, String::new()),
+    ] {
+        let dead = home.page(Method::POST, path, HOME, &body).await;
+        assert_eq!(dead.status, StatusCode::NOT_FOUND);
+        assert_eq!(dead.text, "{\"message\":\"This link does not work.\"}");
+    }
+}
+
+#[tokio::test]
+async fn the_page_is_not_framed() {
+    let home = Home::new().await;
+
+    let page = home.page(Method::GET, "/device-setup", HOME, "").await;
+
+    let policy = page.headers[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap();
+    for rule in ["frame-ancestors 'none'", "script-src 'self'"] {
+        assert!(policy.contains(rule), "{policy}");
+    }
+    assert_eq!(page.headers[header::REFERRER_POLICY], "same-origin");
+    assert_eq!(page.headers[header::CACHE_CONTROL], "no-store");
+}
+
+#[tokio::test]
+async fn every_dead_link_looks_the_same() {
+    let home = Home::new().await;
+    let used = home.link("iPhone", None).await;
+    home.setups.redeem(&used).await.unwrap();
+    let mut pages = vec![
+        home.submit("/device-setup", &used).await,
+        home.submit("/device-setup", "wrong").await,
+    ];
+    let replaced = home.link("iPhone", None).await;
+    let expired = home.link("iPhone", None).await;
+    pages.push(home.submit("/device-setup", &replaced).await);
+    home.fx.clock.advance(Duration::minutes(10));
+    pages.push(home.submit("/device-setup", &expired).await);
+    let left = home.link("iPhone", None).await;
+    home.run("DELETE FROM core.memberships WHERE account_id = $1 AND household_id = $2")
+        .await;
+    pages.push(home.submit("/device-setup", &left).await);
+
+    for page in &pages {
+        assert_eq!(page.status, StatusCode::NOT_FOUND);
+        assert_eq!(page.text, pages[0].text);
+    }
+    assert_eq!(home.listed().await.len(), 1);
+}
+
+#[tokio::test]
+async fn another_site_cannot_redeem() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+
+    for from in ["https://evil.example", "null"] {
+        for path in ["/device-setup", DETAILS] {
+            let refused = home
+                .page(Method::POST, path, from, &format!("token={token}"))
+                .await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path} from {from}");
+        }
+    }
+
+    assert!(home.setups.redeem(&token).await.is_ok());
+}
+
+#[tokio::test]
+async fn wrong_tokens_are_limited() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+    for path in ["/device-setup", DETAILS].iter().cycle().take(20) {
+        assert_eq!(
+            home.submit(path, "wrong").await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    for path in ["/device-setup", DETAILS] {
+        let limited = home.submit(path, "wrong").await;
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(limited.headers.contains_key(header::RETRY_AFTER));
+    }
+    // Behind a proxy that hides the addresses, everyone shares one.
+    for path in [DETAILS, "/device-setup"] {
+        assert_eq!(home.submit(path, &token).await.status, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn a_failure_keeps_the_link() {
+    let home = Home::new().await;
+    let token = home.link("iPhone", None).await;
+    let rename = async |sql: &'static str| {
+        let mut tx = home.fx.db().instance_tx().await.unwrap();
+        sqlx::query(sql).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    rename("ALTER TABLE core.app_passwords RENAME COLUMN replaces TO broken").await;
+
+    let failed = home.submit("/device-setup", &token).await;
+
+    assert_eq!(failed.status, StatusCode::SERVICE_UNAVAILABLE);
+    rename("ALTER TABLE core.app_passwords RENAME COLUMN broken TO replaces").await;
+    assert_eq!(
+        home.submit("/device-setup", &token).await.status,
+        StatusCode::OK
+    );
 }

@@ -211,6 +211,19 @@ impl Login {
             .await?)
     }
 
+    /// Counts a dead device setup link that client `ip` asked for.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::RateLimited`] after 20 failures in 15 minutes.
+    pub async fn device_setup_failure(&self, ip: IpAddr) -> Result<(), LoginError> {
+        let _counted = self
+            .throttle
+            .reserve(Bucket::DeviceSetupIp, &ip_key(ip), self.clock.now())
+            .await?;
+        Ok(())
+    }
+
     /// Takes back a reservation whose attempt succeeded.
     pub async fn release(&self, reservation: Reservation) {
         self.release_quietly(reservation).await;
