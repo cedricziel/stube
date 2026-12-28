@@ -571,6 +571,81 @@ async fn get_blob_via_viewable_owner_returns_bytes_etag_and_stube_blake3() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stored_blob_answers_with_the_stored_file_headers() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let hash = fx.seed(&note, b"plain words").await;
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query("UPDATE core.blobs SET media_type = 'text/html'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[],
+    );
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        reply.header("content-type"),
+        Some("application/octet-stream")
+    );
+    assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(reply.header("content-security-policy"), Some("sandbox"));
+    assert_eq!(reply.header("content-disposition"), Some("attachment"));
+}
+
+/// The route table puts the stored file headers on every route it mounts, refusals included,
+/// and on nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_route_of_the_table_answers_with_the_stored_file_headers() {
+    let fx = Fixture::new().await;
+    let openapi: serde_json::Value =
+        serde_json::from_str(include_str!("../../../openapi.json")).unwrap();
+    let mut mounted = 0;
+    for (path, methods) in openapi["paths"].as_object().unwrap() {
+        if methods.get("get").is_none()
+            || path.starts_with("/.well-known/")
+            || path == "/api/openapi.json"
+        {
+            continue;
+        }
+        let path = path
+            .split('/')
+            .map(|part| if part.starts_with('{') { "x" } else { part })
+            .collect::<Vec<_>>()
+            .join("/");
+        let reply = fx.send(&fx.alice, "GET", &path, &[]);
+        let Some(policy) = reply.header("content-security-policy") else {
+            // A module this build leaves out answers from the fallback.
+            assert_eq!(reply.status, 404, "{path} answers without a policy");
+            continue;
+        };
+        assert!(policy.contains("sandbox"), "{path}: {policy}");
+        assert_eq!(
+            reply.header("x-content-type-options"),
+            Some("nosniff"),
+            "{path}"
+        );
+        mounted += 1;
+    }
+    assert!(mounted > 20, "only {mounted} routes answered");
+
+    let page = fx.send(&fx.alice, "GET", "/login", &[]);
+    assert!(
+        !page
+            .header("content-security-policy")
+            .unwrap_or_default()
+            .contains("sandbox"),
+        "Stube's own pages keep their policy"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn head_reports_the_blob_without_a_body() {
     let fx = Fixture::new().await;
     let note = Fixture::note();

@@ -21,6 +21,7 @@ mod request_id;
 mod scope;
 mod sealed;
 mod step_up;
+mod stored;
 mod sweeper;
 mod table;
 mod web_session;

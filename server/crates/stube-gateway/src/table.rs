@@ -26,6 +26,7 @@ use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 use crate::ratelimit::{RateLimits, with_ip_limit, with_principal_limit};
 use crate::scope::with_scope_check;
 use crate::step_up::with_step_up;
+use crate::stored::with_stored_headers;
 
 /// One route's owner and metadata, as the pipeline's layers see it.
 #[derive(Debug)]
@@ -208,7 +209,7 @@ impl RouteTable {
         // Deprecation headers right inside the lookup, so every answer of a deprecated
         // route carries them, the pipeline's rejections included.
         let outer = with_deprecation(with_ip_limit(with_body_limit(inner), limits.clone()));
-        with_lookup(outer, lookup)
+        with_lookup(with_stored_headers(outer), lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
