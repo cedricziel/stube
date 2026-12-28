@@ -58,23 +58,6 @@ void main() {
     fail('The switch still waits for an answer.');
   }
 
-  bool takesFlips(WidgetTester tester) =>
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged !=
-      null;
-
-  /// The switch takes a flip once the file is read or the flip before it is applied. That ends
-  /// on the real clock, however many steps the files need: wait for it, never a number of them.
-  Future<void> applied(WidgetTester tester) async {
-    // A tap shows only with the next frame.
-    await tester.pump();
-    await settleOrFail(
-      tester,
-      done: () => takesFlips(tester),
-      what: 'the switch to take flips again',
-      timeout: const Duration(seconds: 30),
-    );
-  }
-
   Future<void> show(WidgetTester tester, {String phone = 'iPhone'}) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -320,20 +303,20 @@ void main() {
         home: Scaffold(body: AutomaticBackupSwitchTile(control: control)),
       );
       await tester.pumpWidget(tile(first));
-      await applied(tester);
+      await realIo(tester);
       await tester.tap(find.byType(Switch));
       await settleOrFail(tester, done: () => asking, what: 'the save held');
 
       // Signing in again gives the screen the new sign-in's control.
       await tester.pumpWidget(tile(control()));
-      await applied(tester);
+      await realIo(tester);
       expect(shownOn(tester), isTrue, reason: 'the choice was saved');
 
       fails
           ? policy.completeError(StateError('no policy'))
           : policy.complete(const BackupPolicy());
       await tester.runAsync(pumpEventQueue);
-      await applied(tester);
+      await realIo(tester);
 
       expect(shownOn(tester), isTrue);
       expect(await tester.runAsync(file.isOn), isTrue);
