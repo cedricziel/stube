@@ -266,6 +266,10 @@ another app stored it, including reminders.
   new repeat. So does a new time, if the rule itself names times.
 - **The last date of a repeat** stays when you move a weekly event to another weekday. If
   the new weekday comes after it, choose a later date under **Stops**.
+- **The night in autumn when the clocks go back:** an hour happens twice. If a day of a
+  repeating event ends in the second of them and you change only its start, the event
+  ends in the first, an hour earlier. Check the end after saving, and set it to a later
+  time if the event must last longer.
 - **Someone else was faster:** nothing is saved. The form shows the newer version and
   lists what you had entered, so that you can enter it again. The list stays until you
   save. If the event is gone, the page shows what you had entered before it closes.

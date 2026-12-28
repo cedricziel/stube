@@ -8,13 +8,13 @@ use crate::{
 use calcard_next::{
     common::{PartialDateTime, timezone::Tz},
     icalendar::{
-        ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry,
+        ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarDuration, ICalendarEntry,
         ICalendarParameterName, ICalendarPeriod, ICalendarProperty, ICalendarValue,
     },
 };
 use jiff::{
     SignedDuration, Timestamp,
-    civil::DateTime,
+    civil::{DateTime, Time},
     tz::{Offset, TimeZone},
 };
 use std::collections::{HashMap, HashSet};
@@ -277,27 +277,41 @@ pub(crate) fn rewrite_own_zones(
                 && (part.property(&ICalendarProperty::Rrule).is_some()
                     || part.property(&ICalendarProperty::Rdate).is_some())
         })
-        .and_then(|part| own.get(part.property(&ICalendarProperty::Dtstart)?.tz_id()?))
-        .cloned();
-    let rewrite = |at: &mut PartialDateTime, name: Option<&str>| {
-        if !at.has_time() {
-            return Some(());
-        }
+        .and_then(|part| {
+            let name = part.property(&ICalendarProperty::Dtstart)?.tz_id()?;
+            let first = value(part, &ICalendarProperty::Dtstart)?.to_date_time()?;
+            Some(Home {
+                name: name.to_owned(),
+                zone: own.get(name)?.clone(),
+                time: first.date_time.time(),
+            })
+        });
+    let instant = |at: &PartialDateTime, name: Option<&str>| {
         let zone = name
             .and_then(|name| own.get(name))
             .filter(|_| !at.has_zone());
-        let instant = match (zone, name) {
+        Some(match (zone, name) {
             (Some(zone), _) => zone.instant(at.to_date_time()?.date_time),
-            // Without a series to follow, only times in the file's own zones need help.
-            (None, _) if home.is_none() => return Some(()),
             (None, Some(name)) => {
                 let tz = known.get(name).copied().or_else(|| name.parse().ok());
                 at.to_date_time_with_tz(tz.unwrap_or(window.tz))?
                     .timestamp()
             }
             (None, None) => reading(at, window)?,
-        };
+        })
+    };
+    let rewrite = |at: &mut PartialDateTime, name: Option<&str>| {
+        let is_own = name.is_some_and(|name| own.contains_key(name)) && !at.has_zone();
+        // Without a series to follow, only times in the file's own zones need help.
+        if !at.has_time() || (home.is_none() && !is_own) {
+            return Some(());
+        }
+        let instant = instant(at, name)?;
         *at = match &home {
+            // The rule makes this time too, whether or not a clock shows it on that day.
+            Some(home) if is_own && name == Some(&*home.name) => {
+                clock(at.to_date_time()?.date_time)
+            }
             Some(home) => clock(home.local(instant)),
             None => PartialDateTime {
                 tz_hour: Some(0),
@@ -309,12 +323,70 @@ pub(crate) fn rewrite_own_zones(
     };
     for part in &mut calendar.components {
         if part.component_type == ICalendarComponentType::VEvent {
+            if home.is_some() {
+                end_after_its_length(part, &instant);
+            }
             for entry in &mut part.entries {
                 rewrite_entry(entry, &own, home.is_some(), &rewrite).ok_or(Unreadable)?;
             }
         }
     }
-    Ok(home)
+    Ok(home.map(|home| home.zone))
+}
+
+/// The zone of the file that its series follows.
+struct Home {
+    name: String,
+    zone: Zone,
+    /// What a clock shows when a day of the series starts.
+    time: Time,
+}
+
+impl Home {
+    /// What the clocks show at an instant. A time that a clock skips becomes the time of the
+    /// series, by which its rule names that day.
+    fn local(&self, at: Timestamp) -> DateTime {
+        let shown = self.zone.local(at);
+        let usual = shown.date().to_datetime(self.time);
+        if self.zone.instant(usual) == at {
+            usual
+        } else {
+            shown
+        }
+    }
+}
+
+/// Clock times cannot tell how long an event lasts when the clocks change in between.
+fn end_after_its_length(
+    part: &mut ICalendarComponent,
+    instant: &impl Fn(&PartialDateTime, Option<&str>) -> Option<Timestamp>,
+) {
+    let length = || {
+        let first = part.property(&ICalendarProperty::Dtstart)?;
+        let last = part.property(&ICalendarProperty::Dtend)?;
+        let start = value(part, &ICalendarProperty::Dtstart).filter(|at| at.has_time())?;
+        let end = value(part, &ICalendarProperty::Dtend).filter(|at| at.has_time())?;
+        let start = instant(start, first.tz_id())?;
+        let end = instant(end, last.tz_id().or(first.tz_id()))?;
+        u32::try_from(start.duration_until(end).as_secs().max(0)).ok()
+    };
+    let Some(seconds) = length() else {
+        return;
+    };
+    for entry in &mut part.entries {
+        if entry.name == ICalendarProperty::Dtend {
+            entry.name = ICalendarProperty::Duration;
+            entry.params.clear();
+            entry.values = vec![ICalendarValue::Duration(ICalendarDuration {
+                neg: false,
+                weeks: 0,
+                days: 0,
+                hours: 0,
+                minutes: 0,
+                seconds,
+            })];
+        }
+    }
 }
 
 fn rewrite_entry(

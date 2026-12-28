@@ -12,7 +12,11 @@ use calcard_next::{
         dates::{CalendarErrorType, CalendarEvent, TimeOrDelta},
     },
 };
-use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{
+    SignedDuration, Timestamp, ZonedDateTime,
+    civil::{Date, DateTime},
+    tz::TimeZone,
+};
 use std::{
     collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -329,7 +333,7 @@ impl Days<'_> {
                 .as_ref()
                 .map(|original| match main.unwrap_or(part) {
                     main if !has_time(main) => original.date().to_string(),
-                    main if self.own.is_none() && floats(main) => original.datetime().to_string(),
+                    main if self.own.is_none() && floats(main) => self.floating(main, original),
                     _ => self.instant(original).to_string(),
                 });
         // A changed day that says it has no place has none.
@@ -348,6 +352,20 @@ impl Days<'_> {
             changed: event.recurrence_id.is_some() && series != Some(event.comp_id),
             too_often: false,
         })
+    }
+
+    /// The name of a day of a series without a zone. In a zone whose clocks skip its time,
+    /// it is still the time that the series has everywhere else.
+    fn floating(&self, series: &ICalendarComponent, original: &ZonedDateTime) -> String {
+        let usual = start(series)
+            .and_then(|(at, _)| at.to_date_time())
+            .map(|first| original.date().to_datetime(first.date_time.time()));
+        let same = |usual: &DateTime| {
+            let at = self.window.zone.to_ambiguous_timestamp(*usual);
+            at.compatible().is_ok_and(|at| at == original.timestamp())
+        };
+        let shown = usual.filter(same).unwrap_or_else(|| original.datetime());
+        shown.to_string()
     }
 
     fn instant(&self, at: &ZonedDateTime) -> Timestamp {
