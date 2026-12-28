@@ -46,11 +46,32 @@ numbers, import and export.
 
 On a separate trial, create **Shop test** on web, correct it in Hub as
 another member, then refresh web and export through CardDAV. Check for one
-corrected entry. The matching operations are GET and POST
-`/api/contacts/v1/cards`, GET `/api/contacts/v1/cards/{name}` and PUT `/api/contacts/v1/cards/phone`, or
-`contacts_list_cards`, `contacts_get_card`, `contacts_create_card` and `contacts_update_phone`.
-Use the current `href` and `revision` from the list when correcting a number.
-Use one fresh idempotency key per change and keep it for retries.
+corrected entry.
+
+## Change contacts through an assistant or the API
+
+| Task | API | Assistant tool |
+| --- | --- | --- |
+| Find contacts | `GET /api/contacts/v1/cards` | `contacts_list_cards` |
+| Read a whole contact | `GET /api/contacts/v1/cards/{name}` | `contacts_get_card` |
+| Create a contact | `POST /api/contacts/v1/cards` | `contacts_create_card` |
+| Change any field | `PATCH /api/contacts/v1/cards/{name}` | `contacts_update_card` |
+| Delete a contact | `DELETE /api/contacts/v1/cards/{name}` | `contacts_delete_card` |
+
+Read the contact first. Send its `revision` with a change or a deletion: in
+`If-Match` with quotation marks to the API, or as `revision` to a tool. If someone
+saved a newer version, the answer is 412 and nothing changes. Send only the fields
+to change. Every other field stays as the phone saved it. A list, such as `phones`,
+replaces the whole list, and an entry stays when you send its `id`. For example, this
+body corrects the second of two numbers:
+
+```json
+{"phones": [{"id": 0}, {"id": 1, "value": "+1 202 555 0101"}]}
+```
+
+Use a fresh idempotency key for each change and keep it for retries. The older
+`PUT /api/contacts/v1/cards/phone` and `contacts_update_phone` change only the first
+number and are deprecated.
 
 ## Connect
 
@@ -108,5 +129,5 @@ beyond that so it can be asked for again. Clients requiring addressbook-query, i
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --test contacts --test contacts_read --test contacts_photo`. It exercises two
+`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change`. It exercises two
 accounts and membership removal. The phone steps above remain a separate check.

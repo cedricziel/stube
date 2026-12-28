@@ -439,11 +439,16 @@ for path in nobody.vcf nobody.vcf/photo; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/cards/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# So does changing or deleting one.
+for method in PATCH DELETE; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "$method" -H 'If-Match: "verify"' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
 
-For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
 
 ## Verify Flutter iOS builds
 

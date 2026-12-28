@@ -32,8 +32,8 @@ About 220 lines. People recognize a contact.
 
 About 500 lines. An assistant can correct any field. Unblocks group 5.
 
-- [ ] 4.1 Start with `change_keeps_every_other_line` and `removes_an_entry_with_its_label`. Edit the content lines in `stube-vcard`.
-- [ ] 4.2 Start with `update_card_parity`, `stale_change_keeps_newer_card`, `denied_change_and_replay` and `retried_delete_answers_once`. Add `PATCH`, `DELETE` and their tools, extend creation, and mark the phone-only route and tool deprecated.
+- [x] 4.1 Start with `change_keeps_every_other_line` and `removes_an_entry_with_its_label`. Edit the content lines in `stube-vcard`.
+- [x] 4.2 Start with `update_card_parity`, `stale_change_keeps_newer_card`, `denied_change_and_replay` and `retried_delete_answers_once`. Add `PATCH`, `DELETE` and their tools, extend creation, and mark the phone-only route and tool deprecated.
 
 ## 5. Edit every field
 

@@ -78,6 +78,12 @@ the bytes of every property it does not change.
 
 - **WHEN** a member changes the second number through either surface
 - **THEN** the phone shows it after a refresh, and every other line of the card, including unknown properties and the photo, has the same bytes
+- **AND** only the time of the last change moves on, when the card has one
+
+#### Scenario: Entry without a value
+
+- **WHEN** a member changes a contact in which a phone saved an empty number
+- **THEN** the empty entry stays until the member fills it in or removes it
 
 #### Scenario: Remove an entry with its own label
 
@@ -100,6 +106,12 @@ the bytes of every property it does not change.
 - **WHEN** a caller lacks `contacts:write`, or names another member's private contact
 - **THEN** the answer is 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`, and the contact stays
 
+#### Scenario: Caller who may write but not read
+
+- **WHEN** a caller with `contacts:write` and without `contacts:read` changes a contact, also through CardDAV or by repeating an earlier change
+- **THEN** the answer is 403 `urn:stube:problem:forbidden`, whether the contact exists or not
+- **AND** a deletion that does not name the current revision answers 412 `urn:stube:problem:precondition-failed` in both cases
+
 #### Scenario: Photo
 
 - **WHEN** a member chooses a large picture on web or in Hub
@@ -115,6 +127,12 @@ delete a contact.
 
 - **WHEN** a member confirms Delete on web or in Hub, or either surface deletes with the current revision
 - **THEN** the contact is gone on every surface and on phones after a refresh
+
+#### Scenario: Approval names the contact
+
+- **WHEN** an app asks to change or delete a contact and the person has to approve it
+- **THEN** the question shows the contact's name
+- **AND** it shows only the CardDAV name when the caller may not read contacts
 
 #### Scenario: Not deleted
 
