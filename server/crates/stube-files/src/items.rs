@@ -87,14 +87,13 @@ pub const NODE_COLUMNS: &str = "id, kind, space_id, parent_id, name, size, media
 
 impl NodeItem {
     /// The item as `principal` may see it: a share link's bearer learns nothing about
-    /// the household around what was shared: not the space, not who changed it and not
-    /// whether it lies on a mounted folder.
+    /// the household around what was shared, so neither the space nor who changed it.
+    /// `origin` stays: a file on a mounted folder cannot be downloaded through a link.
     #[must_use]
     pub(crate) fn shown_to(mut self, principal: &stube_sdk::Principal) -> Self {
         if principal.kind() == stube_sdk::PrincipalKind::Link {
             self.space = Uuid::nil();
             self.modified_by = None;
-            self.origin = "managed";
         }
         self
     }

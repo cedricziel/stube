@@ -320,7 +320,7 @@ async fn what_a_link_shows_names_no_space_and_no_account() {
     let (_, token) = v.open("folder", v.shared).await;
     let (status, content) = v.get(&token, &format!("files/{}/content", v.inside)).await;
     assert_eq!(status, StatusCode::OK, "{content}");
-    // Where the household keeps a file is its own business.
+    // A file on a mounted folder cannot be delivered to a link yet, so the link is told.
     let mut tx = begin(v.db.db(), v.home).await;
     let changed = sqlx::query(
         "UPDATE m_files.nodes SET origin = 'external', mount_id = id, ext_path = 'x' WHERE id = $1",
@@ -341,10 +341,11 @@ async fn what_a_link_shows_names_no_space_and_no_account() {
     for item in [&folder, &file, &listing["items"][0]] {
         assert_eq!(item["space"], Uuid::nil().to_string(), "{item}");
         assert_eq!(item["modified_by"], serde_json::Value::Null, "{item}");
-        assert_eq!(item["origin"], "managed", "{item}");
     }
     assert_eq!(folder["parent"], serde_json::Value::Null);
-    // The owner still sees all three.
+    assert_eq!(file["origin"], "external");
+    assert_eq!(listing["items"][0]["origin"], "external");
+    // The owner still sees both.
     let owner = app(&v.db, v.ctx.clone(), v.alice.clone(), "owner");
     let (_, seen) = call(
         owner,
@@ -356,7 +357,6 @@ async fn what_a_link_shows_names_no_space_and_no_account() {
     )
     .await;
     assert_ne!(seen["space"], Uuid::nil().to_string());
-    assert_eq!(seen["origin"], "external");
     assert_eq!(
         seen["modified_by"],
         v.alice.account_id().unwrap().uuid().to_string()

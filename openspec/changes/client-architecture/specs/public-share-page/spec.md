@@ -51,12 +51,12 @@ The link token, the access token and any password SHALL be held in page memory o
 
 ### Requirement: A link shows nothing about the household
 
-The Files answers a link receives SHALL carry the nil UUID as `space`, no `modified_by` and `"managed"` as `origin`, and SHALL name nothing above the linked object: no parent, path, sibling, version, comment, search result, sharing state or preview.
+The Files answers a link receives SHALL carry the nil UUID as `space` and no `modified_by`, and SHALL name nothing above the linked object: no parent, path, sibling, version, comment, search result, sharing state or preview. A link SHALL see each node's `origin` on purpose, because a file on a mounted folder cannot be downloaded through it yet.
 
 #### Scenario: Reading a linked folder
 
 - **WHEN** a link reads the folder, its listing or a file in it
-- **THEN** `space` is the nil UUID, `modified_by` is null, `origin` is `managed` and the folder's `parent` is null
+- **THEN** `space` is the nil UUID, `modified_by` is null and the folder's `parent` is null
 
 #### Scenario: Outside the folder
 
