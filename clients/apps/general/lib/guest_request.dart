@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -112,6 +113,61 @@ Future<http.StreamedResponse> _post(
   );
 }
 
+/// Posts `bytes`, giving up when none move for 30 seconds or the answer takes more
+/// than two minutes after the last one. A large file on a slow phone may take long.
+Future<http.StreamedResponse> _upload(
+  http.Client client,
+  Uri url,
+  Map<String, String> headers,
+  Uint8List bytes,
+  void Function(double)? onProgress,
+) async {
+  const chunk = 64 * 1024;
+  final abort = Completer<void>();
+  final stalled = Completer<http.StreamedResponse>();
+  Timer? idle;
+  var answered = false;
+  void expectWithin(Duration patience) {
+    idle?.cancel();
+    if (answered) return;
+    idle = Timer(patience, () {
+      abort.complete();
+      stalled.completeError(TimeoutException('No progress'));
+    });
+  }
+
+  Stream<List<int>> chunks() async* {
+    for (var at = 0; at < bytes.length; at += chunk) {
+      final end = min(at + chunk, bytes.length);
+      expectWithin(const Duration(seconds: 30));
+      yield Uint8List.sublistView(bytes, at, end);
+      onProgress?.call(end / bytes.length);
+    }
+    expectWithin(const Duration(minutes: 2));
+  }
+
+  final request =
+      http.AbortableStreamedRequest('POST', url, abortTrigger: abort.future)
+        ..followRedirects = false
+        ..contentLength = bytes.length
+        ..headers.addAll(headers);
+  expectWithin(const Duration(seconds: 30));
+  final pending = client.send(request);
+  unawaited(request.sink.addStream(chunks()).whenComplete(request.sink.close));
+  try {
+    return await Future.any([pending, stalled.future]);
+  } finally {
+    answered = true;
+    idle?.cancel();
+    if (abort.isCompleted) {
+      // A transport can still deliver headers after cancellation.
+      pending
+          .then((response) => response.stream.listen(null).cancel())
+          .ignore();
+    }
+  }
+}
+
 /// One upload-only authorization, with no access to the member session.
 final class GuestGrant {
   GuestGrant._(this._client, this._target, this._bearer);
@@ -123,24 +179,31 @@ final class GuestGrant {
   String get folder => _target.pathSegments.last;
 
   /// Bind retries to one snapshot and one quoted idempotency key.
-  Future<void> Function() prepare(String name, List<int> bytes) {
+  Future<void> Function() prepare(
+    String name,
+    List<int> bytes, {
+    void Function(double)? onProgress,
+  }) {
     final random = Random.secure();
     final key = jsonEncode(
       base64Url.encode(List.generate(24, (_) => random.nextInt(256))),
     );
-    final snapshot = List<int>.unmodifiable(bytes);
+    final snapshot = Uint8List.fromList(bytes).asUnmodifiableView();
     final url = _target.replace(queryParameters: {'name': name});
     return () async {
       final int status;
       try {
-        final response = await _post(_client, url, (request) {
-          request.headers.addAll({
+        final response = await _upload(
+          _client,
+          url,
+          {
             'authorization': 'Bearer $_bearer',
             'content-type': 'application/octet-stream',
             'idempotency-key': key,
-          });
-          request.bodyBytes = snapshot;
-        });
+          },
+          snapshot,
+          onProgress,
+        );
         status = response.statusCode;
         await response.stream.listen(null).cancel();
       } catch (_) {

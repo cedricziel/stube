@@ -16,7 +16,7 @@ Copy the HTTPS link. In signed-out Hub, go to **Find your Stube → Send a file 
 Check the full server address with the sender before choosing **Confirm server**.
 Hub sends the private link to that server only after you confirm.
 
-Check the folder ID with the sender if unsure. Tap **Choose file**, select one file up to 1 MiB,
+Check the folder ID with the sender if unsure. Tap **Choose file**, select one file up to 100 MB,
 review its name and destination, then tap **Send file**. **Cancel** leaves without sending.
 Wait for **File received**. If the receipt is missing, use **Retry send** before leaving
 so Hub can reuse the same submission. If the request is unavailable, ask the sender for a fresh link.
@@ -25,7 +25,8 @@ Hub accepts requests without a password. Clear the private link from your clipbo
 ### In a browser
 
 Open the link in a browser. Select **Choose photos or files**, pick one or several of up to
-1 MiB each, then select **Send**. Wait for **Done, thank you**. To send more, choose **Add more**.
+100 MB each (photos and short videos), then select **Send**. Keep the page open until
+**Done, thank you** appears; leaving while it sends asks you first. To send more, choose **Add more**.
 The link does not let you browse the folder or download a submission.
 
 ![The upload page on a phone](guest-pages/upload-phone.png)
@@ -33,8 +34,9 @@ The link does not let you browse the folder or download a submission.
 The picture shows a throwaway server with made-up data. To take it again, run the server as
 the `verify` skill does, create an upload link and capture it in a headless browser at 390 × 844.
 
-Each link takes up to 500 files and 500 MiB in total, at up to 60 files a minute.
-When a link is full, create a new one.
+Each link takes up to 500 files and 500 MiB in total, at up to 60 files a minute and three
+at once. When the link is busy, the page says **Continuing in a moment…** and carries on by
+itself. When a link is full, create a new one.
 
 If the connection drops, select **Send** again in the same page.
 If the link does not work, open it again from the message or ask the sender for a new one.

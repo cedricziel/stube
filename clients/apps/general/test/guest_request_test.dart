@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/guest_request.dart';
@@ -176,6 +177,78 @@ void main() {
         throwsA(GuestFailure.closed),
       );
     }
+  });
+
+  testWidgets('a slow upload goes on while bytes move, and reports them', (
+    tester,
+  ) async {
+    var received = 0;
+    int? declared;
+    final client = MockClient.streaming((request, body) async {
+      if (request.url.path != _path) {
+        return http.StreamedResponse(
+          Stream.value(_grant(_path).bodyBytes),
+          200,
+        );
+      }
+      declared = request.contentLength;
+      await for (final chunk in body) {
+        received += chunk.length;
+        await Future<void>.delayed(const Duration(seconds: 20));
+      }
+      // Its cancellation must complete inside the test's fake time.
+      final answer = StreamController<List<int>>(onCancel: () async {});
+      addTearDown(() => unawaited(answer.close()));
+      return http.StreamedResponse(answer.stream, 204);
+    });
+    final sent = <double>[];
+    var done = false;
+    unawaited(() async {
+      final grant = await GuestRequest.parse(_link)!.open(client);
+      await grant.prepare(
+        'film.mp4',
+        Uint8List(200000),
+        onProgress: sent.add,
+      )();
+      done = true;
+    }());
+    for (var i = 0; i < 12 && !done; i++) {
+      await tester.pump(const Duration(seconds: 10));
+    }
+    expect(done, isTrue);
+    expect((declared, received), (200000, 200000));
+    expect(sent.length, greaterThan(1));
+    expect(sent.last, 1);
+  });
+
+  testWidgets('an upload that stops moving is given up', (tester) async {
+    var aborted = false;
+    final client = MockClient.streaming((request, body) async {
+      if (request.url.path != _path) {
+        return http.StreamedResponse(
+          Stream.value(_grant(_path).bodyBytes),
+          200,
+        );
+      }
+      if (request case http.Abortable(:final abortTrigger?)) {
+        unawaited(abortTrigger.then((_) => aborted = true));
+      }
+      body.listen((_) {}).pause();
+      return Completer<http.StreamedResponse>().future;
+    });
+    Object? failure;
+    unawaited(() async {
+      try {
+        final grant = await GuestRequest.parse(_link)!.open(client);
+        await grant.prepare('film.mp4', Uint8List(200000))();
+      } on GuestFailure catch (error) {
+        failure = error;
+      }
+    }());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 30));
+    expect(failure, GuestFailure.uncertain);
+    expect(aborted, isTrue);
   });
 
   for (final status in [301, 307, 401, 403, 404]) {
