@@ -99,3 +99,11 @@ export const problemOf = (error: unknown, title: string) =>
 /** The person may not see the contacts any more. */
 export const denied = (error: unknown): error is ProblemError =>
   error instanceof ProblemError && [401, 403].includes(error.status);
+
+/**
+ * The sign-in of this page ended. When another tab has signed in since, the server refuses
+ * changes from here by their token.
+ */
+export const signedOut = (error: unknown) =>
+  error instanceof ProblemError &&
+  (error.status === 401 || error.type === "urn:stube:problem:web:csrf-failed");

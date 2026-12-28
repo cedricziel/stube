@@ -86,3 +86,43 @@ test.skipIf(!contactsBuilt)("shows a whole contact inside Hub", async () => {
     await backend.close();
   }
 });
+
+test.skipIf(!contactsBuilt)("corrects an address inside Hub", async () => {
+  const sent: { body: unknown; match: string | undefined; key: string | undefined }[] = [];
+  const [address] = contact.addresses;
+  let now = { href: "ada.vcf", revision: "one", contact };
+  let away = true;
+  const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path, method, body, headers }) => {
+    const asset = contactsAsset(path);
+    if (asset) return asset;
+    if (path !== `${CARDS}/ada.vcf`) return path.startsWith(CARDS) ? { body: { items: [row], next_cursor: null } } : undefined;
+    if (method !== "PATCH") return { body: now };
+    sent.push({ body: JSON.parse(body), match: headers["if-match"], key: headers["idempotency-key"]?.toString() });
+    if (away) return { status: 503, body: { title: "Try again later", status: 503 }, type: "application/problem+json" };
+    now = { ...now, revision: "two", contact: { ...contact, addresses: address ? [{ ...address, city: "Shelbyville" }] : [] } };
+    return { body: now };
+  }});
+  const browser = await chromium.launch();
+  try {
+    const { page, posted, errors } = await openFilesHost(browser, backend, { width: 360, height: 740 });
+    await page.getByRole("option", { name: /Ada Example/ }).click();
+    await page.getByRole("button", { name: "Edit" }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.getByRole("group", { name: "Address 1" }).getByLabel("City").fill("Shelbyville");
+    await page.getByRole("button", { name: "Save" }).click();
+    const again = page.getByRole("button", { name: "Try again" });
+    await again.waitFor({ timeout: 5000 });
+    away = false;
+    await again.click();
+    await page.getByRole("article").getByText(/Shelbyville/).waitFor({ timeout: 5000 });
+    expect(sent.at(-1)).toMatchObject({ match: '"one"', body: { addresses: [{ id: 0, city: "Shelbyville" }] } });
+    expect(new Set(sent.map(({ key }) => key)).size).toBe(1);
+    // Hub's Back button leads from the contact to the list, not into the form.
+    const moves = posted.filter((call) => call.method === "navigate").map((call) => [call.args["path"], call.args["replace"] ?? false]);
+    expect(moves).toEqual([["/contact/ada.vcf", false], ["/contact/ada.vcf/edit", false], ["/contact/ada.vcf", true]]);
+    expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
+  } finally {
+    await browser.close();
+    await backend.close();
+  }
+});
