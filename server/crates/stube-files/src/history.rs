@@ -2,19 +2,31 @@
 //! any other file in a Home keeps one. A file and its history use different blob
 //! owners, so sharing a file never shares an earlier save.
 
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::{
     AccountId, BlobHash, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem, TxScope,
 };
 use uuid::Uuid;
 
-/// SQL over `m_files.nodes n`: every save of the file is kept, because it is a
-/// Markdown note or has versions from being one.
+/// SQL over `m_files.nodes n`: the file is named as a Markdown note.
+macro_rules! markdown {
+    () => {
+        "n.name ~* '\\.(md|markdown)$'"
+    };
+}
+pub(crate) use markdown;
+
+/// SQL over `m_files.nodes n`: every save made where the file is now is kept,
+/// because it is a Markdown note or has versions saved in that space.
 macro_rules! keeps_all {
     () => {
-        "(n.name ~* '\\.(md|markdown)$' OR EXISTS (SELECT 1 FROM m_files.note_versions k \
-          WHERE k.household_id = n.household_id AND k.file_id = n.id))"
+        concat!(
+            "(",
+            markdown!(),
+            " OR EXISTS (SELECT 1 FROM m_files.note_versions k WHERE k.household_id = n.household_id \
+              AND k.file_id = n.id AND k.space_id = n.space_id))"
+        )
     };
 }
 
@@ -41,7 +53,7 @@ pub(crate) async fn discard(
     Ok(())
 }
 
-pub(crate) async fn keeps_all(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
+async fn keeps_all(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
     sqlx::query_scalar(concat!(
         "SELECT ",
         keeps_all!(),
@@ -53,16 +65,79 @@ pub(crate) async fn keeps_all(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Pr
     .map_err(|error| Problem::internal(&error))
 }
 
-/// For a file moving to another space: the single save of an ordinary file stays
-/// behind, and a note takes everything with it.
+/// For a file about to move to another space: the single save of an ordinary
+/// file stays behind, and a note takes everything with it.
 pub(crate) async fn leave_space(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
+    principal: &Principal,
     id: Uuid,
 ) -> Result<(), Problem> {
-    if keeps_all(tx, id).await? {
-        return Ok(());
+    let note: bool = sqlx::query_scalar(concat!(
+        "SELECT ",
+        markdown!(),
+        " OR EXISTS (SELECT 1 FROM m_files.note_versions k WHERE k.household_id = n.household_id \
+          AND k.file_id = n.id) FROM m_files.nodes n WHERE n.id = $1"
+    ))
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if note {
+        adopt(ctx, tx, principal, id).await
+    } else {
+        discard(ctx, tx, id).await
     }
+}
+
+/// Files a note's one save from before the update among its versions, under a
+/// reference of its own: the slot's is released whenever the slot is written again.
+async fn adopt(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let slot: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT blob_hash FROM m_files.previous_versions WHERE file_id = $1")
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    let Some(hash) = slot.as_deref().and_then(crate::uploads::blake3_of) else {
+        return Ok(());
+    };
+    let source = object(id)?;
+    let version = Uuid::now_v7();
+    // The blob store requires a view grant on the source, for this copy only.
+    let key = TupleKey::new(
+        ObjectRef::from(&source),
+        "parent",
+        SubjectRef::new("files/file", id),
+    );
+    let authz = ctx.authz()?;
+    authz
+        .write(tx, principal, &[TupleWrite::permanent(key.clone())], &[])
+        .await?;
+    ctx.blobs()
+        .map_err(|error| Problem::internal(&error))?
+        .keep(tx, principal, &hash, &source, &object(version)?)
+        .await?;
+    authz.write(tx, principal, &[], &[key]).await?;
+    sqlx::query(
+        "INSERT INTO m_files.note_versions
+           (household_id,id,file_id,space_id,owner_account,content_version,replaced_at,size,media_type,blob_hash)
+         SELECT p.household_id,$2,p.file_id,n.space_id,p.account_id,p.content_version,p.replaced_at,
+           p.size,p.media_type,p.blob_hash
+         FROM m_files.previous_versions p JOIN m_files.nodes n
+           ON n.id = p.file_id AND n.household_id = p.household_id
+         WHERE p.file_id = $1",
+    )
+    .bind(id)
+    .bind(version)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     discard(ctx, tx, id).await
 }
 
@@ -171,8 +246,8 @@ async fn append(
     let media_type = kept_media_type(tx, file.uuid(), meta.media_type.as_deref()).await?;
     sqlx::query(
         "INSERT INTO m_files.note_versions
-         (household_id,id,file_id,owner_account,content_version,saved_at,saved_by,size,media_type,blob_hash)
-         SELECT household_id,$2,id,$3,content_version,coalesce(content_modified_at,modified_at),
+         (household_id,id,file_id,space_id,owner_account,content_version,saved_at,saved_by,size,media_type,blob_hash)
+         SELECT household_id,$2,id,space_id,$3,content_version,coalesce(content_modified_at,modified_at),
            content_modified_by,$4,coalesce(media_type,pending_media_type,$5),blob_hash
          FROM m_files.nodes WHERE id = $1",
     )
@@ -243,19 +318,7 @@ pub(crate) async fn follow_rename(
         GlobalId::from_parts("files", "file", replaced).map_err(|e| Problem::internal(&e))?;
     let home = home_account(tx, replaced).await?;
     append(ctx, tx, principal, &file, &hash, home).await?;
-    // The one save from before the update keeps its blob owner, the replaced file's.
-    sqlx::query(
-        "WITH older AS (DELETE FROM m_files.previous_versions WHERE file_id = $1 RETURNING *)
-         INSERT INTO m_files.note_versions
-           (household_id,id,file_id,owner_account,content_version,replaced_at,size,media_type,blob_hash)
-         SELECT household_id,file_id,$2,account_id,content_version,replaced_at,size,media_type,blob_hash
-         FROM older",
-    )
-    .bind(replaced)
-    .bind(incoming)
-    .execute(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
+    adopt(ctx, tx, principal, replaced).await?;
     sqlx::query("UPDATE m_files.note_versions SET file_id = $2 WHERE file_id = $1")
         .bind(replaced)
         .bind(incoming)

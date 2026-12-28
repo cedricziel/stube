@@ -25,3 +25,7 @@
 ## 6. Review findings: who pays
 
 - [x] 6.1 Start with `keep_charges_the_actor_and_grants_no_claim` and `an_editor_fills_only_their_own_storage`. Charge the writer for what they displace, without a claim.
+
+## 7. Review findings: who sees a version
+
+- [x] 7.1 Start with `a_version_stays_with_the_shared_folder_it_was_saved_in`, `hidden_versions_leave_no_trace_on_a_renamed_note` and `versions_are_shut_to_links_leavers_and_lost_access`. Record the space of each version and decide visibility in one place.

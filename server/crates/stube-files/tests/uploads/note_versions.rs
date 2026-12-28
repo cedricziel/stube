@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "note_versions_access.rs"]
+mod access;
+
 impl World {
     /// The test root is someone's Home until it is made a shared space.
     pub(super) async fn shared() -> Self {
@@ -204,7 +207,7 @@ async fn note_versions_survive_moves_and_go_with_the_file() {
         .expect(
             Method::PATCH,
             &node,
-            Some(serde_json::json!({"parent":format!("stube:files:folder:{shared}"),"name":"plan.txt"})),
+            Some(serde_json::json!({"name":"plan.txt"})),
         )
         .await;
     assert_eq!(world.versions(id).await, [world.hash(b"private").await]);
@@ -214,6 +217,13 @@ async fn note_versions_survive_moves_and_go_with_the_file() {
         StatusCode::OK
     );
     let all = [world.hash(b"private").await, world.hash(b"second").await];
+    assert_eq!(world.versions(id).await, all);
+    // Where nothing was saved yet, it is no note any more.
+    world.move_into(id, shared).await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"fourth").await,
+        StatusCode::OK
+    );
     assert_eq!(world.versions(id).await, all);
 
     world.expect(Method::DELETE, &node, None).await;
@@ -259,8 +269,8 @@ async fn a_full_quota_refuses_the_note_save() {
     assert_eq!(stored_version_and_refs(&world, id).await, (2, 1));
 }
 
-/// The one save a note had before the update stays where it was, through later saves,
-/// a move out of Home and the owner leaving.
+/// The one save a note had before the update stays where it was through later saves,
+/// and becomes one of its versions when it leaves Home.
 #[tokio::test]
 async fn a_note_keeps_the_save_it_had_before_the_update() {
     let mut world = World::shared().await;
@@ -299,7 +309,10 @@ async fn a_note_keeps_the_save_it_had_before_the_update() {
             Some(serde_json::json!({"parent":format!("stube:files:folder:{shared}")})),
         )
         .await;
-    assert_eq!(world.retained().await, before);
+    assert_eq!(world.retained().await.len(), 0);
+    assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
+    let kept = world.versions(id).await;
+    assert_eq!(kept.len(), 2);
 
     let h = world.alice.household_id().unwrap();
     let mut tx = world.db.db().instance_tx().await.unwrap();
@@ -316,8 +329,7 @@ async fn a_note_keeps_the_save_it_had_before_the_update() {
     )
     .await
     .unwrap();
-    assert_eq!(world.retained().await, before);
-    assert_eq!(world.versions(id).await.len(), 1);
+    assert_eq!(world.versions(id).await, kept);
 }
 
 impl World {
@@ -527,8 +539,11 @@ async fn home_versions_stay_private_in_a_shared_folder() {
     assert_eq!(world.shown(&world.bob, id).await, [2]);
     assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
 
+    // The shared folder's version stays with it; the owner's own follow the owner.
     world.expect(Method::PATCH, &node, to(home)).await;
     world.assert_denied(&world.bob, id, 2).await;
+    assert_eq!(world.shown(&world.alice, id).await, [1]);
+    world.expect(Method::PATCH, &node, to(shared)).await;
     assert_eq!(world.shown(&world.alice, id).await, [2, 1]);
 }
 

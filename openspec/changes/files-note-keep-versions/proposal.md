@@ -15,6 +15,8 @@ save, only in a Home. A second save drops the first text for good.
   versions. In a Home only the owner can, as today.
 - Versions saved while a note was in someone's Home stay readable only by that
   owner wherever the note goes.
+- Versions saved in a shared folder are shown only while the note is in that
+  shared folder.
 - Versions use storage. A save that does not fit is refused.
 - `GET /files/{id}/versions` lists every version in pages and keeps the old
   `previous` field. MCP `files_versions` matches it.

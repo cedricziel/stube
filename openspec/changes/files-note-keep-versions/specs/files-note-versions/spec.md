@@ -9,7 +9,8 @@ Let a household member see and restore every earlier save of a Markdown note.
 Files SHALL keep every distinct content displaced from a managed `.md` or
 `.markdown` file, through every writer, from the first overwrite after the
 update, with no count or age limit. A file that has such versions SHALL keep
-keeping them under any later name. Identical bytes SHALL add no version.
+keeping them under any later name while it is in the space they were saved in.
+Identical bytes SHALL add no version.
 
 #### Scenario: Thirty saves
 
@@ -33,7 +34,7 @@ keeping them under any later name. Identical bytes SHALL add no version.
 
 #### Scenario: A note renamed to another type
 
-- **WHEN** a note with versions is renamed to `name.txt` and saved again
+- **WHEN** a note with versions is renamed to `name.txt` in its space and saved again
 - **THEN** its versions stay listed and restorable, and the displaced text joins them
 
 #### Scenario: Saving by moving a file over the note
@@ -49,24 +50,56 @@ keeping them under any later name. Identical bytes SHALL add no version.
 ### Requirement: Show versions only to those who may see them
 
 Listing and restoring SHALL require live view and edit on the note. In a shared
-space every such member SHALL see its versions. In a Home only the owner SHALL.
-A version displaced while the note was in a Home SHALL be readable only by that
-owner afterwards, and SHALL NOT be shown or counted to anybody else.
+space every such member SHALL see the versions saved there, also one who was
+given edit access later. In a Home only the owner SHALL.
 
 #### Scenario: Shared folder
 
 - **WHEN** one editor overwrites another editor's text in a shared folder
 - **THEN** both can list and restore it
 
+#### Scenario: Edit access given later
+
+- **WHEN** somebody is given edit access to a shared note that has versions
+- **THEN** they can list and restore the versions saved in that shared folder
+
 #### Scenario: Denied
 
-- **WHEN** a viewer, a link visitor, a non-member or another household asks over REST or MCP
-- **THEN** the answer is 404 `urn:stube:problem:not-found` with no version information and nothing changes
+- **WHEN** a viewer, a link visitor, a guest without a share, a former member, someone whose share was removed or another household asks over REST or MCP
+- **THEN** they get an error with no version information and nothing changes
+
+### Requirement: Keep a version tied to the space it was saved in
+
+A version saved in a shared folder SHALL NOT be shown, listed, counted or
+restorable while the note is anywhere else, and SHALL be shown again when the
+note returns. A version displaced while the note was in a Home SHALL be readable
+only by that owner, wherever the note is. A file whose versions are all hidden
+from a caller SHALL answer that caller like a file without versions.
+
+#### Scenario: Moved to another shared folder
+
+- **WHEN** a note with versions is moved to another shared folder
+- **THEN** nobody sees or can restore the earlier versions there, and they are shown again after the note is moved back
+
+#### Scenario: Moved within one shared folder
+
+- **WHEN** a note is moved between folders of the same shared folder
+- **THEN** its versions are listed as before
+
+#### Scenario: Moved into a Home
+
+- **WHEN** a shared note with versions is moved into somebody's Home
+- **THEN** the owner of that Home does not see the versions saved in the shared folder
 
 #### Scenario: A Home note moved to a shared folder
 
 - **WHEN** an owner moves a note with versions from their Home to a shared folder
 - **THEN** other editors see none of the earlier versions, and the owner still sees them
+
+#### Scenario: A renamed note whose versions are hidden
+
+- **WHEN** a note with Home versions is moved to a shared folder, renamed to `name.txt` and listed by another editor
+- **THEN** the answer is the one any `.txt` file gives, and a later save keeps no version of it
 
 #### Scenario: Copy and move back
 

@@ -1,7 +1,7 @@
 //! Earlier saves of a file: every one of a Markdown note, one of any other file in
-//! a Home. A save displaced from a Home stays readable by that owner alone; any
-//! other save of a note is for whoever may edit it, or only the owner while the
-//! note is in a Home.
+//! a Home. Who is shown which is one rule, `shown!`: a save displaced from a Home
+//! is that owner's alone, and one made in a shared space is for whoever may edit
+//! the file while it is there.
 use crate::tree::Chain;
 use axum::{
     Extension, Json,
@@ -35,17 +35,17 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-/// The saves shown to `$2` of file `$1`, whose Home owner is `$3` (NULL outside a
-/// Home). A note's single save from before the update stays in `previous_versions`.
+/// The saves of file `$1` shown to account `$2` while the file is in space `$3`.
+/// A note's single save from before the update stays in `previous_versions`.
 macro_rules! shown {
     () => {
-        "(SELECT id, file_id, owner_account, content_version, saved_at, saved_by, replaced_at, \
-            size, media_type, blob_hash FROM m_files.note_versions \
+        "(SELECT id, file_id, space_id, owner_account, content_version, saved_at, saved_by, \
+            replaced_at, size, media_type, blob_hash FROM m_files.note_versions \
           UNION ALL \
-          SELECT file_id, file_id, account_id, content_version, NULL::timestamptz, NULL::uuid, \
-            replaced_at, size, media_type, blob_hash FROM m_files.previous_versions) v \
+          SELECT file_id, file_id, NULL::uuid, account_id, content_version, NULL::timestamptz, \
+            NULL::uuid, replaced_at, size, media_type, blob_hash FROM m_files.previous_versions) v \
          WHERE v.file_id = $1 AND (v.owner_account = $2 \
-           OR (v.owner_account IS NULL AND ($3::uuid IS NULL OR $3 = $2)))"
+           OR (v.owner_account IS NULL AND v.space_id = $3))"
     };
 }
 
@@ -86,8 +86,8 @@ fn missing() -> Problem {
 struct Access {
     content_version: i64,
     account: Uuid,
-    /// The owner of the Home the file is in.
-    home: Option<Uuid>,
+    space: Uuid,
+    /// The file is a note, or shows versions saved where it is now.
     keeps_all: bool,
 }
 
@@ -98,18 +98,21 @@ async fn authorize(
     id: Uuid,
 ) -> Result<Access, Problem> {
     let account = crate::spaces::home_owner(p).ok_or_else(missing)?;
-    let (content_version, home): (i64, Option<Uuid>) = sqlx::query_as(
-        "SELECT n.content_version, s.account_id FROM m_files.nodes n JOIN m_files.spaces s
+    let (content_version, space, home, markdown): (i64, Uuid, Option<Uuid>, bool) =
+        sqlx::query_as(concat!(
+            "SELECT n.content_version, n.space_id, s.account_id, ",
+            crate::history::markdown!(),
+            " FROM m_files.nodes n JOIN m_files.spaces s
            ON s.id = n.space_id AND s.household_id = n.household_id
          WHERE n.id = $1 AND n.kind = 'file' AND n.origin = 'managed' AND NOT n.purging
            AND n.guarded_version IS DISTINCT FROM 0
          FOR UPDATE OF n FOR SHARE OF s",
-    )
-    .bind(id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?
-    .ok_or_else(missing)?;
+        ))
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?
+        .ok_or_else(missing)?;
     let file = ObjectRef::new("files/file", id);
     let authz = ctx.authz()?;
     if !crate::history::member(ctx, tx, account).await?
@@ -121,26 +124,28 @@ async fn authorize(
     {
         return Err(missing());
     }
-    let keeps_all = crate::history::keeps_all(tx, id).await?;
+    // Whether the caller is shown anything, and anything saved where the file is.
+    let (any, here): (bool, bool) = sqlx::query_as(concat!(
+        "SELECT count(*) > 0, coalesce(bool_or(v.space_id = $3), false) FROM ",
+        shown!()
+    ))
+    .bind(id)
+    .bind(account)
+    .bind(space)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let keeps_all = markdown || here;
     let owns = home == Some(account) && authz.check(tx, p, "own", &file).await?;
     // Somebody else's Home note shows nothing but the saves made in your own.
-    let allowed = owns
-        || (keeps_all
-            && (home.is_none_or(|home| home == account)
-                || sqlx::query_scalar(concat!("SELECT EXISTS (SELECT 1 FROM ", shown!(), ")"))
-                    .bind(id)
-                    .bind(account)
-                    .bind(home)
-                    .fetch_one(tx.conn())
-                    .await
-                    .map_err(|e| Problem::internal(&e))?));
+    let allowed = owns || any || (keeps_all && home.is_none_or(|home| home == account));
     if !allowed {
         return Err(missing());
     }
     Ok(Access {
         content_version,
         account,
-        home,
+        space,
         keeps_all,
     })
 }
@@ -168,7 +173,7 @@ async fn saves(
     ))
     .bind(id)
     .bind(access.account)
-    .bind(access.home)
+    .bind(access.space)
     .bind(before)
     .bind(limit)
     .fetch_all(tx.conn())
@@ -438,7 +443,7 @@ async fn swap(
         ))
         .bind(id)
         .bind(access.account)
-        .bind(access.home)
+        .bind(access.space)
         .bind(selection.version)
         .fetch_optional(tx.conn())
         .await

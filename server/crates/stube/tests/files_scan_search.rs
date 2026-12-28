@@ -183,6 +183,80 @@ async fn a_new_version_replaces_the_words() {
     f.stop().await;
 }
 
+/// A note keeps every save, so the scan stays readable as an earlier version. Its words
+/// belong to the bytes the file holds now, and go with them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_words_of_a_kept_version_are_found_by_nobody() {
+    let f = fixture().await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let root = root_of(&f, &owner);
+    let sharee = f.new_member().await;
+    let id = upload_pdf(&f, &owner, &root, "Brief.md");
+    store_scan(&f, f.home, id, SENTENCE).await;
+    share(&f, f.account, id, sharee, true).await;
+    wait_for_hit(&f, &member_token(&f, sharee), "Zaunpfosten", id).await;
+
+    let content = format!("/api/files/v1/files/{id}/content");
+    let current = f.rest(&owner, "GET", &content, None);
+    let blob = upload_blob(&f, &owner, "%PDF-1.4\n% another letter\n");
+    let replaced = f.rest_with_headers(
+        &owner,
+        "PUT",
+        &content,
+        &[
+            ("Content-Type", "application/json".to_owned()),
+            ("If-Match", current.headers["etag"].clone()),
+        ],
+        Some(&json!({"blob": blob}).to_string()),
+    );
+    assert_eq!(replaced.status, 200, "{}", replaced.text);
+    let mut db = admin(&f).await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while find(&f, &owner, "Zaunpfosten") != none() {
+        assert!(tokio::time::Instant::now() < deadline, "the old words stay");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    run_scan_job(&f, f.home).await;
+    jobs_done(&mut db).await;
+
+    for token in [&owner, &member_token(&f, sharee)] {
+        assert_eq!(find(&f, token, "Zaunpfosten"), none());
+    }
+    let versions = f.rest(
+        &owner,
+        "GET",
+        &format!("/api/files/v1/files/{id}/versions"),
+        None,
+    );
+    assert_eq!(versions.body["items"].as_array().unwrap().len(), 1);
+    let held = "SELECT (SELECT count(*) FROM m_files.scan_text), \
+                (SELECT count(*) FROM m_files.note_versions), \
+                (SELECT count(*) FROM core.blob_refs WHERE owner_module = 'files')";
+    let rows: (i64, i64, i64) = sqlx::query_as(held).fetch_one(&mut db).await.unwrap();
+    assert_eq!(rows, (0, 1, 2), "the version stays without its words");
+
+    store_scan(&f, f.home, id, SENTENCE).await;
+    for path in ["nodes", "trash"] {
+        let gone = f.rest(
+            &owner,
+            "DELETE",
+            &format!("/api/files/v1/{path}/{id}"),
+            None,
+        );
+        assert_eq!(gone.status, 204, "{path} {}", gone.text);
+    }
+    run_scan_job(&f, f.home).await;
+    jobs_done(&mut db).await;
+
+    let rows: (i64, i64, i64) = sqlx::query_as(held).fetch_one(&mut db).await.unwrap();
+    assert_eq!(
+        rows,
+        (0, 0, 0),
+        "deletion takes the words and every version"
+    );
+    f.stop().await;
+}
+
 /// Sets the household's `read_scans` through the settings route.
 fn switch(f: &Fixture, token: &str, on: bool) {
     let reply = f.rest(

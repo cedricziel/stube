@@ -1,11 +1,13 @@
 -- Every displaced save of a Markdown note. Each row's blob is referenced by the
 -- object files/history/<id>; owner_account is the Home owner it was displaced
--- from, or NULL in a shared space. Rollback: stop writes, restore the backup taken
--- before the upgrade and run the previous binary.
+-- from, or NULL in a shared space. space_id is the space it was saved in: a
+-- shared space's version is shown only while the note is there. Rollback: stop
+-- writes, restore the backup taken before the upgrade and run the previous binary.
 CREATE TABLE note_versions (
   household_id uuid NOT NULL,
   id uuid NOT NULL,
   file_id uuid NOT NULL,
+  space_id uuid NOT NULL,
   owner_account uuid,
   content_version bigint NOT NULL,
   saved_at timestamptz,
