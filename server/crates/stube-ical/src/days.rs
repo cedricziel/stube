@@ -1,17 +1,20 @@
 //! On which days an event happens (RFC 5545, section 3.8.5), with bounded work.
 use crate::{
-    guard,
+    Budget,
+    guard::{self, Steps},
     zones::{Zone, rewrite_own_zones},
 };
 use calcard_next::{
-    common::timezone::Tz,
+    common::{PartialDateTime, timezone::Tz},
     icalendar::{
-        ICalendar, ICalendarComponent, ICalendarProperty, ICalendarValue,
+        ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarParameter,
+        ICalendarParameterName, ICalendarProperty, ICalendarValue,
         dates::{CalendarErrorType, CalendarEvent, TimeOrDelta},
     },
 };
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use std::{
+    collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
     str::FromStr as _,
 };
@@ -123,20 +126,27 @@ pub struct Occurrence {
 }
 
 /// The days of one stored event that fall into the window, in order. `None` when the
-/// event cannot be read.
+/// event cannot be read, or not before the budget's time is over.
 #[must_use]
-pub fn occurrences(source: &str, window: &Window) -> Option<Vec<Occurrence>> {
+pub fn occurrences(source: &str, window: &Window, budget: &Budget) -> Option<Vec<Occurrence>> {
     // A panic inside the library must cost one event, not the answer.
-    catch_unwind(AssertUnwindSafe(|| expand(source, window)))
+    catch_unwind(AssertUnwindSafe(|| expand(source, window, budget)))
         .ok()
         .flatten()
 }
 
-fn expand(source: &str, window: &Window) -> Option<Vec<Occurrence>> {
+fn expand(source: &str, window: &Window, budget: &Budget) -> Option<Vec<Occurrence>> {
     let mut calendar = crate::read(source)?;
-    let own = rewrite_own_zones(&mut calendar, window).ok()?;
+    let left_out = name_days_by_time(&mut calendar);
+    let mut steps = Steps::new();
+    let own = match rewrite_own_zones(&mut calendar, window, &mut steps, budget) {
+        Ok(own) => own,
+        // Shown by the clocks of the question, because its own are not known.
+        Err(_) if steps.exceeded => return Days { window, own: None }.first_only(&calendar),
+        Err(_) => return None,
+    };
     let days = Days { window, own };
-    if guard::prepare(&mut calendar, window) {
+    if guard::prepare(&mut calendar, window, &mut steps) {
         return days.first_only(&calendar);
     }
     // Rewritten times are read as if they were UTC, so the bounds need room.
@@ -166,11 +176,86 @@ fn expand(source: &str, window: &Window) -> Option<Vec<Occurrence>> {
     let mut found: Vec<_> = found
         .events
         .into_iter()
+        .filter(|event| !is_left_out(&calendar, event, &left_out))
         .filter_map(|event| days.occurrence(&calendar, &event))
         .filter(|day| window.contains(day))
         .collect();
     found.sort_by_key(|day| day.at);
     Some(found)
+}
+
+/// Some programs name a day of a timed series by its date alone, which no time of the
+/// series equals. A changed day gets the time of the series. Dates that are left out are
+/// returned, because they can stand for more than one time.
+fn name_days_by_time(calendar: &mut ICalendar) -> HashSet<Date> {
+    let series = calendar.components.iter().find(|part| {
+        part.component_type == ICalendarComponentType::VEvent
+            && part.property(&ICalendarProperty::RecurrenceId).is_none()
+    });
+    let Some(series) = series.filter(|series| has_time(series)) else {
+        return HashSet::new();
+    };
+    let left_out = series
+        .entries
+        .iter()
+        .filter(|entry| entry.name == ICalendarProperty::Exdate)
+        .flat_map(|entry| &entry.values)
+        .filter_map(date_alone)
+        .collect();
+    let Some(start) = series.property(&ICalendarProperty::Dtstart).cloned() else {
+        return left_out;
+    };
+    let Some(ICalendarValue::PartialDateTime(time)) = start.values.first() else {
+        return left_out;
+    };
+    let is_zone = |param: &ICalendarParameter| param.name == ICalendarParameterName::Tzid;
+    let zone = start.params.iter().find(|param| is_zone(param));
+    for entry in calendar
+        .components
+        .iter_mut()
+        .flat_map(|part| &mut part.entries)
+        .filter(|entry| entry.name == ICalendarProperty::RecurrenceId)
+    {
+        if let Some(ICalendarValue::PartialDateTime(day)) = entry.values.first_mut()
+            && !day.has_time()
+        {
+            **day = PartialDateTime {
+                year: day.year,
+                month: day.month,
+                day: day.day,
+                ..(**time).clone()
+            };
+            entry.params.retain(|param| !is_zone(param));
+            entry.params.extend(zone.cloned());
+        }
+    }
+    left_out
+}
+
+fn date_alone(value: &ICalendarValue) -> Option<Date> {
+    match value {
+        ICalendarValue::PartialDateTime(at) if !at.has_time() => {
+            Some(at.to_date_time()?.date_time.date())
+        }
+        _ => None,
+    }
+}
+
+/// A day that was changed stays, as the library decides for one that is left out by time.
+fn is_left_out(calendar: &ICalendar, event: &Found, dates: &HashSet<Date>) -> bool {
+    let Some(day) = event.recurrence_id.as_ref().map(ZonedDateTime::date) else {
+        return false;
+    };
+    dates.contains(&day)
+        && calendar
+            .components
+            .get(event.comp_id as usize)
+            .and_then(|part| part.property(&ICalendarProperty::RecurrenceId))
+            .and_then(|entry| match entry.values.first()? {
+                ICalendarValue::PartialDateTime(at) => at.to_date_time(),
+                _ => None,
+            })
+            .is_none_or(|original| original.date_time.date() != day)
 }
 
 impl Window {
@@ -250,15 +335,21 @@ impl Days<'_> {
         }
     }
 
-    /// The first day of a series whose other days are not worked out.
+    /// The first day of an event whose other days are not worked out.
     fn first_only(&self, calendar: &ICalendar) -> Option<Vec<Occurrence>> {
         let mut first = calendar.clone();
+        let mut repeats = false;
         for part in &mut first.components {
+            if part.component_type != ICalendarComponentType::VEvent {
+                continue;
+            }
             part.entries.retain(|entry| {
-                !matches!(
+                let rule = matches!(
                     entry.name,
-                    ICalendarProperty::Rrule | ICalendarProperty::Rdate | ICalendarProperty::Exdate
-                )
+                    ICalendarProperty::Rrule | ICalendarProperty::Rdate
+                );
+                repeats |= rule;
+                !rule && entry.name != ICalendarProperty::Exdate
             });
         }
         let tz = if self.own.is_some() {
@@ -267,13 +358,21 @@ impl Days<'_> {
             self.window.tz
         };
         let found = first.expand_dates(tz, MAX_DAYS).events;
+        // One invited day comes without its series.
         let first = found
             .into_iter()
-            .find(|event| event.recurrence_id.is_none())?;
+            .min_by_key(|event| (event.recurrence_id.is_some(), event.start.timestamp()))?;
         let mut first = self.occurrence(calendar, &first)?;
-        first.repeats = true;
+        first.repeats |= repeats;
         first.too_often = true;
-        Some(if first.at < self.window.to {
+        // Without its zone, the time of a single day can be a day off.
+        let from = self
+            .window
+            .from
+            .checked_sub(SignedDuration::from_hours(48))
+            .unwrap_or(Timestamp::MIN);
+        let ended = !repeats && self.window.instant(first.end).is_some_and(|end| end < from);
+        Some(if first.at < self.window.to && !ended {
             vec![first]
         } else {
             Vec::new()
@@ -281,7 +380,7 @@ impl Days<'_> {
     }
 }
 
-fn start(part: &ICalendarComponent) -> Option<(&calcard_next::common::PartialDateTime, bool)> {
+fn start(part: &ICalendarComponent) -> Option<(&PartialDateTime, bool)> {
     let entry = part.property(&ICalendarProperty::Dtstart)?;
     match entry.values.first() {
         Some(ICalendarValue::PartialDateTime(at)) => Some((at, entry.tz_id().is_some())),

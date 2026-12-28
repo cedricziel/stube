@@ -1,6 +1,10 @@
 //! Time zones that an event brings along (RFC 5545, section 3.6.5). The library knows
 //! zones by name only, and reads a time in a zone with any other name as local time.
-use crate::{days::Window, guard};
+use crate::{
+    Budget,
+    days::Window,
+    guard::{self, Steps},
+};
 use calcard_next::{
     common::{PartialDateTime, timezone::Tz},
     icalendar::{
@@ -9,7 +13,7 @@ use calcard_next::{
     },
 };
 use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::Offset};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MAX_CHANGES: usize = 5_000;
 
@@ -55,25 +59,39 @@ impl Zone {
         offset.to_datetime(at)
     }
 
-    fn read(calendar: &ICalendar, zone: &ICalendarComponent, window: &Window) -> Option<Self> {
+    fn read(
+        calendar: &ICalendar,
+        zone: &ICalendarComponent,
+        window: &Window,
+        steps: &mut Steps,
+        budget: &Budget,
+    ) -> Option<Self> {
         let mut changes = Vec::new();
         for id in &zone.component_ids {
+            if budget.is_late() {
+                return None;
+            }
             let part = calendar.components.get(*id as usize)?;
             if matches!(
                 part.component_type,
                 ICalendarComponentType::Standard | ICalendarComponentType::Daylight
             ) {
-                read_changes(part, window, &mut changes)?;
+                read_changes(part, window, steps, &mut changes)?;
+                if changes.len() > MAX_CHANGES {
+                    steps.exceeded = true;
+                    return None;
+                }
             }
         }
         changes.sort_by_key(|change| change.at);
-        (!changes.is_empty() && changes.len() <= MAX_CHANGES).then_some(Self(changes))
+        (!changes.is_empty()).then_some(Self(changes))
     }
 }
 
 fn read_changes(
     part: &ICalendarComponent,
     window: &Window,
+    steps: &mut Steps,
     changes: &mut Vec<Change>,
 ) -> Option<()> {
     let (before, after) = (
@@ -104,9 +122,9 @@ fn read_changes(
         .ok()?;
     for entry in &mut event.entries {
         if let Some(ICalendarValue::RecurrenceRule(rule)) = entry.values.first_mut() {
-            if guard::steps(rule, start.as_second(), end.as_second()) > guard::MAX_STEPS {
-                return None;
-            }
+            steps
+                .take(guard::steps(rule, start.as_second(), end.as_second()))
+                .then_some(())?;
             // The end is an instant, the changes are what a clock shows.
             if let Some(until) = rule.until.as_mut().filter(|until| until.has_zone()) {
                 let at = reading(until, window)?;
@@ -140,7 +158,16 @@ pub(crate) struct Unreadable;
 pub(crate) fn rewrite_own_zones(
     calendar: &mut ICalendar,
     window: &Window,
+    steps: &mut Steps,
+    budget: &Budget,
 ) -> Result<Option<Zone>, Unreadable> {
+    let used: HashSet<String> = calendar
+        .components
+        .iter()
+        .filter(|part| part.component_type == ICalendarComponentType::VEvent)
+        .flat_map(|part| &part.entries)
+        .filter_map(|entry| entry.tz_id().map(str::to_owned))
+        .collect();
     let mut own = HashMap::new();
     for part in calendar.timezones() {
         let Some(ICalendarValue::Text(name)) = part
@@ -149,10 +176,10 @@ pub(crate) fn rewrite_own_zones(
         else {
             continue;
         };
-        if part.timezone().is_none() && is_used(calendar, name) {
+        if part.timezone().is_none() && used.contains(name) {
             own.insert(
                 name.clone(),
-                Zone::read(calendar, part, window).ok_or(Unreadable)?,
+                Zone::read(calendar, part, window, steps, budget).ok_or(Unreadable)?,
             );
         }
     }
@@ -244,15 +271,6 @@ fn rewrite_entry(
             .retain(|param| param.name != ICalendarParameterName::Tzid);
     }
     Some(())
-}
-
-fn is_used(calendar: &ICalendar, zone: &str) -> bool {
-    calendar
-        .components
-        .iter()
-        .filter(|part| part.component_type == ICalendarComponentType::VEvent)
-        .flat_map(|part| &part.entries)
-        .any(|entry| entry.tz_id() == Some(zone))
 }
 
 fn value<'a>(

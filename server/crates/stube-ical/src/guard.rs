@@ -7,15 +7,54 @@ use calcard_next::icalendar::{
 };
 use jiff::Timestamp;
 
-/// One step takes the library about 0.2 µs. A daily event reaches this after 136 years.
-pub(crate) const MAX_STEPS: u64 = 50_000;
+/// One step takes the library up to 0.5 µs. A daily event reaches this after 136 years.
+const MAX_STEPS: u64 = 50_000;
 const MAX_RULE_PARTS: usize = 1_000;
 const DAY: i64 = 86_400;
+
+/// The steps that are left for one stored event, over all its rules and zones.
+pub(crate) struct Steps {
+    left: u64,
+    /// Whether something needed more than was left.
+    pub(crate) exceeded: bool,
+}
+
+impl Steps {
+    pub(crate) fn new() -> Self {
+        Self {
+            left: MAX_STEPS,
+            exceeded: false,
+        }
+    }
+
+    /// Whether this much was left. If not, nothing is taken.
+    pub(crate) fn take(&mut self, steps: u64) -> bool {
+        let left = self.left.checked_sub(steps);
+        self.left = left.unwrap_or(self.left);
+        self.exceeded |= left.is_none();
+        left.is_some()
+    }
+}
+
+/// A changed day is one day. The library would follow a rule that it carries, and show
+/// days that no calendar program shows.
+pub(crate) fn drop_rules_of_changed_days(calendar: &mut ICalendar) {
+    for part in &mut calendar.components {
+        if part.property(&ICalendarProperty::RecurrenceId).is_some() {
+            part.entries.retain(|entry| {
+                !matches!(
+                    entry.name,
+                    ICalendarProperty::Rrule | ICalendarProperty::Rdate
+                )
+            });
+        }
+    }
+}
 
 /// Whether an event repeats too often. A rule that does and ended before the window is
 /// removed instead. An event always happens on its own start, also when its rule would
 /// not find that day.
-pub(crate) fn prepare(calendar: &mut ICalendar, window: &Window) -> bool {
+pub(crate) fn prepare(calendar: &mut ICalendar, window: &Window, left: &mut Steps) -> bool {
     let end = window
         .to
         .as_second()
@@ -34,10 +73,10 @@ pub(crate) fn prepare(calendar: &mut ICalendar, window: &Window) -> bool {
                 return true;
             };
             let until = until(rule, window).unwrap_or(i64::MAX);
-            let steps = steps(rule, start, end.min(until));
+            let within = left.take(steps(rule, start, end.min(until)));
             let over = until < window.from.as_second() - 2 * DAY;
-            too_often |= steps > MAX_STEPS && !over;
-            steps <= MAX_STEPS || !over
+            too_often |= !within && !over;
+            within || !over
         });
         if let Some(mut start) = own_start
             && part.property(&ICalendarProperty::Rrule).is_some()

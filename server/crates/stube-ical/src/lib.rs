@@ -77,7 +77,10 @@ impl Resource {
 fn read(source: &str) -> Option<ICalendar> {
     // The library is young and its input is hostile. Nothing it holds outlives a panic.
     match catch_unwind(AssertUnwindSafe(|| Parser::new(source).entry())) {
-        Ok(Entry::ICalendar(calendar)) => Some(calendar),
+        Ok(Entry::ICalendar(mut calendar)) => {
+            guard::drop_rules_of_changed_days(&mut calendar);
+            Some(calendar)
+        }
         _ => None,
     }
 }

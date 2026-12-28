@@ -21,6 +21,10 @@ impl Budget {
     /// a smaller event after a large one must not make the answer look complete.
     pub fn take(&mut self, source: &str) -> bool {
         self.bytes = self.bytes.saturating_sub(source.len());
-        self.bytes > 0 && Instant::now() < self.end
+        self.bytes > 0 && !self.is_late()
+    }
+
+    pub(crate) fn is_late(&self) -> bool {
+        Instant::now() >= self.end
     }
 }

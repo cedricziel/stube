@@ -1,6 +1,6 @@
 use super::*;
 use jiff::Timestamp;
-use std::{fs, path::Path, time::Instant};
+use std::{fmt::Write as _, fs, path::Path, time::Instant};
 
 const SAMPLES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -24,6 +24,12 @@ fn shown(moment: Moment) -> String {
 
 fn sample(name: &str) -> String {
     fs::read_to_string(Path::new(SAMPLES).join(format!("{name}.ics"))).unwrap()
+}
+
+/// Without a limit on time.
+fn occurrences(source: &str, window: &Window) -> Option<Vec<Occurrence>> {
+    let hour = std::time::Duration::from_secs(3_600);
+    super::occurrences(source, window, &Budget::new(hour, 0))
 }
 
 /// One event with these lines besides the required ones.
@@ -306,9 +312,17 @@ fn a_zone_from_the_file_changes_its_clocks() {
         assert_eq!(own, known, "{lines}");
     }
     // Without the changes the times would be wrong, so the event counts as unreadable.
-    let broken = source("Our own zone", "DTSTART;TZID=ZONE:20270327T023000")
-        .replace("FREQ=YEARLY", "FREQ=SECONDLY");
+    let single = source("Our own zone", "DTSTART;TZID=ZONE:20270327T023000");
+    let broken = single.replace("TZOFFSETFROM", "X-TZOFFSETFROM");
     assert!(occurrences(&broken, &away).is_none());
+    let late = Budget::new(std::time::Duration::ZERO, 0);
+    assert!(super::occurrences(&single, &away, &late).is_none());
+    // One that only takes too much work is shown, near its day, so that it can be deleted.
+    let costly = single.replace("FREQ=YEARLY", "FREQ=SECONDLY");
+    let days = occurrences(&costly, &away).unwrap();
+    assert!(days.len() == 1 && days[0].too_often && !days[0].repeats);
+    let later = window("2027-05-01", "2027-06-01", "Asia/Tokyo");
+    assert_eq!(occurrences(&costly, &later).unwrap(), []);
 }
 
 #[test]
@@ -328,4 +342,141 @@ fn hostile_text_never_panics() {
             assert!(day.at < Timestamp::MAX, "{lines}");
         }
     }
+}
+
+/// A daily series with this many changed days, all moved to `start` and with these lines.
+fn changed_days(count: usize, start: &str, extra: &str) -> String {
+    let mut source = event("DTSTART:20270301T080000Z\nRRULE:FREQ=DAILY");
+    source.truncate(source.len() - "END:VCALENDAR\r\n".len());
+    let first = jiff::civil::date(2027, 3, 2);
+    for day in first.series(jiff::Span::new().days(1)).take(count) {
+        let original = day.strftime("%Y%m%d");
+        write!(
+            source,
+            "BEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID:{original}T080000Z\r\n\
+             DTSTART:{start}\r\n{extra}\r\nEND:VEVENT\r\n"
+        )
+        .unwrap();
+    }
+    source + "END:VCALENDAR\r\n"
+}
+
+/// An event in a zone that the file defines with this many parts.
+fn zone_of(parts: usize) -> String {
+    let part = "BEGIN:STANDARD\r\nDTSTART:00010101T000000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\n\
+                RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\nEND:STANDARD\r\n";
+    event("DTSTART;TZID=Own:20270301T080000").replace(
+        "BEGIN:VEVENT",
+        &format!(
+            "BEGIN:VTIMEZONE\r\nTZID:Own\r\n{}END:VTIMEZONE\r\nBEGIN:VEVENT",
+            part.repeat(parts)
+        ),
+    )
+}
+
+#[test]
+fn one_event_costs_no_more_than_one_limit() {
+    let window = spring();
+    let never = "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30";
+    let series = event(&format!(
+        "DTSTART:19700101T080000Z\n{}",
+        vec![never; 2_000].join("\n")
+    ));
+    let yearly = "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30";
+    for (name, source, too_often) in [
+        // Rules of changed days are not followed at all.
+        (
+            "changed days",
+            changed_days(2_000, "19400101T080000Z", never),
+            false,
+        ),
+        (
+            "since year 1",
+            changed_days(1_990, "00010101T080000Z", yearly),
+            false,
+        ),
+        ("one series", series, true),
+        ("one zone", zone_of(2_800), true),
+    ] {
+        assert!(Resource::parse(&source).is_some(), "{name}");
+        let began = Instant::now();
+        let days = occurrences(&source, &window).unwrap();
+        let took = began.elapsed();
+        assert!(took.as_millis() < 1_000, "{name} {took:?}");
+        // Always shown, so that a person can find and delete it.
+        assert_eq!(days.len(), 1, "{name}");
+        assert_eq!(days[0].too_often, too_often, "{name}");
+    }
+}
+
+#[test]
+fn a_changed_day_does_not_repeat() {
+    let changed = |extra: &str| {
+        event("DTSTART:20270301T080000Z\nRRULE:FREQ=DAILY;COUNT=6").replace(
+            "END:VCALENDAR",
+            &format!(
+                "BEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID:20270303T080000Z\r\n\
+                 DTSTART:20270303T100000Z\r\n{extra}END:VEVENT\r\nEND:VCALENDAR"
+            ),
+        )
+    };
+    let plain = occurrences(&changed(""), &spring()).unwrap();
+    assert_eq!(plain.len(), 6);
+    for extra in [
+        "RRULE:FREQ=DAILY;COUNT=6\r\n",
+        "RDATE:20270401T080000Z,20270402T080000Z\r\n",
+        "RRULE:FREQ=SECONDLY\r\n",
+    ] {
+        let source = changed(extra);
+        assert_eq!(occurrences(&source, &spring()).unwrap(), plain, "{extra}");
+    }
+}
+
+#[test]
+fn a_date_alone_names_the_day_of_a_timed_series() {
+    let zone = "DTSTART;TZID=America/New_York:20270301T200000";
+    for (lines, left) in [
+        // 20:00 in New York is the next day in UTC and in Berlin.
+        (
+            format!("{zone}\nRRULE:FREQ=DAILY;COUNT=4\nEXDATE;VALUE=DATE:20270302,20270303"),
+            2,
+        ),
+        (
+            format!("{zone}\nRRULE:FREQ=DAILY;COUNT=4;BYHOUR=9,20\nEXDATE;VALUE=DATE:20270302"),
+            2,
+        ),
+        (
+            format!("{zone}\nRRULE:FREQ=DAILY;COUNT=4\nEXDATE;VALUE=DATE:20270310"),
+            4,
+        ),
+    ] {
+        assert_eq!(starts(&event(&lines), &spring()).len(), left, "{lines}");
+    }
+
+    let moved = |range: &str| {
+        event(&format!("{zone}\nRRULE:FREQ=DAILY;COUNT=4")).replace(
+            "END:VCALENDAR",
+            &format!(
+                "BEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID;VALUE=DATE{range}:20270302\r\n\
+                 DTSTART;TZID=America/New_York:20270302T210000\r\nEND:VEVENT\r\nEND:VCALENDAR"
+            ),
+        )
+    };
+    let hours = |range: &str| -> Vec<_> {
+        let days = occurrences(&moved(range), &spring()).unwrap();
+        days.iter()
+            .map(|day| (shown(day.start), day.changed, day.recurrence_id.clone()))
+            .collect()
+    };
+    let one = hours("");
+    assert_eq!(one.len(), 4, "{one:?}");
+    let changed = (
+        "2027-03-03T02:00:00Z".into(),
+        true,
+        Some("2027-03-03T01:00:00Z".into()),
+    );
+    assert_eq!(one[1], changed);
+    assert_eq!(one[2].0, "2027-03-04T01:00:00Z");
+    let later = hours(";RANGE=THISANDFUTURE");
+    assert_eq!((later.len(), &*later[2].0), (4, "2027-03-04T02:00:00Z"));
 }

@@ -190,6 +190,12 @@ word. `stube-ical` works out the changes of such a zone itself, through the same
 and gives the library times it reads right. A zone that cannot be read makes the event
 unreadable. "This and all later days" works.
 
+A changed day is one day. A rule or added days that it carries are stored, and not
+followed: the library would, and show days that no calendar program shows. Some programs
+name a left-out or changed day of a timed series by its date alone. It then stands for
+that date by the clocks of the series: a left-out date removes all its times, and a
+changed day takes the time of the series.
+
 Each day of a series has the same exact length (RFC 5545, section 3.8.5.3), also in
 the night when the clocks change. The independent reader keeps the time on the clock
 instead, which gives another end on two of the sample days. The start of an event always
@@ -204,13 +210,17 @@ are a test that a replacement must pass. `chrono` leaves `stube-ical`.
 ### 8. Bounded work for each request
 
 - Before expanding, estimate the steps from the start of the series to the end of the
-  range. Above 50,000, with more than 1,000 parts in one rule, or with more than 2,000
+  range. Above 50,000 for one event, summed over all its rules and the parts of the time
+  zones it defines, with more than 1,000 parts in one rule, or with more than 2,000
   days in one range, the event is not expanded. That covers a daily event for 136 years.
   The event is still stored, synced and exported, and it is answered once, with its
   real first day and `too_often`. The screen shows it on the first day it has in view,
   with "Repeats too often to show". It is left out of a range after its end.
+  When its own time zone alone takes too much work, that first day is read by the clocks
+  of the request. So a person can always find such an event and delete it.
 - A range is at most 400 days. Parsing and expanding run off the request threads
-  and stop between resources after 2 seconds or 64 MiB of text.
+  and stop between resources, and between the parts of a time zone, after 2 seconds or
+  64 MiB of text.
 - When a bound is hit the answer carries `incomplete: true` with the days found, and
   the screen says so. An event is never missing in silence.
 - 20,000 events for each calendar. One import file has at most 32 MiB and 50,000
