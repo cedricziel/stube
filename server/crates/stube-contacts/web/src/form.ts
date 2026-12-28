@@ -53,9 +53,11 @@ export interface Draft {
   month: string;
   year: string;
   notes: string;
+  /** The address of a newly chosen picture, or empty when the saved one goes away. */
+  photo: string | undefined;
 }
 type List = "phones" | "emails" | "addresses";
-type Text = Exclude<keyof Draft, List | "day" | "month" | "year">;
+type Text = Exclude<keyof Draft, List | "day" | "month" | "year" | "photo">;
 
 const texts: Record<Text, string> = {
   first_name: "First name",
@@ -142,6 +144,7 @@ export const emptyDraft = (
   month: "",
   year: "",
   notes: "",
+  photo: undefined,
 });
 
 export function draftOf(
@@ -175,6 +178,7 @@ export function draftOf(
     month: month && String(Number(month)),
     year: year === "-" ? "" : year,
     notes: contact.notes ?? "",
+    photo: undefined,
   };
 }
 
@@ -228,6 +232,9 @@ export function changesOf(before: Draft, draft: Draft) {
     .addresses(draft)
     .map((row) => sent(row, before.addresses, parts));
   if (differs(rows, before.addresses)) body["addresses"] = rows;
+  if (draft.photo !== undefined)
+    // Only the base64 text of the address.
+    body["photo"] = draft.photo.slice(draft.photo.indexOf(",") + 1);
   return body;
 }
 
@@ -288,7 +295,7 @@ export function refusalOf({ errors }: ProblemError, draft: Draft) {
       ? filled[field as List](draft)
       : undefined;
     const row = index === undefined ? undefined : list?.[Number(index)];
-    const known = field === "birthday" || isText(field);
+    const known = ["birthday", "photo"].includes(field) || isText(field);
     // What is wrong with a whole address is shown at its first part.
     const shown = field === "addresses" && part === "value" ? "street" : part;
     if (row && ["value", "label", ...parts].includes(shown))
@@ -335,5 +342,7 @@ export function inWords(
       "Birthday",
       dayInWords(birthdayOf(draft) ?? "", locale) || none,
     ]);
+  if (draft.photo !== undefined)
+    words.push(["Photo", draft.photo ? "A new picture" : none]);
   return words;
 }

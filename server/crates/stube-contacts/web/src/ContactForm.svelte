@@ -2,7 +2,16 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Dialog, Select, TextField } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { base, path, read, request, signedOut, type Card } from "./api.ts";
+  import {
+    base,
+    path,
+    photoOf,
+    read,
+    request,
+    signedOut,
+    type Card,
+  } from "./api.ts";
+  import Avatar from "./Avatar.svelte";
   import {
     at,
     birthdayOf,
@@ -20,6 +29,7 @@
     type Result,
   } from "./form.ts";
   import Label from "./Label.svelte";
+  import { scaled } from "./photo.ts";
   import Rows from "./Rows.svelte";
   import { phoneLabels, placeLabels } from "./words.ts";
 
@@ -86,6 +96,13 @@
   const kept = $derived(card?.contact.unreadable ?? []);
   /** The parts of a name that most people do not have. */
   let moreNames = $state(false);
+  let picker = $state<HTMLInputElement>();
+  /** A chosen picture is being made smaller. */
+  let scaling = $state(false);
+  const photo = $derived(
+    draft.photo ??
+      (card && photoOf(ctx, { ...card, has_photo: card.contact.has_photo })),
+  );
   const allNames = $derived(
     moreNames ||
       [before.prefix, before.middle_name, before.suffix, before.name].some(
@@ -149,10 +166,13 @@
     });
   }
 
+  const firstField = () =>
+    form?.querySelector<HTMLElement>("input:not([type=file])");
+
   onMount(() => {
     // A contact is read first. The keyboard of a phone would cover it.
     if (card) heading?.focus();
-    else form?.querySelector("input")?.focus();
+    else firstField()?.focus();
     const offs = [
       ctx.window.onBeforeClose(mayLeave),
       // On a phone, and in Hub, Back goes to the route before the form.
@@ -177,6 +197,31 @@
       leaving?.(false);
     };
   });
+
+  async function choose() {
+    const file = picker?.files?.[0];
+    if (!file) return;
+    const { photo: _, ...others } = problems;
+    problems = others;
+    scaling = true;
+    try {
+      draft.photo = await scaled(file);
+    } catch {
+      problems = {
+        ...others,
+        photo: "This file cannot be shown as a picture. Choose another one.",
+      };
+    } finally {
+      scaling = false;
+      // The same file can be chosen again.
+      if (picker) picker.value = "";
+    }
+  }
+  async function removePhoto() {
+    draft.photo = card?.contact.has_photo ? "" : undefined;
+    await tick();
+    form?.querySelector<HTMLElement>(".photo button")?.focus();
+  }
 
   /** Leads to what is wrong, and otherwise to the message at the end. */
   async function showProblem() {
@@ -212,16 +257,19 @@
   async function reload() {
     if (!card) return;
     const typed = words();
+    const { photo } = draft;
     card = await read(ctx, card.href);
     before = draftNow();
     draft = structuredClone(before);
+    // Nobody can type a picture again from its description.
+    if (photo) draft.photo = photo;
     problems = {};
     newer = { typed };
     void focusAlert();
   }
 
   async function save() {
-    if (sending) return;
+    if (sending || scaling) return;
     failed = false;
     refused = undefined;
     out = false;
@@ -300,7 +348,8 @@
         refused =
           "The household address book is full. Delete a contact before you add another one.";
       else if (status === 413)
-        refused = "This contact is too large. Shorten the notes.";
+        refused =
+          "This contact is too large. Shorten the notes or remove the photo.";
       else if (found.others.length || !problem.errors.length)
         refused = `${problem.title}. ${found.others.join(" ") || (problem.detail ?? "Nothing was saved.")}`;
       void showProblem();
@@ -380,6 +429,38 @@
       </div>
     {/if}
     <fieldset disabled={locked}>
+      <section class="photo" aria-label="Photo">
+        <Avatar name={card?.contact.name ?? ""} {photo} large />
+        <div class="choice">
+          <input
+            bind:this={picker}
+            type="file"
+            accept="image/*"
+            aria-label="Photo file"
+            hidden
+            onchange={choose}
+          />
+          <Button
+            disabled={locked}
+            loading={scaling}
+            onclick={() => picker?.click()}
+          >
+            {photo ? "Change photo" : "Choose photo"}
+          </Button>
+          {#if photo}
+            <Button
+              variant="quiet"
+              disabled={locked || scaling}
+              onclick={removePhoto}
+            >
+              Remove photo
+            </Button>
+          {/if}
+          {#if problems["photo"]}
+            <p class="failed" role="alert">{problems["photo"]}</p>
+          {/if}
+        </div>
+      </section>
       <section aria-label="Name">
         <h3>Name</h3>
         <div class="pair">
@@ -432,7 +513,7 @@
               onclick={async () => {
                 moreNames = true;
                 await tick();
-                form?.querySelector("input")?.focus();
+                firstField()?.focus();
               }}
             >
               More name fields
@@ -604,7 +685,7 @@
   </div>
   <div class="actions">
     {#if !gone}
-      <Button type="submit" variant="primary" loading={sending}>
+      <Button type="submit" variant="primary" loading={sending || scaling}>
         {unconfirmed && !sending ? "Try again" : "Save"}
       </Button>
     {/if}
@@ -692,6 +773,19 @@
     display: grid;
     gap: var(--space-3);
     min-inline-size: 0;
+  }
+  .photo {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
+  }
+  .choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .choice p {
+    flex-basis: 100%;
   }
   .pair {
     display: grid;
