@@ -208,12 +208,17 @@ The Admin invitation form SHALL offer an optional email address, confirm `email:
 
 ### Requirement: Settings shows the member's storage use
 
-Settings SHALL show the caller's used and reserved bytes against their account quota, or "No limit", from `GET /api/v1/storage/usage`, and household totals only when the response contains them.
+Settings SHALL show the caller's used and reserved bytes against their account quota, or "No limit set for your account", from `GET /api/v1/storage/usage`, and household totals only when the response contains them.
 
 #### Scenario: Usage with a quota
 
 - **WHEN** a member with a 50 GB quota and 12 GB used opens Settings → Storage
 - **THEN** a meter shows 12 GB of 50 GB used
+
+#### Scenario: Usage without an account quota
+
+- **WHEN** a member without an account quota opens Settings → Storage
+- **THEN** the section says no limit is set for their account and does not promise that uploads fit
 
 #### Scenario: Member without manage permission
 
