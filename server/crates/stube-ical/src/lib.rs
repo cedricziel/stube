@@ -38,6 +38,8 @@ mod day_tests;
 #[cfg(test)]
 mod edit_tests;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod tests;
 
 /// Maximum size of one calendar resource, before unfolding.

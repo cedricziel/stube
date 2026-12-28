@@ -263,7 +263,9 @@ another app stored it, including reminders.
   says how many there are and asks first. A new title, place, note or end keeps them.
 - **A repeat that the form cannot show**, such as the first Friday of a month, is named
   **By its own rule, as before** and stays. Moving such an event to another date needs a
-  new repeat.
+  new repeat. So does a new time, if the rule itself names times.
+- **The last date of a repeat** stays when you move a weekly event to another weekday. If
+  the new weekday comes after it, choose a later date under **Stops**.
 - **Someone else was faster:** nothing is saved. The form shows the newer version and
   lists what you had entered, so that you can enter it again. The list stays until you
   save. If the event is gone, the page shows what you had entered before it closes.

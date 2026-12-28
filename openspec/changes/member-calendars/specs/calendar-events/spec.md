@@ -188,6 +188,13 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 
 - **WHEN** a member moves an event with a `custom` repeat to another date without choosing a new repeat
 - **THEN** the answer is 400 `urn:stube:problem:validation` at `/repeat`, and the event stays
+- **AND** a new time or time zone on the same date keeps every date of the event, the last one included
+- **AND** when the rule itself names times of the day, or repeats more often than daily, a new time gets the same 400
+
+#### Scenario: A last date after the weekday moved
+
+- **WHEN** a weekly event ends on a Tuesday by its `until`, and a member moves it from Tuesdays to Thursdays without naming a repeat
+- **THEN** `until` stays the date that the member sees in the form, so the event no longer happens in the week of that Tuesday
 
 #### Scenario: One day that stands for all later ones
 
