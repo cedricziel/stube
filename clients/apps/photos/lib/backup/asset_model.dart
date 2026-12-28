@@ -76,6 +76,7 @@ final class ScanSummary {
     required this.added,
     required this.changed,
     required this.unchanged,
+    this.due = const [],
   });
 
   /// Resources the ledger had not seen.
@@ -86,6 +87,9 @@ final class ScanSummary {
 
   /// Resources left exactly as they were.
   final int unchanged;
+
+  /// The resources seen that a run still has to copy and hash.
+  final List<AssetKey> due;
 }
 
 final RegExp _problemCode = RegExp(r'^[a-z0-9][a-z0-9._:-]{0,63}$');

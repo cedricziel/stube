@@ -68,14 +68,24 @@ export interface Discovery {
   readonly search?: { readonly languages?: readonly string[] };
 }
 
+/** The server's discovery document; throws when it cannot be read. */
+export async function readDiscovery(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<Discovery> {
+  const response = await api.fetch("/.well-known/stube", { signal });
+  if (!response.ok)
+    throw problem(`The server answered ${String(response.status)}`, response);
+  return (await response.json()) as Discovery;
+}
+
 /** The server's discovery document, or an empty one when it cannot be read. */
 export async function discover(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<Discovery> {
   try {
-    const response = await api.fetch("/.well-known/stube", { signal });
-    return response.ok ? ((await response.json()) as Discovery) : {};
+    return await readDiscovery(api, signal);
   } catch {
     return {};
   }

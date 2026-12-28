@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 
@@ -161,17 +162,7 @@ class PhotosBackupStatusController {
     _liveRead = _moved == before ? null : Timer(_readPause, _readLive);
   }
 
-  // Every item that is left waits for the server and the library is read: nothing is being
-  // done until a wait ends.
-  static bool _asleep(RunProgress run) =>
-      run.itemsTotal != null &&
-      run.itemsActive == 0 &&
-      run.itemsWaiting > 0 &&
-      run.itemsFound - run.itemsDone - run.itemsSkipped - run.itemsFailed ==
-          run.itemsWaiting;
-
-  static bool _waits(RunProgress run) =>
-      !run.isFinal && (run.holding != null || _asleep(run));
+  static bool _waits(RunProgress run) => run.waitsFor != null;
 
   /// Reads the ledger again. A read that ends after [dispose], after a newer read was shown, or
   /// that began before the last run ended, is dropped.
@@ -308,12 +299,22 @@ class PhotosBackupStatusController {
   }
 
   PhotosBackupStatus _live(RunProgress run, PhotosBackupStatus base) {
+    final left = run.itemsLeft;
+    // An item that was sent, edited and sent again had one turn. One the server already had is
+    // backed up as well.
+    final done = left == null
+        ? run.itemsDone
+        : min(run.itemsDone + (run.alreadyBackedUp ?? 0), run.itemsOver);
+    final total = left == null ? run.itemsTotal : left + run.itemsOver;
     final progress = PhotosBackupProgress(
-      doneItems: run.itemsDone,
-      totalItems: run.itemsTotal,
+      doneItems: done,
+      // With nothing to do the library is only looked through.
+      totalItems: total == 0 ? null : total,
       doneBytes: run.bytesDone,
       totalBytes: run.bytesTotal,
-      endedItems: run.itemsFailed + run.itemsSkipped,
+      endedItems: left == null
+          ? run.itemsFailed + run.itemsSkipped
+          : run.itemsOver - done,
       failedItems: run.itemsFailed,
     );
     final held = run.holding;
@@ -324,7 +325,7 @@ class PhotosBackupStatusController {
         hold: PhotosBackupHold.fromCode(held) ?? PhotosBackupHold.offline,
       );
     }
-    if (_asleep(run)) {
+    if (run.asleep) {
       return base.withRun(
         phase: PhotosBackupPhase.waiting,
         progress: progress,

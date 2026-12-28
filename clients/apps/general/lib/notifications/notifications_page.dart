@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'notifications_controller.dart';
-import 'notifications_source.dart';
 
 /// The bell in Hub's top bar, with how many notices are unread.
 class NotificationsBell extends StatefulWidget {
@@ -101,10 +101,21 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Notifications')),
     body: ListenableBuilder(
-      listenable: widget.controller,
+      listenable: Listenable.merge([
+        widget.controller,
+        widget.controller.unread,
+      ]),
       builder: (context, _) => _body(context, widget.controller),
     ),
   );
+
+  /// Runs [change] and says [failure] when the server did not take it.
+  Future<void> _change(Future<bool> Function() change, String failure) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await change() && messenger.mounted) {
+      showStubeToast(messenger, failure, kind: StubeToastKind.error);
+    }
+  }
 
   Widget _body(BuildContext context, NotificationsController controller) {
     final items = controller.items;
@@ -115,15 +126,32 @@ class _NotificationsPageState extends State<NotificationsPage> {
       }
       return StubeProblemView(
         problem: problem,
-        onRetry: () => unawaited(controller.load()),
+        onRetry: () => unawaited(controller.retry()),
       );
     }
     return Column(
       children: [
         if (problem != null)
-          StubeOfflineBanner(onRetry: () => unawaited(controller.load())),
+          _Stale(
+            // True whether the phone is offline or the server said no.
+            message: controller.failedOnMore
+                ? "Couldn't load more notifications."
+                : "Couldn't refresh. This list may be out of date.",
+            onRetry: () => unawaited(controller.retry()),
+          ),
+        if (controller.unread.value > 0 && items.isNotEmpty)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: () => unawaited(
+                _change(controller.markAllRead, "Couldn't mark them read."),
+              ),
+              child: const Text('Mark all read'),
+            ),
+          ),
         Expanded(
-          child: items.isEmpty
+          // Emptied by dismissing, with more still to read, is not empty.
+          child: items.isEmpty && controller.nextCursor == null
               ? const StubeEmptyState(icon: 'bell', title: 'No notifications')
               : ListView(
                   children: [
@@ -132,6 +160,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         key: ValueKey(notice.id),
                         notice: notice,
                         onTap: () => unawaited(_open(notice)),
+                        onDismiss: () => unawaited(
+                          _change(
+                            () => controller.dismiss(notice),
+                            "Couldn't dismiss the notification.",
+                          ),
+                        ),
                       ),
                     if (controller.nextCursor != null)
                       Center(
@@ -150,11 +184,43 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 }
 
+/// Why the list on screen is not all there is, with a way to try again.
+class _Stale extends StatelessWidget {
+  const _Stale({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.error(message: message),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
+    );
+  }
+}
+
 class _NoticeRow extends StatelessWidget {
-  const _NoticeRow({required this.notice, required this.onTap, super.key});
+  const _NoticeRow({
+    required this.notice,
+    required this.onTap,
+    required this.onDismiss,
+    super.key,
+  });
 
   final Notice notice;
   final VoidCallback onTap;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -179,7 +245,7 @@ class _NoticeRow extends StatelessWidget {
       ?from,
       when,
     ].join('. ');
-    return Semantics(
+    final row = Semantics(
       button: true,
       label: spoken,
       onTap: onTap,
@@ -211,6 +277,17 @@ class _NoticeRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+    // Beside the row, not in it: the row is spoken as one button.
+    return Row(
+      children: [
+        Expanded(child: row),
+        IconButton(
+          tooltip: ['Dismiss ${notice.title}', ?subject].join(', '),
+          onPressed: onDismiss,
+          icon: const Icon(Icons.close),
+        ),
+      ],
     );
   }
 }

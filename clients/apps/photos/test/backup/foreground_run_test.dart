@@ -3287,10 +3287,7 @@ void main() {
         expect(known, greaterThan(0), reason: 'discovery came first');
         for (final e in events.take(known)) {
           expect(e.phase, RunPhase.discovering);
-          expect(
-            (e.itemsTotal, e.bytesTotal, e.alreadyBackedUp),
-            (null, null, null),
-          );
+          expect((e.itemsTotal, e.bytesTotal), (null, null));
         }
         for (final e
             in events.skip(known).where((e) => e.phase != RunPhase.ended)) {
@@ -3452,6 +3449,112 @@ void main() {
         expectSane(e);
       }
     });
+
+    test(
+      'what_is_left_is_known_before_anything_is_read_and_goes_down_by_one',
+      () async {
+        library.assetList = [for (var n = 12; n >= 1; n--) photo(n)];
+        int? readWhenCounted;
+
+        await runOnce(
+          with_: watched(
+            stagedAhead: 2,
+            observer: (e) {
+              events.add(e);
+              if (e.itemsLeft != null) {
+                readWhenCounted ??= library.opened.length;
+              }
+            },
+          ),
+        );
+
+        expect(readWhenCounted, 0);
+        final known = events.where((e) => e.itemsLeft != null).toList();
+        expect((known.first.itemsLeft, known.first.itemsTotal), (12, null));
+        final left = [for (final e in known) e.itemsLeft!];
+        for (var i = 1; i < left.length; i++) {
+          expect(left[i - 1] - left[i], inInclusiveRange(0, 1));
+          expect(left[i] + known[i].itemsOver, 12, reason: 'the whole stays');
+        }
+        expect(
+          known.where((e) => e.itemsTotal == null).map((e) => e.itemsLeft),
+          contains(lessThan(12)),
+          reason: 'it counts down while the library is still being read',
+        );
+        expect((left.last, known.last.fraction), (0, 1));
+      },
+    );
+
+    test('an_item_is_no_longer_left_however_its_turn_ends', () async {
+      library.assetList = [photo(6), photo(5)];
+      await runOnce();
+      events.clear();
+      library
+        ..assetList = [
+          photo(6, modified: _t0.add(const Duration(days: 99))),
+          photo(5),
+          for (var n = 4; n >= 1; n--) photo(n),
+        ]
+        // One cannot be read, one is not on the phone, one the server refuses.
+        ..failOpen = {'p4'}
+        ..unavailable = {'p3'};
+      server
+        ..present.add(_hashOf(_bytes(1)))
+        ..failCreation(
+          'key-3',
+          413,
+          'urn:stube:problem:core:payload-too-large',
+        );
+
+      final ended = await runOnce(with_: watched());
+
+      expect((ended.alreadyBackedUp, ended.skipped, ended.uploaded), (1, 1, 1));
+      expect(
+        events.firstWhere((e) => e.itemsLeft != null).itemsLeft,
+        5,
+        reason: 'the one that did not change has no turn',
+      );
+      expect((events.last.itemsLeft, events.last.itemsOver), (0, 5));
+    });
+
+    test('a_photo_deleted_after_the_count_is_no_longer_left', () async {
+      library
+        ..assetList = [photo(3), photo(2), photo(1)]
+        ..onOpen = (_) => library.assetList = [photo(3), photo(2)];
+
+      await runOnce(with_: watched());
+
+      expect(events.last.itemsLeft, 0);
+    });
+
+    test('nothing_new_leaves_nothing_and_has_no_measure', () async {
+      library.assetList = [photo(1)];
+      await runOnce();
+      events.clear();
+
+      await runOnce(with_: watched());
+
+      expect((events.last.itemsLeft, events.last.fraction), (0, null));
+    });
+
+    test(
+      'a_busy_server_is_named_also_while_the_library_is_still_read',
+      () async {
+        library.assetList = [for (var n = 6; n >= 1; n--) photo(n)];
+        linker.answers.addAll([
+          const LinkLater(wait: Duration(seconds: 30)),
+          const LinkLater(wait: Duration(seconds: 30)),
+        ]);
+
+        await runOnce(with_: watched(stagedAhead: 2));
+
+        final waits = events.where((e) => e.waitsFor != null);
+        expect(waits, isNotEmpty);
+        expect(waits.first.itemsTotal, isNull, reason: 'not all read yet');
+        expect(waits.map((e) => e.waitsFor).toSet(), {'server-busy'});
+        expect((events.last.waitsFor, events.last.itemsLeft), (null, 0));
+      },
+    );
 
     test('a_pass_that_could_not_finish_leaves_the_totals_unknown', () async {
       library.level = LibraryAccess.denied;

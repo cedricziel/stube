@@ -2,15 +2,16 @@
 
 ## Purpose
 
-Let household members keep one shared phone number current while keeping
-personal address books outside Stube.
+Let household members keep shared contacts current. Private address books are
+specified in `member-address-books`.
 
 ## ADDED Requirements
 
-### Requirement: Discover only the household book
+### Requirement: Discover the household book
 
 Contacts SHALL expose one Household address book to active household editors
-via CardDAV discovery and SHALL never enumerate other phone accounts.
+via CardDAV discovery and SHALL never enumerate other phone accounts or another
+member's private book.
 
 #### Scenario: Public service location
 - **WHEN** GET or PROPFIND requests `/.well-known/carddav` with Contacts installed
@@ -18,10 +19,10 @@ via CardDAV discovery and SHALL never enumerate other phone accounts.
 
 #### Scenario: Two members discover the same destination
 - **WHEN** two members follow the CardDAV well-known redirect and discover their address book homes
-- **THEN** each finds the same Household collection and no personal book
+- **THEN** each finds the same Household collection and no book of the other member
 
 #### Scenario: Denied discovery and access
-- **WHEN** a guest, link or removed member requests discovery under `/dav/contacts/`, listing, card data or a mutation
+- **WHEN** a guest without a private book, a link or a removed member requests discovery under `/dav/contacts/`, listing, card data or a mutation
 - **THEN** the gateway or module denies access with HTTP 401 or 403 and no card data or change
 
 ### Requirement: Transfer only explicitly selected cards
@@ -67,7 +68,7 @@ ETags, depth-one enumeration and addressbook-multiget.
 - **THEN** HTTP 403 with no-uid-conflict preserves the original resource
 
 #### Scenario: Preserve export at capacity
-- **WHEN** a member imports a new card into a book with 2,000 cards
+- **WHEN** a member imports a new card into a book that holds its maximum number of cards
 - **THEN** HTTP 507 refuses the addition while all existing cards remain listable, editable and exportable
 
 ### Requirement: Keep cards with an inline photo
@@ -98,7 +99,7 @@ inside web and Hub without access to device contacts.
 
 #### Scenario: Another member finds an imported number
 - **WHEN** a member imports a card and another editor calls GET /api/contacts/v1/cards or contacts_list_cards
-- **THEN** both return the same contact fields without photos or notes and the member can filter by name or number inside either client
+- **THEN** both return the same summary fields without photos or notes and the member can filter by name or number inside either client
 
 #### Scenario: Access revoked
 - **WHEN** an editor becomes a guest and refreshes the list on either surface

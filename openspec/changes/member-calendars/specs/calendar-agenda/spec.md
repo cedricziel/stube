@@ -1,0 +1,56 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Discover household events
+
+Calendar SHALL list only the current household's shared event IDs in stable order. With
+`calendar`, it SHALL list the event IDs of that calendar when the caller can read it.
+
+#### Scenario: Equivalent discovery
+
+- **WHEN** a member uses GET /api/calendar/v1/events and calendar_list_events
+- **THEN** both return the same global IDs of shared events, including series created by CalDAV, and no calendar contents
+
+#### Scenario: Private events are not in the shared list
+
+- **WHEN** a member with private events lists events without naming a calendar
+- **THEN** no private event ID is returned
+
+#### Scenario: Lost access
+
+- **WHEN** a guest or member without calendar:read lists events
+- **THEN** both deny access with 403 urn:stube:problem:forbidden and return no IDs
+
+### Requirement: Shared agenda
+
+Web and Hub SHALL show one month of the caller's calendars with today marked, controls
+for the previous and next month and Today, and a list of the chosen day, in device
+local time. They SHALL name who can see an event before it is saved.
+
+#### Scenario: Look at a month
+
+- **WHEN** a member opens Calendar on web or in Hub
+- **THEN** the current month is shown with today marked and today's events listed, and the title or a number of events appears on each day that has any
+
+#### Scenario: Phone width and keyboard
+
+- **WHEN** the window is 360 pixels wide, or the member uses only a keyboard or a screen reader
+- **THEN** the month, the day list and every action work without sideways scrolling, arrow keys move between days, and each day announces its date and number of events
+
+#### Scenario: Add an event by choosing a day
+
+- **WHEN** the member chooses a day and then New event
+- **THEN** the form has that day, no repeat, and Private chosen, and says "Only you" or "Everyone in your household except guests" beside Save
+
+#### Scenario: One moved pickup
+
+- **WHEN** a member creates three weekly Berlin pickups starting March 21 2027 at 09:00 and moves March 28 to 11:00
+- **THEN** refreshing in New York shows 04:00, 05:00 and 03:00 with no duplicate
+- **AND** retrying a save with the same Idempotency-Key creates no second revision
+
+#### Scenario: Permission lost or revision changed
+
+- **WHEN** access is denied during refresh or save with 403 urn:stube:problem:forbidden
+- **THEN** the client clears all events and shows the problem
+- **AND** a stale write with 412 urn:stube:problem:precondition-failed requires refresh before replacing the newer revision

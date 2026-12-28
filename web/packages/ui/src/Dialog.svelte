@@ -14,6 +14,7 @@
     fill = false,
     placement = "center",
     variant = "plain",
+    locked = false,
   }: {
     open?: boolean;
     title: string;
@@ -39,6 +40,8 @@
      * as a search. The title stays as the accessible name only.
      */
     variant?: "plain" | "panel";
+    /** Escape does not close it, while a request runs whose answer would be lost. Bound it. */
+    locked?: boolean;
   } = $props();
 
   const id = $props.id();
@@ -84,7 +87,12 @@
   aria-describedby={description === undefined ? undefined : `${id}-description`}
   tabindex="-1"
   onclose={closed}
+  oncancel={(event) => {
+    if (locked) event.preventDefault();
+  }}
   onkeydown={(event) => {
+    // A browser may let a repeated Escape through `cancel`, but not past its key.
+    if (locked && event.key === "Escape") event.preventDefault();
     if (dialog) trapTab(dialog, event);
   }}
 >

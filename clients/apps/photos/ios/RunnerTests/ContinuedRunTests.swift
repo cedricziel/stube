@@ -181,52 +181,51 @@ struct ContinuedRunTests {
     #expect(scheduler.submitted.count == 1)
   }
 
-  @Test func progressReachesTheTaskOnceItStartsAndAfterwards() {
+  @Test func whatWasSaidBeforeTheTaskStartedIsKeptAndLaterWordsFollow() {
     let (run, scheduler, _, answers) = make()
     run.hold { answers.all.append($0) }
-    run.show(done: 3, total: 10)
+    run.show(words: "288 left", bar: 40_000)
     let task = FakeContinued()
 
     scheduler.handlers[first]?(task)
 
-    #expect(task.progress.totalUnitCount == 10)
-    #expect(task.progress.completedUnitCount == 3)
-    #expect(task.titles.last?.1 == "3 of 10")
-
-    run.show(done: 12, total: 10)
-    #expect(task.progress.completedUnitCount == 10, "never past the total")
-  }
-
-  @Test func bytesInsideAnItemMoveTheProgressWhileTheWordsCountItems() {
-    let (run, scheduler, _, answers) = make()
-    let task = started(run, scheduler, answers)
-
-    run.show(done: 3, total: 10, bytes: 1_000, bytesTotal: 100_000)
-    #expect(task.progress.totalUnitCount == 100_000)
-    #expect(task.progress.completedUnitCount == 1_000)
-    #expect(task.titles.last?.1 == "3 of 10")
-
-    // The same item, further on: the system sees movement though no item finished.
-    run.show(done: 3, total: 10, bytes: 40_000, bytesTotal: 100_000)
+    #expect(task.titles.map { $0.1 } == ["288 left"])
+    #expect(task.progress.totalUnitCount == ContinuedRun.barSteps)
     #expect(task.progress.completedUnitCount == 40_000)
-    #expect(task.titles.last?.1 == "3 of 10")
 
-    run.show(done: 10, total: 10, bytes: 150_000, bytesTotal: 100_000)
-    #expect(task.progress.completedUnitCount == 100_000, "never past the total")
+    run.show(words: "287 left", bar: 43_000)
+    #expect(task.titles.last?.1 == "287 left")
+    #expect(task.progress.completedUnitCount == 43_000)
+
+    run.show(words: "Finishing", bar: 1_000_001)
+    #expect(task.progress.completedUnitCount == ContinuedRun.barSteps, "never past the whole")
   }
 
-  @Test func withoutATotalSomethingStillMoves() {
+  @Test func untilTheItemsAreCountedTheBarStandsAtItsStart() {
     let (run, scheduler, _, answers) = make()
     let task = started(run, scheduler, answers)
+    #expect(task.titles.map { $0.1 } == [ContinuedRun.startingSubtitle])
 
-    run.show(done: 0, total: nil)
-    let before = task.progress.totalUnitCount
-    run.show(done: 7, total: nil)
+    run.show(words: "Looking through your photos", bar: nil)
 
-    #expect(before >= 1)
-    #expect(task.progress.completedUnitCount == 7)
-    #expect(task.progress.totalUnitCount > 7)
-    #expect(task.titles.last?.1 == "7 so far")
+    #expect(task.titles.last?.1 == "Looking through your photos")
+    #expect(task.progress.totalUnitCount == ContinuedRun.barSteps)
+    #expect(task.progress.completedUnitCount == 0)
+  }
+
+  @Test func aNewRunDoesNotStartWithTheWordsOfOneTheSystemRefused() {
+    let scheduler = FakeScheduler()
+    scheduler.failure = NSError(domain: "BGTaskSchedulerErrorDomain", code: 1)
+    let (run, _, _, answers) = make(scheduler)
+    run.hold { answers.all.append($0) }
+    run.show(words: "5 left", bar: 900_000)
+    scheduler.failure = nil
+
+    run.hold { answers.all.append($0) }
+    let task = FakeContinued()
+    scheduler.handlers["dev.stube.photos.continued.test2"]?(task)
+
+    #expect(task.titles.map { $0.1 } == [ContinuedRun.startingSubtitle])
   }
 
   @Test func releaseEndsAStartedTaskAsDone() {

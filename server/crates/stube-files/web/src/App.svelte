@@ -87,6 +87,7 @@
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
   import Bills from "./Bills.svelte";
+  import ReadScans from "./ReadScans.svelte";
   import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
@@ -605,6 +606,8 @@
     ctx
       .openModule(opener.module, toModulePath(opener.module, route) ?? undefined)
       .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
         console.error(error);
         ctx.toast(`${file.name} could not be opened.`, { kind: "error" });
       });
@@ -909,6 +912,7 @@
   }
   let bills = $state(false);
   let requests = $state(false);
+  let scans = $state(false);
 
   function noteAction(item: FileNode): MenuItem | null {
     if (!uploadTarget.folder || !shown.some((entry) => entry.id === item.id) ||
@@ -1509,6 +1513,19 @@
         requests = true;
       },
     },
+    // A household setting: the server refuses anyone else.
+    ...(admin
+      ? [
+          {
+            id: "read-scans",
+            label: "Read scans",
+            icon: "search" as const,
+            onselect: () => {
+              scans = true;
+            },
+          },
+        ]
+      : []),
   ]);
   /** The one file "Open with" acts on. */
   const opened = $derived(focus?.kind === "file" ? focus : null);
@@ -2008,6 +2025,9 @@
 </div>
 {#if note}
   <NoteEditor {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+{/if}
+{#if scans}
+  <ReadScans {ctx} onclose={() => { scans = false; }} />
 {/if}
 {#if requests}
   <Requests

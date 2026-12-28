@@ -10,7 +10,18 @@ class CopyAddressButton extends StatelessWidget {
     this.appName,
     this.enabled = true,
     super.key,
-  }) : _shortcut = false;
+  }) : _shortcut = false,
+       label = null;
+
+  /// Copies another value the person types elsewhere, called [label] on screen.
+  const CopyAddressButton.value({
+    required String value,
+    required String this.label,
+    super.key,
+  }) : address = value,
+       appName = null,
+       enabled = true,
+       _shortcut = false;
 
   /// Copies a link for iPhone Shortcuts or an Android shortcut tool.
   const CopyAddressButton.shortcut({
@@ -18,6 +29,7 @@ class CopyAddressButton extends StatelessWidget {
     required String this.appName,
     super.key,
   }) : enabled = true,
+       label = null,
        _shortcut = true;
 
   final bool _shortcut;
@@ -28,6 +40,9 @@ class CopyAddressButton extends StatelessWidget {
   /// The app named in the tooltip, or null for the server itself.
   final String? appName;
 
+  /// What the value is called, or null for an address.
+  final String? label;
+
   /// Whether the person can copy the address.
   final bool enabled;
 
@@ -37,6 +52,7 @@ class CopyAddressButton extends StatelessWidget {
     String address, {
     String? appName,
     bool shortcut = false,
+    String? label,
   }) async {
     var copied = false;
     try {
@@ -47,6 +63,10 @@ class CopyAddressButton extends StatelessWidget {
     }
     if (!context.mounted) return;
     final (success, failure) = switch ((shortcut, appName)) {
+      _ when label != null => (
+        '$label copied',
+        "Couldn't copy the ${label.toLowerCase()}.",
+      ),
       (true, _) => ('Shortcut link copied', "Couldn't copy the shortcut link."),
       (false, null) => (
         'Server address copied',
@@ -64,7 +84,8 @@ class CopyAddressButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Builder(
     // Drop a late clipboard result if this address disappears or sign-out starts.
-    key: ValueKey((address, enabled)),
+    // A key can end up in a log, so it never holds a value that may be secret.
+    key: ValueKey((label ?? address, enabled)),
     builder: (button) => _shortcut
         ? TextButton(
             onPressed: () => copyAddress(button, address, shortcut: true),
@@ -75,9 +96,16 @@ class CopyAddressButton extends StatelessWidget {
             ),
           )
         : IconButton(
-            tooltip: 'Copy ${appName ?? 'server'} address',
+            tooltip: label == null
+                ? 'Copy ${appName ?? 'server'} address'
+                : 'Copy ${label!.toLowerCase()}',
             onPressed: enabled
-                ? () => copyAddress(button, address, appName: appName)
+                ? () => copyAddress(
+                    button,
+                    address,
+                    appName: appName,
+                    label: label,
+                  )
                 : null,
             icon: const Icon(Icons.copy),
           ),

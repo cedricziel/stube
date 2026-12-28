@@ -46,6 +46,7 @@ import 'backup/phone_albums.dart';
 import 'backup/phone_albums_run.dart';
 import 'backup/restore_check.dart';
 import 'backup/restore_run.dart';
+import 'backup/run_card.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/staged_copies.dart';
@@ -267,7 +268,7 @@ base class PhotosBackup {
   Stream<void> get runEnds => _runEnded.stream;
   var _holding = false;
   var _kept = false;
-  (int, int?, int, int?)? _shown;
+  late final _card = RunCard(_keeper);
 
   /// Whether the run that goes is held by the phone, so leaving the app need not end it.
   bool get keptAlive => _kept;
@@ -286,6 +287,7 @@ base class PhotosBackup {
     final waits = _startWait.value;
     if (launcher.running || waits != null && !waits.ended) {
       _hold();
+      if (_kept && waits != null && !waits.ended) _card.waitFor(waits.hold);
     } else if (_starting == null) {
       _letGo();
     }
@@ -296,7 +298,7 @@ base class PhotosBackup {
   void _hold() {
     if (_holding) return;
     _holding = _kept = true;
-    _shown = null;
+    _card.clear();
     unawaited(
       _keeper.hold().then((held) {
         // The person may have left while the phone was asked.
@@ -312,12 +314,14 @@ base class PhotosBackup {
   void _letGo() {
     if (!_holding) return;
     _holding = _kept = false;
+    _card.clear();
     unawaited(_keeper.release());
   }
 
   // Without the hold a run that is out of sight would be cut off unsaid, so it ends here.
   void _lost() {
     _kept = false;
+    _card.clear();
     _endsWhenLeft.value = true;
     final AppLifecycleState? state;
     try {
@@ -530,23 +534,7 @@ base class PhotosBackup {
 
   void _relay(RunProgress progress) {
     _startWait.value = null;
-    final shown = (
-      progress.itemsDone,
-      progress.itemsTotal,
-      progress.bytesDone + progress.bytesActive,
-      progress.bytesTotal,
-    );
-    if (_kept && !progress.isFinal && shown != _shown) {
-      _shown = shown;
-      unawaited(
-        _keeper.show(
-          done: shown.$1,
-          total: shown.$2,
-          bytes: shown.$3,
-          bytesTotal: shown.$4,
-        ),
-      );
-    }
+    if (_kept) _card.show(progress);
     _attached?.call(progress);
   }
 
