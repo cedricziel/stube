@@ -168,6 +168,17 @@ class _Body extends StatelessWidget {
   /// Whether the next automatic backup goes on without the person.
   final bool automatic;
 
+  /// Whether a row's words would only repeat, or contradict, a full storage's headline.
+  bool _saidAbove(PhotosBackupWaitingItem item) =>
+      status.hold?.isStorageFull == true &&
+      (item.hold.isStorageFull ||
+          const {
+            PhotosBackupHold.queued,
+            PhotosBackupHold.notStarted,
+            PhotosBackupHold.serverBusy,
+            PhotosBackupHold.stillWaiting,
+          }.contains(item.hold));
+
   /// What a waiting row says under its name; nothing when the headline already says it.
   String? _about(BuildContext context, PhotosBackupWaitingItem item) {
     if (item.hold == status.hold &&
@@ -232,19 +243,7 @@ class _Body extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final scheme = Theme.of(context).colorScheme;
-    final tooLarge = [
-      for (final item in status.waiting)
-        if (item.hold == PhotosBackupHold.tooLarge) item,
-    ];
-    // Too large ones have their own group.
-    final others = [
-      for (final item in status.waiting)
-        if (item.hold != PhotosBackupHold.tooLarge) item,
-    ];
-    final othersCount = max(
-      status.waitingCount - status.tooLargeCount,
-      others.length,
-    );
+    final othersCount = max(status.stillToSend, status.waiting.length);
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
@@ -306,14 +305,15 @@ class _Body extends StatelessWidget {
                     ..._group(
                       context,
                       title: 'Too large for Stube · ${status.tooLargeCount}',
-                      note: status.tooLargeCount == 1
-                          ? 'It stays on this phone only.'
-                          : 'They stay on this phone only.',
+                      note:
+                          'Only on this phone. Stube can’t take files this '
+                          'large, so don’t delete '
+                          '${status.tooLargeCount == 1 ? 'it' : 'them'}.',
                       icon: Icons.phone_android,
                       color: scheme.onSurfaceVariant,
                       count: status.tooLargeCount,
                       rows: [
-                        for (final item in tooLarge)
+                        for (final item in status.tooLarge)
                           ('waiting-${item.id}', item.name, null),
                       ],
                       moreKey: 'too-large',
@@ -329,11 +329,11 @@ class _Body extends StatelessWidget {
                       color: scheme.onSurfaceVariant,
                       count: othersCount,
                       rows: [
-                        for (final item in others)
+                        for (final item in status.waiting)
                           (
                             'waiting-${item.id}',
                             item.name,
-                            _onlyUnconfirmed(status)
+                            _onlyUnconfirmed(status) || _saidAbove(item)
                                 ? null
                                 : _about(context, item),
                           ),
@@ -591,7 +591,7 @@ class _Headline extends StatelessWidget {
               _keepThem(
                 status.failedCount +
                     max(
-                      status.waitingCount,
+                      status.stillToSend,
                       status.sentCount + status.unreadSharedCount,
                     ),
               ),
@@ -616,10 +616,10 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
-          if (held && status.waitingCount + status.failedCount > 0) ...<Widget>[
+          if (held && status.stillToSend + status.failedCount > 0) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
-              _keepThem(status.waitingCount + status.failedCount),
+              _keepThem(status.stillToSend + status.failedCount),
               style: style.bodyMedium,
             ),
             if (progress?.totalItems case final total?) ...<Widget>[
@@ -705,11 +705,8 @@ class _Headline extends StatelessWidget {
     TextStyle? headline,
     TextStyle? muted,
   ) {
-    if (_fullStorage(hold) case final whose?) {
-      return <Widget>[
-        Text(whose, style: headline),
-        const Text('Free up space, then try again.'),
-      ];
+    if (_fullStorage(hold) case (final whose, final help)) {
+      return <Widget>[Text(whose, style: headline), Text(help)];
     }
     final reason = hold.reasonOn(defaultTargetPlatform);
     if (_isHeadline(hold)) {
@@ -750,15 +747,26 @@ bool _onlyUnconfirmed(PhotosBackupStatus status) =>
     status.failedCount == 0 &&
     status.unreadSharedCount == 0 &&
     status.sentCount > 0 &&
-    status.waitingCount <= status.sentCount;
+    status.stillToSend <= status.sentCount;
 
-/// The headline of a full storage, naming whose; null for another hold.
-String? _fullStorage(PhotosBackupHold hold) => switch (hold) {
-  PhotosBackupHold.storageFullAccount => 'Your Stube storage is full',
-  PhotosBackupHold.storageFullHousehold =>
+/// The headline of a full storage, naming whose, and who can end it; null for another hold.
+(String, String)? _fullStorage(PhotosBackupHold hold) => switch (hold) {
+  PhotosBackupHold.storageFullAccount => (
+    'Your Stube storage is full',
+    'Free up space, then try again.',
+  ),
+  PhotosBackupHold.storageFullHousehold => (
     'Your household’s Stube storage is full',
-  PhotosBackupHold.storageFullInstance => 'The Stube server is full',
-  PhotosBackupHold.storageFull => 'Stube’s storage is full',
+    'Ask the people in your household to free up space.',
+  ),
+  PhotosBackupHold.storageFullInstance => (
+    'The Stube server is full',
+    'Ask the person who runs your Stube to make space.',
+  ),
+  PhotosBackupHold.storageFull => (
+    'Stube’s storage is full',
+    'Backup goes on once there is space again.',
+  ),
   _ => null,
 };
 
@@ -1075,7 +1083,8 @@ String _idleHeadline(PhotosBackupStatus status) {
   if (failed == 0 && unread > 0 && sent == 0 && waiting <= unread) {
     return 'Backed up, except ${_items(unread)}';
   }
-  if (failed == 0 && sent > 0 && unread == 0 && waiting <= sent) {
+  // What is too large will never be sent, so it does not keep this from being said.
+  if (failed == 0 && sent > 0 && unread == 0 && status.stillToSend <= sent) {
     return 'Sent, waiting for confirmation';
   }
   if (failed > 0 && waiting > 0) {

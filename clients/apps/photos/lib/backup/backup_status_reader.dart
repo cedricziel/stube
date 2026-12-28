@@ -24,6 +24,7 @@ final class LedgerStatusSnapshot {
     required this.storagePause,
     this.unreadShared = 0,
     this.tooLarge = 0,
+    this.tooLargeRows = const [],
   });
 
   /// Items of shared albums that wait because they could not be read.
@@ -67,6 +68,9 @@ final class LedgerStatusSnapshot {
   /// The part of [leftOut] the server refused as too large.
   final int tooLarge;
 
+  /// The newest of them, at most the requested limit; [openRows] leaves them out.
+  final List<AssetRow> tooLargeRows;
+
   /// Resources that are not backed up.
   int get notBackedUp => queued + leftOut;
 }
@@ -105,11 +109,25 @@ extension BackupLedgerStatus on BackupLedger {
                 ..orderBy(newestFirst)
                 ..limit(limit))
               .get();
+      Expression<bool> tooLarge($AssetsTable a) =>
+          a.status.equals('skipped') &
+          a.lastProblem.isNotNull() &
+          a.lastProblem.equals('payload-too-large');
       final openRows =
           await (db.select(db.assets)
                 ..where(
-                  (a) => a.deviceId.equals(deviceId) & a.status.isIn(_open),
+                  (a) =>
+                      a.deviceId.equals(deviceId) &
+                      a.status.isIn(_open) &
+                      tooLarge(a).not(),
                 )
+                ..orderBy(newestFirst)
+                ..limit(limit))
+              .get();
+      // Their own limit: however much else waits, these are named.
+      final tooLargeRows =
+          await (db.select(db.assets)
+                ..where((a) => a.deviceId.equals(deviceId) & tooLarge(a))
                 ..orderBy(newestFirst)
                 ..limit(limit))
               .get();
@@ -147,13 +165,9 @@ extension BackupLedgerStatus on BackupLedger {
         storagePause: await storagePause(deviceId),
         unreadShared: (await unreadSharedIds(deviceId)).length,
         tooLarge: await db.assets
-            .count(
-              where: (a) =>
-                  a.deviceId.equals(deviceId) &
-                  a.status.equals('skipped') &
-                  a.lastProblem.equals('payload-too-large'),
-            )
+            .count(where: (a) => a.deviceId.equals(deviceId) & tooLarge(a))
             .getSingle(),
+        tooLargeRows: tooLargeRows,
       );
     }),
   );

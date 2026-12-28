@@ -1027,8 +1027,8 @@ void main() {
       waitingCount: waitingCount,
       tooLargeCount: tooLargeCount,
       sentCount: sentCount,
+      tooLarge: waiting(tooLargeCount, PhotosBackupHold.tooLarge),
       waiting: [
-        ...waiting(tooLargeCount, PhotosBackupHold.tooLarge),
         for (var i = tooLargeCount; i < waitingCount; i++)
           PhotosBackupWaitingItem(
             id: 'q$i',
@@ -1051,7 +1051,15 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Too large for Stube · 1'), findsOneWidget);
-      expect(find.text('It stays on this phone only.'), findsOneWidget);
+      expect(
+        find.text(
+          'Only on this phone. Stube can’t take files this large, so don’t '
+          'delete it.',
+        ),
+        findsOneWidget,
+      );
+      // Only what will be backed up is counted "until it is".
+      expect(find.textContaining('2 items aren’t backed up'), findsOneWidget);
       // Listed once, under what is true of it.
       expect(find.textContaining('Waiting ·'), findsNothing);
       await tester.tap(retry);
@@ -1069,7 +1077,16 @@ void main() {
       await show(tester, left(waitingCount: 2, tooLargeCount: 2));
 
       expect(find.text('Too large for Stube · 2'), findsOneWidget);
-      expect(find.text('They stay on this phone only.'), findsOneWidget);
+      expect(
+        find.text(
+          'Only on this phone. Stube can’t take files this large, so don’t '
+          'delete them.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('2 items not backed up'), findsOneWidget);
+      expect(find.textContaining('All backed up'), findsNothing);
+      expect(find.textContaining('until'), findsNothing);
       expect(find.byType(FilledButton), findsNothing);
       expect(retry, findsNothing);
     });
@@ -1095,6 +1112,43 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('a pause counts only what will be backed up', (tester) async {
+      await show(
+        tester,
+        left(
+          waitingCount: 3,
+          tooLargeCount: 1,
+          phase: PhotosBackupPhase.paused,
+          hold: PhotosBackupHold.accessRequired,
+        ),
+      );
+
+      expect(find.textContaining('2 items aren’t backed up'), findsOneWidget);
+
+      status.value = left(
+        waitingCount: 1,
+        tooLargeCount: 1,
+        phase: PhotosBackupPhase.paused,
+        hold: PhotosBackupHold.accessRequired,
+      );
+      await tester.pump();
+      expect(find.textContaining('until'), findsNothing);
+    });
+
+    testWidgets(
+      'too large does not hide that confirmation is all that is left',
+      (tester) async {
+        await show(
+          tester,
+          left(waitingCount: 3, tooLargeCount: 1, sentCount: 2),
+        );
+
+        expect(find.text('Sent, waiting for confirmation'), findsOneWidget);
+        expect(find.textContaining('Keep these 2 items'), findsOneWidget);
+        expect(find.text('Not confirmed yet · 2'), findsOneWidget);
+      },
+    );
 
     testWidgets('nothing left says none of it', (tester) async {
       await show(tester, left());
@@ -1174,24 +1228,42 @@ void main() {
       expect(find.byType(FilledButton), findsNothing);
     });
 
-    for (final (hold, headline) in [
-      (PhotosBackupHold.storageFullAccount, 'Your Stube storage is full'),
+    for (final (hold, headline, help) in [
+      (
+        PhotosBackupHold.storageFullAccount,
+        'Your Stube storage is full',
+        'Free up space, then try again.',
+      ),
       (
         PhotosBackupHold.storageFullHousehold,
         'Your household’s Stube storage is full',
+        'Ask the people in your household to free up space.',
       ),
-      (PhotosBackupHold.storageFullInstance, 'The Stube server is full'),
-      (PhotosBackupHold.storageFull, 'Stube’s storage is full'),
+      (
+        PhotosBackupHold.storageFullInstance,
+        'The Stube server is full',
+        'Ask the person who runs your Stube to make space.',
+      ),
+      (
+        PhotosBackupHold.storageFull,
+        'Stube’s storage is full',
+        'Backup goes on once there is space again.',
+      ),
     ]) {
       testWidgets('a full storage says whose: ${hold.name}', (tester) async {
         await show(
           tester,
-          left(waitingCount: 1, phase: PhotosBackupPhase.paused, hold: hold),
+          left(waitingCount: 2, phase: PhotosBackupPhase.paused, hold: hold),
         );
 
         expect(find.text(headline), findsOneWidget);
-        expect(find.text('Free up space, then try again.'), findsOneWidget);
+        expect(find.text(help), findsOneWidget);
         expect(find.textContaining('quota'), findsNothing);
+        // The rows are listed without words that contradict the headline.
+        expect(find.text('Waiting · 2'), findsOneWidget);
+        for (final row in tester.widgetList<ListTile>(find.byType(ListTile))) {
+          expect(row.subtitle, isNull);
+        }
       });
     }
 

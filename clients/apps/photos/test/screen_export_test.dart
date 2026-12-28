@@ -62,6 +62,8 @@ final _screens = {
   'backup-failed',
   'backup-confirming',
   'backup-storage-full',
+  'backup-household-full',
+  'backup-too-large',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -791,7 +793,7 @@ Widget _backupLeft(String screen) => MaterialApp(
         ],
         waitingCount: 1,
         tooLargeCount: 1,
-        waiting: const [
+        tooLarge: const [
           PhotosBackupWaitingItem(
             id: 'c',
             name: 'Video, 10 Jun 2026',
@@ -807,9 +809,24 @@ Widget _backupLeft(String screen) => MaterialApp(
         waiting: _queuedRows,
         lastRun: DateTime(2026, 6, 12, 8, 56),
       ),
+      'backup-too-large' => PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        waitingCount: 1,
+        tooLargeCount: 1,
+        tooLarge: const [
+          PhotosBackupWaitingItem(
+            id: 'c',
+            name: 'Video, 10 Jun 2026',
+            hold: PhotosBackupHold.tooLarge,
+          ),
+        ],
+        lastRun: DateTime(2026, 6, 12, 8, 56),
+      ),
       _ => PhotosBackupStatus(
         phase: PhotosBackupPhase.paused,
-        hold: PhotosBackupHold.storageFullAccount,
+        hold: screen == 'backup-household-full'
+            ? PhotosBackupHold.storageFullHousehold
+            : PhotosBackupHold.storageFullAccount,
         retryNotBefore: DateTime(2026, 6, 12, 15),
         waitingCount: 7,
         waiting: _queuedRows,

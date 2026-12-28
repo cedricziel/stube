@@ -279,8 +279,10 @@ enum PhotosBackupHold {
 
   /// Whether this hold ends at a time the app knows (the server's wait, a full store's recheck),
   /// so the screen may say when it asks again.
-  bool get hasNextTry =>
-      this == serverBusy ||
+  bool get hasNextTry => this == serverBusy || isStorageFull;
+
+  /// Whether a storage level on the server is full.
+  bool get isStorageFull =>
       this == storageFull ||
       this == storageFullAccount ||
       this == storageFullHousehold ||
@@ -460,6 +462,7 @@ final class PhotosBackupStatus {
     this.waiting = const [],
     this.failed = const [],
     this.tooLargeCount = 0,
+    this.tooLarge = const [],
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
@@ -521,6 +524,12 @@ final class PhotosBackupStatus {
   /// [waitingCount].
   final int tooLargeCount;
 
+  /// The too-large items the caller lists; they are not in [waiting].
+  final List<PhotosBackupWaitingItem> tooLarge;
+
+  /// Items that will be backed up and are not yet: the ones to keep until they are.
+  int get stillToSend => max(waitingCount - tooLargeCount, 0);
+
   /// Items whose bytes the system delivered and the app has not confirmed yet ("Sent,
   /// confirming"). They are not backed up: they stay in [waitingCount] until the offset and the
   /// Files link are confirmed.
@@ -550,6 +559,7 @@ final class PhotosBackupStatus {
     waiting: waiting,
     failed: failed,
     tooLargeCount: tooLargeCount,
+    tooLarge: tooLarge,
     retryingFailed: retrying,
     retryError: error,
     lastRunError: lastRunError,
@@ -580,6 +590,7 @@ final class PhotosBackupStatus {
     waiting: waiting ?? this.waiting,
     failed: failed,
     tooLargeCount: tooLargeCount,
+    tooLarge: tooLarge,
     retryingFailed: retryingFailed,
     retryError: retryError,
     lastRunError: lastRunError,

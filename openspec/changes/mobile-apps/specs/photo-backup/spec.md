@@ -148,7 +148,12 @@ A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the e
 #### Scenario: Account quota full
 
 - **WHEN** an upload creation answers 507 `urn:stube:problem:insufficient-storage` with `scope: "account"`
-- **THEN** backup pauses with "Your Stube storage is full" and "Free up space, then try again", lists the number of items waiting, and retries after 6 hours or on "Back up now", which is not the main button
+- **THEN** backup pauses with "Your Stube storage is full" and "Free up space, then try again", lists the items waiting without row words that say to carry on, and retries after 6 hours or on "Back up now", which is not the main button
+
+#### Scenario: A storage that is not the person's own is full
+
+- **WHEN** the 507 names `scope: "household"`, `"instance"` or none
+- **THEN** the card says whose storage is full and, in turn, to ask the people in the household to free up space, to ask the person who runs the Stube to make space, or that backup goes on once there is space again
 
 #### Scenario: A wait the server asked for outlasts a restart
 
@@ -163,7 +168,9 @@ A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the e
 #### Scenario: File above the server limit
 
 - **WHEN** creating an upload for a 70 GiB video answers 413 `urn:stube:problem:payload-too-large`
-- **THEN** that item is skipped, listed under "Too large for Stube" as staying on this phone only, with no retry, and the run continues
+- **THEN** that item is skipped and the run continues
+- **AND** it is named, however many other items wait, under "Too large for Stube" with "Only on this phone. Stube can't take files this large, so don't delete it.", with no retry
+- **AND** it is counted in no "keep them until they are" sentence, and with only such items left the card still does not say everything is backed up
 
 ### Requirement: Battery and network policies
 
@@ -386,7 +393,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **THEN** each group has its own list and count, and an item is in one of them
 - **AND** only failed items are offered a retry; it is the main button when no run or pause is shown, and a quiet one beside them
 - **AND** when everything left is too large, no button is the main one
-- **AND** with failed items and no run or pause, the headline says how many couldn't be backed up, and the items to keep on the phone include the waiting and unconfirmed ones
+- **AND** with failed items and no run or pause, the headline says how many couldn't be backed up, and the items to keep on the phone include the waiting and unconfirmed ones but none that is too large
 
 #### Scenario: Only confirmation is missing
 

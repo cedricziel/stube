@@ -441,6 +441,9 @@ class PhotosBackupStatusController {
       sentCount: sent,
       unreadSharedCount: snapshot.unreadShared,
       tooLargeCount: snapshot.tooLarge,
+      tooLarge: [
+        for (final row in snapshot.tooLargeRows) _waitingItem(row, now),
+      ],
     );
   }
 
