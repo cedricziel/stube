@@ -188,7 +188,7 @@ pub trait JobPayload: Serialize + DeserializeOwned + Send + 'static { const KIND
 pub fn typed_handler<P: JobPayload, F>(f: F) -> Arc<dyn JobHandler>;   // bad JSON → Permanent(payload-invalid)
 ```
 
-`ErrorCode` is a validated `[a-z][a-z0-9-]{0,63}` slug. Free-text errors go to logs and traces only (D6). Priority is a property of the `JobKind`, not of each enqueue, so a caller cannot raise it per request. `JobCtx` exposes:
+`ErrorCode` is a validated `[a-z][a-z0-9-]{0,63}` slug. `ErrorCode::NOT_SETTLED` (`not-settled`) has a meaning to the backfill job (D12): read the page again later, without using an attempt. Free-text errors go to logs and traces only (D6). Priority is a property of the `JobKind`, not of each enqueue, so a caller cannot raise it per request. `JobCtx` exposes:
 
 - `job_id()`, `household()`, `attempt()`;
 - `cancelled()`, a future that resolves on a cancel request, lease loss or shutdown;
@@ -607,7 +607,7 @@ Nothing lands on disk. Jobs and the event log are operational state in Postgres,
 
 ## Problem types
 
-No new problem types. This change uses core slugs only: `unauthenticated`, `forbidden`, `household-required`, `not-found`, `conflict`, `idempotency-key-reused`, `rate-limited`, `step-up-required`. Job and lane `error_code` values such as `payload-invalid`, `lease-expired`, `panicked`, `cancelled`, `event-pruned` and `module-disabled` and `household-deleted` are data, not problem types.
+No new problem types. This change uses core slugs only: `unauthenticated`, `forbidden`, `household-required`, `not-found`, `conflict`, `idempotency-key-reused`, `rate-limited`, `step-up-required`. Job and lane `error_code` values such as `payload-invalid`, `lease-expired`, `panicked`, `cancelled`, `event-pruned`, `not-settled` and `module-disabled` and `household-deleted` are data, not problem types.
 
 ## Review findings not adopted
 

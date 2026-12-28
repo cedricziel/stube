@@ -1510,6 +1510,34 @@ mod tests {
         assert!(eligible(db, t.home, photo).await);
     }
 
+    /// The photo returns with its own flags and album place; what a copy was given stays.
+    #[tokio::test]
+    async fn a_repeated_place_returns_a_hidden_photo_and_leaves_its_copy_as_it_is() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (photo, file) = b.copy(db, "Trips").await;
+        b.mark(db, photo).await;
+        let (copy, _) = b.copy(db, "New").await;
+        let folder = Uuid::now_v7();
+        b.tree.folder(db, folder, "Trips", FOLDER_TRASHED).await;
+        assert!(!eligible(db, b.tree.home, photo).await);
+
+        let mut event = event_in_place(db, b.tree.home, &file, FILE_MOVED).await;
+        event.data["path"] = json!("Travel/beach.jpg");
+        event.data["live"] = json!(true);
+        event.data["changed"] = json!([]);
+        deliver(db, b.tree.handler.as_ref(), &event).await;
+
+        assert!(eligible(db, b.tree.home, photo).await);
+        for asset in [photo, copy] {
+            assert_eq!(b.flags(db, asset).await, Some((true, true)));
+        }
+        let mut both = vec![photo, copy];
+        both.sort_unstable();
+        assert_eq!(b.in_album(db).await, (both, Some(copy)));
+    }
+
     /// What a member set on a photo survives the trash and the return of its folder.
     #[tokio::test]
     async fn a_folder_restore_leaves_archived_and_hidden_photos_alone() {
