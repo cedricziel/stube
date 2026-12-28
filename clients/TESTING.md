@@ -627,3 +627,22 @@ and one waits, it replaces the waiting one; the running upload is never
 cancelled. Do not dispatch an upload while a Release Please TestFlight job is
 running (check Actions). If two uploads for the same version overlap, App Store
 Connect rejects the second one and overwrites nothing; rerun it.
+
+## Public beta on TestFlight
+
+Merging the release PR creates a GitHub pre-release and uploads Photos, Hub for iPhone and Hub for Mac. When the secrets below are set, each build also goes to the external group "Public beta" and to Apple's beta review. The release creates the group and its public link the first time. The join links are then added to the release notes. There are two: Hub for iPhone and Hub for Mac are one app in App Store Connect.
+
+Testers can join once Apple has approved the first build. To close a beta, turn the group's public link off in App Store Connect; later releases leave it off.
+
+If a secret is missing, the builds go to internal testers only and the job log names it. Set each one with `gh secret set NAME`, which asks for the value:
+
+| Secret | Value |
+| --- | --- |
+| `BETA_FEEDBACK_EMAIL` | The address testers see for feedback. It is public. |
+| `REVIEW_CONTACT_FIRST_NAME`, `REVIEW_CONTACT_LAST_NAME`, `REVIEW_CONTACT_PHONE`, `REVIEW_CONTACT_EMAIL` | Whom Apple contacts about the review. Testers do not see it. |
+| `REVIEW_DEMO_USERNAME`, `REVIEW_DEMO_PASSWORD` | An account on a server that Apple can reach, with synthetic data only. Do not use `stube` as the username: GitHub drops a job output that contains a secret, and the links name Stube. |
+| `REVIEW_NOTES` | The server's address and how to sign in, step by step. |
+
+A Stube password always needs a code from an authenticator app, and a recovery code cannot sign in to the apps. So either let the demo server sign in through an external provider that asks for a password only, or put the account's authenticator setup key in `REVIEW_NOTES`. Try the notes on a phone that has never used the server.
+
+After a failed release job, rerun it. A new build replaces the one of the same version and platform that still waits for review.
