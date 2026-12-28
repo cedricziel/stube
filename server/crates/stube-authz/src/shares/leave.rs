@@ -112,6 +112,8 @@ pub async fn leave(
             subject: ObjectRef::new(key.subject.type_name.clone(), key.subject.id).to_string(),
             role: key.relation.clone(),
             expires_at: format_optional(row.expires_at)?,
+            actor: None,
+            newly_viewing: None,
         };
         events::publish(api.events(), &mut tx, events::SHARE_LEFT, tuple, &share).await?;
     }

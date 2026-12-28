@@ -1,4 +1,5 @@
-//! "N new photos" for the people who share an album (change `photos-album-notices`).
+//! What people who share an album are told: "N new photos", and that it was shared with them
+//! (change `photos-album-notices`).
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::contributions::Contributions;
 use stube_sdk::db::sqlx;
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload,
 };
@@ -17,6 +19,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 const KIND: &str = "photos.album-photos";
+const SHARED_KIND: &str = "photos.album-shared";
 const JOB: &str = "photos.album-notice";
 /// How long adding has to stop before people are told.
 const QUIET: time::Duration = time::Duration::minutes(15);
@@ -34,11 +37,120 @@ impl JobPayload for Payload {
     const KIND: &'static str = JOB;
 }
 
+/// "An album was shared with you", for those who can view it only because of the share.
+#[derive(Debug)]
+struct Shared(Arc<OnceLock<ModuleCtx>>);
+
+/// What `share.created` carries that the notice needs.
+#[derive(Deserialize)]
+struct ShareCreated {
+    object: GlobalId,
+    actor: Option<String>,
+    #[serde(default)]
+    newly_viewing: Vec<String>,
+}
+
+/// The id behind `core/account:<uuid>` as events and tuples spell an account.
+fn account_of(text: &str) -> Option<Uuid> {
+    text.rsplit(':').next()?.parse().ok()
+}
+
+impl EventHandler for Shared {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let code = |code| ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED);
+            let Ok(share) = serde_json::from_value::<ShareCreated>(event.data.clone()) else {
+                return Ok(());
+            };
+            if share.object.module() != crate::MODULE_ID || share.object.type_name() != "album" {
+                return Ok(());
+            }
+            let ctx = self.0.get().ok_or_else(|| code("not-ready"))?;
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| code("module-state"))?
+            {
+                return Ok(());
+            }
+            let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
+            tell_of_share(ctx, tx, &share, event.subject.uuid())
+                .await
+                .map_err(|error| {
+                    tracing::warn!(?error, "share notice not sent");
+                    code("share-notice")
+                })
+        })
+    }
+}
+
+async fn tell_of_share(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    share: &ShareCreated,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let sharer = share.actor.as_deref().and_then(account_of);
+    let viewers = viewers(ctx, tx, share.object.uuid()).await?;
+    let notify = ctx.notify().map_err(|error| Problem::internal(&error))?;
+    let newly = share.newly_viewing.iter().filter_map(|who| account_of(who));
+    for account in newly.filter(|account| Some(*account) != sharer && viewers.contains(account)) {
+        let mut notice = NewNotification::new(
+            account_id(account)?,
+            SHARED_KIND,
+            "An album was shared with you",
+        )
+        .subject(share.object.clone())
+        .dedup_key(id.to_string());
+        if let Some(sharer) = sharer {
+            notice = notice.actor(account_id(sharer)?);
+        }
+        match notify.send(tx, notice).await {
+            Ok(_) | Err(NotifyError::RecipientNotMember) => {}
+            Err(NotifyError::ModuleDisabled) => return Ok(()),
+            Err(error) => return Err(Problem::internal(&error)),
+        }
+    }
+    Ok(())
+}
+
+/// The accounts that can view `album`.
+async fn viewers(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    album: Uuid,
+) -> Result<BTreeSet<Uuid>, Problem> {
+    let object = ObjectRef::new("photos/album", album);
+    Ok(ctx
+        .authz()?
+        .list_subjects(tx, &object, "view")
+        .await?
+        .into_iter()
+        .filter(|subject| subject.type_name == "core/account")
+        .map(|subject| subject.id)
+        .collect())
+}
+
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(NotificationKind::new(
         KIND,
         "photos-albums",
         "New photos in shared albums",
+    ));
+    contributions.add(NotificationKind::new(
+        SHARED_KIND,
+        "sharing",
+        "Shared with you",
+    ));
+    contributions.add(EventSubscriber::new(
+        SHARED_KIND,
+        ["dev.stube.core.share.created"],
+        Arc::new(Shared(context.clone())),
     ));
     contributions.add(
         JobKind::new(JOB, Arc::new(Notice(context)))
@@ -223,16 +335,7 @@ async fn send(
     .fetch_all(tx.conn())
     .await
     .map_err(internal)?;
-    let object = ObjectRef::new("photos/album", album);
-    let mut people: BTreeSet<Uuid> = ctx
-        .authz()?
-        .list_subjects(tx, &object, "view")
-        .await
-        .map_err(|error| Problem::internal(&error))?
-        .into_iter()
-        .filter(|subject| subject.type_name == "core/account")
-        .map(|subject| subject.id)
-        .collect();
+    let mut people = viewers(ctx, tx, album).await?;
     people.insert(owner);
     let subject = GlobalId::from_parts(crate::MODULE_ID, "album", album)
         .map_err(|error| Problem::internal(&error))?;
@@ -283,6 +386,7 @@ pub(crate) mod tests {
     use serde_json::json;
     use stube_sdk::authz::{Authz, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::events::EventId;
     use stube_sdk::jobs::{JobId, Jobs};
     use stube_sdk::notify::{Notify, SendOutcome, SubjectRead};
     use stube_sdk::{Capability, HouseholdId, Manifest, Principal};
@@ -290,7 +394,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::extract::tests::{JobControl, JobsRecorder};
     use crate::http::tests::{account, asset};
-    use crate::test_support::{begin, engine, household, member, migrated};
+    use crate::test_support::{begin, begin_event, engine, household, member, migrated};
 
     #[derive(Default)]
     pub(crate) struct Inbox(
@@ -590,6 +694,85 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(shown, 1, "the share passed the photo on");
         assert_eq!(world.queued(), []);
+    }
+
+    /// Delivers `share.created` for the album: Alice shared it, and `newly` gained it.
+    async fn deliver_share(world: &World, share: Uuid, newly: &[&Principal]) {
+        let newly: Vec<String> = newly
+            .iter()
+            .map(|who| ObjectRef::new("core/account", id(who).uuid()).to_string())
+            .collect();
+        let event = EventEnvelope::new(
+            EventId::new(),
+            world.home,
+            "core",
+            "dev.stube.core.share.created",
+            GlobalId::from_parts("core", "share", share).unwrap(),
+            json!({
+                "object": GlobalId::from_parts("photos", "album", world.album).unwrap(),
+                "actor": ObjectRef::new("core/account", id(&world.alice).uuid()).to_string(),
+                "newly_viewing": newly,
+            }),
+            OffsetDateTime::now_utc(),
+        );
+        let (tx, scope) = begin_event(world.db.db(), world.home, "shared").await;
+        let mut delivery = DeliveryTx::household(tx, scope);
+        Shared(world.context.clone())
+            .handle(&mut delivery, &event)
+            .await
+            .unwrap();
+        delivery.into_household().unwrap().commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sharing_with_a_person_tells_them() {
+        let world = World::new().await;
+
+        deliver_share(&world, Uuid::now_v7(), &[&world.bob]).await;
+
+        let sent = world.inbox.0.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].recipient, id(&world.bob));
+        assert_eq!(sent[0].kind, SHARED_KIND);
+        assert_eq!(sent[0].title, "An album was shared with you");
+        assert_eq!(sent[0].body, "");
+        assert_eq!(sent[0].actor, Some(id(&world.alice)));
+        let album = GlobalId::from_parts("photos", "album", world.album).unwrap();
+        assert_eq!(sent[0].subject, Some(album));
+    }
+
+    #[tokio::test]
+    async fn sharing_with_the_household_tells_only_new_viewers() {
+        let world = World::new().await;
+        let outsider = member(world.db.db(), world.home, "member").await;
+
+        // Bob viewed already; the outsider is named but cannot view.
+        deliver_share(&world, Uuid::now_v7(), &[&world.carol, &outsider]).await;
+
+        assert_eq!(
+            world.told(),
+            World::everyone(&[&world.carol], "An album was shared with you")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_sharer_is_not_told() {
+        let world = World::new().await;
+
+        deliver_share(&world, Uuid::now_v7(), &[&world.alice]).await;
+
+        assert_eq!(world.told(), []);
+    }
+
+    #[tokio::test]
+    async fn a_redelivered_share_tells_once() {
+        let world = World::new().await;
+        let share = Uuid::now_v7();
+
+        deliver_share(&world, share, &[&world.bob]).await;
+        deliver_share(&world, share, &[&world.bob]).await;
+
+        assert_eq!(world.told().len(), 1);
     }
 
     #[tokio::test]

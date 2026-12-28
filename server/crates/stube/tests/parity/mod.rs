@@ -464,9 +464,14 @@ impl Fixture {
         (jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap(), sid)
     }
 
+    /// The database as its administrator sees it, past row level security.
+    pub async fn admin_pool(&self) -> sqlx::PgPool {
+        sqlx::PgPool::connect(self.db.admin_url()).await.unwrap()
+    }
+
     /// Runs `statements` as the database's administrator, past row level security.
     pub async fn admin_sql(&self, statements: &[&'static str]) {
-        let admin = sqlx::PgPool::connect(self.db.admin_url()).await.unwrap();
+        let admin = self.admin_pool().await;
         for statement in statements {
             sqlx::query(*statement).execute(&admin).await.unwrap();
         }
