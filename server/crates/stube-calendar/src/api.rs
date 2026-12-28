@@ -67,7 +67,9 @@ async fn save(
     source: &str,
 ) -> Result<CalendarRevision, Problem> {
     let previous = expected.map(revision).transpose()?;
-    let tag = store.put(id, previous, source).await?;
+    let known = store.stored(id).await?;
+    let place = store.place(known.and_then(|event| event.calendar_id));
+    let tag = store.put(place, id, previous, source).await?;
     Ok(CalendarRevision {
         etag: format!("\"{tag}\""),
     })
@@ -83,12 +85,13 @@ async fn listing(
     principal: &stube_sdk::Principal,
 ) -> Result<CalendarListing, Problem> {
     let mut store = Store::open(ctx, principal, false).await?;
-    let ids =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM events WHERE household_id=$1 ORDER BY id")
-            .bind(store.tx.household().uuid())
-            .fetch_all(store.tx.conn())
-            .await
-            .map_err(super::database_error)?;
+    let ids = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM events WHERE household_id=$1 AND calendar_id IS NULL ORDER BY id",
+    )
+    .bind(store.tx.household().uuid())
+    .fetch_all(store.tx.conn())
+    .await
+    .map_err(super::database_error)?;
     store.commit().await?;
     Ok(CalendarListing {
         ids: ids

@@ -30,7 +30,7 @@ impl Exporter for Calendar {
             let mut tx = ctx.begin(scope).await?;
             let household = tx.household().uuid();
             let mut series = sqlx::query_as::<_, (Uuid, String)>(
-                "SELECT id,payload FROM events WHERE household_id=$1 ORDER BY id",
+                "SELECT id,payload FROM events WHERE household_id=$1 AND calendar_id IS NULL ORDER BY id",
             )
             .bind(household)
             .fetch(tx.conn());

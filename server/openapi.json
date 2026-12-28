@@ -1366,7 +1366,8 @@
       "CalendarKind": {
         "description": "Who a calendar is for.",
         "enum": [
-          "shared"
+          "shared",
+          "private"
         ],
         "type": "string"
       },
@@ -7401,7 +7402,7 @@
     },
     "/api/calendar/v1/occurrences": {
       "get": {
-        "description": "Each day on which a shared event happens",
+        "description": "Each day on which an event of the caller's calendars happens",
         "operationId": "listCalendarOccurrences",
         "parameters": [
           {

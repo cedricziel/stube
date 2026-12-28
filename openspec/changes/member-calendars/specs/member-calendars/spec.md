@@ -40,6 +40,7 @@ text. This includes household owners and admins and instance admins.
 - **WHEN** member A has a private event and the household owner B uses its ID, its calendar's ID or its UID through REST, MCP or CalDAV
 - **THEN** each read, change, deletion, move and import answers as for an ID that never existed, with 404 `urn:stube:problem:not-found` or CalDAV 404
 - **AND** B can save an event with the same UID in B's own calendar and in the shared one
+- **AND** B gets the same 404 for a `PUT` that would create an event under its ID, and nothing changes
 
 #### Scenario: Lists and time ranges
 

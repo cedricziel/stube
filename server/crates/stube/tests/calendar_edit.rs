@@ -27,8 +27,9 @@ fn shared(f: &Fixture, (rest, agent): &(String, String)) -> String {
     let tool = f.mcp_call(agent, "calendar_list_calendars", &json!({}));
     assert_eq!(tool.structured(), &listed.body, "{}", tool.text);
     let items = listed.body["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
+    assert_eq!(items.len(), 2);
     assert_eq!(items[0]["kind"], "shared");
+    assert_eq!(items[1]["kind"], "private");
     items[0]["id"].as_str().unwrap().to_owned()
 }
 

@@ -12,69 +12,15 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "common/phone.rs"]
+mod phone;
 
-use base64::Engine as _;
 use household::{MARCH, callers, demote, enable, enabled, occurrences};
-use parity::{Fixture, Reply};
-use std::sync::Arc;
-use stube_identity::{
-    clock::SystemClock,
-    tokens::app_passwords::{AppPasswords, NewAppPassword},
-};
-use stube_sdk::{AccountId, db::sqlx};
+use parity::Fixture;
+use phone::Phone;
+use stube_sdk::db::sqlx;
 
 const COLLECTION: &str = "/dav/calendar/household/";
-
-struct Phone {
-    address: String,
-    auth: String,
-}
-
-impl Phone {
-    async fn new(f: &Fixture, account: AccountId) -> Self {
-        Self::scoped(f, account, &["calendar:read", "calendar:write"]).await
-    }
-
-    async fn scoped(f: &Fixture, account: AccountId, scopes: &[&str]) -> Self {
-        let mut tx = f.db().instance_tx().await.unwrap();
-        let name: String = sqlx::query_scalar("SELECT username FROM core.accounts WHERE id=$1")
-            .bind(account)
-            .fetch_one(tx.conn())
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        let password = AppPasswords::new(f.db().clone(), Arc::new(SystemClock))
-            .create(
-                account,
-                f.home,
-                &NewAppPassword {
-                    name: "test phone",
-                    scopes,
-                },
-            )
-            .await
-            .unwrap();
-        let encoded = base64::engine::general_purpose::STANDARD
-            .encode(format!("{name}:{}", password.value.as_str()));
-        Self {
-            address: f.addr.clone(),
-            auth: format!("Basic {encoded}"),
-        }
-    }
-
-    fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
-        let mut all = vec![
-            ("Authorization".into(), self.auth.clone()),
-            ("Content-Length".into(), body.len().to_string()),
-        ];
-        all.extend(
-            headers
-                .iter()
-                .map(|(k, v)| (String::from(*k), String::from(*v))),
-        );
-        parity::request(&self.address, method, path, &all, Some(body))
-    }
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calendar_discovery_requires_bound_member() {

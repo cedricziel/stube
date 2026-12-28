@@ -1,5 +1,6 @@
 //! Which events happen in a time range, and on which days.
-use crate::{Store, database_error, postgres_seconds};
+use crate::calendars::global;
+use crate::{Place, Store, database_error, postgres_seconds};
 use axum::{
     Json,
     extract::{Query, State, rejection::QueryRejection},
@@ -41,6 +42,7 @@ const MAX_FOUND: usize = 20_000;
 #[derive(sqlx::FromRow)]
 pub(crate) struct Stored {
     pub(crate) id: Uuid,
+    calendar_id: Option<Uuid>,
     etag: Uuid,
     pub(crate) payload: String,
 }
@@ -58,17 +60,20 @@ pub(crate) fn budget() -> Budget {
 }
 
 impl Store {
-    /// Reads every event that can happen in the window, away from the request threads.
+    /// Reads every event of these calendars that can happen in the window, away from the
+    /// request threads.
     pub(crate) async fn scan<T: Send + 'static>(
         &mut self,
+        places: &[Place],
         window: &Window,
         mut budget: Budget,
         read: fn(&Stored, &Window, &Budget) -> Vec<T>,
     ) -> Result<Scan<T>, Problem> {
         let (from, to) = window.seconds();
         let mut rows = sqlx::query_as::<_, Stored>(
-            "SELECT id,etag,payload FROM events
-             WHERE household_id=$1 AND (NOT indexed OR first_start IS NULL
+            "SELECT id,calendar_id,etag,payload FROM events
+             WHERE household_id=$1 AND (calendar_id = ANY($4) OR ($5 AND calendar_id IS NULL))
+               AND (NOT indexed OR first_start IS NULL
                OR (first_start < to_timestamp($3)
                    AND (last_end IS NULL OR last_end > to_timestamp($2))))
              ORDER BY id",
@@ -76,6 +81,13 @@ impl Store {
         .bind(self.tx.household().uuid())
         .bind(postgres_seconds(from))
         .bind(postgres_seconds(to))
+        .bind(
+            places
+                .iter()
+                .filter_map(|place| place.column())
+                .collect::<Vec<_>>(),
+        )
+        .bind(places.iter().any(|place| place.column().is_none()))
         .fetch(self.tx.conn());
         let mut found = Vec::new();
         let mut last = Uuid::nil();
@@ -199,7 +211,7 @@ fn describe(event: &Stored, window: &Window, day: Occurrence) -> (Key, CalendarO
     );
     let occurrence = CalendarOccurrence {
         id: format!("stube:calendar:event:{}", event.id),
-        calendar: String::new(),
+        calendar: event.calendar_id.map(global).unwrap_or_default(),
         etag: format!("\"{}\"", event.etag),
         title: day.title,
         place: day.place,
@@ -227,12 +239,11 @@ async fn occurrences(
     let window = Window::days(&query.from, &query.to, &query.time_zone).ok_or_else(|| {
         invalid(&"from and to are dates, at most 400 days apart, and time_zone is an IANA name")
     })?;
-    // Every event is in the shared calendar until members have one of their own.
-    let calendar = match &query.calendar {
-        Some(calendar) => store.calendar(ctx, principal, "view", calendar).await?,
-        None => store.shared_calendar(ctx, principal).await?,
+    let places: Vec<_> = match &query.calendar {
+        Some(calendar) => vec![store.named(calendar)?],
+        None => store.places().collect(),
     };
-    let calendar = crate::calendars::global(calendar);
+    let shared = store.shared.global();
     let fingerprint = query_fingerprint(query)?;
     let after: Option<Key> = match &query.page.cursor {
         Some(cursor) => {
@@ -241,7 +252,7 @@ async fn occurrences(
         }
         None => None,
     };
-    let scan = store.scan(&window, budget(), read).await?;
+    let scan = store.scan(&places, &window, budget(), read).await?;
     store.commit().await?;
     let mut incomplete = scan.stopped_after.is_some();
     let mut days: Vec<_> = scan
@@ -263,7 +274,9 @@ async fn occurrences(
         .take(limit)
         .map(|(key, mut day)| {
             last = Some(key);
-            day.calendar.clone_from(&calendar);
+            if day.calendar.is_empty() {
+                day.calendar.clone_from(&shared);
+            }
             day
         })
         .collect();
@@ -321,7 +334,9 @@ pub(super) fn route() -> RouteSpec {
     let mut operation = OperationBuilder::new()
         .operation_id(Some("listCalendarOccurrences"))
         .tag("calendar")
-        .description(Some("Each day on which a shared event happens"))
+        .description(Some(
+            "Each day on which an event of the caller's calendars happens",
+        ))
         .response("200", response);
     for (name, required, description) in [
         ("from", Required::True, "The first day, as in 2027-03-01"),
@@ -365,8 +380,8 @@ pub(super) fn route() -> RouteSpec {
 pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_occurrences",
-        "List household events by day",
-        "List each day on which a shared event happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. When incomplete is true, some events are missing.",
+        "List events by day",
+        "List each day on which an event of the household or of the person's private calendar happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. When incomplete is true, some events are missing.",
     )
     .input_schema(json!({"type":"object","properties":{
         "from":{"type":"string","description":"The first day, as in 2027-03-01"},

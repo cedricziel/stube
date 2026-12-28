@@ -1,6 +1,7 @@
-//! A single shared calendar in each participating household.
+//! A shared calendar in each participating household, and a private one for each member.
 mod api;
 mod calendars;
+mod collections;
 mod dav;
 mod edit;
 mod export;
@@ -8,11 +9,12 @@ mod fields;
 mod index;
 mod occurrences;
 mod target;
+use calendars::{COLLECTIONS, Place};
 use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
-    PrincipalKind, Problem, TxScope, authz::ObjectRef, db::sqlx,
+    PrincipalKind, Problem, TxScope, db::sqlx,
 };
 use uuid::Uuid;
 
@@ -51,7 +53,7 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
-        c.add(calendars::authz_type());
+        c.add(COLLECTIONS.authz_type());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);
@@ -106,16 +108,32 @@ impl Module for Calendar {
                 name: "calendars",
                 sql: include_str!("../migrations/0003_calendars.sql"),
             },
+            Migration {
+                version: 4,
+                name: "private_calendars",
+                sql: include_str!("../migrations/0004_private_calendars.sql"),
+            },
         ]
     }
 }
 
-/// A request transaction with household membership and token scopes checked.
+/// A request transaction with household membership and token scopes checked, and the
+/// calendars that the caller may use. Every query names one of them or both.
 #[derive(Debug)]
 pub struct Store {
     tx: HouseholdTx,
+    shared: Place,
+    private: Option<Place>,
     read: bool,
     write: bool,
+}
+
+/// An event that the caller may use.
+#[derive(sqlx::FromRow)]
+struct Event {
+    calendar_id: Option<Uuid>,
+    etag: Uuid,
+    payload: String,
 }
 
 // A database diagnostic can contain the submitted event.
@@ -158,11 +176,18 @@ impl Store {
         }
         let scope = TxScope::from_principal(p)?;
         let mut tx = ctx.begin(&scope).await?;
-        let home = ObjectRef::new("core/household", scope.household().uuid());
-        if !ctx.authz()?.check(&mut tx, p, "edit", &home).await? {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        Ok(Self { tx, read, write })
+        let permission = if write { "edit" } else { "view" };
+        let opened = COLLECTIONS.open(ctx, &mut tx, p, permission).await?;
+        let shared = opened
+            .shared
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        Ok(Self {
+            tx,
+            shared: Place::shared(shared),
+            private: opened.private.map(Place::private),
+            read,
+            write,
+        })
     }
 
     /// Read the exact uploaded event and its revision.
@@ -171,7 +196,8 @@ impl Store {
     /// Fails without read scope or on database failure.
     pub async fn get(&mut self, id: Uuid) -> Result<Option<(Uuid, String)>, Problem> {
         self.readable()?;
-        self.stored(id).await
+        let event = self.stored(id).await?;
+        Ok(event.map(|event| (event.etag, event.payload)))
     }
 
     /// Refuses a caller who may change the calendar and not see it.
@@ -193,32 +219,44 @@ impl Store {
         }
     }
 
-    /// The same for work that shows none of it to the caller.
-    async fn stored(&mut self, id: Uuid) -> Result<Option<(Uuid, String)>, Problem> {
-        sqlx::query_as("SELECT etag,payload FROM events WHERE household_id=$1 AND id=$2")
-            .bind(self.tx.household().uuid())
-            .bind(id)
-            .fetch_optional(self.tx.conn())
-            .await
-            .map_err(database_error)
+    /// The same for work that shows none of it to the caller. Somebody else's event is
+    /// missing here.
+    async fn stored(&mut self, id: Uuid) -> Result<Option<Event>, Problem> {
+        sqlx::query_as(
+            "SELECT calendar_id,etag,payload FROM events
+             WHERE household_id=$1 AND id=$2 AND (calendar_id IS NULL OR calendar_id=$3)",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(id)
+        .bind(self.private.and_then(Place::column))
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)
+    }
+
+    /// The calendar that a row names.
+    fn place(&self, calendar: Option<Uuid>) -> Place {
+        calendar.map_or(self.shared, Place::private)
     }
 
     /// Create once or replace exactly the revision seen by the client.
     ///
     /// # Errors
     /// Rejects missing permissions, unreadable events, duplicate or changed UIDs and stale writes.
-    pub async fn put(
+    pub(crate) async fn put(
         &mut self,
+        place: Place,
         id: Uuid,
         expected: Option<Uuid>,
         source: &str,
     ) -> Result<Uuid, Problem> {
-        self.put_named(id, &format!("{id}.ics"), expected, source)
+        self.put_named(place, id, &format!("{id}.ics"), expected, source)
             .await
     }
 
     async fn put_named(
         &mut self,
+        place: Place,
         id: Uuid,
         href: &str,
         expected: Option<Uuid>,
@@ -237,7 +275,8 @@ impl Store {
             sqlx::query(
                 "UPDATE events SET etag=$1,payload=$2,indexed=true,
                         first_start=to_timestamp($7),last_end=to_timestamp($8)
-                 WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6",
+                 WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6
+                   AND calendar_id IS NOT DISTINCT FROM $9",
             )
             .bind(tag)
             .bind(source)
@@ -247,18 +286,19 @@ impl Store {
             .bind(event.uid())
             .bind(first)
             .bind(last)
+            .bind(place.column())
             .execute(self.tx.conn())
             .await
         } else {
             // Keep the entire collection enumerable by a newly connected phone.
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-                .bind(format!("calendar:events:{household}"))
+                .bind(format!("calendar:events:{household}:{}", place.id()))
                 .execute(self.tx.conn())
                 .await
                 .map_err(database_error)?;
             let full: bool = sqlx::query_scalar(
                 "SELECT count(*) >= 2000 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
-                 FROM events WHERE household_id=$1",
+                 FROM events WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $6",
             )
             .bind(household)
             .bind(id)
@@ -266,6 +306,7 @@ impl Store {
             .bind(event.uid())
             // Without this, a full calendar would tell anyone which events it has.
             .bind(self.read)
+            .bind(place.column())
             .fetch_one(self.tx.conn())
             .await
             .map_err(database_error)?;
@@ -273,8 +314,8 @@ impl Store {
                 return Err(Problem::core(CoreProblem::InsufficientStorage));
             }
             sqlx::query(
-                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end)
-                 VALUES ($1,$2,$3,$4,$5,$6,true,to_timestamp($7),to_timestamp($8))
+                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id)
+                 VALUES ($1,$2,$3,$4,$5,$6,true,to_timestamp($7),to_timestamp($8),$9)
                  ON CONFLICT DO NOTHING",
             )
             .bind(household)
@@ -285,6 +326,7 @@ impl Store {
             .bind(source)
             .bind(first)
             .bind(last)
+            .bind(place.column())
             .execute(self.tx.conn())
             .await
         }
@@ -292,21 +334,49 @@ impl Store {
         if result.rows_affected() == 1 {
             return Ok(tag);
         }
-        let current: Option<Uuid> = sqlx::query_scalar(
-            "SELECT etag FROM events WHERE household_id=$1 AND (id=$2 OR ($3 AND href=$4))",
+        Err(Problem::core(
+            self.collision(place, id, href, event.uid(), expected)
+                .await?,
+        ))
+    }
+
+    /// Why a write found no room. An ID that somebody else's calendar has taken gets the
+    /// answer of any event that the caller cannot read.
+    async fn collision(
+        &mut self,
+        place: Place,
+        id: Uuid,
+        href: &str,
+        uid: &str,
+        expected: Option<Uuid>,
+    ) -> Result<CoreProblem, Problem> {
+        if let Some(event) = self.stored(id).await? {
+            return Ok(if Some(event.etag) == expected {
+                CoreProblem::Conflict
+            } else {
+                CoreProblem::PreconditionFailed
+            });
+        }
+        if expected.is_some() {
+            return Ok(CoreProblem::PreconditionFailed);
+        }
+        let (name, same): (Option<bool>, Option<bool>) = sqlx::query_as(
+            "SELECT bool_or(href=$3),bool_or(uid=$4) FROM events
+             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2
+               AND (href=$3 OR uid=$4)",
         )
-        .bind(household)
-        .bind(id)
-        .bind(expected.is_none())
+        .bind(self.tx.household().uuid())
+        .bind(place.column())
         .bind(href)
-        .fetch_optional(self.tx.conn())
+        .bind(uid)
+        .fetch_one(self.tx.conn())
         .await
         .map_err(database_error)?;
-        Err(Problem::core(if current == expected {
-            CoreProblem::Conflict
-        } else {
-            CoreProblem::PreconditionFailed
-        }))
+        Ok(match (name, same) {
+            (Some(true), _) => CoreProblem::PreconditionFailed,
+            (_, Some(true)) => CoreProblem::Conflict,
+            _ => CoreProblem::NotFound,
+        })
     }
 
     /// Delete exactly the revision seen by the client, with all its days.
@@ -317,30 +387,24 @@ impl Store {
         if !self.write {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        let household = self.tx.household().uuid();
-        let deleted = sqlx::query("DELETE FROM events WHERE household_id=$1 AND id=$2 AND etag=$3")
-            .bind(household)
-            .bind(id)
-            .bind(expected)
-            .execute(self.tx.conn())
-            .await
-            .map_err(database_error)?;
+        let Some(event) = self.stored(id).await? else {
+            return Err(self.refusal(Problem::core(CoreProblem::NotFound)));
+        };
+        let deleted = sqlx::query(
+            "DELETE FROM events WHERE household_id=$1 AND id=$2 AND etag=$3
+               AND calendar_id IS NOT DISTINCT FROM $4",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(id)
+        .bind(expected)
+        .bind(event.calendar_id)
+        .execute(self.tx.conn())
+        .await
+        .map_err(database_error)?;
         if deleted.rows_affected() == 1 {
             return Ok(());
         }
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM events WHERE household_id=$1 AND id=$2)",
-        )
-        .bind(household)
-        .bind(id)
-        .fetch_one(self.tx.conn())
-        .await
-        .map_err(database_error)?;
-        Err(self.refusal(Problem::core(if exists {
-            CoreProblem::PreconditionFailed
-        } else {
-            CoreProblem::NotFound
-        })))
+        Err(Problem::core(CoreProblem::PreconditionFailed))
     }
 
     /// Complete the transaction.

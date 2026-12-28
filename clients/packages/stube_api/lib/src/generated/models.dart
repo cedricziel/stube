@@ -1297,7 +1297,8 @@ class CalendarInfo {
 
 /// Who a calendar is for.
 enum CalendarKind {
-  shared('shared');
+  shared('shared'),
+  private('private');
 
   const CalendarKind(this.wire);
 
