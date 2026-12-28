@@ -52,7 +52,7 @@ void main() {
       'another_scheme': 'dev.stube.photos:/open?url=$encoded',
       'a_web_scheme': 'https://home.example.org/open?url=$encoded',
       'the_sign_in_callback':
-          'https://stube.58lab.org/oauth/app-callback/general?code=c&state=s',
+          'dev.stube.general.auth:/oauth/callback?code=c&state=s',
       'a_broken_escape': 'dev.stube.general:/open?url=%zz',
       'whitespace': 'dev.stube.general:/open?url=$encoded ',
       'a_newline': 'dev.stube.general:/open?url=$encoded\n',

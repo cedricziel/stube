@@ -50,8 +50,8 @@
             </intent-filter>
             <!-- A link in the app's own private-use scheme (mobile-apps 26.1c), for a shortcut or
                  another tool that builds `dev.stube.general:/open?url=<encoded web URL>`. Any app
-                 may register a private-use scheme, so it carries no sign-in (that stays on the
-                 claimed https callback below) and only fills the review screen. The scheme is the
+                 may register a private-use scheme, so it carries no sign-in (that has its
+                 own scheme on the callback activity below) and only fills the review screen. The scheme is the
                  only thing Android matches here: a filter's path and host count only when a host
                  is declared, so SharedText.kt checks the authority and the path, and the text it
                  hands over is read strictly in Dart. No BROWSABLE: a web page cannot start it. -->
@@ -64,8 +64,7 @@
                  (mobile-apps 26.1e), only under `/app/files/file/` and `/app/files/folder/`:
                  every other path, module and host stays in the browser. Like the two filters
                  above it only fills the review screen (SharedText.kt checks the scheme, the
-                 host and the path again, because an explicit intent skips this filter). The Files domain can differ
-                 from the sign-in callback host below. -->
+                 host and the path again, because an explicit intent skips this filter). -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -103,24 +102,20 @@
                 <data android:mimeType="application/pdf"/>
             </intent-filter>
         </activity-alias>
-        <!-- The app's own claimed sign-in callback (mobile-apps design D2,
-             amendment A1). flutter_web_auth_2 hands the URL back through this
-             activity, so the filter lives here, not on MainActivity; the
-             server's assetlinks.json names this package for this path only, so
-             Android delivers the code to this app and no other. No private-use
-             scheme is registered. -->
+        <!-- The app's own sign-in callback (mobile-apps design D2, amendment A39).
+             flutter_web_auth_2 hands the URL back through this activity, so the filter
+             lives here, not on MainActivity. Android ignores a path without a host, so
+             stube_core checks it. Another app can register the scheme too; the code is
+             useless to it without this app's PKCE verifier. -->
         <activity
             android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
             android:exported="true"
             android:taskAffinity="">
-            <intent-filter android:label="flutter_web_auth_2" android:autoVerify="true">
+            <intent-filter android:label="flutter_web_auth_2">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data
-                    android:scheme="https"
-                    android:host="${appLinkDomain}"
-                    android:path="/oauth/app-callback/general"/>
+                <data android:scheme="dev.stube.general.auth"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

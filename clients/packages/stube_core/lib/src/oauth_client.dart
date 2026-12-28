@@ -12,12 +12,6 @@ import 'openid_metadata.dart';
 import 'server.dart';
 import 'server_info.dart';
 
-/// The app-link host the store apps claim their sign-in redirect on.
-///
-/// A build-time setting of the first-party apps: self-built apps point it at
-/// the instance's own domain once its association files name them.
-const defaultAppLinkDomain = 'stube.58lab.org';
-
 /// The public client the Flutter apps sign in as.
 const appClientId = 'stube-app';
 
@@ -36,39 +30,27 @@ const _instanceAdmin = 'instance:admin';
 /// How long sign-in waits for the server's current module list.
 const _discoveryTimeout = Duration(seconds: 5);
 
-int _effectivePort(Uri uri) {
-  if (uri.hasPort) {
-    return uri.port;
-  }
-  return switch (uri.scheme) {
-    'https' => 443,
-    'http' => 80,
-    _ => -1,
-  };
-}
-
 /// One of the first-party apps, as the authorization request sees it.
 class OAuthApp {
-  /// Creates an app with its own claimed callback [callbackPath] and the
-  /// [modules] whose scopes it needs.
+  /// Creates an app with its own callback [redirect] and the [modules] whose
+  /// scopes it needs.
   const OAuthApp({
-    required this.callbackPath,
+    required this.redirect,
     required this.modules,
-    this.appLinkDomain = defaultAppLinkDomain,
     this.clientId = appClientId,
     this.refreshesModules = false,
   });
 
-  /// The path the app claims on the app-link host, such as
-  /// `/oauth/app-callback/photos`.
-  final String callbackPath;
+  /// The callback registered for the app, such as
+  /// `dev.stube.photos.auth:/oauth/callback`.
+  ///
+  /// Any app can register a private-use scheme, so it does not prove who gets
+  /// the code. PKCE keeps a code that went elsewhere unusable, and the server
+  /// never issues one without the person's confirmation (RFC 8252 §8.6).
+  final String redirect;
 
   /// The module ids whose `:read` and `:write` scopes it asks for.
   final List<String> modules;
-
-  /// The app-link host whose association file names this app for
-  /// [callbackPath].
-  final String appLinkDomain;
 
   /// The public client the apps sign in as; never confidential, never
   /// `instance:admin`.
@@ -78,12 +60,8 @@ class OAuthApp {
   /// shows whatever the server serves. Otherwise the saved document answers.
   final bool refreshesModules;
 
-  /// The claimed `https` redirect the browser returns to.
-  ///
-  /// Private-use schemes are not used: any app can register one, and
-  /// `stube-app` is a public client, so a code delivered to a scheme could be
-  /// redeemed by another app.
-  Uri get redirectUri => Uri.parse('https://$appLinkDomain$callbackPath');
+  /// Where the browser returns to.
+  Uri get redirectUri => Uri.parse(redirect);
 }
 
 /// Runs the authorization request in the platform's authentication browser.
@@ -385,12 +363,12 @@ class OAuthClient {
     if (callback == null) {
       return const SignInCancelled();
     }
-    // The code is only usable when it came back to this app's own claimed
-    // path; another origin got the redirect.
+    // The code is only usable when it came back to this app's own
+    // callback.
     if (callback.scheme != app.redirectUri.scheme ||
         callback.host != app.redirectUri.host ||
         callback.path != app.redirectUri.path ||
-        _effectivePort(callback) != _effectivePort(app.redirectUri)) {
+        callback.port != app.redirectUri.port) {
       return const SignInFailed(
         SignInProblem.authorizationFailed,
         'Sign-in failed, try again',

@@ -185,8 +185,8 @@ When you tap a link to a Files folder or file in another app, for example `https
 
 This works only for links to Files folders and files on one domain, and only in some builds:
 
-- **The domain is fixed when the app is built.** The default build uses `stube.58lab.org`. For a self-built app, set `manifestPlaceholders["filesLinkDomain"]` in `clients/apps/general/android/app/build.gradle.kts` to your server’s host name. Keep `appLinkDomain` unchanged for sign-in. If your Stube is on another domain, a link to it opens in the browser, and you share or paste it into Hub instead.
-- **Android has to verify the domain.** Your server must publish the app's `assetlinks.json` (the server's `[identity.app_links]` setting, the same one sign-in uses). Until Android has verified it, links open in the browser. On Android 12 and later, **Settings → Apps → Stube Hub → Open by default** shows whether Hub may open the domain's links.
+- **The domain is fixed when the app is built.** The default build uses `stube.58lab.org`. For a self-built app, set `manifestPlaceholders["filesLinkDomain"]` in `clients/apps/general/android/app/build.gradle.kts` to your server’s host name. Sign-in doesn’t use this domain. If your Stube is on another domain, a link to it opens in the browser, and you share or paste it into Hub instead.
+- **Android has to verify the domain.** Your server must publish the app's `assetlinks.json` (the server's `[identity.app_links]` setting). Until Android has verified it, links open in the browser. On Android 12 and later, **Settings → Apps → Stube Hub → Open by default** shows whether Hub may open the domain's links.
 - **Everything else stays in the browser.** Links to Photos, Music, settings, sign-in pages and any other path of the domain, and links to other sites, never go to Hub.
 
 Like a shared link, a tapped link is discarded when you are signed out, switch households or close the review screen, and it never signs you in.
@@ -353,7 +353,7 @@ Choose **Refresh apps** at the top right to check for changes without leaving Hu
 
 Keep this setting off until your build can handle incoming HTTPS links. Publishing the association file alone does not open Files in Hub. You can already paste a Files link in **Settings → Open a link**.
 
-1. Use a signed build that can sign in to your server. In `clients/apps/general/ios/Runner/Runner.entitlements`, add your server as a separate entry such as `<string>applinks:home.example.org</string>` in the associated domains array. Keep both existing `$(APP_LINK_DOMAIN)` entries. The app and server still use `stube.58lab.org` for the registered sign-in callback.
+1. Use a signed build that can sign in to your server. In `clients/apps/general/ios/Runner/Runner.entitlements`, add your server as a separate entry such as `<string>applinks:home.example.org</string>` in the associated domains array. Keep both existing `$(APP_LINK_DOMAIN)` entries.
 2. Serve the association file over HTTPS on your server's domain without a redirect. Use the team and bundle IDs of your signed build.
 3. Set `deep_links = true` in the existing `[identity.app_links]` section. Keep existing entries for other apps. This example shows just the Hub entry.
 

@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 
 const _home = 'https://home.example.org';
 const _issuer = 'https://home.example.org';
-const _callback = 'https://stube.58lab.org/oauth/app-callback/photos';
+const _callback = 'dev.stube.photos.auth:/oauth/callback';
 const _tokenPath = '/oauth/token';
 const _jwksPath = '/.well-known/jwks.json';
 const _clientId = 'stube-app';
@@ -118,10 +118,7 @@ Server _server() => Server(
   metadataExpiresAt: DateTime.utc(2027),
 );
 
-const _photosApp = OAuthApp(
-  callbackPath: '/oauth/app-callback/photos',
-  modules: ['files', 'photos'],
-);
+const _photosApp = OAuthApp(redirect: _callback, modules: ['files', 'photos']);
 
 String _base64Url(List<int> bytes) =>
     base64UrlEncode(bytes).replaceAll('=', '');
@@ -290,7 +287,7 @@ void main() {
     final flow = _flow(
       key: key,
       app: const OAuthApp(
-        callbackPath: '/oauth/app-callback/general',
+        redirect: 'dev.stube.general.auth:/oauth/callback',
         modules: ['files', 'calendar'],
         refreshesModules: true,
       ),
@@ -318,7 +315,7 @@ void main() {
     final flow = _flow(
       key: key,
       app: const OAuthApp(
-        callbackPath: '/oauth/app-callback/general',
+        redirect: 'dev.stube.general.auth:/oauth/callback',
         modules: ['files', 'calendar'],
         refreshesModules: true,
       ),
@@ -335,7 +332,7 @@ void main() {
     final flow = _flow(
       key: key,
       app: const OAuthApp(
-        callbackPath: '/oauth/app-callback/general',
+        redirect: 'dev.stube.general.auth:/oauth/callback',
         modules: ['files', 'photos'],
         refreshesModules: true,
       ),
@@ -389,7 +386,7 @@ void main() {
       final flow = _flow(
         key: key,
         app: const OAuthApp(
-          callbackPath: '/oauth/app-callback/general',
+          redirect: 'dev.stube.general.auth:/oauth/callback',
           modules: ['files', 'calendar'],
           refreshesModules: true,
         ),
@@ -408,7 +405,7 @@ void main() {
     final flow = _flow(
       key: key,
       app: const OAuthApp(
-        callbackPath: '/oauth/app-callback/general',
+        redirect: 'dev.stube.general.auth:/oauth/callback',
         modules: ['files'],
         refreshesModules: true,
       ),
@@ -425,15 +422,15 @@ void main() {
     expect(flow.browser.opened, isNull);
   });
 
-  test('redirect_is_app_specific_claimed_path', () async {
+  test('redirect_is_the_apps_own_scheme', () async {
     for (final (app, redirect) in [
       (_photosApp, _callback),
       (
         const OAuthApp(
-          callbackPath: '/oauth/app-callback/general',
+          redirect: 'dev.stube.general.auth:/oauth/callback',
           modules: ['files'],
         ),
-        'https://stube.58lab.org/oauth/app-callback/general',
+        'dev.stube.general.auth:/oauth/callback',
       ),
     ]) {
       final flow = _flow(key: key, app: app);
@@ -443,7 +440,7 @@ void main() {
       expect(
         flow.browser.opened!.queryParameters['redirect_uri'],
         redirect,
-        reason: 'each app claims only its own callback path',
+        reason: 'each app has its own scheme',
       );
     }
   });
@@ -506,7 +503,7 @@ void main() {
   test('callback_on_another_path_is_refused', () async {
     final flow = _flow(key: key);
     flow.browser.respond = (url) =>
-        Uri.parse(_callback.replaceFirst('/photos', '/general')).replace(
+        Uri.parse(_callback.replaceFirst('/callback', '/other')).replace(
           queryParameters: {
             'code': 'code-1',
             'state': url.queryParameters['state']!,
@@ -516,20 +513,15 @@ void main() {
 
     final result = await flow.client.signIn();
 
-    expect(
-      (result as SignInFailed).problem,
-      SignInProblem.authorizationFailed,
-      reason: 'the code went to the other app',
-    );
+    expect((result as SignInFailed).problem, SignInProblem.authorizationFailed);
     expect(flow.server.tokenRequests, 0);
   });
 
-  test('callback_on_another_origin_is_refused', () async {
+  test('callback_on_another_scheme_is_refused', () async {
     final flow = _flow(key: key);
     flow.browser.respond = (request) => Uri(
-      scheme: 'https',
-      host: 'other.example.org',
-      path: '/oauth/app-callback/photos',
+      scheme: 'dev.stube.general.auth',
+      path: '/oauth/callback',
       queryParameters: {
         'code': 'code-1',
         'state': request.queryParameters['state']!,
@@ -544,30 +536,18 @@ void main() {
   });
 
   test('callback_on_another_port_is_refused_before_token_exchange', () async {
-    final flow = _flow(key: key);
+    final flow = _flow(
+      key: key,
+      app: const OAuthApp(redirect: 'http://127.0.0.1:5000/cb', modules: []),
+    );
     flow.browser.respond = (request) =>
-        flow.callbackFor(request).replace(port: 8443);
+        Uri.parse('http://127.0.0.1:5001/cb')
+            .replace(query: flow.callbackFor(request).query);
 
     final result = await flow.client.signIn();
 
     expect((result as SignInFailed).problem, SignInProblem.authorizationFailed);
     expect(flow.server.tokenRequests, 0);
-  });
-
-  test('explicit_https_default_port_matches_implicit_redirect_port', () async {
-    final flow = _flow(key: key);
-    flow.browser.respond = (request) {
-      flow.server.tokenResponse = _tokens(
-        key,
-        nonce: request.queryParameters['nonce'],
-      );
-      return flow.callbackFor(request).replace(port: 443);
-    };
-
-    final result = await flow.client.signIn();
-
-    expect(result, isA<SignInSucceeded>());
-    expect(flow.server.tokenRequests, 1);
   });
 
   test('id_token_with_wrong_nonce_is_rejected', () async {

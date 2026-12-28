@@ -75,14 +75,14 @@ void main() {
     final opened = await openBrowserFor(
       tester,
       const OAuthApp(
-        callbackPath: '/oauth/app-callback/general',
+        redirect: 'dev.stube.general.auth:/oauth/callback',
         modules: ['files', 'music'],
       ),
     );
 
     expect(
       opened!.queryParameters['redirect_uri'],
-      endsWith('/oauth/app-callback/general'),
+      'dev.stube.general.auth:/oauth/callback',
     );
     final scopes = opened.queryParameters['scope']!.split(' ');
     expect(scopes, containsAll(['files:read', 'music:read']));

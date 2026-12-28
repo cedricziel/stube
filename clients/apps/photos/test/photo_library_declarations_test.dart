@@ -443,10 +443,9 @@ void main() {
       expect(callback, contains('android:exported="true"'));
       expect(_texts(callback), [
         _f(['VIEW'], ['DEFAULT', 'BROWSABLE'], [
-          'android:scheme="https" android:host="\${appLinkDomain}" '
-              'android:path="/oauth/app-callback/photos"',
+          'android:scheme="dev.stube.photos.auth"',
         ]),
-      ], reason: 'the sign-in callback is as it was');
+      ], reason: 'the sign-in callback has its own scheme');
       expect(photos, contains('flutter_deeplinking_enabled'));
     });
 

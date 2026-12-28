@@ -188,10 +188,8 @@ void main() {
       expect(sends.single, isNot(contains('android:scheme')));
     });
 
-    test('oauth_stays_on_the_claimed_https_callback_only', () {
-      expect(callback, isNot(contains('dev.stube.general')));
-      expect(callback, contains('android:scheme="https"'));
-      expect(callback, contains('android:path="/oauth/app-callback/general"'));
+    test('oauth_has_its_own_scheme_apart_from_links', () {
+      expect(callback, contains('android:scheme="dev.stube.general.auth"'));
       expect(
         RegExp(r'<activity(?!-)\b').allMatches(manifest),
         hasLength(2),
@@ -202,7 +200,10 @@ void main() {
         hasLength(2),
         reason: 'the scheme is declared once, on MainActivity',
       );
-      expect(generalOAuthApp.callbackPath, '/oauth/app-callback/general');
+      expect(
+        generalOAuthApp.redirect,
+        'dev.stube.general.auth:/oauth/callback',
+      );
     });
 
     test('flutter_does_not_route_a_link_to_the_navigator_by_itself', () {

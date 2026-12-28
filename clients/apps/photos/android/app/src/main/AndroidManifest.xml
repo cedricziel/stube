@@ -111,24 +111,20 @@
                 <data android:mimeType="video/*"/>
             </intent-filter>
         </activity>
-        <!-- The app's own claimed sign-in callback (mobile-apps design D2,
-             amendment A1). flutter_web_auth_2 hands the URL back through this
-             activity, so the filter lives here, not on MainActivity; the
-             server's assetlinks.json names this package for this path only, so
-             Android delivers the code to this app and no other. No private-use
-             scheme is registered. -->
+        <!-- The app's own sign-in callback (mobile-apps design D2, amendment A39).
+             flutter_web_auth_2 hands the URL back through this activity, so the filter
+             lives here, not on MainActivity. Android ignores a path without a host, so
+             stube_core checks it. Another app can register the scheme too; the code is
+             useless to it without this app's PKCE verifier. -->
         <activity
             android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
             android:exported="true"
             android:taskAffinity="">
-            <intent-filter android:label="flutter_web_auth_2" android:autoVerify="true">
+            <intent-filter android:label="flutter_web_auth_2">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data
-                    android:scheme="https"
-                    android:host="${appLinkDomain}"
-                    android:path="/oauth/app-callback/photos"/>
+                <data android:scheme="dev.stube.photos.auth"/>
             </intent-filter>
         </activity>
         <!-- The watch of the photo library for automatic backup (BackgroundBackup): a job of

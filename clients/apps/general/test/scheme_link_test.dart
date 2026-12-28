@@ -998,10 +998,9 @@ void main() {
   });
 
   test('the_sign_in_callback_is_not_a_private_link', () {
-    // The claimed HTTPS callback and the private-use scheme share nothing: a callback is never
+    // The sign-in scheme and the link scheme share nothing: a callback is never
     // read as a link to open, and a private link is never a sign-in callback.
-    const callback =
-        'https://stube.58lab.org/oauth/app-callback/general?code=c&state=s';
+    const callback = 'dev.stube.general.auth:/oauth/callback?code=c&state=s';
     expect(PrivateLink.webUrl(callback), isNull);
     expect(
       FilesLink.parse(

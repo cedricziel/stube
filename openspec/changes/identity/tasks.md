@@ -205,7 +205,7 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 - [ ] 30.1 Annotate `/api/v1` identity routes for the generated OpenAPI document; prove with `api-gateway` snapshot test `openapi_includes_identity_paths`
 - [ ] 30.2 Regenerate the Dart API client in `clients/` and update `stube_core` for the new paths; prove with `dart analyze --fatal-infos` and `stube_core` tests passing
-- [ ] 30.3 `stube_core` uses the claimed `https://stube.58lab.org/oauth/app-callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
+- [x] 30.3 `stube_core` uses each app's own redirect (mobile-apps A39); prove with failing `stube_core` test `redirect_is_the_apps_own_scheme`
 
 ## 35. Offer recovery codes
 

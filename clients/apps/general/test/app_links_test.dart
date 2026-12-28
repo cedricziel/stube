@@ -1,6 +1,5 @@
-// The app declares exactly its own claimed sign-in callback, on the one
-// build-time app-link domain, and no private-use scheme (mobile-apps design
-// D2, amendment A1). The private-use link of 26.1c and the Files web links of 26.1e only fill
+// The app declares exactly its own sign-in callback scheme (mobile-apps design
+// D2, amendment A39). The private-use link of 26.1c and the Files web links of 26.1e only fill
 // the review screen and are proved in open_link_scheme_test.dart and
 // open_link_app_links_test.dart.
 
@@ -9,8 +8,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 const _domain = 'stube.58lab.org';
-const _callbackPath = '/oauth/app-callback/general';
-const _otherPath = '/oauth/app-callback/photos';
+const _callbackScheme = 'dev.stube.general.auth';
 
 /// The `<activity>` element naming [name], as raw text.
 String _activity(String manifest, String name) =>
@@ -19,7 +17,7 @@ String _activity(String manifest, String name) =>
         .group(0)!;
 
 void main() {
-  test('general_app_declares_only_its_callback_path_and_no_oauth_scheme', () {
+  test('general_app_declares_only_its_own_callback_scheme', () {
     final manifest = File('android/app/src/main/AndroidManifest.xml')
         .readAsStringSync();
 
@@ -30,24 +28,20 @@ void main() {
       'com.linusu.flutter_web_auth_2.CallbackActivity',
     );
     expect(filter, contains('android:exported="true"'));
-    expect(filter, contains('android:autoVerify="true"'));
     expect(filter, contains('android.intent.category.BROWSABLE'));
-    expect(filter, contains('android:scheme="https"'));
-    expect(filter, contains('android:path="$_callbackPath"'));
     expect(
-      filter,
-      isNot(contains(_otherPath)),
-      reason: 'the Photos app claims the other path',
+      RegExp('android:scheme="([^"]+)"').allMatches(filter).map((m) => m[1]),
+      [_callbackScheme],
     );
     expect(
-      filter,
-      contains(r'android:host="${appLinkDomain}"'),
-      reason: 'the host is a build setting, not a literal',
+      RegExp('android:(host|path)').hasMatch(filter),
+      isFalse,
+      reason: 'Android ignores a path without a host, so none is suggested',
     );
     final main = _activity(manifest, '.MainActivity');
     expect(
       main,
-      isNot(contains(_callbackPath)),
+      isNot(contains(_callbackScheme)),
       reason: 'the OAuth callback does not land on MainActivity',
     );
     expect(
@@ -57,20 +51,12 @@ void main() {
       ['/app/files/file/', '/app/files/folder/'],
       reason: 'MainActivity takes web links only for Files (26.1e)',
     );
-    expect(
-      filter,
-      isNot(contains('dev.stube.general')),
-      reason:
-          'no private-use scheme on the callback: any app could register it',
-    );
-
     final entitlements = File('ios/Runner/Runner.entitlements')
         .readAsStringSync();
     for (final service in ['applinks', 'webcredentials']) {
       expect(
         entitlements,
         contains('<string>$service:\$(APP_LINK_DOMAIN)</string>'),
-        reason: '$service is what iOS needs to hand the callback back',
       );
     }
     expect(
@@ -85,15 +71,9 @@ void main() {
         contains('APP_LINK_DOMAIN = $_domain'),
       );
     }
-    expect(
-      File('android/app/build.gradle.kts').readAsStringSync(),
-      contains('manifestPlaceholders["appLinkDomain"] = "$_domain"'),
-      reason: 'both platforms read one build-time default',
-    );
   });
 
-  test('the_signed_mac_app_claims_the_callback_domain', () {
-    // Without webcredentials macOS ends an https sign-in at once and calls it cancelled.
+  test('the_signed_mac_app_claims_the_app_link_domain', () {
     final signed = File('macos/Runner/AppStore.entitlements')
         .readAsStringSync();
     expect(

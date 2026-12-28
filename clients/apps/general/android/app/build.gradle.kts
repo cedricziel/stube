@@ -17,11 +17,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "dev.stube.general"
-        // The sign-in domain whose assetlinks.json names this package
-        // (mobile-apps design D2); keep it equal to APP_LINK_DOMAIN in
-        // ios/Flutter/*.xcconfig and to OAuthApp.appLinkDomain.
-        manifestPlaceholders["appLinkDomain"] = "stube.58lab.org"
-        // Self-built apps may claim Files links on their own server without moving OAuth.
+        // Self-built apps may claim Files links on their own server.
         manifestPlaceholders["filesLinkDomain"] = "stube.58lab.org"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

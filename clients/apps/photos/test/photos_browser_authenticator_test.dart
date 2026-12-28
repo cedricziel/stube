@@ -5,7 +5,7 @@ import 'package:stube_core/flutter.dart';
 import 'package:stube_core/stube_core.dart';
 
 const _channel = MethodChannel('dev.stube.photos/auth');
-const _redirect = 'https://stube.58lab.org/oauth/app-callback/photos';
+const _redirect = 'dev.stube.photos.auth:/oauth/callback';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -32,7 +32,7 @@ void main() {
     },
   );
 
-  test('authenticate uses the Photos channel and preserves its HTTPS callback', () async {
+  test('authenticate uses the Photos channel and its callback scheme', () async {
     messenger.setMockMethodCallHandler(_channel, (call) async {
       calls.add(call);
       return '$_redirect?code=code-1&state=state-1&iss=https%3A%2F%2Fhome.example.org';
@@ -50,15 +50,10 @@ void main() {
     expect(calls.single.method, 'authenticate');
     final arguments = calls.single.arguments as Map<Object?, Object?>;
     expect(arguments['url'], request.toString());
-    expect(arguments['callbackUrlScheme'], 'https');
-    expect(arguments['options'], {
-      'preferEphemeral': false,
-      'httpsHost': 'stube.58lab.org',
-      'httpsPath': '/oauth/app-callback/photos',
-    });
-    expect(callback?.scheme, 'https');
-    expect(callback?.host, 'stube.58lab.org');
-    expect(callback?.path, '/oauth/app-callback/photos');
+    expect(arguments['callbackUrlScheme'], 'dev.stube.photos.auth');
+    expect(arguments['callbackPath'], '/oauth/callback');
+    expect(callback?.scheme, 'dev.stube.photos.auth');
+    expect(callback?.path, '/oauth/callback');
   });
 
   test('native launch errors map only to fixed safe failures', () async {

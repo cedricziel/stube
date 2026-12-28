@@ -21,11 +21,9 @@ class SceneDelegate: FlutterSceneDelegate {
     }
   }
 
-  /// A web-browsing activity is Hub's own only when it is the sign-in callback of a running
-  /// attempt or a `/app/…` link for the inbox; the callback is asked first.
+  /// A web-browsing activity is Hub's own only when it is a `/app/…` link for the inbox.
   static func claimedByHub(_ activity: NSUserActivity) -> Bool {
-    AuthenticationMethodHandler.shared.handleUserActivity(activity)
-      || UniversalLinkRouter.claim(activity, inbox: .shared)
+    UniversalLinkRouter.claim(activity, inbox: .shared)
   }
 
   /// The private-use scheme is Hub's own; Flutter's deep linking is off (`Info.plist`), so a link
@@ -39,27 +37,9 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-    AuthenticationActivityRouter.forwardUnlessClaimed(
-      userActivity,
-      handle: Self.claimedByHub,
-      forward: { self.forwardToFlutter(scene, activity: $0) }
-    )
-  }
-
-  private func forwardToFlutter(_ scene: UIScene, activity: NSUserActivity) {
-    super.scene(scene, continue: activity)
-  }
-}
-
-enum AuthenticationActivityRouter {
-  static func forwardUnlessClaimed(
-    _ activity: NSUserActivity,
-    handle: (NSUserActivity) -> Bool,
-    forward: (NSUserActivity) -> Void
-  ) {
-    guard !handle(activity) else {
+    guard !Self.claimedByHub(userActivity) else {
       return
     }
-    forward(activity)
+    super.scene(scene, continue: userActivity)
   }
 }

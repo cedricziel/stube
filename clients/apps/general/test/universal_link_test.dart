@@ -75,8 +75,7 @@ void main() {
   });
 
   test('the_sign_in_callback_is_not_a_universal_link', () {
-    const callback =
-        'https://stube.58lab.org/oauth/app-callback/general?code=c&state=s';
+    const callback = 'dev.stube.general.auth:/oauth/callback?code=c&state=s';
     expect(UniversalLink.parse(callback), isNull);
   });
 

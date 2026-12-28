@@ -4,9 +4,8 @@ import 'oauth_client.dart';
 
 /// Runs sign-in in an app's own iOS `ASWebAuthenticationSession` hop.
 ///
-/// The app's Runner answers `authenticate` on [channel] (`dev.stube.<app>/auth`) and keeps one
-/// callback coordinator for the session's own completion and the universal-link activity, so an
-/// `https` callback reaches the app once. The shared plugin-backed `FlutterBrowserAuthenticator`
+/// The app's Runner answers `authenticate` on [channel] (`dev.stube.<app>/auth`). iOS returns the
+/// callback to the session that asked, whichever apps registered its scheme. The shared plugin-backed `FlutterBrowserAuthenticator`
 /// remains the Android path.
 class SystemSessionBrowserAuthenticator implements BrowserAuthenticator {
   /// Creates the authenticator over the Runner's [channel].
@@ -22,14 +21,13 @@ class SystemSessionBrowserAuthenticator implements BrowserAuthenticator {
     );
     final stateValues =
         authorizationUrl.queryParametersAll['state'] ?? const [];
-    if (redirect.scheme != 'https' ||
-        redirect.host.isEmpty ||
+    if (!redirect.scheme.contains('.') ||
         stateValues.length != 1 ||
         stateValues.single.isEmpty) {
       throw ArgumentError.value(
         null,
         'authorizationUrl',
-        'carries no claimed HTTPS callback and state',
+        'carries no private-use callback and state',
       );
     }
 
@@ -37,11 +35,7 @@ class SystemSessionBrowserAuthenticator implements BrowserAuthenticator {
       final callback = await channel.invokeMethod<String>('authenticate', {
         'url': authorizationUrl.toString(),
         'callbackUrlScheme': redirect.scheme,
-        'options': {
-          'preferEphemeral': false,
-          'httpsHost': redirect.host,
-          'httpsPath': redirect.path,
-        },
+        'callbackPath': redirect.path,
       });
       return callback == null ? null : Uri.tryParse(callback);
     } on PlatformException catch (error) {

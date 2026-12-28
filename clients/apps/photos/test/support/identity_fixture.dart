@@ -8,7 +8,7 @@ import 'package:stube_core/stube_core.dart';
 
 import 'app_fixture.dart';
 
-const _callback = 'https://stube.58lab.org/oauth/app-callback/photos';
+const _callback = 'dev.stube.photos.auth:/oauth/callback';
 
 String _base64Url(List<int> bytes) =>
     base64UrlEncode(bytes).replaceAll('=', '');
