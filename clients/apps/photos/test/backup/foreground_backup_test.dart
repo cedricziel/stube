@@ -24,6 +24,7 @@ import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/native_uploads.dart';
+import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staging_space.dart';
 import 'package:stube_core/hashing.dart';
@@ -51,7 +52,7 @@ Uint8List _bytes(int n) => Uint8List.fromList([
 String _hashOf(List<int> bytes) =>
     (Blake3Hasher()..update(bytes)).finalizeHex();
 
-final class _Library implements LibrarySource {
+base class _Library implements LibrarySource {
   var assetList = <LibraryAsset>[];
   var opened = 0;
 
@@ -74,6 +75,26 @@ final class _Library implements LibrarySource {
     opened++;
     return Stream.value(_bytes(int.parse(localId.substring(1))));
   }
+}
+
+/// A library with one album of the person's own, "Trips".
+final class _AlbumLibrary extends _Library implements LibraryAlbumSource {
+  var trips = <String>{};
+
+  @override
+  Future<List<LibraryAlbum>> albums() async => [
+    LibraryAlbum(id: 'trips', name: 'Trips', count: trips.length),
+  ];
+
+  @override
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds) async =>
+      albumIds.contains('trips') ? trips : {};
+
+  @override
+  Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Holds the next read of the device table while [hold] is set.
@@ -955,6 +976,150 @@ void main() {
         expect((await first as RunEnded).uploaded, 1);
       },
     );
+  });
+
+  group('phone albums when a run was interrupted', () {
+    late _AlbumLibrary phone;
+    // The assets in the album in Stube, and the paths asked for, in order.
+    late List<String> inAlbum;
+    late List<String> asked;
+
+    String assetOf(String hash) =>
+        'stube:photos:asset:00000000-0000-7000-8000-${hash.substring(0, 12)}';
+
+    setUp(() async {
+      phone = _AlbumLibrary();
+      library = phone;
+      inAlbum = [];
+      asked = [];
+      File('${durable.path}/backup-setup.json').writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'state': 'complete',
+          'server': scopeOf(_account).server,
+          'account': _account,
+          'deviceId': 'dev-1',
+          'deviceName': 'Pixel',
+          'household': 'h1',
+          'policy': {
+            'cellular': 'never',
+            'pauseOnBatterySaver': true,
+            'onlyWhileCharging': false,
+            'includeVideos': true,
+          },
+          'since': null,
+          'confirmedAt': 0,
+        }),
+      );
+      await PhoneAlbumRecord.of(durable).setEnabled(on: true);
+      final answer = network;
+      const album = '00000000-0000-7000-8000-000000000001';
+      network = MockClient.streaming((request, body) async {
+        final bytes = await body.toBytes();
+        final path = request.url.path;
+        asked.add(path);
+        http.StreamedResponse json(Object value, [int status = 200]) =>
+            http.StreamedResponse(
+              Stream.value(utf8.encode(jsonEncode(value))),
+              status,
+              headers: {'content-type': 'application/json'},
+            );
+        Map<String, Object?> sent() =>
+            jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+        if (path == '/api/photos/v1/assets/lookup') {
+          return json({
+            'found': {
+              for (final hash in (sent()['blake3']! as List).cast<String>())
+                hash: assetOf(hash),
+            },
+          });
+        }
+        if (path == '/api/photos/v1/albums') {
+          if (request.method == 'GET') {
+            return json({'items': <Object>[], 'next_cursor': null});
+          }
+          return json({
+            'id': 'stube:photos:album:$album',
+            'title': sent()['title'],
+            'description': '',
+            'role': 'owner',
+          }, 201);
+        }
+        if (path == '/api/photos/v1/albums/$album/assets') {
+          final assets = (sent()['assets']! as List).cast<String>();
+          inAlbum.addAll(assets);
+          return json({'added': assets, 'skipped': <Object>[]});
+        }
+        return answer.send(
+          http.Request(request.method, request.url)
+            ..headers.addAll(request.headers)
+            ..bodyBytes = bytes,
+        );
+      });
+      phone.assetList = [photo(3), photo(2), photo(1)];
+      phone.trips = {'p1', 'p2', 'p3'};
+      claim([1, 2, 3]);
+    });
+
+    /// Runs until the first photo is backed up, and is cancelled there.
+    Future<void> interrupted() async {
+      final cancel = Completer<void>();
+      files.before = (request) async {
+        if (request.method == 'POST' && request.path == '/api/files/v1/files') {
+          if (!cancel.isCompleted) cancel.complete();
+        }
+      };
+      final ended = await assemble().run(cancel: cancel.future) as RunEnded;
+      files.before = null;
+      expect(ended.stopReason, 'cancelled');
+      expect(ended.uploaded, inInclusiveRange(1, 2));
+      expect(inAlbum, isEmpty);
+      asked.clear();
+    }
+
+    test('the_next_run_first_fills_them_with_what_is_backed_up', () async {
+      await interrupted();
+      final done = (await ledger.uploadedHashes('dev-1')).values;
+      final expected = done.map(assetOf).toSet();
+      final cancel = Completer<void>();
+      files.before = (request) async {
+        if (!cancel.isCompleted) cancel.complete();
+      };
+
+      await assemble().run(cancel: cancel.future);
+
+      expect(inAlbum.toSet(), expected, reason: 'before this run sent more');
+    });
+
+    test('a_finished_run_adds_the_rest_once', () async {
+      await interrupted();
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect(ended.stopReason, isNull);
+      expect(inAlbum, hasLength(3));
+      expect(inAlbum.toSet(), hasLength(3));
+    });
+
+    test('nothing_is_asked_while_the_rules_forbid_the_network', () async {
+      await interrupted();
+      conditions = _cellular;
+
+      await assemble().run();
+
+      expect(asked.where((path) => path.contains('/photos/')), isEmpty);
+      expect(inAlbum, isEmpty);
+    });
+
+    test('a_finished_run_leaves_the_next_one_nothing_to_catch_up', () async {
+      await assemble().run();
+      asked.clear();
+
+      await assemble().run();
+
+      expect(asked.where((path) => path.endsWith('/lookup')), isEmpty);
+      expect(inAlbum, hasLength(3));
+    });
   });
 
   group('whose run it is', () {

@@ -690,6 +690,12 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 - **WHEN** an uploaded photo is not yet in the Stube library
 - **THEN** a later run adds it, and the backup of the file does not wait for this
 
+#### Scenario: A backup that was interrupted
+
+- **WHEN** a run ended early or the system stopped the app, and another run starts while the person's rules allow the network
+- **THEN** before it sends anything it brings the phone albums up to date with what is already backed up, so albums do not wait for the whole library
+- **AND** a failure of this step does not stop the run
+
 ### Requirement: The person is told when backup shares photos
 
 While backup on this phone adds photos to a Stube album, the screens that show who sees it SHALL say that new photos are added and shared by themselves, with their location. With a backup lookup, new recipients SHALL wait for its result; removing access stays available. A phone SHALL state this only of albums its own backup fills, not of one from an iCloud Shared Album no longer ticked. Other share screens, the web's included, SHALL say quietly that a phone's backup may fill the album.

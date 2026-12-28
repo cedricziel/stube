@@ -504,6 +504,7 @@ final class ForegroundBackup {
         ledger,
         deviceId,
         () => _checkRestore(ledger, deviceId, files),
+        Future.any([?cancel, ended.future]),
       ),
       clock: clock,
       sleep: sleep,
@@ -511,14 +512,19 @@ final class ForegroundBackup {
   }
 
   // Once a run has taken everything there was, the phone's albums follow what is backed up, still
-  // under the run's lock so that one run at a time writes their record. What fails is tried
-  // again after a later run; the backup itself does not depend on it.
+  // under the run's lock so that one run at a time writes their record. A run that was interrupted
+  // may have had no time for it, so the next one does it first. What fails is tried again by a
+  // later run; the backup itself does not depend on it.
   RunLockSteps _thenPhoneAlbums(
     RunOrigin origin,
     BackupLedger ledger,
     String deviceId,
     Future<void> Function() checkRestore,
+    Future<void> stop,
   ) {
+    var told = false;
+    void tell() => told = true;
+    unawaited(stop.then((_) => tell(), onError: (Object _) => tell()));
     // What was backed up before this run: only what it sent itself is worth waiting for.
     Set<String>? earlier;
     _lookAgain = null;
@@ -536,15 +542,38 @@ final class ForegroundBackup {
       onAuthenticationFailure: onAuthenticationFailure,
       cancel: cancel,
     );
+    Future<String> deviceName() async =>
+        (await ledger.devices()).firstWhere((d) => d.id == deviceId).name;
+    Future<Set<String>> appear(
+      Map<String, String> uploaded,
+      bool Function() over, [
+      Future<void>? cancel,
+    ]) async {
+      return appearPhoneAlbums(
+        durable: durable,
+        scope: scope,
+        source: source,
+        uploaded: () async => uploaded,
+        deviceName: await deviceName(),
+        remote: remote(over, cancel),
+        stopped: over,
+      );
+    }
+
     return RunLockSteps(
       before: () async {
         await lockSteps?.before?.call();
         // Before the run reads the ledger: what a restore lost is waiting again when it does.
         await checkRestore();
         try {
-          earlier = (await ledger.uploadedHashes(deviceId)).keys.toSet();
+          final uploaded = await ledger.uploadedHashes(deviceId);
+          earlier = uploaded.keys.toSet();
+          if (continuing != null || uploaded.isEmpty) return;
+          final status = await ledger.readStatus(deviceId, listLimit: 0);
+          if (status.lastRunCompleted || !await _mayAsk(origin)) return;
+          await appear(uploaded, () => told || !isCurrent(), stop);
         } on Object {
-          earlier = null;
+          // Said nowhere: the run itself goes on, and albums follow after it or before the next.
         }
       },
       after: (ended, {required withVideos, required stopped}) async {
@@ -572,19 +601,9 @@ final class ForegroundBackup {
         if (ended.stopReason != null || stopped()) return;
         bool over() => stopped() || !isCurrent();
         try {
-          final devices = await ledger.devices();
-          final deviceName = devices.firstWhere((d) => d.id == deviceId).name;
           final uploaded = await ledger.uploadedHashes(deviceId);
           final chosen = albums();
-          final missing = await appearPhoneAlbums(
-            durable: durable,
-            scope: scope,
-            source: source,
-            uploaded: () async => uploaded,
-            deviceName: deviceName,
-            remote: remote(over),
-            stopped: over,
-          );
+          final missing = await appear(uploaded, over);
           final known = earlier;
           if (known == null) return;
           final fresh = {
@@ -592,6 +611,7 @@ final class ForegroundBackup {
               if (!known.contains(id)) id: uploaded[id]!,
           };
           if (fresh.isEmpty) return;
+          final name = await deviceName();
           _lookAgain = (stop) {
             var told = false;
             unawaited(stop.then((_) => told = true));
@@ -601,7 +621,7 @@ final class ForegroundBackup {
               source: source,
               missing: fresh,
               chosen: chosen,
-              deviceName: deviceName,
+              deviceName: name,
               remote: remote(() => told, stop),
               stop: Future.any([stop, sessionEnded.catchError((Object _) {})]),
               stopped: () => !isCurrent(),
@@ -613,6 +633,15 @@ final class ForegroundBackup {
         }
       },
     );
+  }
+
+  // Whether the person's rules let a run of [origin] use the network now.
+  Future<bool> _mayAsk(RunOrigin origin) async {
+    final saved = savedPolicy;
+    final rules = saved == null ? policy() : await saved();
+    return rules != null &&
+        rules.decide('photo', await conditions(), origin: origin) ==
+            BackupDecision.proceed;
   }
 
   Future<void> _report(
@@ -634,13 +663,7 @@ final class ForegroundBackup {
           ).isOn()) {
         return;
       }
-      final saved = savedPolicy;
-      final rules = saved == null ? policy() : await saved();
-      if (rules == null ||
-          rules.decide('photo', await conditions(), origin: origin) !=
-              BackupDecision.proceed) {
-        return;
-      }
+      if (!await _mayAsk(origin)) return;
       final client = OwnerAlbumContentsClient(
         session: session,
         httpClient: LandingGuard(
