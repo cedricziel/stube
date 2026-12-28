@@ -1,16 +1,24 @@
 <script
   lang="ts"
-  generics="S extends { readonly path: string; readonly label: string }"
+  generics="S extends {
+    readonly path: string;
+    readonly label: string;
+    readonly group?: string;
+    readonly icon?: IconName;
+  }"
 >
   import type { ModuleContext } from "@stube/sdk";
   import { tokens } from "@stube/tokens";
-  import type { Snippet } from "svelte";
+  import { Icon, type IconName } from "@stube/ui";
+  import { type Snippet, untrack } from "svelte";
 
   let {
     ctx,
     label,
     sections,
     current,
+    drill = false,
+    root = false,
     children,
   }: {
     ctx: ModuleContext;
@@ -18,11 +26,49 @@
     label: string;
     sections: readonly S[];
     current: S;
+    /**
+     * In a narrow window show the list at the root route and else only the section, with a
+     * link back, in place of the links above the section.
+     */
+    drill?: boolean;
+    /** Whether the route names no section. */
+    root?: boolean;
     children: Snippet;
   } = $props();
 
   let container: HTMLElement;
   let narrow = $state(false);
+  const id = $props.id();
+  const single = $derived(drill && narrow);
+  const listPage = $derived(single && root);
+  const sectionPage = $derived(single && !root);
+  /** Consecutive sections of one group, in the sections' order. */
+  const groups = $derived(
+    sections.reduce<{ name: string | undefined; sections: S[] }[]>(
+      (all, section) => {
+        const last = all.at(-1);
+        if (last && last.name === section.group) last.sections.push(section);
+        else all.push({ name: section.group, sections: [section] });
+        return all;
+      },
+      [],
+    ),
+  );
+
+  // Where one view replaces the other, focus would be left on nothing.
+  let shown: { root: boolean; path: string } | undefined;
+  $effect(() => {
+    const next = { root, path: current.path };
+    const last = shown;
+    shown = next;
+    if (!last || (last.root === next.root && last.path === next.path)) return;
+    if (!untrack(() => single)) return;
+    container
+      .querySelector<HTMLElement>(
+        next.root ? `a[data-path="${last.path}"]` : ".back",
+      )
+      ?.focus();
+  });
 
   $effect(() => {
     if (typeof ResizeObserver === "undefined") return;
@@ -38,34 +84,70 @@
     };
   });
 
-  function go(event: MouseEvent, section: S): void {
+  function go(event: MouseEvent, path: string): void {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
       return;
     event.preventDefault();
-    ctx.navigate(section.path);
+    ctx.navigate(path);
   }
 </script>
 
 <div class="frame-container" bind:this={container}>
-  <div class="frame" class:compact={narrow}>
-    <nav aria-label={label}>
-      <ul>
-        {#each sections as section (section.path)}
-          <li>
-            <a
-              href={ctx.basePath + section.path}
-              aria-current={section === current ? "page" : undefined}
-              onclick={(event) => {
-                go(event, section);
-              }}
-            >
-              {section.label}
-            </a>
-          </li>
+  <div class="frame" class:compact={narrow && !drill} class:single>
+    {#if !sectionPage}
+      <nav aria-label={label}>
+        {#if listPage}
+          <h2 class="type-title">{label}</h2>
+        {/if}
+        {#each groups as group, index (index)}
+          {#if group.name}
+            <p class="group type-meta" id="{id}-{String(index)}">
+              {group.name}
+            </p>
+          {/if}
+          <ul
+            aria-labelledby={group.name ? `${id}-${String(index)}` : undefined}
+          >
+            {#each group.sections as section (section.path)}
+              <li>
+                <a
+                  href={ctx.basePath + section.path}
+                  data-path={section.path}
+                  class:with-icon={section.icon}
+                  aria-current={section === current && !listPage
+                    ? "page"
+                    : undefined}
+                  onclick={(event) => {
+                    go(event, section.path);
+                  }}
+                >
+                  {#if section.icon}
+                    <Icon name={section.icon} />
+                  {/if}
+                  <span>{section.label}</span>
+                  {#if listPage}
+                    <span class="onward"><Icon name="chevron-right" /></span>
+                  {/if}
+                </a>
+              </li>
+            {/each}
+          </ul>
         {/each}
-      </ul>
-    </nav>
-    <div class="content">
+      </nav>
+    {/if}
+    <div class="content" hidden={listPage}>
+      {#if sectionPage}
+        <a
+          class="back with-icon"
+          href="{ctx.basePath}/"
+          onclick={(event) => {
+            go(event, "/");
+          }}
+        >
+          <Icon name="chevron-left" />
+          <span>{label}</span>
+        </a>
+      {/if}
       {@render children()}
     </div>
   </div>
@@ -125,6 +207,29 @@
     color: var(--accent-ink);
   }
 
+  a.with-icon {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .group {
+    margin: var(--space-4) 0 var(--space-1);
+    padding-inline: var(--space-3);
+    color: var(--ink-muted);
+  }
+
+  .group:first-child {
+    margin-block-start: 0;
+  }
+
+  .back {
+    inline-size: fit-content;
+    min-block-size: var(--touch-target);
+    margin-block-end: var(--space-2);
+    padding-inline: 0 var(--space-3);
+  }
+
   .content {
     padding: var(--space-6);
     overflow: auto;
@@ -151,6 +256,58 @@
   }
 
   .frame.compact .content {
+    min-inline-size: 0;
+    padding: var(--space-4);
+  }
+
+  .frame.single {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .single nav {
+    padding: var(--space-4);
+    border: 0;
+  }
+
+  .single nav h2 {
+    margin-block: 0 var(--space-4);
+  }
+
+  .single ul {
+    gap: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+  }
+
+  .single li + li {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .single nav a {
+    min-block-size: var(--touch-target);
+    border-radius: 0;
+  }
+
+  /* Rows meet the card's corners, and keep the usual focus ring around them. */
+  .single li:first-child a {
+    border-start-start-radius: var(--radius-md);
+    border-start-end-radius: var(--radius-md);
+  }
+
+  .single li:last-child a {
+    border-end-start-radius: var(--radius-md);
+    border-end-end-radius: var(--radius-md);
+  }
+
+  .onward {
+    display: flex;
+    margin-inline-start: auto;
+    color: var(--ink-muted);
+  }
+
+  .single .content {
     min-inline-size: 0;
     padding: var(--space-4);
   }

@@ -300,3 +300,22 @@ For instance admins, the Admin app SHALL list Files' external mounts without hos
 
 - **WHEN** a household owner without the instance-admin flag opens External storage
 - **THEN** the view shows the title of the server's 403 `urn:stube:problem:forbidden` answer and no mount
+
+### Requirement: Settings groups its sections and fits a phone
+
+Settings SHALL list its sections with icons under You, This home and Stube. Below the compact breakpoint the root route SHALL show only that list, a section route only the section with a link back to it, and focus SHALL move with the view. Every section route SHALL keep working.
+
+#### Scenario: Wide window
+
+- **WHEN** a person opens Settings in a wide window
+- **THEN** the grouped list is beside the Profile section
+
+#### Scenario: Phone
+
+- **WHEN** a person opens Settings in a 390 px window
+- **THEN** only the grouped list shows, and choosing Storage shows that section with a way back
+
+#### Scenario: Deep link on a phone
+
+- **WHEN** a person opens `/app/system/settings/sessions` in a 390 px window
+- **THEN** Sessions and devices shows with a way back to the list

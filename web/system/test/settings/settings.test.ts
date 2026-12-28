@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/svelte";
+import { screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { openSettings } from "./fixtures.ts";
@@ -38,6 +38,22 @@ describe("Settings", () => {
     expect(
       await screen.findByRole("heading", { name: "Sessions and devices" }),
     ).toBeTruthy();
+  });
+
+  it("nav_is_grouped", () => {
+    openSettings();
+    const names = (group: string) =>
+      within(screen.getByRole("list", { name: group }))
+        .getAllByRole("link")
+        .map((link) => link.textContent.trim());
+    expect(names("You")).toEqual([
+      "Profile",
+      "Security",
+      "Sessions and devices",
+      "App passwords and tokens",
+    ]);
+    expect(names("This home")).toEqual(["Households", "Storage"]);
+    expect(names("Stube")).toEqual(["Appearance", "My data"]);
   });
 
   it("unmount_removes_the_view", async () => {
