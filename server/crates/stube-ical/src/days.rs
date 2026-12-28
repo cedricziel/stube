@@ -64,6 +64,11 @@ impl Window {
             None => Some(open),
         };
         let (from, to) = (instant(from, Timestamp::MIN)?, instant(to, Timestamp::MAX)?);
+        Self::around(from, to)
+    }
+
+    /// From one instant until before another. Times without a zone are read as UTC.
+    pub(crate) fn around(from: Timestamp, to: Timestamp) -> Option<Self> {
         (from < to).then_some(Self {
             from,
             to,
@@ -312,8 +317,10 @@ impl Days<'_> {
                     main if self.own.is_none() && floats(main) => original.datetime().to_string(),
                     _ => self.instant(original).to_string(),
                 });
+        // A changed day that says it has no place has none.
         let text = |name: ICalendarProperty| {
-            text(part, &name).or_else(|| main.and_then(|main| text(main, &name)))
+            let source = Some(part).filter(|part| part.property(&name).is_some());
+            text(source.or(main)?, &name)
         };
         Some(Occurrence {
             at: self.window.instant(start)?,

@@ -110,8 +110,7 @@ fn every_zone_reads_back_by_its_definition() {
             // Under this name nobody knows the zone but from the file.
             let source = written(&fields).replace(zone.name(), "Own");
             let calendar = read(&source).unwrap();
-            let window = Window::between(None, Some("20600101T000000Z")).unwrap();
-            let own = zones::own_zone(&calendar, "Own", &window).unwrap();
+            let own = zones::Clock::by_definition(&calendar, "Own").unwrap();
             let expected = zone.time_zone();
             let from = expected
                 .to_ambiguous_timestamp(*clock)
@@ -126,7 +125,7 @@ fn every_zone_reads_back_by_its_definition() {
                     let right = expected.to_ambiguous_timestamp(clock).compatible().unwrap();
                     // The reader leaves out the seconds that a few old offsets have.
                     let whole = expected.to_offset(right).seconds() % 60 == 0;
-                    if right >= from && whole && own.instant(clock) != right {
+                    if right >= from && whole && own.instant(clock) != Some(right) {
                         wrong.push(format!("{} {clock} {right}", zone.name()));
                     }
                 }

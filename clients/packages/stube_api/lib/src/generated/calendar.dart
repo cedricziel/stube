@@ -23,11 +23,14 @@ class CalendarApi {
   );
 
   /// getCalendarEvent
-  Future<CalendarEvent> getCalendarEvent({required String id}) =>
-      _client.get<CalendarEvent>(
-        '/api/calendar/v1/events/${id}',
-        decode: (json) => CalendarEvent.fromJson(json as Map<String, dynamic>),
-      );
+  Future<CalendarEvent> getCalendarEvent({
+    required String id,
+    String? recurrenceId,
+  }) => _client.get<CalendarEvent>(
+    '/api/calendar/v1/events/${id}',
+    query: {'recurrence_id': recurrenceId?.toString()},
+    decode: (json) => CalendarEvent.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listCalendarEvents
   Future<CalendarListing> listCalendarEvents() => _client.get<CalendarListing>(
@@ -96,5 +99,17 @@ class CalendarApi {
     body: body.toJson(),
     ifMatch: ifMatch,
     decode: (json) => CalendarRevision.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// updateCalendarEvent
+  Future<CalendarSavedEvent> updateCalendarEvent({
+    required String id,
+    String? ifMatch,
+    required CalendarEventChange body,
+  }) => _client.patch<CalendarSavedEvent>(
+    '/api/calendar/v1/events/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => CalendarSavedEvent.fromJson(json as Map<String, dynamic>),
   );
 }

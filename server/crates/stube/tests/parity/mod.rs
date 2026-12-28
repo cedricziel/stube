@@ -729,6 +729,7 @@ impl Fixture {
                     "files_list".to_owned(),
                     "calendar_list_calendars".to_owned(),
                     "calendar_create_event".to_owned(),
+                    "calendar_update_event".to_owned(),
                     "calendar_list_events".to_owned(),
                     "calendar_list_occurrences".to_owned(),
                     "calendar_get_event".to_owned(),

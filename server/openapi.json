@@ -1177,18 +1177,97 @@
         "type": "object"
       },
       "CalendarEvent": {
+        "description": "An event as it is stored, and as a form shows it.",
         "properties": {
           "etag": {
+            "description": "The revision to send in `If-Match`.",
             "type": "string"
           },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarEventFields",
+                "description": "Null for an event whose fields cannot be read. It can still be deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_reminder": {
+            "description": "Whether a calendar app rings for it. Changing the fields keeps its reminders.",
+            "type": "boolean"
+          },
           "ical": {
+            "description": "The whole event as iCalendar text, also when one day was asked for.",
             "type": "string"
           }
         },
         "required": [
           "etag",
-          "ical"
+          "ical",
+          "event",
+          "has_reminder"
         ],
+        "type": "object"
+      },
+      "CalendarEventChange": {
+        "additionalProperties": false,
+        "description": "What to change about an event. What is left out stays as it is.",
+        "properties": {
+          "discard_changed_days": {
+            "default": false,
+            "description": "Allows a new start or repeat although days that were changed, left out or added\none by one are lost.",
+            "type": "boolean"
+          },
+          "end": {
+            "$ref": "#/components/schemas/CalendarMoment",
+            "default": null,
+            "description": "Stays as it is when only `start` is given."
+          },
+          "location": {
+            "default": null,
+            "description": "Null to leave it empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "default": null,
+            "description": "Null to leave it empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recurrence_id": {
+            "default": null,
+            "description": "One day of a repeating event, as `GET /occurrences` names it. The whole event when\nleft out.",
+            "type": "string"
+          },
+          "repeat": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarRepeat",
+                "description": "Null to stop repeating. Not for one day."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start": {
+            "$ref": "#/components/schemas/CalendarMoment",
+            "default": null
+          },
+          "title": {
+            "default": null,
+            "description": "1 to 255 characters.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CalendarEventFields": {
@@ -6298,7 +6377,7 @@
     },
     "/api/calendar/v1/events/{id}": {
       "delete": {
-        "description": "Deletes the event with all its days",
+        "description": "Deletes the event with all its days, or one of them",
         "operationId": "deleteCalendarEvent",
         "parameters": [
           {
@@ -6306,6 +6385,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One day of a repeating event, by the recurrence_id that the list of occurrences has for it. The whole event when left out",
+            "in": "query",
+            "name": "recurrence_id",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6330,7 +6418,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Deleted"
+            "description": "Deleted. An ETag identifies the revision when other days are left"
           },
           "401": {
             "content": {
@@ -6395,6 +6483,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "One day of a repeating event, by the recurrence_id that the list of occurrences has for it. The whole event when left out",
+            "in": "query",
+            "name": "recurrence_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6443,6 +6540,117 @@
           {
             "oidc": [
               "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      },
+      "patch": {
+        "description": "Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat for an event with days that were changed one by one answers 409 until discard_changed_days is true",
+        "operationId": "updateCalendarEvent",
+        "parameters": [
+          {
+            "description": "The event's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarEventChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSavedEvent"
+                }
+              }
+            },
+            "description": "The event, or the day, after the change. The quoted ETag identifies this revision",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write"
             ]
           }
         ],

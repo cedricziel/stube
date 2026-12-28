@@ -161,15 +161,17 @@ impl Store {
     /// # Errors
     /// Fails without read scope or on database failure.
     pub async fn get(&mut self, id: Uuid) -> Result<Option<(Uuid, String)>, Problem> {
-        if !self.read {
-            return Err(Problem::core(CoreProblem::Forbidden));
+        self.readable()?;
+        self.stored(id).await
+    }
+
+    /// Refuses a caller who may change the calendar and not see it.
+    fn readable(&self) -> Result<(), Problem> {
+        if self.read {
+            Ok(())
+        } else {
+            Err(Problem::core(CoreProblem::Forbidden))
         }
-        sqlx::query_as("SELECT etag,payload FROM events WHERE household_id=$1 AND id=$2")
-            .bind(self.tx.household().uuid())
-            .bind(id)
-            .fetch_optional(self.tx.conn())
-            .await
-            .map_err(database_error)
     }
 
     /// Why nothing was changed. A caller who may not read learns only that the event is not
@@ -180,6 +182,16 @@ impl Store {
         } else {
             Problem::core(CoreProblem::PreconditionFailed)
         }
+    }
+
+    /// The same for work that shows none of it to the caller.
+    async fn stored(&mut self, id: Uuid) -> Result<Option<(Uuid, String)>, Problem> {
+        sqlx::query_as("SELECT etag,payload FROM events WHERE household_id=$1 AND id=$2")
+            .bind(self.tx.household().uuid())
+            .bind(id)
+            .fetch_optional(self.tx.conn())
+            .await
+            .map_err(database_error)
     }
 
     /// Create once or replace exactly the revision seen by the client.

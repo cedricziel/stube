@@ -12,7 +12,11 @@ use calcard_next::{
         ICalendarParameterName, ICalendarPeriod, ICalendarProperty, ICalendarValue,
     },
 };
-use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::Offset};
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::DateTime,
+    tz::{Offset, TimeZone},
+};
 use std::collections::{HashMap, HashSet};
 
 const MAX_CHANGES: usize = 5_000;
@@ -148,17 +152,63 @@ fn read_changes(
     Some(())
 }
 
-/// The zone that the file defines under this name. `None` when it does not, or when the
-/// definition cannot be read.
-#[cfg(test)]
-pub(crate) fn own_zone(calendar: &ICalendar, name: &str, window: &Window) -> Option<Zone> {
-    let part = calendar.timezones().find(|part| {
+/// The clocks that a `TZID` stands for.
+pub(crate) enum Clock {
+    Known(TimeZone),
+    /// As the file defines it.
+    File(Zone),
+}
+
+impl Clock {
+    /// The zone that the library knows by a name, also by one that is not from IANA.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        match name.parse().ok()? {
+            tz @ Tz::Tz(_) => Some(Self::Known(tz.to_time_zone())),
+            _ => None,
+        }
+    }
+
+    /// The zone behind a name that the file defines, as its days are read.
+    pub(crate) fn defined(calendar: &ICalendar, name: &str) -> Option<Self> {
+        let known = definition(calendar, name)?.timezone();
+        known.map_or_else(
+            || Self::by_definition(calendar, name),
+            |(_, tz)| Some(Self::Known(tz.to_time_zone())),
+        )
+    }
+
+    /// The zone as another program reads it that only knows the file. `None` when the
+    /// file does not define it, or not in a way that can be read.
+    pub(crate) fn by_definition(calendar: &ICalendar, name: &str) -> Option<Self> {
+        let part = definition(calendar, name)?;
+        // Enough for every date that a form accepts.
+        let window = Window::between(None, Some("22010101T000000Z"))?;
+        let budget = Budget::new(std::time::Duration::from_secs(2), 0);
+        Zone::read(calendar, part, &window, &mut Steps::new(), &budget).map(Self::File)
+    }
+
+    /// A time that a clock skips or shows twice counts with the offset before the change.
+    pub(crate) fn instant(&self, clock: DateTime) -> Option<Timestamp> {
+        match self {
+            Self::Known(zone) => zone.to_ambiguous_timestamp(clock).compatible().ok(),
+            Self::File(zone) => Some(zone.instant(clock)),
+        }
+    }
+
+    pub(crate) fn local(&self, at: Timestamp) -> DateTime {
+        match self {
+            Self::Known(zone) => zone.to_datetime(at),
+            Self::File(zone) => zone.local(at),
+        }
+    }
+}
+
+fn definition<'a>(calendar: &'a ICalendar, name: &str) -> Option<&'a ICalendarComponent> {
+    calendar.timezones().find(|part| {
         part.property(&ICalendarProperty::Tzid)
             .and_then(|entry| entry.values.first()?.as_text())
             == Some(name)
-    })?;
-    let budget = Budget::new(std::time::Duration::from_secs(2), 0);
-    Zone::read(calendar, part, window, &mut Steps::new(), &budget)
+    })
 }
 
 /// A zone whose changes cannot be worked out.

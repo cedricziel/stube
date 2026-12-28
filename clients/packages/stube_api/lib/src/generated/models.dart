@@ -1094,15 +1094,115 @@ class CalendarCollections {
   };
 }
 
+/// An event as it is stored, and as a form shows it.
 class CalendarEvent {
-  const CalendarEvent({required this.etag, required this.ical});
+  const CalendarEvent({
+    required this.etag,
+    required this.event,
+    required this.hasReminder,
+    required this.ical,
+  });
 
-  factory CalendarEvent.fromJson(Map<String, dynamic> json) =>
-      CalendarEvent(etag: json['etag'] as String, ical: json['ical'] as String);
+  factory CalendarEvent.fromJson(Map<String, dynamic> json) => CalendarEvent(
+    etag: json['etag'] as String,
+    event: json['event'] == null
+        ? null
+        : CalendarEventFields.fromJson(json['event'] as Map<String, dynamic>),
+    hasReminder: json['has_reminder'] as bool,
+    ical: json['ical'] as String,
+  );
 
   final String etag;
+  final CalendarEventFields? event;
+  final bool hasReminder;
   final String ical;
-  Map<String, dynamic> toJson() => {'etag': etag, 'ical': ical};
+  Map<String, dynamic> toJson() => {
+    'etag': etag,
+    'event': event?.toJson(),
+    'has_reminder': hasReminder,
+    'ical': ical,
+  };
+}
+
+/// What to change about an event. What is left out stays as it is.
+class CalendarEventChange {
+  const CalendarEventChange({
+    this.discardChangedDays,
+    this.end,
+    this.location,
+    this.notes,
+    this.recurrenceId,
+    this.repeat,
+    this.start,
+    this.title,
+  });
+
+  factory CalendarEventChange.fromJson(Map<String, dynamic> json) =>
+      CalendarEventChange(
+        discardChangedDays: json['discard_changed_days'] == null
+            ? null
+            : json['discard_changed_days'] as bool,
+        end: json['end'] == null
+            ? null
+            : CalendarMoment.fromJson(json['end'] as Map<String, dynamic>),
+        location: json.containsKey('location')
+            ? (json['location'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['location'] as String))
+            : null,
+        notes: json.containsKey('notes')
+            ? (json['notes'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['notes'] as String))
+            : null,
+        recurrenceId: json['recurrence_id'] == null
+            ? null
+            : json['recurrence_id'] as String,
+        repeat: json.containsKey('repeat')
+            ? (json['repeat'] == null
+                  ? const Patch.clear()
+                  : Patch.set(
+                      CalendarRepeat.fromJson(
+                        json['repeat'] as Map<String, dynamic>,
+                      ),
+                    ))
+            : null,
+        start: json['start'] == null
+            ? null
+            : CalendarMoment.fromJson(json['start'] as Map<String, dynamic>),
+        title: json['title'] == null ? null : json['title'] as String,
+      );
+
+  final bool? discardChangedDays;
+  final CalendarMoment? end;
+  final Patch<String>? location;
+  final Patch<String>? notes;
+  final String? recurrenceId;
+  final Patch<CalendarRepeat>? repeat;
+  final CalendarMoment? start;
+  final String? title;
+  Map<String, dynamic> toJson() => {
+    if (discardChangedDays != null) 'discard_changed_days': discardChangedDays!,
+    if (end != null) 'end': end!.toJson(),
+    if (location != null)
+      'location': switch (location!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (notes != null)
+      'notes': switch (notes!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (recurrenceId != null) 'recurrence_id': recurrenceId!,
+    if (repeat != null)
+      'repeat': switch (repeat!) {
+        PatchSet<CalendarRepeat>(:final value) => value.toJson(),
+        PatchClear<CalendarRepeat>() => null,
+      },
+    if (start != null) 'start': start!.toJson(),
+    if (title != null) 'title': title!,
+  };
 }
 
 /// What a person can say about an event.
