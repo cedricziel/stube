@@ -4,7 +4,7 @@ Use your own account in Files on a desktop browser with folder write access, suc
 
 1. Finish uploading on each device. In Photos, check for skipped or pending items and confirm the originals appear in Files under **Home → Photos**. Keep the phone originals.
 2. Open the trial folder in Files. With no file selected, open **Details → Export folder…**. Check the folder name. If the action is missing, check your browser and connection and make sure you're in a managed folder.
-3. Select **Choose destination** and grant access to a private local folder with enough space, outside Nextcloud and other synced locations. Leave both folders alone until the check finishes.
+3. Select **Choose destination** and grant access to a private local folder with enough space, outside any synced location. Leave both folders alone until the check finishes.
 4. Read the verified count and review every warning before closing. Find the new **Stube-…** folder named in the result. Repeat for **Home → Photos** and any other trial folders you haven't covered. Exporting Home itself includes the device folders under Photos.
 5. Disconnect from Stube. Open an edited document, a new file and a phone photo with your usual apps. Compare the edited text and photo with the originals you expect. Keep the old library and both copies of any changed file.
 

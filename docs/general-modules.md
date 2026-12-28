@@ -99,6 +99,8 @@ A Mac is listed only after you allow this on that Mac: in Hub, go to **Settings 
 
 Stopping a folder doesn't sign the Mac out. To end its sign-in, use **Settings → Sessions and devices**.
 
+#### Render the pictures again
+
 The pictures use synthetic data. To render them again, run `make web`, then this from the repository root:
 
 ```sh
