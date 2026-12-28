@@ -125,6 +125,9 @@ gets the first answer only while the caller still has that calendar, else 404. A
 the calendar that the event is already in is a `400`. In the prompt, a calendar or an event
 that the caller cannot read looks like one that does not exist.
 
+On the web and in Hub, a new event has its calendar as a choice beside **Save**. The month shows both calendars. What a person hides is not kept, and
+saving an event shows both again, so that no one loses sight of what they just made.
+
 ### 5. Leaving, guests and deletion
 
 | What happens | Private collection | Shared collection |

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Fields } from "../src/form.ts";
-import { calendar, Fake, id, occurrence } from "./fake.ts";
+import { calendar, Fake, id, occurrence, newEvent } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -55,7 +55,7 @@ async function open(what: "new" | "day", ...answers: (number | Response)[]) {
   const press = (name: string) =>
     fireEvent.click(view.getByRole("button", { name }));
   await view.findByRole("button", { name: "Choir" });
-  if (what === "new") await press("New event");
+  if (what === "new") await newEvent(view);
   else {
     await press("Choir");
     await view.findByRole("dialog");
@@ -97,7 +97,7 @@ async function loadFails(status: number) {
   let release: () => void = () => undefined;
   fake.hold = new Promise((resolve) => (release = resolve));
   refresh();
-  await press("New event");
+  await newEvent(view);
   await type("Title", "Dentist");
   fake.denied = status;
   fake.hold = undefined;
@@ -149,7 +149,7 @@ test.each([
 test("a household switch still clears the draft", async () => {
   const fake = new Fake();
   const view = fake.open();
-  await fireEvent.click(await view.findByText("New event"));
+  await newEvent(view);
   await fireEvent.input(view.getByLabelText("Title"), {
     target: { value: "Dentist" },
   });
@@ -318,7 +318,7 @@ test("Back closes the form, and asks when something was typed", async () => {
   back(fake);
   await view.findByRole("grid");
 
-  await press("New event");
+  await newEvent(view);
   await type("Title", "Dentist");
   back(fake);
   await view.findByRole("dialog", { name: "Discard what you entered?" });
@@ -426,26 +426,21 @@ test.each(["W. Europe Standard Time", "Mein Berlin"])(
   },
 );
 
-test.each(["new", "day"] as const)(
-  "a read that never ends does not lock the form: %s",
-  async (what) => {
-    const { fake, view, press, type } = await open(what, 412);
-    await type("Title", "Call");
-    // A new event asks for its calendar first, a stale one for the newer version.
-    if (what === "new") fake.hold = new Promise(() => undefined);
-    else fake.holdReads = new Promise(() => undefined);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    await press("Save");
-    // In steps, as the second request starts after the first one is answered.
-    for (let n = 0; n < 40; n++) await vi.advanceTimersByTimeAsync(1_000);
-    vi.useRealTimers();
-    await view.findByText(/Could not save/);
-    expect(
-      (view.getByRole("button", { name: "Save" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
-  },
-);
+test("a read that never ends does not lock the form", async () => {
+  const { fake, view, press, type } = await open("day", 412);
+  await type("Title", "Call");
+  // The form asks for the newer version.
+  fake.holdReads = new Promise(() => undefined);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await press("Save");
+  // In steps, as the second request starts after the first one is answered.
+  for (let n = 0; n < 40; n++) await vi.advanceTimersByTimeAsync(1_000);
+  vi.useRealTimers();
+  await view.findByText(/Could not save/);
+  expect(
+    (view.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled,
+  ).toBe(false);
+});
 
 test("closing the window or the page asks about a draft", async () => {
   const { fake, view, press, type } = await open("new");

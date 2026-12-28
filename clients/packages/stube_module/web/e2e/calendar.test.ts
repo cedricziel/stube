@@ -65,6 +65,8 @@ test.skipIf(
     },
   }).html;
   const id = "0190aa00-0000-7000-8000-000000000001";
+  const shared = "stube:calendar:calendar:" + id;
+  const own = "stube:calendar:calendar:0190aa00-0000-7000-8000-000000000002";
   let moved = false;
   let change: Record<string, unknown> | undefined;
   let revoked = false;
@@ -94,6 +96,7 @@ test.skipIf(
         ]
           .map((start, n) => ({
             id: "stube:calendar:event:" + id,
+            calendar: shared,
             etag: '"tag"',
             title: "Practice pickup",
             place: null,
@@ -112,6 +115,15 @@ test.skipIf(
           );
         return { body: { items, next_cursor: null, incomplete: false } };
       }
+      if (path === "/api/calendar/v1/calendars")
+        return {
+          body: {
+            items: [
+              { id: shared, kind: "shared" },
+              { id: own, kind: "private" },
+            ],
+          },
+        };
       const event = new URL(path, "http://stube.test");
       if (event.pathname !== "/api/calendar/v1/events/" + id) return undefined;
       if (method === "PATCH") {
@@ -131,7 +143,7 @@ test.skipIf(
           etag: '"tag"',
           has_reminder: true,
           event: {
-            calendar: "stube:calendar:calendar:" + id,
+            calendar: shared,
             title: "Practice pickup",
             start: berlinTime("09:00"),
             end: berlinTime("09:30"),
@@ -225,6 +237,8 @@ test.skipIf(
       .getByText(/Local time .*Europe\/Berlin/)
       .waitFor({ timeout: 5000 });
     expect(await page.locator("time").textContent()).toContain("9:00");
+    await berlin.page.getByRole("checkbox", { name: "Household" }).click();
+    await berlin.page.getByText("No events in the calendars you show").waitFor();
     expect(berlin.errors).toEqual([]);
     revoked = true;
     await page.getByRole("button", { name: "Refresh" }).click();

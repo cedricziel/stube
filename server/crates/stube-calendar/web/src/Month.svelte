@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Icon } from "@stube/ui";
   import { tick } from "svelte";
   import {
     addDays,
@@ -15,6 +16,7 @@
     locale,
     label,
     events,
+    ownCalendar,
     choose,
   }: {
     /** The chosen day. Its month is shown. */
@@ -26,6 +28,8 @@
     label: string;
     /** What happens on each day. `undefined` while it is not known. */
     events: Map<string, Occurrence[]> | undefined;
+    /** The person's private calendar, to mark what is in it. */
+    ownCalendar: string | undefined;
     choose: (day: string) => void;
   } = $props();
 
@@ -126,6 +130,9 @@
               <div class="titles">
                 {#each found.slice(0, found.length > 3 ? 2 : 3) as event, index (index)}
                   <span class="title" class:all-day={event.all_day}>
+                    {#if event.calendar === ownCalendar}
+                      <Icon name="lock" size="sm" />
+                    {/if}
                     {event.title || "Untitled"}
                   </span>
                 {/each}
@@ -212,6 +219,11 @@
     border-radius: var(--radius-sm);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .title :global(svg) {
+    width: 1em;
+    height: 1em;
+    vertical-align: -0.125em;
   }
   .all-day {
     background: var(--info-soft);

@@ -1,6 +1,8 @@
 /** One day of an event, as the server answers it (`GET /api/calendar/v1/occurrences`). */
 export interface Occurrence {
   id: string;
+  /** The global ID of its calendar. */
+  calendar: string;
   etag: string;
   title: string;
   place: string | null;

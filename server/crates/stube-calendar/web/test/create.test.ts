@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { calendar, events, Fake, occurrence } from "./fake.ts";
+import { events, Fake, newEvent, occurrence, own } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -28,8 +28,7 @@ async function open(...answers: (number | Response)[]) {
   };
   const view = fake.open();
   const start = async () => {
-    await fireEvent.click(await view.findByText("New event"));
-    await view.findByRole("form", { name: "New event" });
+    await newEvent(view);
   };
   await start();
   const type = (label: string, value: string) =>
@@ -63,7 +62,7 @@ test("starts on the chosen day without a repeat", async () => {
     "Does not repeat",
   );
   expect(view.getByRole("form").textContent).toContain(
-    "Everyone in your household except guests can see and change this event.",
+    "Only you see this event in Stube.",
   );
   await type("Title", " Choir ");
   await type("Starts at", "19:30");
@@ -74,7 +73,7 @@ test("starts on the chosen day without a repeat", async () => {
   expect(fake.sent[0]?.path).toBe(events);
   expect(fake.bodies).toEqual([
     {
-      calendar,
+      calendar: own,
       title: "Choir",
       start: { date_time: "2027-03-19T19:30:00", time_zone: zone },
       end: { date_time: "2027-03-19T20:30:00", time_zone: zone },

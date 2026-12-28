@@ -1,8 +1,25 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, Dialog, IconButton, ProblemView, Spinner } from "@stube/ui";
-  import { asked, FORM, read, request, signedOut, type Opened } from "./api.ts";
+  import {
+    Button,
+    Checkbox,
+    Dialog,
+    IconButton,
+    ProblemView,
+    Spinner,
+  } from "@stube/ui";
+  import {
+    asked,
+    calendars,
+    FORM,
+    names,
+    read,
+    request,
+    signedOut,
+    type Calendar,
+    type Opened,
+  } from "./api.ts";
   import Day from "./Day.svelte";
   import EventForm from "./EventForm.svelte";
   import type { Result } from "./form.ts";
@@ -29,7 +46,23 @@
     dateFormat(locale, { month: "long", year: "numeric" })(selected),
   );
 
-  let events = $state.raw<Map<string, Occurrence[]>>();
+  /** The calendars that this person can use. */
+  let places = $state.raw<Calendar[]>();
+  /** The kinds that they do not want to see now. */
+  let hidden = $state.raw<Calendar["kind"][]>([]);
+  const ownCalendar = $derived(
+    places?.find(({ kind }) => kind === "private")?.id,
+  );
+  /** What the server found, and the days in view. */
+  let found = $state.raw<{ items: Occurrence[]; from: string; to: string }>();
+  const events = $derived.by(() => {
+    if (!found) return undefined;
+    const not = places?.filter(({ kind }) => hidden.includes(kind)) ?? [];
+    const shown = found.items.filter(
+      (item) => !not.some(({ id }) => id === item.calendar),
+    );
+    return byDay(shown, found.from, found.to);
+  });
   /** The first day in view that `events` is about. */
   let loaded = $state<string>();
   let incomplete = $state(false);
@@ -53,7 +86,9 @@
   function clear() {
     generation++;
     if (form) void leaveForm();
-    events = undefined;
+    places = undefined;
+    hidden = [];
+    found = undefined;
     loaded = undefined;
     incomplete = false;
     form = undefined;
@@ -63,7 +98,7 @@
   }
 
   async function load(from: string, to: string) {
-    const found: Occurrence[] = [];
+    const items: Occurrence[] = [];
     let missing = false;
     let cursor: string | null = null;
     // Six weeks with more days than this are not readable anyway.
@@ -82,13 +117,13 @@
         next_cursor: string | null;
         incomplete: boolean;
       };
-      found.push(...answer.items);
+      items.push(...answer.items);
       missing ||= answer.incomplete;
       cursor = answer.next_cursor;
       if (!cursor) break;
     }
     return {
-      days: byDay(found, from, to),
+      found: { items, from, to },
       missing: missing || cursor !== null,
     };
   }
@@ -106,18 +141,19 @@
     const current = ++generation;
     const view = weeks(selected, firstDay).flat();
     const from = view[0] ?? selected;
-    if (from !== loaded) events = undefined;
+    if (from !== loaded) found = undefined;
     problem = undefined;
     notice = undefined;
     try {
-      const { days, missing } = await load(
-        from,
-        addDays(view.at(-1) ?? from, 1),
-      );
+      const [mine, answer] = await Promise.all([
+        calendars(ctx),
+        load(from, addDays(view.at(-1) ?? from, 1)),
+      ]);
       if (current !== generation) return;
-      events = days;
+      places = mine;
+      found = answer.found;
       loaded = from;
-      incomplete = missing;
+      incomplete = answer.missing;
     } catch (error) {
       if (current !== generation) return;
       const status = error instanceof ProblemError ? error.status : 0;
@@ -231,6 +267,8 @@
       return;
     }
     if (about) selected = about;
+    // What a person just put somewhere is never hidden from them.
+    if (result === "saved") hidden = [];
     await leaveForm();
     const loading = refresh();
     await tick();
@@ -278,12 +316,13 @@
     if (!document.hidden) void refresh();
   }}
 />
-<section bind:this={root} aria-label="Household calendar">
+<section bind:this={root} aria-label="Calendar">
   {#if form}
     <EventForm
       {ctx}
       day={selected}
       {zone}
+      places={places ?? []}
       opened={form.opened}
       lost={out}
       done={(result: Result, about?: string | ProblemError) =>
@@ -327,6 +366,7 @@
           <span data-new>
             <Button
               variant="primary"
+              disabled={!places}
               onclick={() => {
                 openForm({});
               }}
@@ -340,7 +380,26 @@
     {#if problem}
       <ProblemView {problem} />
     {:else}
-      <p class="about">Household · Local time · {zone}</p>
+      <div class="about">
+        {#if places && places.length > 1}
+          <div class="shown" role="group" aria-label="Calendars to show">
+            {#each places as { id, kind } (id)}
+              <Checkbox
+                label={names[kind]}
+                bind:checked={
+                  () => !hidden.includes(kind),
+                  (show) => {
+                    hidden = show
+                      ? hidden.filter((other) => other !== kind)
+                      : [...hidden, kind];
+                  }
+                }
+              />
+            {/each}
+          </div>
+        {/if}
+        <p>Local time · {zone}</p>
+      </div>
       {#if notice}<p role="alert">{notice}</p>{/if}
       {#if incomplete}
         <p role="status">
@@ -355,6 +414,7 @@
           {firstDay}
           {locale}
           {events}
+          {ownCalendar}
           {choose}
           label={name}
         />
@@ -368,6 +428,8 @@
               day={selected}
               {locale}
               {zone}
+              {ownCalendar}
+              hiding={hidden.length > 0}
               events={events.get(selected) ?? []}
               open={(event: Occurrence) => {
                 // Too many days to name one, or only one there is.
@@ -437,7 +499,19 @@
   p {
     margin-block: var(--space-2);
   }
+  .about p {
+    margin: 0;
+  }
+  .about,
+  .shown {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-4);
+  }
   .about {
+    justify-content: space-between;
+    margin-block: var(--space-2);
     color: var(--ink-muted);
     font: var(--type-meta);
   }
