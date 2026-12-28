@@ -11,7 +11,8 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 ## 2. Edit a chore over REST and MCP
 
-- [ ] 2.1 `edit_chore_parity` covers the new values, invalid input, stale revisions and missing IDs, and proves completion moves the chore revision. Extend `edit_denied_and_retried`. Regenerate clients.
+- [x] 2.1 `edit_chore_parity` covers the new values, invalid input, stale revisions and missing IDs, and proves completion moves the chore revision. Extend `edit_denied_and_retried`. Regenerate clients.
+- [x] 2.2 `demoted_caller_cannot_edit_after_open` in `server/crates/stube-tasks/src/tests/chores.rs` proves an editor demoted mid-request changes nothing.
 
 ## 3. Delete, undo and clear over REST and MCP
 

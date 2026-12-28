@@ -399,7 +399,7 @@ for action in retry cancel; do
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
 # Correcting a task needs a signed-in member.
-for path in shopping; do
+for path in shopping chores; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' -d '{}' \
     "http://127.0.0.1:$port/api/tasks/v1/$path/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"

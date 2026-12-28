@@ -33,6 +33,8 @@ pub struct Chore {
     pub due_on: String,
     /// Only present while the assignee can edit the household.
     pub assignee: Option<stube_sdk::AccountId>,
+    /// Expected revision for a correction.
+    pub revision: i64,
 }
 
 async fn editors(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<BTreeSet<Uuid>, Problem> {
@@ -58,6 +60,14 @@ fn date(value: &str) -> Result<Date, Problem> {
         .ok()
         .filter(|d| d.year() > 0 && value.len() == 10 && d.to_string() == value)
         .ok_or_else(|| invalid("/due_on"))
+}
+
+fn valid_title(title: &str) -> Result<&str, Problem> {
+    let title = title.trim();
+    if title.is_empty() || title.contains('\0') || title.chars().count() > 200 {
+        return Err(invalid("/title"));
+    }
+    Ok(title)
 }
 
 /// A transaction authorized for household chores.
@@ -98,10 +108,7 @@ impl Chores {
         assignee: Uuid,
         list_id: Option<Uuid>,
     ) -> Result<Chore, Problem> {
-        let title = title.trim();
-        if title.is_empty() || title.contains('\0') || title.chars().count() > 200 {
-            return Err(invalid("/title"));
-        }
+        let title = valid_title(title)?;
         let due = date(due_on)?;
         if !editors(ctx, &mut self.0).await?.contains(&assignee) {
             return Err(invalid("/assignee"));
@@ -126,6 +133,7 @@ impl Chores {
             assignee: Some(
                 stube_sdk::AccountId::from_uuid(assignee).map_err(|e| Problem::internal(&e))?,
             ),
+            revision: 0,
         })
     }
     /// Advance the occurrence shown to the caller by exactly one week.
@@ -165,18 +173,73 @@ impl Chores {
             .checked_add(stube_sdk::time::Duration::days(7))
             .filter(|d| d.year() <= 9999)
             .ok_or_else(|| invalid("/due_on"))?;
-        sqlx::query("UPDATE chores SET due_on=$2,assignee=$3,updated_at=now() WHERE id=$1")
-            .bind(id)
-            .bind(next)
-            .bind(assignee.uuid())
-            .execute(self.0.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
+        let revision = sqlx::query_scalar(
+            "UPDATE chores SET due_on=$2,assignee=$3,revision=core.next_version(revision),
+             updated_at=now() WHERE id=$1 RETURNING revision",
+        )
+        .bind(id)
+        .bind(next)
+        .bind(assignee.uuid())
+        .fetch_one(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         Ok(Chore {
             id,
             title,
             due_on: next.to_string(),
             assignee: Some(assignee),
+            revision,
+        })
+    }
+    /// Replaces the name, date and assignee for the revision the member saw.
+    ///
+    /// # Errors
+    /// Invalid input fails validation. A newer revision conflicts.
+    pub(super) async fn edit(
+        &mut self,
+        ctx: &ModuleCtx,
+        id: Uuid,
+        title: &str,
+        due_on: &str,
+        assignee: stube_sdk::AccountId,
+        revision: i64,
+    ) -> Result<Chore, Problem> {
+        let title = valid_title(title)?;
+        let due = date(due_on)?;
+        let version: Option<i64> =
+            sqlx::query_scalar("SELECT revision FROM chores WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(self.0.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
+        let allowed = editors(ctx, &mut self.0).await?;
+        if !allowed.contains(&self.1.uuid()) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        if !allowed.contains(&assignee.uuid()) {
+            return Err(invalid("/assignee"));
+        }
+        let version = version.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        if version != revision {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let revision = sqlx::query_scalar(
+            "UPDATE chores SET title=$2,due_on=$3,assignee=$4,
+             revision=core.next_version(revision),updated_at=now() WHERE id=$1 RETURNING revision",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(due)
+        .bind(assignee.uuid())
+        .fetch_one(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        Ok(Chore {
+            id,
+            title: title.to_owned(),
+            due_on: due_on.to_owned(),
+            assignee: Some(assignee),
+            revision,
         })
     }
     /// Returns the transaction for atomic reply storage and commit.
@@ -221,8 +284,8 @@ pub(super) async fn selected(
             .map_err(|e| Problem::internal(&e))?,
     };
     let limit = request.limit();
-    let mut rows: Vec<(Uuid, String, Date, Uuid)> = sqlx::query_as(
-        "SELECT id,title,due_on,assignee FROM chores WHERE id>$1 AND list_id IS NOT DISTINCT FROM $3 ORDER BY id LIMIT $2",
+    let mut rows: Vec<(Uuid, String, Date, Uuid, i64)> = sqlx::query_as(
+        "SELECT id,title,due_on,assignee,revision FROM chores WHERE id>$1 AND list_id IS NOT DISTINCT FROM $3 ORDER BY id LIMIT $2",
     )
     .bind(after)
     .bind(i64::from(limit) + 1).bind(list_id)
@@ -241,13 +304,14 @@ pub(super) async fn selected(
     };
     let items = rows
         .into_iter()
-        .map(|(id, title, due, account)| Chore {
+        .map(|(id, title, due, account, revision)| Chore {
             id,
             title,
             due_on: due.to_string(),
             assignee: allowed
                 .get(&account)
                 .and_then(|id| stube_sdk::AccountId::from_uuid(*id).ok()),
+            revision,
         })
         .collect();
     Ok(Page { items, next_cursor })

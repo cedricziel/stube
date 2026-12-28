@@ -1453,6 +1453,33 @@ class DiscoveryModule {
   };
 }
 
+class EditChore {
+  const EditChore({
+    required this.assignee,
+    required this.dueOn,
+    required this.revision,
+    required this.title,
+  });
+
+  factory EditChore.fromJson(Map<String, dynamic> json) => EditChore(
+    assignee: json['assignee'] as String,
+    dueOn: json['due_on'] as String,
+    revision: json['revision'] as int,
+    title: json['title'] as String,
+  );
+
+  final String assignee;
+  final String dueOn;
+  final int revision;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'assignee': assignee,
+    'due_on': dueOn,
+    'revision': revision,
+    'title': title,
+  };
+}
+
 /// What an export covers.
 enum ExportScope {
   household('household'),
@@ -5310,6 +5337,7 @@ class WeeklyChore {
     required this.assignee,
     required this.dueOn,
     required this.id,
+    this.revision,
     required this.title,
   });
 
@@ -5317,17 +5345,20 @@ class WeeklyChore {
     assignee: json['assignee'] == null ? null : json['assignee'] as String,
     dueOn: json['due_on'] as String,
     id: json['id'] as String,
+    revision: json['revision'] == null ? null : json['revision'] as int,
     title: json['title'] as String,
   );
 
   final String? assignee;
   final String dueOn;
   final String id;
+  final int? revision;
   final String title;
   Map<String, dynamic> toJson() => {
     'assignee': assignee == null ? null : assignee,
     'due_on': dueOn,
     'id': id,
+    if (revision != null) 'revision': revision!,
     'title': title,
   };
 }
