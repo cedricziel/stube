@@ -468,7 +468,7 @@ if grep -qF "$password" "$work/server.log"; then echo "database password leaked 
 echo "verify: ok"
 ```
 
-For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change` against the throwaway test database. This checks the shared directory alongside CardDAV, including guest denial through REST and MCP.
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
 
 ## Verify Flutter iOS builds
 

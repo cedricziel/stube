@@ -1,6 +1,6 @@
 [package]
 name = "stube-contacts"
-description = "Shared household address book for CardDAV clients."
+description = "Shared and private address books for CardDAV clients."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
