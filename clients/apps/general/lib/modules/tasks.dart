@@ -55,6 +55,12 @@ class _TasksState extends State<_Tasks> {
   final taskName = TextEditingController();
   DateTime? taskDue;
   String? taskAssignee;
+
+  /// Whether the open task was completed: its form stays where it was opened.
+  bool taskDone = false;
+
+  /// Why the open form's values were not saved.
+  String? changed;
   _Undo? undo;
 
   /// Servers with corrections say which lists can be deleted.
@@ -160,15 +166,18 @@ class _TasksState extends State<_Tasks> {
       clearDraft();
       endEdit();
       endTask();
+      dropRows();
       retry = null;
       notice = 'That list was removed.';
     }
     lists = available;
     selected = current.id;
-    if (original != null && current.revision != original!.revision) {
-      endEdit();
-      retry = null;
-      notice = 'The list changed. Check it again.';
+    // With a change unconfirmed, the new revision may be its own.
+    if (original != null &&
+        current.revision != original!.revision &&
+        retry == null) {
+      original = current;
+      changed = listChanged(current);
     }
   }
 
@@ -195,11 +204,16 @@ class _TasksState extends State<_Tasks> {
       clearDraft();
       endEdit();
       endTask();
-      shopping = null;
-      chores = [];
-      loaded = null;
-      stale = false;
+      dropRows();
     }
+  }
+
+  /// Rows never show under a list they don't belong to.
+  void dropRows() {
+    shopping = null;
+    chores = [];
+    loaded = null;
+    stale = false;
   }
 
   Future<void> refresh({String? message}) async {
@@ -212,11 +226,7 @@ class _TasksState extends State<_Tasks> {
     setState(() {
       busy = true;
       // Rows stay during a refresh, but never under another list.
-      if (loaded != selected) {
-        shopping = null;
-        chores = [];
-        stale = false;
-      }
+      if (loaded != selected) dropRows();
       notice = message;
     });
     var discovering = true;
@@ -261,6 +271,7 @@ class _TasksState extends State<_Tasks> {
               : m.displayName,
       };
       if (!names.containsKey(assignee)) assignee = null;
+      if (!names.containsKey(taskAssignee)) taskAssignee = null;
       shopping = items;
       loaded = selected;
       stale = false;
@@ -282,7 +293,8 @@ class _TasksState extends State<_Tasks> {
       final edited = task;
       if (edited != null && !rows.contains(idOf(edited))) {
         endTask();
-        notice = 'That task was already removed.';
+        // An unconfirmed change may be what removed it, and says so itself.
+        if (retry == null) notice = 'That task was already removed.';
       }
     } catch (e) {
       if (!mounted) return;
@@ -340,6 +352,10 @@ class _TasksState extends State<_Tasks> {
     _Edit? edit,
     ShoppingItem? item,
     WeeklyChore? chore,
+    _ListInfo? list,
+
+    /// An edit: a conflict keeps its form and what was typed.
+    bool keep = false,
 
     /// Applies a confirmed reply and returns what to say about it.
     String? Function(Object? result)? done,
@@ -363,6 +379,7 @@ class _TasksState extends State<_Tasks> {
         busy = true;
         retry = null;
         notice = null;
+        changed = null;
         undo = null;
       });
       if (DateTime.now().difference(started) >= const Duration(hours: 24)) {
@@ -418,33 +435,52 @@ class _TasksState extends State<_Tasks> {
       await refresh(message: message);
       // A 409 can also mean the first write still holds the key.
       if (!conflicted || !mounted || retry == null || shopping == null) return;
-      final sameItem =
-          item == null ||
-          shopping!.any(
-            (row) => row.id == item.id && row.revision == item.revision,
-          );
+      final nowItem = shopping!.where((row) => row.id == item?.id).firstOrNull;
+      final nowChore = chores.where((row) => row.id == chore?.id).firstOrNull;
+      final nowList = lists.where((row) => row.id == list?.id).firstOrNull;
+      final sameItem = item == null || nowItem?.revision == item.revision;
+      // A member who left changes a chore without moving its revision.
       final sameChore =
           chore == null ||
-          chores.any(
-            (row) =>
-                row.id == chore.id &&
-                row.revision == chore.revision &&
-                row.dueOn == chore.dueOn &&
-                row.assignee == chore.assignee,
-          );
-      if (!sameItem || !sameChore) {
-        setState(() {
-          retry = null;
+          nowChore?.revision == chore.revision &&
+              (keep ||
+                  nowChore?.dueOn == chore.dueOn &&
+                      nowChore?.assignee == chore.assignee);
+      final sameList = list == null || nowList?.revision == list.revision;
+      if (sameItem && sameChore && sameList) return;
+      final Object? latest = nowItem ?? nowChore;
+      setState(() {
+        retry = null;
+        if (keep && latest != null) {
+          notice = null;
+          task = latest;
+          changed =
+              'Someone else changed this task. It is now ${described(latest)}.';
+        } else if (keep && nowList != null) {
+          notice = null;
+          original = nowList;
+          changed = listChanged(nowList);
+        } else {
           endTask();
+          if (list != null) endEdit();
           notice = 'The list changed. Check it again.';
-        });
-      }
+        }
+      });
     }
 
     unawaited(save());
   }
 
+  String listChanged(_ListInfo list) =>
+      'Someone else changed this list. It is now “${list.name}”.';
+
+  String described(Object row) => row is ShoppingItem
+      ? '“${row.label}”${row.checked ? ', completed' : ''}'
+      : '“${(row as WeeklyChore).title}”, '
+            '${names[row.assignee] ?? 'Unassigned'}, ${row.dueOn}';
+
   void endTask() {
+    changed = null;
     task = null;
     taskName.clear();
     taskDue = null;
@@ -454,7 +490,9 @@ class _TasksState extends State<_Tasks> {
   void beginTask(Object row) {
     setState(() {
       task = row;
+      taskDone = row is ShoppingItem && row.checked;
       notice = null;
+      changed = null;
       if (row is ShoppingItem) {
         taskName.text = row.label;
       } else if (row is WeeklyChore) {
@@ -499,6 +537,7 @@ class _TasksState extends State<_Tasks> {
       method: 'put',
       item: row is ShoppingItem ? row : null,
       chore: row is WeeklyChore ? row : null,
+      keep: true,
       done: (_) {
         endTask();
         return null;
@@ -531,15 +570,20 @@ class _TasksState extends State<_Tasks> {
     );
   }
 
-  void clearCompleted(int count) {
+  void clearCompleted() {
     write(
       'shopping/clear-completed',
       {'list_id': ?selected},
       gone: 'That list was removed.',
-      done: removed(
-        'Cleared $count completed ${count == 1 ? 'task' : 'tasks'}.',
-        'Undo clear',
-      ),
+      done: (result) {
+        // Others may have changed the list since this screen read it.
+        final count = (result! as Map<String, dynamic>)['count'] as int;
+        if (count == 0) return 'There was nothing left to clear.';
+        final tasks = count == 1 ? 'task' : 'tasks';
+        return removed('Cleared $count completed $tasks.', 'Undo clear')(
+          result,
+        );
+      },
     );
   }
 
@@ -548,6 +592,7 @@ class _TasksState extends State<_Tasks> {
       'lists/${list.id}',
       null,
       method: 'delete',
+      list: list,
       query: {'revision': '${list.revision}'},
       gone: 'That list was already removed.',
       done: (_) {
@@ -560,6 +605,7 @@ class _TasksState extends State<_Tasks> {
   }
 
   void endEdit() {
+    changed = null;
     original = null;
     editing = null;
     listName.clear();
@@ -569,6 +615,7 @@ class _TasksState extends State<_Tasks> {
     setState(() {
       editing = mode;
       notice = null;
+      changed = null;
       original = mode == _Edit.rename
           ? lists.singleWhere((row) => row.id == selected)
           : null;
@@ -588,6 +635,8 @@ class _TasksState extends State<_Tasks> {
       {'name': name, if (row != null) 'revision': row.revision},
       method: row == null ? 'post' : 'put',
       edit: editing,
+      list: row,
+      keep: true,
       gone: 'That list was already removed.',
     );
   }
@@ -679,10 +728,13 @@ class _TasksState extends State<_Tasks> {
         onChanged: onChanged,
       );
 
+  Widget conflictNote() => Semantics(liveRegion: true, child: Text(changed!));
+
   Widget taskForm(bool enabled) => Column(
     key: ValueKey('edit-${idOf(task!)}'),
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      if (changed != null) conflictNote(),
       TextField(
         controller: taskName,
         enabled: enabled,
@@ -711,12 +763,13 @@ class _TasksState extends State<_Tasks> {
             child: const Text('Delete'),
           ),
           TextButton(
-            onPressed: busy
-                ? null
-                : () => setState(() {
+            // Retry would still send what a closed form showed.
+            onPressed: enabled
+                ? () => setState(() {
                     endTask();
                     notice = null;
-                  }),
+                  })
+                : null,
             child: const Text('Cancel'),
           ),
           FilledButton(
@@ -752,6 +805,8 @@ class _TasksState extends State<_Tasks> {
       onPressed: idle ? () => beginTask(row) : null,
     );
     bool open(String id) => task != null && idOf(task!) == id;
+    bool completed(ShoppingItem item) =>
+        open(item.id) ? taskDone : item.checked;
     Widget itemTile(ShoppingItem item) => open(item.id)
         ? taskForm(enabled)
         : ListTile(
@@ -817,6 +872,7 @@ class _TasksState extends State<_Tasks> {
           ],
         ),
         if (items != null && editing != null) ...[
+          if (changed != null) conflictNote(),
           TextField(
             controller: listName,
             enabled: enabled,
@@ -879,7 +935,7 @@ class _TasksState extends State<_Tasks> {
           SizedBox(height: tokens.space2),
           FilledButton(onPressed: idle ? add : null, child: const Text('Add')),
           for (final item in items)
-            if (!item.checked) itemTile(item),
+            if (!completed(item)) itemTile(item),
           for (final chore in chores)
             if (open(chore.id))
               taskForm(enabled)
@@ -909,7 +965,7 @@ class _TasksState extends State<_Tasks> {
                   ),
                 ],
               ),
-          if (items.any((item) => item.checked)) ...[
+          if (items.any(completed)) ...[
             Padding(
               padding: EdgeInsets.fromLTRB(
                 tokens.space4,
@@ -930,18 +986,14 @@ class _TasksState extends State<_Tasks> {
                   ),
                   if (corrections)
                     TextButton(
-                      onPressed: idle
-                          ? () => clearCompleted(
-                              items.where((item) => item.checked).length,
-                            )
-                          : null,
+                      onPressed: idle ? clearCompleted : null,
                       child: const Text('Clear completed'),
                     ),
                 ],
               ),
             ),
             for (final item in items)
-              if (item.checked) itemTile(item),
+              if (completed(item)) itemTile(item),
           ],
         ],
       ],

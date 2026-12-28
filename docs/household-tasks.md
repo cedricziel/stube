@@ -13,7 +13,7 @@ Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to 
 
 A weekly task stays on the list. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you.
 
-Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed the task, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
+Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed what you are editing, the form keeps what you typed and shows the current value: select **Save** again, or **Cancel**. After any other conflict, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
 
 ## Correct or remove a task
 

@@ -15,6 +15,12 @@ Tasks SHALL let household editors rename an item and change a chore's name, next
 - **THEN** REST and MCP answer `400 urn:stube:problem:validation`
 - **AND** a stale revision answers `409 urn:stube:problem:conflict` and a missing or deleted task `404 urn:stube:problem:not-found`
 
+#### Scenario: Someone else changed it first
+
+- **WHEN** an editor on web or Hub saves a task or list name that someone else changed meanwhile
+- **THEN** the form stays open with what they typed and shows the current value
+- **AND** they can save again over it or cancel
+
 #### Scenario: Denied and retried edits
 
 - **WHEN** a guest or a former member edits or replays an edit
@@ -34,6 +40,7 @@ Tasks SHALL let household editors delete an item or chore and clear a list's com
 
 - **WHEN** an editor clears a list's completed items and undoes it
 - **THEN** exactly the cleared items return as completed, open items and other lists are untouched
+- **AND** web and Hub report the number the server cleared, and offer no undo when nothing was left
 
 #### Scenario: Access changes
 

@@ -29,6 +29,12 @@ class _Server extends NativeServer {
   int status = 200;
   String problem = 'conflict';
 
+  /// Who can edit the household.
+  var members = ['Sam', 'Alex'];
+
+  /// Item reads fail.
+  bool broken = false;
+
   /// What household search answers.
   var hits = <_Row>[];
 
@@ -115,7 +121,7 @@ class _Server extends NativeServer {
     if (path == '/api/v1/household/members') {
       return _json({
         'items': [
-          for (final name in ['Sam', 'Alex'])
+          for (final name in members)
             {
               'id': name.toLowerCase(),
               'display_name': name,
@@ -138,6 +144,9 @@ class _Server extends NativeServer {
       }, 403);
     }
     if (request.method == 'GET') {
+      if (broken && parts.first == 'shopping') {
+        return _json({'title': 'Broken', 'status': 500}, 500);
+      }
       final home = request.url.queryParameters['list_id'] == 'home';
       return _json({
         'items': switch (parts.first) {
@@ -301,18 +310,30 @@ void main() {
       'revision': 1,
     });
 
+    // Someone else changes and completes it: the typing and the form stay.
     await edit(t, 'Milk');
+    await name(t, 'Cream');
     server.items.single
       ..['label'] = 'Oat milk'
+      ..['checked'] = true
       ..['revision'] = 9;
     server.status = 409;
     await tap(t, 'Save');
     server.status = 200;
-    expect(find.textContaining('list changed'), findsOneWidget);
-    expect(find.text('Oat milk'), findsOneWidget);
+    expect(
+      find.text(
+        'Someone else changed this task. It is now “Oat milk”, completed.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextField, 'Cream'), findsOneWidget);
+    expect(find.text('Completed'), findsNothing);
     expect(find.text('Retry'), findsNothing);
+    await tap(t, 'Save');
+    expect(server.bodies.last, {'label': 'Cream', 'revision': 9});
+    expect(find.text('Completed'), findsOneWidget);
 
-    await edit(t, 'Oat milk');
+    await edit(t, 'Cream');
     server.items.clear();
     await tap(t, 'Save');
     expect(find.text('That task was already removed.'), findsOneWidget);
@@ -362,6 +383,67 @@ void main() {
       ..problem = 'not-found';
     await tap(t, 'Undo delete');
     expect(find.text('Undo is no longer possible.'), findsOneWidget);
+  });
+
+  testWidgets('an assignee who left is cleared from the open form', (t) async {
+    await open(t);
+    await edit(t, 'Bins');
+    await name(t, 'Recycling');
+    server.members = ['Alex'];
+    await tap(t, 'Refresh');
+    expect(t.takeException(), isNull);
+    expect(find.text('Assigned to'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Recycling'), findsOneWidget);
+    await tap(t, 'Save');
+    expect(find.text('Enter a task, date and assignee.'), findsOneWidget);
+    expect(server.writes, isEmpty);
+  });
+
+  testWidgets('cleared counts come from the server', (t) async {
+    final eggs = {'id': 'eggs', 'label': 'Eggs', 'checked': true};
+    server.items.add({...eggs, 'revision': 1});
+    await open(t);
+    server.items.add({...eggs, 'id': 'jam', 'label': 'Jam', 'revision': 1});
+    await tap(t, 'Clear completed');
+    expect(find.text('Cleared 2 completed tasks.'), findsOneWidget);
+    await tap(t, 'Undo clear');
+    for (final item in server.items) {
+      item['checked'] = false;
+    }
+    await tap(t, 'Clear completed');
+    expect(find.text('There was nothing left to clear.'), findsOneWidget);
+    expect(find.text('Undo clear'), findsNothing);
+  });
+
+  testWidgets('cancel waits for an unconfirmed change', (t) async {
+    await open(t);
+    await edit(t, 'Mlik');
+    await name(t, 'Milk');
+    server.lose = true;
+    await tap(t, 'Save');
+    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    expect(t.widget<TextButton>(cancel).onPressed, isNull);
+  });
+
+  testWidgets('a lost delete reply tells one story', (t) async {
+    await open(t);
+    await edit(t, 'Mlik');
+    server.lose = true;
+    await tap(t, 'Delete');
+    expect(find.text('Change unconfirmed.'), findsOneWidget);
+    expect(find.text('That task was already removed.'), findsNothing);
+    server.lose = false;
+    await tap(t, 'Retry');
+    expect(find.text('Deleted “Mlik”.'), findsOneWidget);
+  });
+
+  testWidgets('rows of a deleted list never show under another', (t) async {
+    await open(t);
+    server.lists.removeAt(0);
+    server.broken = true;
+    await tap(t, 'Refresh');
+    expect(find.text('Mlik'), findsNothing);
+    expect(find.text('Bins'), findsNothing);
   });
 
   testWidgets('delete a list', (t) async {

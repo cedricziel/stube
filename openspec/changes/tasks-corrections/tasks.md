@@ -47,3 +47,8 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 - [x] 9.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
 - [ ] 9.2 Run the focused checks, the verify skill and every applicable required CI check.
+
+## 10. Client review fixes
+
+- [x] 10.1 `correct a task`, `a renamed list keeps the typed name`, `cleared counts come from the server`, `focus follows a save and a delete`, `typing survives another member completing the task` and `a lost delete reply tells one story` cover conflicts, counts, focus, kept typing and lost replies on web.
+- [x] 10.2 `correct an item and a chore`, `stale rename`, `an assignee who left is cleared from the open form`, `cleared counts come from the server`, `cancel waits for an unconfirmed change`, `a lost delete reply tells one story` and `rows of a deleted list never show under another` cover the same in Hub.

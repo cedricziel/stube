@@ -74,6 +74,13 @@ class _Server extends NativeServer {
         garden = 'Garden';
         return reply(list('garden', garden!));
       }
+      if (path.endsWith('/lists/home')) {
+        expect(request.method, 'PUT');
+        expect(input['revision'], listRevision);
+        listRevision++;
+        name = input['name'] as String;
+        return reply(list('home', name));
+      }
       if (path.endsWith('/lists/garden')) {
         expect(request.method, 'PUT');
         expect(input, {'name': 'Yard', 'revision': 1});
@@ -334,7 +341,17 @@ void main() {
     server.status = 409;
     await tap(t, 'Save');
     expect(jsonDecode(server.writes.first.$2), {'name': 'Food', 'revision': 1});
-    expect(find.text('Pantry'), findsOneWidget);
+    expect(
+      find.text('Someone else changed this list. It is now “Pantry”.'),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextField, 'Food'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    server.status = 200;
+    await tap(t, 'Save');
+    expect(jsonDecode(server.writes.last.$2), {'name': 'Food', 'revision': 2});
+    expect(find.widgetWithText(TextField, 'Food'), findsNothing);
+    expect(find.text('Food'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
   });
   testWidgets('denied list retry', (t) async {

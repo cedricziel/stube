@@ -11,6 +11,7 @@
     initial,
     weekly,
     options,
+    note,
     disabled,
     saveDisabled,
     onsave,
@@ -20,6 +21,8 @@
     initial: Draft;
     weekly: boolean;
     options: { value: string; label: string }[];
+    /** Why the typed values were not saved. */
+    note: string;
     disabled: boolean;
     saveDisabled: boolean;
     onsave: (draft: Draft) => void;
@@ -32,17 +35,21 @@
   let due = $state(untrack(() => initial.due));
   let assignee = $state(untrack(() => initial.assignee));
   let form: HTMLFormElement | undefined = $state();
-  const incomplete = $derived(!name.trim() || (weekly && (!due || !assignee)));
+  // Someone who left stays the value although the field shows no one.
+  const assigned = $derived(options.some((o) => o.value === assignee));
+  const incomplete = $derived(!name.trim() || (weekly && (!due || !assigned)));
   onMount(() => form?.querySelector("input")?.focus());
 </script>
 
 <form
+  data-editor
   bind:this={form}
   onsubmit={(e) => {
     e.preventDefault();
     if (!saveDisabled && !incomplete) onsave({ name, due, assignee });
   }}
 >
+  {#if note}<p role="alert">{note}</p>{/if}
   <div class="fields">
     <TextField label="Name" maxlength={200} {disabled} bind:value={name} />
     {#if weekly}
@@ -86,6 +93,9 @@
     gap: var(--space-3);
     flex: 1;
     min-width: 0;
+  }
+  p {
+    margin: 0;
   }
   .fields {
     display: grid;
