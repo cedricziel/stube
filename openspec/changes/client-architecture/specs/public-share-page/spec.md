@@ -102,6 +102,16 @@ The share page SHALL load the module's bundle from `GET /ui/link-entry/<module>`
 - **WHEN** a link shows a folder that holds a file on a mounted folder
 - **THEN** the file is named "Can't be downloaded from this link" with no download button, and the page says the ZIP leaves it out
 
+#### Scenario: The ZIP cannot be checked in full
+
+- **WHEN** looking below the shown folder stops at its limit or cannot list a folder, or "Download folder" is pressed while it still looks
+- **THEN** the page says "Some files may not be in the ZIP. The ZIP lists what was left out.", and a look that ends with nothing left out takes the line away
+
+#### Scenario: Back to the folder
+
+- **WHEN** a person leaves a file or a subfolder of a link for the folder that holds it
+- **THEN** keyboard focus is on the list, at the entry they came from
+
 #### Scenario: Previews without a session
 
 - **WHEN** a link opens an audio or video file, or a PDF

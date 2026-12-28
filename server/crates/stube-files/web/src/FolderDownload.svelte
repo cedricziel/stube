@@ -9,11 +9,14 @@
     folder,
     label,
     action = "Download folder",
+    onpress,
   }: {
     ctx: ModuleContext;
     folder: FileNode;
     label: string;
     action?: string;
+    /** Runs as a download starts. */
+    onpress?: (() => void) | undefined;
   } = $props();
   let downloading = $state(false);
 
@@ -59,6 +62,7 @@
   async function download(): Promise<void> {
     const name = label;
     downloading = true;
+    onpress?.();
     try {
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(folder.id);

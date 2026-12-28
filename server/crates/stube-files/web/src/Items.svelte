@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
   import type { FileNode } from "./api.ts";
   import type { Previews } from "./previews.ts";
@@ -29,6 +30,7 @@
     onvisible,
     previews,
     note,
+    came,
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -71,9 +73,31 @@
     previews?: Previews | undefined;
     /** Said under a row's name, in place of its date and size on a narrow list. */
     note?: ((item: FileNode) => string | undefined) | undefined;
+    /**
+     * What the window showed before this list. With it the list takes the focus that the change
+     * of view lost, on that entry if it has it.
+     */
+    came?: string | undefined;
   } = $props();
 
+  let host: HTMLDivElement | undefined = $state();
+
+  onMount(() => {
+    if (came === undefined || !host) return;
+    const focused = (host.getRootNode() as Document | ShadowRoot).activeElement;
+    if (focused && focused !== document.body) return;
+    const list = host.querySelector<HTMLElement>("[role=listbox]");
+    list?.focus({ preventScroll: true });
+    list?.querySelector(`[data-node="${came}"]`)?.scrollIntoView({
+      block: "nearest",
+    });
+  });
+
   const ROW = 48;
+  /** A grid row; a note takes up to three more lines, and every row is as tall. */
+  const TILE = 120;
+  const NOTED_TILE = 192;
+  const tall = $derived(items.some((item) => note?.(item) !== undefined));
   /** Rows asked about beyond those in view, so a short scroll finds them known. */
   const AHEAD = 10;
   /** The list's own width under which it has one column, as the container query below. */
@@ -177,6 +201,7 @@
     onkey,
     selection: "multiple" as const,
     dragSource: attach,
+    initialActiveKey: came,
   });
 </script>
 
@@ -199,6 +224,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
+  bind:this={host}
   class="items {view}"
   bind:clientWidth={width}
   class:headed={view === "list" && items.length > 0}
@@ -285,7 +311,7 @@
         bind:selected
         bind:scrollTop
         cellWidth={128}
-        rowHeight={120}
+        rowHeight={tall ? NOTED_TILE : TILE}
         {empty}
       >
         {#snippet row(item: FileNode)}

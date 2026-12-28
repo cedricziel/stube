@@ -10,8 +10,12 @@
 
   /** `/file/{id}` is Files' own viewer, where the shell opens a file no other module takes. */
   let route = $state(untrack(() => ctx.route));
+  /** The file or folder the window showed before, once it has moved. */
+  let came = $state<string>();
   $effect(() =>
     ctx.onRouteChange((next) => {
+      const shown = matchRoute(["/file/{id}", "/folder/{id}"], route.path);
+      came = shown?.params["id"] ?? link;
       route = next;
     }),
   );
@@ -39,7 +43,7 @@
     back={link && from ? fillRoute("/folder/{id}", { id: from }) : undefined}
   />
 {:else if link}
-  <LinkView {ctx} root={link} id={folder ?? link} />
+  <LinkView {ctx} root={link} id={folder ?? link} {came} />
 {:else if saving}
   <SaveToFiles {ctx} />
 {:else}

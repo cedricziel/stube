@@ -86,6 +86,7 @@ export function iconOf(node: FileNode): IconName {
   const type = node.media_type ?? "";
   if (type.startsWith("image/")) return "photos";
   if (type.startsWith("audio/")) return "music";
+  if (type.startsWith("video/")) return "video";
   if (type.startsWith("text/") || type === "application/pdf")
     return "file-text";
   return "file";
