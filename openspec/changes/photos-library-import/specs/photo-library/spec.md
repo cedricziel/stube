@@ -4,7 +4,7 @@
 
 ### Requirement: The lookup names the caller's own copies
 
-`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL also answer `own`, which maps each hash that has a live copy in the caller's home space to that asset. The video of a Live Photo SHALL map to its photo when the caller can view that photo. A copy outside the caller's home space, a trashed one, one the caller has hidden and the video of a photo they have hidden SHALL NOT be in `own`. `found` SHALL stay as it is.
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL also answer `own`, which maps each hash that has a live copy of managed origin in the caller's home space to that asset. The video of a Live Photo SHALL map to its photo when the caller can view that photo. A copy outside the caller's home space, one on an external mount inside it, a trashed one, one the caller has hidden and the video of a photo they have hidden SHALL NOT be in `own`. `found` SHALL stay as it is.
 
 #### Scenario: A Live Photo in the caller's home
 
@@ -15,6 +15,11 @@
 
 - **WHEN** another member shares a picture and the caller has a copy of it at home as well
 - **THEN** `own` names the caller's copy, whichever `found` names
+
+#### Scenario: On an external mount
+
+- **WHEN** the only copy lies on an external mount attached inside the caller's home space
+- **THEN** `found` names it and `own` does not
 
 #### Scenario: Denied
 
