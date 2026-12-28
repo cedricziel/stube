@@ -124,10 +124,12 @@ fn contributes_the_purge_and_retention_jobs() {
     assert_eq!(job.payload, "{}");
     assert_eq!(job.cron, "0 3 * * *");
 
-    // Reading scans is on by default, so no schedule until turning it off erases the words.
+    // Reading scans is on by default: its schedule comes with the erasing.
     let scans = collected
         .contributions
         .get::<RecurringJob>()
-        .any(|(_, job)| job.kind == stube_files::scan_job::JOB);
-    assert!(!scans);
+        .find(|(_, job)| job.kind == stube_files::scan_job::JOB)
+        .expect("scans are read on a schedule");
+    assert!(scans.1.per_household);
+    assert_eq!(scans.1.cron, "*/1 * * * *");
 }

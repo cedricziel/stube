@@ -200,6 +200,29 @@ pub async fn pending(
     .map_err(|error| Problem::internal(&error))
 }
 
+/// Takes the words of up to `limit` rows that are not `off` yet, for a household that turned
+/// reading off. Returns each content hash with whether it held words; only then its step rises.
+///
+/// # Errors
+///
+/// The database refuses.
+pub async fn erase(tx: &mut HouseholdTx, limit: i64) -> Result<Vec<(Vec<u8>, bool)>, Problem> {
+    sqlx::query_as(
+        "UPDATE m_files.scan_text s \
+         SET status = 'off', text = '', step = s.step + old.held::int, retry_after = NULL, \
+             read_at = clock_timestamp() \
+         FROM (SELECT blob_hash, text <> '' AS held FROM m_files.scan_text \
+               WHERE household_id = core.current_household() AND status <> 'off' \
+               LIMIT $1 FOR UPDATE) old \
+         WHERE s.household_id = core.current_household() AND s.blob_hash = old.blob_hash \
+         RETURNING s.blob_hash, old.held",
+    )
+    .bind(limit)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
 /// Deletes up to `limit` rows no live managed file holds the hash of; returns how many.
 ///
 /// # Errors

@@ -103,7 +103,7 @@ Files SHALL store recognized text per household and content. A rename or move SH
 
 ### Requirement: A household can turn reading off
 
-Files SHALL offer the household setting `read_scans`, on by default, to people who may manage the household. When it is off, Files SHALL read no scan and SHALL erase stored recognized text and take it out of search within minutes.
+Files SHALL offer the household setting `read_scans`, on by default, to people who may manage the household. When it is off, Files SHALL read no scan and SHALL erase stored recognized text and take it out of search within minutes, however many scans the household holds.
 
 #### Scenario: Turned off
 
@@ -119,6 +119,11 @@ Files SHALL offer the household setting `read_scans`, on by default, to people w
 
 - **WHEN** the same change is sent again, with or without the same `Idempotency-Key`
 - **THEN** the setting stays the same, and nothing more is erased or read
+
+#### Scenario: Turned off while a result is stored
+
+- **WHEN** the setting is turned off between the reading of a scan and the storing of its words
+- **THEN** the words are not kept, and a document that already had them loses them
 
 #### Scenario: Turned on again
 

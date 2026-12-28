@@ -125,7 +125,13 @@ The words go only into the file's own search document. The core checks `view` fo
 
 `read_scans` (boolean, default `true`) joins the Files household settings. The existing route needs `manage` on the household. Files shows the switch **Read scans** to household owners and admins in the folder tools, on the web and in Hub, through the same call. Other members do not see it, and their request is refused.
 
-When it is off, the job reads nothing new and erases stored text in batches of 200 rows (`off`, empty text, next `step`), enqueueing the index job for each. The setting is checked again in the transaction that stores a result, and every later run erases anything left. Turned on again, the files count as never read.
+When it is off, the job reads nothing new and erases stored text in batches of 200 rows (`off`, empty text, next `step`), one transaction per batch, enqueueing the index job for each. One run goes on until no row is left; a shutdown stops it between batches, and the next run goes on. Erasing needs no sandbox, so it also runs while reading is paused or the programs are missing. Turned on again, the files count as never read.
+
+A module reads its settings in a transaction of their own, so a result cannot be stored and the setting checked in one. The setting is checked before a result is stored and again right after. A switch that lands in between erases at once, and every later run erases anything left.
+
+An index job for words that changed while the file did not is never merged into a waiting job: that job may read the old words before the change is committed, and then nothing would ask again.
+
+The job's schedule arrives in the same change as the erasing, so no build reads scans without being able to erase their words.
 
 No MCP tool changes module settings today, for any module, and this change does not add one. An agent sees the effect as `scan_text: "off"`.
 
