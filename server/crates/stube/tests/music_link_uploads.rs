@@ -36,10 +36,11 @@ const SETTLED: &str = "SELECT NOT EXISTS (SELECT 1 FROM m_files.nodes n \
                   UNION ALL \
                   SELECT file_id, file_version, folder_path, trashed_at FROM m_music.folder_images) m \
          ON m.file_id = n.id AND m.file_version = n.version \
-        AND (m.trashed_at IS NULL) = (n.trashed_at IS NULL) \
-        AND (n.trashed_at IS NOT NULL OR m.folder_path = p.name) \
+        AND (m.trashed_at IS NULL) = (n.trashed_at IS NULL AND p.trashed_at IS NULL) \
+        AND (m.trashed_at IS NOT NULL OR m.folder_path = p.name) \
        WHERE n.name ~ '\\.(flac|png)$' AND m.file_id IS NULL) \
-     AND NOT EXISTS (SELECT 1 FROM core.jobs WHERE kind LIKE 'music.%' \
+     AND NOT EXISTS (SELECT 1 FROM core.jobs \
+       WHERE (kind LIKE 'music.%' OR kind = 'files.subtree-sync') \
        AND state::text IN ('scheduled', 'pending', 'running'))";
 
 struct World {
@@ -174,12 +175,13 @@ impl World {
         admin
     }
 
-    /// The width of the picture that the album `title` shows, which names the picture.
+    /// The width of the picture that the album `title` shows, in any capitals, which names the
+    /// picture.
     async fn cover(&self, title: &str) -> Option<i32> {
         let mut admin = self.settled().await;
         sqlx::query_scalar(
             "SELECT w.width FROM m_music.albums a LEFT JOIN m_music.artwork w \
-               ON w.household_id = a.household_id AND w.id = a.artwork_id WHERE a.title = $1",
+               ON w.household_id = a.household_id AND w.id = a.artwork_id WHERE lower(a.title) = lower($1)",
         )
         .bind(title)
         .fetch_one(&mut admin)
@@ -234,6 +236,7 @@ async fn files_from_an_upload_link_change_only_the_albums_they_came_with() {
     let w = World::new().await;
     a_cover_changes_no_album_it_did_not_come_with(&w).await;
     songs_and_a_cover_through_one_link_make_an_album(&w).await;
+    the_owners_song_comes_back_from_the_trash(&w).await;
     w.f.stop().await;
 }
 
@@ -308,4 +311,28 @@ async fn songs_and_a_cover_through_one_link_make_an_album(w: &World) {
     let copy = json!({"parent": w.home, "name": "Copied"});
     w.call("POST", &format!("{}/copy", node(&folder)), copy, 201);
     assert_eq!(w.cover("Party").await, Some(6), "copied");
+}
+
+/// While the owner's song is in the trash, the album is the guest's; after that it is as before.
+async fn the_owners_song_comes_back_from_the_trash(w: &World) {
+    let folder = w.folder("Back");
+    w.dav("Back/song.flac", &song(&["ALBUM=Back", "ALBUMARTIST=Trio"]));
+    w.dav("Back/folder.png", &cover(OURS));
+    let inbox = w.folder("Sent back");
+    let link = w.link(&inbox);
+    let theirs = song(&["ALBUM=BACK", "ALBUMARTIST=TRIO"]);
+    w.submit(&link, &inbox, "song.flac", &theirs);
+    w.submit(&link, &inbox, "cover.png", &cover(THEIRS));
+    assert_eq!(w.cover("Back").await, Some(OURS), "sent");
+
+    // A folder goes to the trash with all its files, each in an event of its own.
+    let ours = w.file(&folder, "song.flac");
+    for trashed in [&ours, &folder] {
+        let gone = w.f.rest(&w.owner, "DELETE", &node(trashed), None);
+        assert_eq!(gone.status, 204, "{}", gone.text);
+        assert_eq!(w.cover("Back").await, Some(THEIRS), "{trashed} trashed");
+        let restore = format!("/api/files/v1/trash/{}/restore", local(trashed));
+        w.call("POST", &restore, json!({}), 200);
+        assert_eq!(w.cover("Back").await, Some(OURS), "{trashed} restored");
+    }
 }

@@ -322,6 +322,8 @@ async fn refresh(
     Ok(())
 }
 
+/// Every track that was read once. One with new content keeps its old tags, and with them its
+/// place, until the index job has read it again.
 async fn load_tracks(
     tx: &mut HouseholdTx,
     config: &crate::config::MusicConfig,
@@ -329,7 +331,7 @@ async fn load_tracks(
     let rows = sqlx::query_as::<_, (Uuid, bool, String, Option<i32>, Vec<String>, String)>(
         "SELECT id, trashed_at IS NULL, folder_path, duration_ms, genres, tag_metadata::text \
          FROM m_music.tracks WHERE household_id=core.current_household() \
-           AND state IN ('indexed','failed') ORDER BY id",
+           AND (state <> 'pending' OR tag_metadata <> '{}'::jsonb) ORDER BY id",
     )
     .fetch_all(tx.conn())
     .await
@@ -1476,6 +1478,37 @@ mod tests {
         refresh(&fixture).await;
 
         assert_eq!(artist_id(&fixture, "Beyoncé", "normal").await, Some(before));
+    }
+
+    #[tokio::test]
+    async fn a_track_with_new_content_stays_in_its_album_until_it_is_read() {
+        let fixture = fixture().await;
+        let id = track(&fixture, TrackSeed::new("A", "Song", "Songs", &["Band"])).await;
+        refresh(&fixture).await;
+        let before = album_rows(&fixture).await;
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query("UPDATE m_music.tracks SET state='pending' WHERE household_id=core.current_household() AND id=$1")
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        // A new file, which nobody has read once.
+        sqlx::query(
+            "INSERT INTO m_music.tracks \
+             (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path, \
+              file_name,state,title,sort_title,title_key) \
+             VALUES (core.current_household(),$1,$1,1,$1,$1,48,'audio/flac','A','new.flac', \
+                     'pending','new','new','new')",
+        )
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        refresh(&fixture).await;
+
+        assert_eq!(album_rows(&fixture).await, before);
     }
 
     #[tokio::test]

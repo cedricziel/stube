@@ -310,6 +310,7 @@ async fn handle_file_visibility(
         write_source(ctx, tx, scope, file.event, file.file_id, track_id).await?;
         if live {
             enqueue_index(ctx, tx, file.event, file.file_id, false).await?;
+            crate::assemble::enqueue(ctx, tx).await?;
             let version = revision(tx, track_id).await?;
             crate::events::publish_track(ctx, tx, crate::events::TRACK_CREATED, track_id, version)
                 .await?;
@@ -725,6 +726,8 @@ async fn upsert_track(
            state = CASE WHEN $14 THEN 'pending' ELSE tracks.state END, \
            error_code = CASE WHEN $14 THEN NULL ELSE tracks.error_code END, \
            tag_status = CASE WHEN $14 THEN 'none' ELSE tracks.tag_status END, \
+           tag_metadata = CASE WHEN $14 AND tracks.link_id IS DISTINCT FROM EXCLUDED.link_id \
+                               THEN '{}'::jsonb ELSE tracks.tag_metadata END, \
            title = CASE WHEN $14 OR tracks.tag_status = 'none' \
                           OR tracks.tag_metadata->>'_fallback_title' = 'true' \
                         THEN EXCLUDED.title ELSE tracks.title END, \
@@ -1900,6 +1903,72 @@ mod tests {
         ).bind(id).fetch_one(tx.conn()).await.unwrap();
         assert_eq!(row, (id, true, true));
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn trash_and_restore_each_refresh_the_albums() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let refreshes = || fixture.world.jobs.of_kind("music.album-refresh").len();
+        let before = refreshes();
+        for (version, verb) in [(2, "trashed"), (3, "restored")] {
+            let live = serde_json::json!({"live": verb == "restored"});
+            let type_ = format!("dev.stube.files.file.{verb}");
+            deliver(&fixture, &file_event(&fixture, &type_, version, live))
+                .await
+                .unwrap();
+            let expected = before + usize::try_from(version).unwrap() - 1;
+            assert_eq!(refreshes(), expected, "{verb}");
+        }
+    }
+
+    /// Until the new content is read, the old tags stand for it only when the same origin wrote
+    /// both.
+    #[tokio::test]
+    async fn new_content_keeps_the_tags_of_the_same_origin_only() {
+        let guest = format!("stube:core:link:{}", Uuid::now_v7());
+        let account = || format!("stube:core:account:{}", Uuid::now_v7());
+        let tags = serde_json::json!({"album": "Songs"});
+        for (first, second, kept) in [
+            (account(), account(), true),
+            (guest.clone(), guest.clone(), true),
+            (guest.clone(), account(), false),
+            (account(), guest, false),
+        ] {
+            let fixture = fixture("Rain.flac", "audio/flac").await;
+            let sent = serde_json::json!({"written_by": first});
+            deliver(&fixture, &file_event(&fixture, FILE_SNAPSHOT, 1, sent))
+                .await
+                .unwrap();
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query("UPDATE m_music.tracks SET state='indexed', tag_metadata=$1 WHERE household_id=core.current_household()")
+                .bind(&tags)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+
+            let new = serde_json::json!({"written_by": second, "changed": ["content"]});
+            let type_ = "dev.stube.files.file.updated";
+            deliver(&fixture, &file_event(&fixture, type_, 2, new))
+                .await
+                .unwrap();
+
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            let stored: (String, serde_json::Value) = sqlx::query_as(
+                "SELECT state, tag_metadata FROM m_music.tracks WHERE household_id=core.current_household()",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let expected = if kept {
+                tags.clone()
+            } else {
+                serde_json::json!({})
+            };
+            assert_eq!(stored, ("pending".to_owned(), expected), "{first} {second}");
+        }
     }
 
     #[tokio::test]

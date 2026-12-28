@@ -253,6 +253,20 @@ A picture that came through an upload link SHALL count only for an album or arti
 - **WHEN** an album's tracks and cover were stored before Files recorded who wrote them
 - **THEN** the album keeps the artwork it shows
 
+### Requirement: Albums while a track waits to be read again
+
+A track with new content from the origin that wrote the old one SHALL keep its place in its album until Music has read it again. While a track that decides the album waits, the album and its artists SHALL keep their artwork. A track in the trash SHALL count again for its album once it is restored.
+
+#### Scenario: Household track gets new content
+
+- **WHEN** a household album also has a guest's track and cover, someone in the household replaces the household's track, and Music has not read it yet
+- **THEN** the album keeps its artwork and its number of tracks
+
+#### Scenario: Household track comes back from the trash
+
+- **WHEN** the only household track of an album that also has a guest's track goes to the trash and is restored, alone or with its folder
+- **THEN** the album shows the household's artwork again
+
 ### Requirement: Artwork storage and limits
 
 Embedded originals SHALL be stored once per content hash, and the sizes 128, 300, 600 and 1200 pixels SHALL be derived as blobs owned by Music; folder images SHALL be read in place. An image that fails to decode or declares more than 64 megapixels SHALL be skipped in favour of the next candidate.

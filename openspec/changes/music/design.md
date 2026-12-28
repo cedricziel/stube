@@ -307,6 +307,8 @@ FLAC files are read through their Vorbis comment and `PICTURE` blocks; a FLAC fi
 - The *leading origin* of an album is "no link" once any live track has none, else its oldest link (link IDs are time-ordered). Only tracks of the leading origin give embedded pictures and the folders in which covers count (`origin::leading`).
 - A folder image with a `link_id` counts only when it equals the leading origin. One without a link always counts, so the household can add a cover to a guest's album.
 - An artist follows the same rule over the albums it has. Any live track without a link that credits the artist makes it the household's, so a guest's album gives no picture to an artist that the household knows only from a guest appearance.
+- A track with new content keeps its old tags until the index job has read it again, so it stays in its album and still counts for the leading origin. While a track of that origin waits, the album and its artists keep their pictures. New content from another origin clears the tags, because the old ones say nothing about it. A track that was never read has no tags and belongs to no album yet.
+- A restored track refreshes its album, as a trashed one does.
 - `validate_album_snapshots` still compares all tracks, and both validations read the images through the same filter, so an image that does not count restarts no running refresh.
 - Null means "through no link, or unknown". Mounts, files from before the change and sync have null, so nobody loses a cover. A repeated snapshot of a known version changes nothing.
 - Everybody who uses one link is one origin. Stube cannot tell two guests with the same link apart; a link for each guest does.

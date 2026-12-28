@@ -135,6 +135,11 @@ async fn run_until_cancelled(
     let mut failed_artist_ids = BTreeSet::new();
     let mut retry_pending = false;
     for album in albums {
+        if album.leading_tracks().any(|track| track.waiting) {
+            // The pictures stay as they are. The index job asks for this one again.
+            failed_artist_ids.extend(album.artist_ids.iter().copied());
+            continue;
+        }
         let selected = tokio::select! {
             biased;
             () = &mut cancelled => return cancellation_requested(),
@@ -217,6 +222,8 @@ struct TrackSnapshot {
     track: Option<i16>,
     content_etag: Option<String>,
     link_id: Option<Uuid>,
+    /// Has new content that the index job has not read yet.
+    waiting: bool,
 }
 
 impl AlbumSnapshot {
@@ -393,17 +400,18 @@ async fn load_albums(ctx: &ModuleCtx, scope: &TxScope) -> Result<Vec<AlbumSnapsh
     .map_err(|_| retry("database-unavailable"))?;
     let mut albums = Vec::with_capacity(rows.len());
     for (id, folder_path, year, release_date, revision) in rows {
-        let tracks = sqlx::query_as::<_, (Uuid, i64, i64, Uuid, String, Option<i16>, Option<i16>, Option<String>, Option<Uuid>)>(
-            "SELECT file_id,file_version,revision,space_id,folder_path,disc_no,track_no,content_etag,link_id FROM m_music.tracks \
+        let tracks = sqlx::query_as::<_, (Uuid, i64, i64, Uuid, String, Option<i16>, Option<i16>, Option<String>, Option<Uuid>, bool)>(
+            "SELECT file_id,file_version,revision,space_id,folder_path,disc_no,track_no,content_etag,link_id, \
+                    state='pending' FROM m_music.tracks \
              WHERE household_id=core.current_household() AND album_id=$1 AND trashed_at IS NULL \
-               AND state IN ('indexed','failed') ORDER BY disc_no NULLS LAST,track_no NULLS LAST,file_id",
+             ORDER BY disc_no NULLS LAST,track_no NULLS LAST,file_id",
         )
         .bind(id)
         .fetch_all(tx.conn())
         .await
         .map_err(|_| retry("database-unavailable"))?
         .into_iter()
-        .map(|(file_id, version, revision, space_id, folder_path, disc, track, content_etag, link_id)| TrackSnapshot {
+        .map(|(file_id, version, revision, space_id, folder_path, disc, track, content_etag, link_id, waiting)| TrackSnapshot {
             file_id,
             version,
             revision,
@@ -413,6 +421,7 @@ async fn load_albums(ctx: &ModuleCtx, scope: &TxScope) -> Result<Vec<AlbumSnapsh
             track,
             content_etag,
             link_id,
+            waiting,
         })
         .collect::<Vec<_>>();
         let artist_ids = sqlx::query_scalar::<_, Uuid>(
@@ -1295,7 +1304,7 @@ async fn validate_album_snapshots(
         }
         let live_count = sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM m_music.tracks WHERE household_id=core.current_household() \
-             AND album_id=$1 AND trashed_at IS NULL AND state IN ('indexed','failed')",
+             AND album_id=$1 AND trashed_at IS NULL",
         )
         .bind(album.id)
         .fetch_optional(tx.conn())
@@ -2242,6 +2251,7 @@ mod tests {
                 track: None,
                 content_etag: None,
                 link_id: None,
+                waiting: false,
             }],
             artist_ids: vec![Uuid::from_u128(4), Uuid::from_u128(5)],
         };
@@ -2831,6 +2841,7 @@ mod tests {
             track: None,
             content_etag: None,
             link_id: None,
+            waiting: false,
         }];
         let artist = ArtistAlbum {
             album_id: Uuid::from_u128(3),
@@ -3075,6 +3086,20 @@ mod tests {
             tx.commit().await.unwrap();
         }
 
+        async fn set_state(&self, from: Origin, state: &str) {
+            let mut tx = common::begin(self.db.db(), self.household).await;
+            sqlx::query(
+                "UPDATE m_music.tracks SET state=$1 WHERE household_id=core.current_household() \
+                   AND link_id IS NOT DISTINCT FROM $2",
+            )
+            .bind(state)
+            .bind(from.id())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
         async fn image(&self, folder: &str, name: &str, from: Origin, width: u32) {
             let bytes = png(width, 1);
             let file = self.files.managed(self.household, &bytes);
@@ -3203,6 +3228,36 @@ mod tests {
         let library = Library::new().await;
         library.track("Band/Album", ALBUM, Home, Some(8)).await;
         library.track("Sent", ALBUM, Link(1), Some(9)).await;
+        assert_eq!(library.cover().await, Some(8));
+    }
+
+    /// The household's track has new content, which the index job has not read yet.
+    #[tokio::test]
+    async fn pictures_stay_while_a_track_waits_to_be_read_again() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        for embedded in [Some(8), None] {
+            let library = Library::new().await;
+            library.track("Band/Album", ALBUM, Home, embedded).await;
+            library.image("Band/Album", "folder.png", Home, 8).await;
+            library.track("Sent", ALBUM, Link(1), Some(9)).await;
+            let before = library.shown().await;
+            assert_eq!(before.1, Some(8));
+            for state in ["pending", "indexed"] {
+                library.set_state(Home, state).await;
+                assert_eq!(library.shown().await, before, "{embedded:?} {state}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guests_track_that_waits_to_be_read_holds_no_picture_back() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let library = Library::new().await;
+        library.track("Band/Album", ALBUM, Home, None).await;
+        library.track("Sent", ALBUM, Link(1), Some(9)).await;
+        assert_eq!(library.cover().await, None);
+        library.set_state(Link(1), "pending").await;
+        library.image("Band/Album", "folder.png", Home, 8).await;
         assert_eq!(library.cover().await, Some(8));
     }
 
