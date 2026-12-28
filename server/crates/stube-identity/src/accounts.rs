@@ -643,7 +643,8 @@ impl Accounts {
     }
 
     /// Removes `target` from `household` on behalf of `actor`, revokes
-    /// `target`'s token families bound to it and records a join block:
+    /// `target`'s token families bound to it, deletes `target`'s app passwords
+    /// and personal access tokens for it and records a join block:
     /// `left` when `actor` is `target`, `removed` otherwise.
     /// Anyone may leave; removing someone else follows the rules of
     /// [`Self::change_role`].
@@ -669,7 +670,7 @@ impl Accounts {
         if current == Role::Owner {
             ensure_other_owner(&mut tx, household, target).await?;
         }
-        crate::sign_out::end_device_setups(&mut tx, target, Some(household)).await?;
+        crate::sign_out::revoke_app_credentials(&mut tx, target, Some(household)).await?;
         sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
             .bind(household)
             .bind(target)

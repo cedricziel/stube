@@ -329,3 +329,74 @@ async fn pat_creation_needs_step_up() {
     );
     assert_eq!(response.problem(), "urn:stube:problem:step-up-required");
 }
+
+#[tokio::test]
+async fn leaving_or_removal_deletes_the_tokens_of_that_household_only() {
+    for leaves in [true, false] {
+        let s = setup().await;
+        let owner = s.fx.account("olivia").await;
+        s.fx.member(s.household, owner, "owner").await;
+        let other = s.fx.household("Cabin").await;
+        s.fx.member(other, s.account, "member").await;
+        let service = pats(&s.fx);
+        let request = new(&["files:read"]);
+        let elsewhere = service
+            .create(s.account, other, Some(Role::Member), &request)
+            .await
+            .unwrap();
+        let owners = service
+            .create(owner, s.household, Some(Role::Owner), &request)
+            .await
+            .unwrap();
+        let actor = if leaves { s.account } else { owner };
+
+        stube_identity::accounts::Accounts::new(s.fx.db().clone())
+            .remove_member(s.household, actor, s.account)
+            .await
+            .unwrap();
+        s.fx.member(s.household, s.account, "member").await;
+
+        assert_unauthenticated(verify(&s.fx, Resource::Api, s.created.value.as_str()).await);
+        for kept in [&elsewhere, &owners] {
+            verify(&s.fx, Resource::Api, kept.value.as_str())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_token_made_before_the_membership_is_refused() {
+    let s = setup().await;
+    let owner = s.fx.account("olivia").await;
+    s.fx.member(s.household, owner, "owner").await;
+    let accounts = stube_identity::accounts::Accounts::new(s.fx.db().clone());
+    let service = pats(&s.fx);
+    let request = new(&["files:read"]);
+    let role = Some(Role::Member);
+    accounts
+        .remove_member(s.household, owner, s.account)
+        .await
+        .unwrap();
+    // As when a request that was under way stores it after the removal.
+    let late = service
+        .create(s.account, s.household, role, &request)
+        .await
+        .unwrap();
+    s.fx.member(s.household, s.account, "member").await;
+    let own = service
+        .create(s.account, s.household, role, &request)
+        .await
+        .unwrap();
+
+    for role in [Role::Member, Role::Guest] {
+        accounts
+            .change_role(s.household, owner, s.account, role)
+            .await
+            .unwrap();
+        assert_unauthenticated(verify(&s.fx, Resource::Api, late.value.as_str()).await);
+        verify(&s.fx, Resource::Api, own.value.as_str())
+            .await
+            .unwrap();
+    }
+}

@@ -241,7 +241,7 @@ fn reachable(url: &Url) -> bool {
 }
 
 /// A living link's row: account, household, sign-in, the household's name, the device's
-/// name, apps, created.
+/// name, apps, expiry, created.
 type LiveRow = (
     AccountId,
     HouseholdId,
@@ -249,6 +249,7 @@ type LiveRow = (
     String,
     String,
     Vec<String>,
+    OffsetDateTime,
     OffsetDateTime,
 );
 
@@ -392,7 +393,7 @@ impl DeviceSetups {
             "INSERT INTO core.device_setups \
                (account_id, household_id, token_hash, name, apps, replaces, created_at, \
                 expires_at, session_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8) \
              ON CONFLICT (account_id, household_id) DO UPDATE SET \
                session_id = EXCLUDED.session_id, \
                token_hash = EXCLUDED.token_hash, name = EXCLUDED.name, apps = EXCLUDED.apps, \
@@ -405,7 +406,6 @@ impl DeviceSetups {
         .bind(name)
         .bind(&apps)
         .bind(request.replaces)
-        .bind(now)
         .bind(expires_at)
         .bind(session.uuid())
         .execute(tx.conn())
@@ -437,7 +437,7 @@ impl DeviceSetups {
         let mut tx = self.db.instance_tx().await?;
         let row: Option<LiveRow> = sqlx::query_as(
             "SELECT s.account_id, s.household_id, s.session_id, h.name, s.name, s.apps, \
-               s.created_at \
+               s.expires_at, s.created_at \
              FROM core.device_setups s JOIN core.households h ON h.id = s.household_id \
              WHERE s.token_hash = $1 AND s.used_at IS NULL AND s.expires_at > $2",
         )
@@ -445,9 +445,9 @@ impl DeviceSetups {
         .bind(self.clock.now())
         .fetch_optional(tx.conn())
         .await?;
-        let (account, household, session, household_name, device, apps, created_at) =
+        let (account, household, session, household_name, device, apps, expires_at, created_at) =
             row.ok_or(DeviceSetupError::Dead)?;
-        let username = member(&mut tx, account, household, session, created_at).await?;
+        let username = member(&mut tx, account, household, session, expires_at, created_at).await?;
         tx.commit().await?;
         let apps = self
             .offered(household, &apps)
@@ -482,16 +482,16 @@ impl DeviceSetups {
         };
         let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
-        let claimed: Option<(Vec<Uuid>, Uuid, OffsetDateTime)> = sqlx::query_as(
+        let claimed: Option<(Vec<Uuid>, Uuid, OffsetDateTime, OffsetDateTime)> = sqlx::query_as(
             "UPDATE core.device_setups SET used_at = $2 \
              WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2 \
-             RETURNING replaces, session_id, created_at",
+             RETURNING replaces, session_id, expires_at, created_at",
         )
         .bind(token.hash().as_bytes().as_slice())
         .bind(now)
         .fetch_optional(tx.conn())
         .await?;
-        let Some((replaces, session, created_at)) = claimed else {
+        let Some((replaces, session, expires_at, created_at)) = claimed else {
             drop(tx);
             return Err(self.dead(&token).await?);
         };
@@ -501,6 +501,7 @@ impl DeviceSetups {
             account.account,
             account.household,
             session,
+            expires_at,
             created_at,
         )
         .await?;
@@ -562,13 +563,15 @@ impl DeviceSetups {
     }
 }
 
-/// The username of the `account` that made a link at `created_at`, while it may still use the
-/// apps of `household` and its sign-in `session` has not ended.
+/// The username of the `account` that made a link, while it may still use the apps of
+/// `household` and its sign-in `session` has not ended. `created_at` is the database's time,
+/// like the membership's; a member's sign-out has the server's, like `expires_at`.
 async fn member(
     tx: &mut InstanceTx,
     account: AccountId,
     household: HouseholdId,
     session: Uuid,
+    expires_at: OffsetDateTime,
     created_at: OffsetDateTime,
 ) -> Result<String, DeviceSetupError> {
     let signed_out: bool =
@@ -579,8 +582,9 @@ async fn member(
     if signed_out {
         return Err(DeviceSetupError::Dead);
     }
-    standing_since(tx, account, Some(household), Some(created_at))
+    standing_since(tx, account, Some(household), Some(expires_at - LIFETIME))
         .await?
+        .filter(|standing| standing.covers(created_at))
         // Guests may not use the apps; the modules check it again on every request.
         .filter(|standing| !matches!(standing.role, None | Some(Role::Guest)))
         .map(|standing| standing.username().to_owned())

@@ -266,12 +266,17 @@ A household's owners SHALL be able to name those who left it or were removed, th
 
 ### Requirement: Leaving and removing members
 
-A member SHALL be able to leave the current household (`DELETE /api/v1/household/members/{own id}`); owners and admins SHALL be able to remove members they may manage. Leaving or removal deletes the membership, emits `dev.stube.core.membership.removed`, and immediately invalidates the account's tokens bound to that household.
+A member SHALL be able to leave the current household (`DELETE /api/v1/household/members/{own id}`); owners and admins SHALL be able to remove members they may manage. Leaving or removal deletes the membership, emits `dev.stube.core.membership.removed`, immediately invalidates the account's tokens bound to that household, and deletes the account's app passwords and personal access tokens for that household. Those for other households stay.
 
 #### Scenario: Admin removes a guest
 
 - **WHEN** an admin calls `DELETE /api/v1/household/members/{guest}`
 - **THEN** the response is 204 and the guest's next request with a token bound to that household returns 401
+
+#### Scenario: App passwords and access tokens of a former member
+
+- **WHEN** a member with an app password and a personal access token for each of two households leaves or is removed from one of them, and later joins it again
+- **THEN** the old app password and token for that household are refused, and those for the other household still work
 
 #### Scenario: Member cannot remove another member
 
@@ -287,6 +292,15 @@ A member SHALL be able to leave the current household (`DELETE /api/v1/household
 
 - **WHEN** the removal is retried with the same `Idempotency-Key`
 - **THEN** the stored 204 response is returned
+
+### Requirement: Credentials belong to one membership
+
+An app password, personal access token or device setup link stored before the account's current membership of its household began SHALL be refused, by one clock for both times. A role change does not begin a new membership.
+
+#### Scenario: Credential stored while the member is removed
+
+- **WHEN** an app password, access token or device setup link is stored after its member's removal, and the person joins again
+- **THEN** it is refused, one made after joining works, and a later role change alters neither
 
 ### Requirement: Invitations
 
