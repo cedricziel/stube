@@ -424,6 +424,9 @@ int _appColour(String id, StubeTokens tokens) {
     'photos' => colors.appPhotos,
     'music' => colors.appMusic,
     'tasks' => colors.appTasks,
+    'calendar' => colors.appCalendar,
+    'contacts' => colors.appContacts,
+    'notes' => colors.appNotes,
     'search' => colors.appSearch,
     'settings' || 'admin' => colors.appSettings,
     _ => [

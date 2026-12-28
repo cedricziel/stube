@@ -64,4 +64,16 @@
   .tasks {
     background: var(--app-tasks);
   }
+
+  .calendar {
+    background: var(--app-calendar);
+  }
+
+  .contacts {
+    background: var(--app-contacts);
+  }
+
+  .notes {
+    background: var(--app-notes);
+  }
 </style>

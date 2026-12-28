@@ -338,40 +338,59 @@ void main() {
     });
   }
 
-  testWidgets('tiles_take_the_colours_the_web_gives_them', (tester) async {
+  testWidgets('no_two_known_apps_share_a_tile_colour', (tester) async {
+    // Settings and Admin may share one; only Admin is ever a tile.
+    const known = [
+      'files',
+      'photos',
+      'music',
+      'tasks',
+      'calendar',
+      'contacts',
+      'notes',
+      'admin',
+    ];
+    households.modules[homeId] = [for (final id in known) navModule(id, id)];
+    await open(tester, size: const Size(834, 1194));
+    await settle(tester);
+    final fills = {
+      for (final id in [...known, 'search'])
+        id:
+            (tester
+                        .widget<Container>(
+                          find.descendant(
+                            of: tile(id),
+                            matching: find.byType(Container),
+                          ),
+                        )
+                        .decoration!
+                    as BoxDecoration)
+                .color!,
+    };
+    expect(fills.values.toSet(), hasLength(fills.length), reason: '$fills');
+    final colors = StubeTheme.light().extension<StubeTokens>()!.colors;
+    expect(fills['calendar'], Color(colors.appCalendar));
+    expect(fills['contacts'], Color(colors.appContacts));
+    expect(fills['notes'], Color(colors.appNotes));
+  });
+
+  testWidgets('an_app_nobody_knows_keeps_the_spare_colour_of_the_web', (
+    tester,
+  ) async {
     households.modules[homeId] = [
-      for (final id in [
-        'files',
-        'tasks',
-        'calendar',
-        'contacts',
-        'notes',
-        'admin',
-      ])
-        navModule(id, id),
+      navModule('photos', 'Photos', icon: 'photos'),
+      navModule('recipes', 'Recipes'),
     ];
     await open(tester);
     await settle(tester);
-    final colors = StubeTheme.light().extension<StubeTokens>()!.colors;
-    Color fill(String id) {
-      final box = tester.widget<Container>(
-        find.descendant(of: tile(id), matching: find.byType(Container)),
-      );
-      return (box.decoration! as BoxDecoration).color!;
-    }
-
-    // web/shell/src/apps/colour.ts: an app without a colour keeps a spare one by its name.
-    for (final (id, expected) in [
-      ('files', colors.appFiles),
-      ('tasks', colors.appTasks),
-      ('calendar', colors.appPhotos),
-      ('contacts', colors.appSearch),
-      ('notes', colors.appSearch),
-      ('admin', colors.appSettings),
-      ('search', colors.appSearch),
-    ]) {
-      expect(fill(id), Color(expected), reason: id);
-    }
+    final box = tester.widget<Container>(
+      find.descendant(of: tile('recipes'), matching: find.byType(Container)),
+    );
+    // What web/shell/src/apps/colour.ts picks for this name.
+    expect(
+      (box.decoration! as BoxDecoration).color,
+      Color(StubeTheme.light().extension<StubeTokens>()!.colors.appMusic),
+    );
   });
 
   testWidgets('home_tiles_are_named_and_large_enough', (tester) async {
