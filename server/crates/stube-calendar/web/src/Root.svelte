@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import { Button, IconButton, ProblemView, Spinner } from "@stube/ui";
   import {
     base,
     expand,
@@ -10,120 +10,116 @@
     type Series,
     type Target,
   } from "./agenda.ts";
+  import Day from "./Day.svelte";
   import Delete from "./Delete.svelte";
   import Editor from "./Editor.svelte";
+  import Month from "./Month.svelte";
+  import {
+    addDays,
+    addMonths,
+    byDay,
+    dateFormat,
+    today as todayIn,
+    weeks,
+    weekStart,
+    type Occurrence,
+  } from "./month.ts";
   import type { write } from "./write.ts";
   let { ctx }: { ctx: ModuleContext } = $props();
-  type Write = ReturnType<typeof write>;
+  type Write = ReturnType<typeof write> & { date: string };
+
+  const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const locale = $derived(ctx.session.locale);
+  const firstDay = $derived(weekStart(locale));
+  let zone = $state(deviceZone());
+  let today = $state(todayIn(deviceZone()));
+  let selected = $state(todayIn(deviceZone()));
+  const name = $derived(
+    dateFormat(locale, { month: "long", year: "numeric" })(selected),
+  );
+
+  let events = $state.raw<Map<string, Occurrence[]>>();
+  /** The first day in view that `events` is about. */
+  let loaded = $state<string>();
+  let incomplete = $state(false);
+  let problem = $state.raw<ProblemError>();
   let editing = $state.raw<true | Pickup>();
   let saving = $state(false);
   let retry = $state.raw<Write>();
-  async function save(change: Write) {
-    const current = ++generation;
-    editing = undefined;
-    retry = undefined;
-    saving = true;
-    try {
-      await request(ctx, change.path, change.init);
-    } catch (error) {
-      if (current !== generation) return;
-      if (
-        error instanceof ProblemError &&
-        error.status < 500 &&
-        error.status !== 409
-      ) {
-        rows = undefined;
-        problem = error;
-      } else retry = change;
-      return;
-    } finally {
-      if (current === generation) saving = false;
-    }
-    if (current === generation)
-      await refresh(change.init.headers["If-Match"] ? offset : 0);
-  }
-  type Row = Pickup & { target: Target };
   let deleting = $state.raw<Target>();
-  let changed = $state<string>();
-  async function deleted(
-    result: "cancelled" | "deleted" | "changed" | "denied",
-    denied?: ProblemError,
-  ) {
-    const title = deleting?.title;
-    deleting = undefined;
-    if (ctx.signal.aborted || result === "cancelled") return;
-    if (denied) {
-      generation++;
-      rows = undefined;
-      problem = denied;
-      return;
-    }
-    await refresh(offset);
-    if (result === "changed") changed = title;
-  }
-  let rows = $state.raw<Row[]>();
-  let problem = $state.raw<ProblemError>();
-  let unreadable = $state(0);
-  let offset = $state(0);
-  let count = $state(0);
-  const batch = 10;
-  const pageSize = 40;
-  let first = $state(0);
-  let zone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const format = $derived(
-    new Intl.DateTimeFormat(undefined, {
-      timeZone: zone,
-      dateStyle: "medium",
-      timeStyle: "short",
-    }),
-  );
-  const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-  const clock = $derived(
-    new Intl.DateTimeFormat(undefined, { timeZone: zone, timeStyle: "short" }),
-  );
+  let notice = $state<string>();
   let generation = 0;
 
-  async function refresh(from = 0) {
-    zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (saving || ctx.signal.aborted) return;
-    const current = ++generation;
-    rows = undefined;
-    problem = undefined;
-    changed = undefined;
-    count = 0;
-    try {
-      const { ids } = (await (await request(ctx, base)).json()) as {
-        ids: string[];
+  /** Everything that a person without access must not see any more. */
+  function clear() {
+    generation++;
+    events = undefined;
+    loaded = undefined;
+    incomplete = false;
+    editing = undefined;
+    deleting = undefined;
+    notice = undefined;
+    saving = false;
+  }
+
+  async function load(from: string, to: string) {
+    const found: Occurrence[] = [];
+    let missing = false;
+    let cursor: string | null = null;
+    // Six weeks with more days than this are not readable anyway.
+    for (let page = 0; page < 20; page++) {
+      const query = new URLSearchParams({
+        from,
+        to,
+        time_zone: zone,
+        limit: "200",
+        ...(cursor ? { cursor } : {}),
+      });
+      const answer = (await (
+        await request(ctx, "/api/calendar/v1/occurrences?" + query.toString())
+      ).json()) as {
+        items: Occurrence[];
+        next_cursor: string | null;
+        incomplete: boolean;
       };
-      const result: Row[] = [];
-      let failed = 0;
-      for (const id of ids.reverse().slice(from, from + batch)) {
-        if (current !== generation) return;
-        const path = base + "/" + id.slice("stube:calendar:event:".length);
-        const series = (await (await request(ctx, path)).json()) as Series;
-        try {
-          const days = expand(series, path);
-          const target = {
-            title: days[0]?.title ?? "",
-            path,
-            etag: series.etag,
-            repeats: days.length > 1 || Boolean(days[0]?.repeats),
-          };
-          result.push(...days.map((day) => ({ ...day, target })));
-        } catch {
-          failed++;
-        }
-      }
-      if (current === generation) {
-        count = ids.length;
-        unreadable = failed;
-        if (from !== offset || first >= result.length) first = 0;
-        offset = from;
-        rows = result.sort((a, b) => a.start.getTime() - b.start.getTime());
-      }
+      found.push(...answer.items);
+      missing ||= answer.incomplete;
+      cursor = answer.next_cursor;
+      if (!cursor) break;
+    }
+    return {
+      days: byDay(found, from, to),
+      missing: missing || cursor !== null,
+    };
+  }
+
+  /** Loads the month of the chosen day. What was loaded before stays until the answer. */
+  async function refresh() {
+    if (saving || ctx.signal.aborted) return;
+    const now = deviceZone();
+    if (now !== zone) {
+      zone = now;
+      loaded = undefined;
+    }
+    today = todayIn(zone);
+    const current = ++generation;
+    const view = weeks(selected, firstDay).flat();
+    const from = view[0] ?? selected;
+    if (from !== loaded) events = undefined;
+    problem = undefined;
+    notice = undefined;
+    try {
+      const { days, missing } = await load(
+        from,
+        addDays(view.at(-1) ?? from, 1),
+      );
+      if (current !== generation) return;
+      events = days;
+      loaded = from;
+      incomplete = missing;
     } catch (error) {
       if (current !== generation) return;
-      editing = undefined;
+      clear();
       if (
         error instanceof ProblemError &&
         [401, 403, 404].includes(error.status)
@@ -151,49 +147,112 @@
         );
       });
   }
+
+  function choose(day: string) {
+    const moved = day.slice(0, 7) !== selected.slice(0, 7);
+    selected = day;
+    if (moved) void refresh();
+  }
+
+  async function save(change: Write) {
+    const current = ++generation;
+    editing = undefined;
+    retry = undefined;
+    saving = true;
+    try {
+      await request(ctx, change.path, change.init);
+    } catch (error) {
+      if (current !== generation) return;
+      if (
+        error instanceof ProblemError &&
+        error.status < 500 &&
+        error.status !== 409
+      ) {
+        clear();
+        problem = error;
+      } else retry = change;
+      return;
+    } finally {
+      if (current === generation) saving = false;
+    }
+    if (current !== generation) return;
+    selected = change.date;
+    await refresh();
+  }
+
+  const path = (event: Occurrence) =>
+    base + "/" + event.id.slice("stube:calendar:event:".length);
+
+  /** Moving one day is only possible for the plain weekly events that this page makes. */
+  async function move(event: Occurrence) {
+    const current = generation;
+    notice = undefined;
+    try {
+      const series = (await (await request(ctx, path(event))).json()) as Series;
+      if (current !== generation) return;
+      const start = new Date(event.start).getTime();
+      const day = expand(series, path(event)).find(
+        (day) => day.start.getTime() === start,
+      );
+      if (day?.edit) editing = day;
+      else
+        notice = `“${event.title}” cannot be moved here. Change it on your phone.`;
+    } catch (error) {
+      if (current !== generation) return;
+      if (error instanceof ProblemError && [401, 403].includes(error.status)) {
+        clear();
+        problem = error;
+      } else notice = `Could not open “${event.title}”. Refresh and try again.`;
+    }
+  }
+
+  async function deleted(
+    result: "cancelled" | "deleted" | "changed" | "denied",
+    denied?: ProblemError,
+  ) {
+    const title = deleting?.title ?? "";
+    deleting = undefined;
+    if (ctx.signal.aborted || result === "cancelled") return;
+    if (denied) {
+      clear();
+      problem = denied;
+      return;
+    }
+    await refresh();
+    if (result === "changed")
+      notice = `“${title}” was changed in the meantime and was not deleted. Check it before you delete it again.`;
+  }
+
   onMount(() => {
     let focused = ctx.window.focused;
     const stop = ctx.window.onStateChange((win) => {
-      if (win.focused && !focused) void refresh(offset);
+      if (win.focused && !focused) void refresh();
       focused = win.focused;
     });
-    function clear() {
-      generation++;
+    function end() {
+      clear();
       retry = undefined;
-      editing = undefined;
-      saving = false;
-      deleting = undefined;
-      rows = undefined;
-      count = 0;
       problem = undefined;
     }
-    ctx.signal.addEventListener("abort", clear);
+    ctx.signal.addEventListener("abort", end);
     void refresh();
     return () => {
       stop();
-      ctx.signal.removeEventListener("abort", clear);
-      clear();
+      ctx.signal.removeEventListener("abort", end);
+      end();
     };
   });
 </script>
 
 <svelte:document
   onvisibilitychange={() => {
-    if (!document.hidden) void refresh(offset);
+    if (!document.hidden) void refresh();
   }}
 />
 <section aria-label="Household calendar">
-  <header>
-    <h2>Household</h2>
-    {#if !editing && !saving && !retry}
-      {#if rows}<Button variant="primary" onclick={() => (editing = true)}>
-          New event
-        </Button>{/if}
-      {#if !rows}<Button onclick={() => void refresh()}>Refresh</Button>{/if}
-    {/if}
-  </header>
   {#if editing}
     <Editor
+      day={selected}
       selected={editing === true ? undefined : editing}
       submit={(change: Write) => void save(change)}
       cancel={() => (editing = undefined)}
@@ -214,102 +273,88 @@
     >
       Reload calendar
     </Button>
-  {:else if problem}
-    <ProblemView {problem} />
-  {:else if !rows}
-    <Spinner label="Loading calendar" />
   {:else}
-    <div class="summary">
-      <p>Local time · {zone}</p>
-      <div>
-        <Button variant="quiet" onclick={connectPhone}>Connect a phone</Button>
-        <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
-      </div>
-    </div>
-    {#if changed}
-      <p role="alert">
-        “{changed}” was changed in the meantime and was not deleted. Check it
-        before you delete it again.
-      </p>
-    {/if}
-    {#if count > batch || offset}
-      <nav aria-label="Shared series">
-        <Button disabled={!offset} onclick={() => void refresh(offset - batch)}>
-          Newer series
-        </Button>
+    <header>
+      <h2 aria-live="polite">{name}</h2>
+      <div class="actions">
+        <IconButton
+          icon="chevron-left"
+          label="Previous month"
+          onclick={() => {
+            choose(addMonths(selected, -1));
+          }}
+        />
         <Button
-          disabled={offset + batch >= count}
-          onclick={() => void refresh(offset + batch)}
+          onclick={() => {
+            today = todayIn(zone);
+            choose(today);
+          }}
         >
-          Older series
+          Today
         </Button>
-      </nav>
-    {/if}
-    {#if rows.length}
-      {#if rows.length > pageSize}
-        <nav aria-label="Occurrences">
-          <Button disabled={!first} onclick={() => (first -= pageSize)}>
-            Earlier occurrences
+        <IconButton
+          icon="chevron-right"
+          label="Next month"
+          onclick={() => {
+            choose(addMonths(selected, 1));
+          }}
+        />
+      </div>
+      <div class="actions">
+        {#if !problem}
+          <Button variant="quiet" onclick={connectPhone}>Connect a phone</Button>
+        {/if}
+        <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+        {#if !problem}
+          <Button variant="primary" onclick={() => (editing = true)}>
+            New event
           </Button>
-          <Button
-            disabled={first + pageSize >= rows.length}
-            onclick={() => (first += pageSize)}
-          >
-            Later occurrences
-          </Button>
-        </nav>
+        {/if}
+      </div>
+    </header>
+    {#if problem}
+      <ProblemView {problem} />
+    {:else}
+      <p class="about">Household · Local time · {zone}</p>
+      {#if notice}<p role="alert">{notice}</p>{/if}
+      {#if incomplete}
+        <p role="status">
+          Some events are missing here. They need too much work or cannot be
+          read. Nothing in the calendar was changed.
+        </p>
       {/if}
-      <ol start={first + 1}>
-        {#each rows.slice(first, first + pageSize) as row (row)}
-          <li>
-            <strong>{row.title}</strong>
-            {#if row.day}
-              <time datetime={row.day}>{date.format(row.start)}</time>
-            {:else}
-              <time datetime={row.start.toISOString()}>
-                {format.format(row.start)} – {row.start.toDateString() ===
-                row.end.toDateString()
-                  ? clock.format(row.end)
-                  : format.format(row.end)}
-              </time>
-            {/if}
-            {#if row.moved}<span>Moved</span>{/if}
-            {#if row.repeats}<span>Repeats</span>{/if}
-            {#if row.edit}
-              <Button
-                variant="quiet"
-                aria-label={"Move " +
-                  row.title +
-                  " on " +
-                  format.format(row.start)}
-                onclick={() => (editing = row)}
-              >
-                Move
-              </Button>
-            {/if}
-            <Button
-              variant="quiet"
-              aria-label={"Delete " +
-                row.title +
-                " on " +
-                (row.day ? date : format).format(row.start)}
-              onclick={() => (deleting = row.target)}
-            >
-              Delete
-            </Button>
-          </li>
-        {/each}
-      </ol>
-    {:else if !unreadable}
-      <EmptyState icon="calendar" title="No shared events" />
-    {/if}
-    {#if unreadable}
-      <p>
-        {unreadable === 1
-          ? "1 event cannot be shown here."
-          : `${String(unreadable)} events cannot be shown here.`}
-        Nothing in the calendar was changed.
-      </p>
+      <div class="view" aria-busy={!events}>
+        <Month
+          {selected}
+          {today}
+          {firstDay}
+          {locale}
+          {events}
+          {choose}
+          label={name}
+        />
+        <div class="day">
+          <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+          {#if !events}
+            <Spinner label="Loading calendar" />
+          {:else}
+            <Day
+              day={selected}
+              {locale}
+              {zone}
+              events={events.get(selected) ?? []}
+              move={(event: Occurrence) => void move(event)}
+              remove={(event: Occurrence) =>
+                (deleting = {
+                  title: event.title || "Untitled",
+                  path: path(event),
+                  etag: event.etag,
+                  repeats: event.repeats,
+                })}
+            />
+          {/if}
+        </div>
+      </div>
     {/if}
   {/if}
   {#if deleting}
@@ -321,6 +366,7 @@
 
 <style>
   section {
+    container: calendar / inline-size;
     box-sizing: border-box;
     height: 100%;
     overflow: auto;
@@ -330,40 +376,44 @@
     font: var(--type-body);
   }
   header,
-  .summary,
-  nav {
+  .actions {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-2);
     flex-wrap: wrap;
   }
-  h2 {
+  h2,
+  h3 {
     margin: 0;
+  }
+  h2 {
+    flex: 1 1 auto;
     font: var(--type-title);
   }
-  nav {
-    margin-block: var(--space-3);
+  h3 {
+    margin-bottom: var(--space-2);
+    font: var(--type-heading);
   }
-  ol {
-    margin: 0;
-    list-style: none;
-    padding: 0;
-  }
-  li {
-    display: grid;
-    justify-items: start;
-    gap: var(--space-1);
-    padding-block: var(--space-3);
-    border-top: 1px solid var(--line);
-    overflow-wrap: anywhere;
-  }
-  time,
   p {
-    color: var(--ink-muted);
+    margin-block: var(--space-2);
   }
-  span {
-    color: var(--accent-ink);
-    font: var(--type-label);
+  .about {
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+  .view {
+    display: grid;
+    gap: var(--space-4);
+  }
+  @container calendar (inline-size >= 860px) {
+    .view {
+      grid-template-columns: minmax(0, 1fr) 18rem;
+      align-items: start;
+    }
+  }
+  @container calendar (inline-size < 560px) {
+    header {
+      justify-content: space-between;
+    }
   }
 </style>

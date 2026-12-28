@@ -1,0 +1,124 @@
+/** One day of an event, as the server answers it (`GET /api/calendar/v1/occurrences`). */
+export interface Occurrence {
+  id: string;
+  etag: string;
+  title: string;
+  place: string | null;
+  /** A date, or a time with the offset in the zone that was asked for. */
+  start: string;
+  /** Not part of the event any more. */
+  end: string;
+  all_day: boolean;
+  repeats: boolean;
+  changed: boolean;
+  recurrence_id: string | null;
+  too_often: boolean;
+}
+
+/** Date arithmetic is done in UTC, where every day has 24 hours. */
+const utc = (day: string) => new Date(day + "T00:00:00Z");
+const iso = (date: Date) => date.toISOString().slice(0, 10);
+
+export function addDays(day: string, days: number) {
+  const date = utc(day);
+  date.setUTCDate(date.getUTCDate() + days);
+  return iso(date);
+}
+
+/** The same day in another month, or that month's last day. */
+export function addMonths(day: string, months: number) {
+  const date = utc(day);
+  const wanted = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months + 1, 0);
+  date.setUTCDate(Math.min(wanted, date.getUTCDate()));
+  return iso(date);
+}
+
+/** Today in a time zone. */
+export function today(timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone,
+    calendar: "gregory",
+    numberingSystem: "latn",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+interface WeekInfo {
+  firstDay: number;
+}
+
+/** The first day of the week where the person lives, 0 for Sunday to 6 for Saturday. */
+export function weekStart(locale: string) {
+  const info = new Intl.Locale(locale) as Intl.Locale & {
+    getWeekInfo?: () => WeekInfo;
+    weekInfo?: WeekInfo;
+  };
+  const first = info.getWeekInfo?.().firstDay ?? info.weekInfo?.firstDay;
+  if (first) return first % 7;
+  // Browsers without week data (CLDR): most of the world starts on Monday.
+  const region = info.maximize().region ?? "";
+  if (/^(AE|AF|BH|DJ|DZ|EG|IQ|IR|JO|KW|LY|OM|QA|SD|SY)$/.test(region)) return 6;
+  return /^(US|CA|MX|BR|CO|PE|VE|JP|KR|TW|HK|IN|PK|BD|ID|IL|PH|SA|SG|TH|ZA)$/.test(
+    region,
+  )
+    ? 0
+    : 1;
+}
+
+/** Whole weeks that cover the month of a day. */
+export function weeks(day: string, firstDay: number) {
+  const first = day.slice(0, 8) + "01";
+  const last = addDays(addMonths(first, 1), -1);
+  const result: string[][] = [];
+  let start = addDays(first, -((utc(first).getUTCDay() - firstDay + 7) % 7));
+  while (start <= last) {
+    const from = start;
+    result.push(Array.from({ length: 7 }, (_, n) => addDays(from, n)));
+    start = addDays(start, 7);
+  }
+  return result;
+}
+
+/** The last day that an occurrence reaches into. */
+export function lastDay({ all_day, start, end }: Occurrence) {
+  const day = end.slice(0, 10);
+  const over = all_day || end.slice(11, 19) === "00:00:00";
+  const last = over ? addDays(day, -1) : day;
+  return last < start.slice(0, 10) ? start.slice(0, 10) : last;
+}
+
+/** Each day in view with what happens on it. */
+export function byDay(found: Occurrence[], from: string, to: string) {
+  const days = new Map<string, Occurrence[]>();
+  for (const occurrence of found) {
+    const start = occurrence.start.slice(0, 10);
+    let day = start < from ? from : start;
+    // An event that repeats too often to list is shown once, where the view starts.
+    const last = occurrence.too_often ? day : lastDay(occurrence);
+    for (; day <= last && day < to; day = addDays(day, 1)) {
+      const events = days.get(day);
+      if (events) events.push(occurrence);
+      else days.set(day, [occurrence]);
+    }
+  }
+  return days;
+}
+
+/** Formats a calendar date, which has no time zone. */
+export function dateFormat(
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+) {
+  const format = new Intl.DateTimeFormat(locale, {
+    ...options,
+    timeZone: "UTC",
+  });
+  return (day: string) => format.format(utc(day));
+}

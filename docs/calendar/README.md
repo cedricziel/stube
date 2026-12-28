@@ -180,29 +180,46 @@ household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
 in both zones. These checks cover HTTP clients and an independent file reader.
 Compatibility with specific phone apps still needs the two-phone check above.
 
-## Find a pickup on the web
+## See the month on the web
 
 The server image includes the web page. If you build the server yourself, run
-`make web` first. When Calendar is on, choose **Calendar**. The agenda lists ten shared
-events at a time, newest IDs first. Use **Older series** for the next group.
-Use **Later occurrences** and **Earlier occurrences** to page through 40
-pickups at a time. Titles over 120 characters appear shortened. The shared
-calendar keeps the full title. An event marked **Repeats** is listed on its first
-day and on its changed days only.
-Times use the device's time zone. **Refresh** starts over with current access.
-Personal calendars on your device stay separate.
+`make web` first. When Calendar is on, choose **Calendar**.
+
+![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events, and a list of the four events of that day beside the month](month.png)
+
+The page opens on this month with today marked and chosen. Choose a day to list its
+events with their times and places. Use the arrows beside **Today** to change the month
+and **Today** to come back. On a narrow screen each day shows the number of its events,
+and the list is below the month.
+
+With a keyboard, move between days with the arrow keys, to the start or end of the week
+with Home and End, and to another month with Page Up and Page Down.
+
+Times use the device's time zone. The first day of the week and the names follow your
+language. **Refresh** loads the month again with current access. A note above the month
+says when events are missing because they need too much work. An event that repeats too
+often to work out appears once, marked **Repeats too often to show**. Personal calendars
+on your device stay separate.
+
+The picture is the real page with synthetic events. To render it again, run `make web`,
+then this from the repository root, and copy `month-wide-light.png` to
+`docs/calendar/month.png`:
+
+```sh
+CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
+```
 
 ### Share a weekly event
 
-Choose **New event**, enter a title, date and start and end times in 24-hour
-format. Check the time zone before saving. Choose Berlin, New York or UTC
+Choose a day and then **New event**. Enter a title, check the date, and enter start and
+end times in 24-hour format. Check the time zone before saving. Choose Berlin, New York or UTC
 and enter 2 to 52 weekly occurrences. **Share with household** makes the
 series visible and editable by household members except guests. If the
 connection drops, **Retry save** sends the same request again.
 
 ### Change a pickup
 
-Choose **Move** under the occurrence you want to change. Edit the date or
+Choose the day and then **Move** under the event you want to change. Edit the date or
 times in the event's time zone and select **Move this occurrence**. Refresh
 the other client. If a newer revision wins, refresh and check it before
 editing again. The supported profile allows one exception per series. Once
@@ -213,7 +230,7 @@ file does not define. Change those on your phone.
 
 ### Delete an event
 
-Choose **Delete** under any of its days, read the question and choose **Delete
+Choose one of its days and then **Delete** under the event. Read the question and choose **Delete
 event**. The event goes away with all its days, for every member and on connected
 phones at their next refresh. If someone changed the event in the meantime, it
 stays and the page says so.
@@ -221,7 +238,7 @@ stays and the page says so.
 ### Check the same pickup in Hub
 
 Open **Calendar** in Hub. If you signed in before Calendar became available,
-choose **Sign in again** on its tab. The agenda stays in the app.
+choose **Sign in again** on its tab. The month stays in the app.
 
 On web, create three weekly Berlin pickups starting March 21, 2027 at 09:00.
 Open Hub in New York. Move the middle pickup to 11:00 Berlin time in Hub,

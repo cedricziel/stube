@@ -41,9 +41,9 @@ About 480 lines. A person or assistant can ask what happens this week.
 
 About 490 lines. Calendar looks like a calendar on web and in Hub.
 
-- [ ] 5.1 Start with "marks today and lists its events", "moves by month and back to Today" and "clears the month on denial". Replace the list with the month view. Keep the month grid local to Calendar, as its first use.
-- [ ] 5.2 Start with "arrow keys move between days" and "fits 360 pixels", with an axe check. Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub.
-- [ ] 5.3 Update the Calendar section of the `stube-ui` skill and the guide in `docs/calendar`, with a refreshed picture from synthetic data.
+- [x] 5.1 Start with "marks today and lists its events", "moves by month and back to Today" and "clears the month on denial". Replace the list with the month view. Keep the month grid local to Calendar, as its first use.
+- [x] 5.2 Start with "arrow keys move between days" and "fits 360 pixels", with an axe check. Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub.
+- [x] 5.3 Update the Calendar section of the `stube-ui` skill and the guide in `docs/calendar`, with a refreshed picture from synthetic data.
 
 ## 6. Create an event from fields
 

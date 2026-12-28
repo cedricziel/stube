@@ -1,115 +1,94 @@
 /// <reference types="vite/client" />
-import { createTestContext } from "@stube/sdk/testing";
-import { cleanup, render, fireEvent, waitFor } from "@testing-library/svelte";
-import { afterEach, test, expect } from "vitest";
-import original from "../../../../../docs/calendar/pickup.ics?raw";
-import Root from "../src/Root.svelte";
+import { cleanup, fireEvent } from "@testing-library/svelte";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import pickup from "../../../../../docs/calendar/pickup.ics?raw";
+import birthday from "../../../../../docs/calendar/samples/birthday.ics?raw";
+import { events, Fake, id, occurrence } from "./fake.ts";
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-28T12:00:00") });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
-async function move(status = 200, older = false, gap = false) {
-  const ctx = createTestContext();
-  let ical = original;
-  const reads: string[] = [];
-  let revision: string | null = null;
-  function fetch(path: string, init?: RequestInit) {
-    if (init?.method !== "PUT") reads.push(path);
-    if (path.endsWith("/events"))
-      return Promise.resolve(
-        Response.json({
-          ids: Array.from(
-            { length: older ? 11 : 1 },
-            (_, i) =>
-              "stube:calendar:event:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b" +
-              String(i).padStart(2, "0"),
-          ),
-        }),
-      );
-    if (init?.method === "PUT") {
-      revision = new Headers(init.headers).get("If-Match");
-      if (status !== 200)
-        return Promise.resolve(
-          Response.json(
-            { title: "Refresh required" },
-            { status, headers: { "Content-Type": "application/problem+json" } },
-          ),
-        );
-      ical = (JSON.parse(init.body as string) as { ical: string }).ical;
-    }
-    return Promise.resolve(
-      Response.json({
-        ical: path.endsWith("00")
-          ? ical
-          : original.replace("Practice pickup", "Other"),
-        etag: '"initial"',
-      }),
-    );
+const day = (from: string, to: string, changed = false) =>
+  occurrence("Practice pickup", from, to, { repeats: true, changed });
+
+async function open(status = 200, ical = pickup) {
+  const fake = new Fake();
+  fake.days = [day("2027-03-28T07:00:00Z", "2027-03-28T07:30:00Z")];
+  fake.event = (path, init) => {
+    expect(path).toBe(events + "/" + id);
+    if (init?.method !== "PUT") return Response.json({ ical, etag: '"tag"' });
+    if (status !== 200) return Fake.problem(status, "Refresh required");
+    fake.days = [day("2027-03-28T09:00:00Z", "2027-03-28T09:30:00Z", true)];
+    return Response.json({ etag: '"next"' });
+  };
+  const view = fake.open();
+  await fireEvent.click(
+    await view.findByRole("button", { name: /^Move Practice pickup/ }),
+  );
+  async function move(start = "11:00", end = "11:30") {
+    await view.findByText(/Europe\/Berlin/);
+    for (const [label, value] of [
+      ["Start (HH:MM)", start],
+      ["End (HH:MM)", end],
+    ] as const)
+      await fireEvent.input(view.getByLabelText(label), { target: { value } });
+    await fireEvent.click(view.getByText("Move this occurrence"));
   }
-  const view = render(Root, { ctx: { ...ctx, api: { ...ctx.api, fetch } } });
-  if (older) await fireEvent.click(await view.findByText("Older series"));
-  const actions = await view.findAllByRole("button", {
-    name: /Move Practice pickup/,
-  });
-  const middle = actions[1];
-  if (!middle) throw new Error("Missing middle occurrence");
-  await fireEvent.click(middle);
-  await view.findByText(/Europe\/Berlin/);
-  if (older) {
-    const current = reads.at(-1);
-    reads.length = 0;
-    await fireEvent(document, new Event("visibilitychange"));
-    await waitFor(() => {
-      expect(reads[1]).toBe(current);
-    });
-  }
-  for (const [label, value] of [
-    ["Start (HH:MM)", gap ? "02:30" : "11:00"],
-    ["End (HH:MM)", gap ? "03:15" : "11:30"],
-  ] as const) {
-    await fireEvent.input(view.getByLabelText(label), { target: { value } });
-  }
-  await fireEvent.click(view.getByText("Move this occurrence"));
-  return { view, ical, revision };
+  return { fake, view, move };
 }
 
 test("moves only the selected pickup", async () => {
-  const { view, ical, revision } = await move();
-  await view.findByText("Moved");
-  expect(revision).toBe('"initial"');
-  expect(ical).toContain("RECURRENCE-ID;TZID=Europe/Berlin:20270328T090000");
-  expect(ical).toContain("UID:pickup@example.invalid");
-  expect(
-    Array.from(view.container.querySelectorAll("time"), (t) => t.dateTime),
-  ).toEqual([
-    "2027-03-21T08:00:00.000Z",
-    "2027-03-28T09:00:00.000Z",
-    "2027-04-04T07:00:00.000Z",
-  ]);
-  expect(
-    view.getAllByRole("button", { name: /Move Practice pickup/ }),
-  ).toHaveLength(1);
+  const { fake, view, move } = await open();
+  await move();
+  await view.findByText("Changed");
+  const [sent] = fake.sent;
+  expect(new Headers(sent?.init.headers).get("If-Match")).toBe('"tag"');
+  expect(sent?.init.body).toContain(
+    "RECURRENCE-ID;TZID=Europe/Berlin:20270328T090000",
+  );
+  expect(sent?.init.body).toContain(
+    "DTSTART;TZID=Europe/Berlin:20270328T110000",
+  );
+  expect(sent?.init.body).toContain("UID:pickup@example.invalid");
 });
 
 test.each([403, 412])(
   "cannot replace a denied or newer version (%s)",
   async (status) => {
-    const { view, ical } = await move(status);
+    const { view, move } = await open(status);
+    await move();
     await view.findByText("Refresh required");
-    expect(ical).toBe(original);
     expect(view.queryByText("Practice pickup")).toBeNull();
     expect(view.queryByText("Retry save")).toBeNull();
   },
 );
 
-test("an older series remains visible after moving", async () => {
-  const { view } = await move(200, true);
-  await view.findByText("Moved");
-  expect(view.getAllByText("Practice pickup")).toHaveLength(3);
+test("a clock change cannot reverse the moved occurrence", async () => {
+  const { fake, view, move } = await open();
+  await move("02:30", "03:15");
+  await view.findByText(/clock change/);
+  expect(fake.sent).toHaveLength(0);
 });
 
-test("a clock change cannot reverse the moved occurrence", async () => {
-  const { view, ical, revision } = await move(200, false, true);
-  expect(revision).toBeNull();
-  expect(ical).toBe(original);
-  await view.findByText(/clock change/);
+test.each([
+  ["it repeats in another way", birthday],
+  [
+    "its zone is not defined",
+    pickup
+      .replace(/BEGIN:VTIMEZONE[^]*END:VTIMEZONE\r\n/, "")
+      .replaceAll("Europe/Berlin", "Europe/London"),
+  ],
+])("says so when the page cannot move an event because %s", async (_, ical) => {
+  const { view } = await open(200, ical);
+  expect((await view.findByRole("alert")).textContent).toContain(
+    "Change it on your phone",
+  );
+  expect(
+    view.getByText("Practice pickup", { selector: "strong" }),
+  ).toBeTruthy();
 });

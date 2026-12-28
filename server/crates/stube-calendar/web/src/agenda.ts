@@ -32,9 +32,6 @@ export interface Pickup {
   start: Date;
   end: Date;
   moved: boolean;
-  /** The date of an event without a time. */
-  day?: string;
-  repeats?: boolean;
   edit?: {
     series: Series;
     path: string;
@@ -74,31 +71,12 @@ function weekly(events: ICAL.Component[]) {
     : undefined;
 }
 
-function moment(time: ICAL.Time) {
-  return time.isDate || time.zone === ICAL.Timezone.localTimezone
-    ? time.toJSDate()
-    : new Date(instant(time) * 1000);
-}
-
-/** The first day of any other event, and each of its changed days. */
-function summary(component: ICAL.Component): Pickup {
-  const event = new ICAL.Event(component);
-  return {
-    title: displayTitle(event.summary || "Untitled"),
-    start: moment(event.startDate),
-    end: moment(event.endDate),
-    moved: component.hasProperty("recurrence-id"),
-    repeats: component.hasProperty("rrule") || component.hasProperty("rdate"),
-    ...(event.startDate.isDate ? { day: event.startDate.toString() } : {}),
-  };
-}
-
+/** The days of an event that this page can move. None for any other event. */
 export function expand(series: Series, path: string) {
   const calendar = ICAL.Component.fromString(series.ical);
   const events = calendar.getAllSubcomponents("vevent");
-  if (!events.length) throw new Error("Missing event");
   const plain = weekly(events);
-  if (!plain) return events.map(summary);
+  if (!plain) return [];
   const { master, count } = plain;
   const hasMove = events.length > 1;
   const event = new ICAL.Event(master);

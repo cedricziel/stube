@@ -1,43 +1,27 @@
-import { createTestContext } from "@stube/sdk/testing";
-import { cleanup, render, fireEvent } from "@testing-library/svelte";
-import { afterEach, test, expect } from "vitest";
-import Root from "../src/Root.svelte";
+import { cleanup, fireEvent } from "@testing-library/svelte";
+import { afterEach, expect, test } from "vitest";
+import { events, Fake, occurrence } from "./fake.ts";
 
 afterEach(cleanup);
 
-function calendar(deny = false) {
-  const ctx = createTestContext();
-  const writes: { path: string; init: RequestInit }[] = [];
-  let ical = "",
-    id = "";
-  function fetch(path: string, init?: RequestInit) {
-    if (init?.method === "PUT") {
-      writes.push({ path, init });
-      if (deny)
-        return Promise.resolve(
-          Response.json(
-            { title: "Access revoked" },
-            {
-              status: 403,
-              headers: { "Content-Type": "application/problem+json" },
-            },
-          ),
-        );
-      if (writes.length === 1)
-        return Promise.reject(new Error("Lost response"));
-      id = path.slice(path.lastIndexOf("/") + 1);
-      ical = (JSON.parse(init.body as string) as { ical: string }).ical;
-      return Promise.resolve(Response.json({ etag: '"revision"' }));
-    }
-    return Promise.resolve(
-      Response.json(
-        path.endsWith("/events")
-          ? { ids: id ? ["stube:calendar:event:" + id] : [] }
-          : { ical, etag: '"revision"' },
+/** Answers each save with the next status; 0 loses the connection. */
+function calendar(...answers: number[]) {
+  const fake = new Fake();
+  fake.event = () => {
+    const status = answers.shift() ?? 200;
+    if (!status) throw new Error("Lost response");
+    if (status !== 200) return Fake.problem(status, "Access revoked");
+    fake.days = [
+      occurrence(
+        "Art, music; games",
+        "2027-03-21T08:00:00Z",
+        "2027-03-21T08:30:00Z",
+        { repeats: true },
       ),
-    );
-  }
-  const view = render(Root, { ctx: { ...ctx, api: { ...ctx.api, fetch } } });
+    ];
+    return Response.json({ etag: '"revision"' });
+  };
+  const view = fake.open();
   async function create(gap = false) {
     await fireEvent.click(await view.findByText("New event"));
     for (const [label, value] of Object.entries({
@@ -46,39 +30,55 @@ function calendar(deny = false) {
       "Start (HH:MM)": gap ? "02:30" : "09:00",
       "End (HH:MM)": gap ? "03:15" : "09:30",
       Occurrences: "3",
-    })) {
+    }))
       await fireEvent.input(view.getByLabelText(label), { target: { value } });
-    }
     await fireEvent.click(view.getByRole("combobox"));
     await fireEvent.click(view.getByRole("option", { name: "Europe/Berlin" }));
     await fireEvent.click(view.getByText("Share with household"));
   }
-  return { view, create, writes };
+  return { fake, view, create };
 }
 
-test("retries the same shared series", async () => {
-  const { view, create, writes } = calendar();
+test("retries the same shared series and shows its day", async () => {
+  const { fake, view, create } = calendar(0);
   await create();
   await fireEvent.click(await view.findByText("Retry save"));
-  expect(await view.findAllByText("Art, music; games")).toHaveLength(3);
-  expect(writes).toHaveLength(2);
-  expect(writes[1]).toEqual(writes[0]);
-  expect(writes[0]?.path).toMatch(
-    /^\/api\/calendar\/v1\/events\/[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
+  await view.findByText("Art, music; games", { selector: "strong" });
+  expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
+    "March 2027",
   );
-  expect(
-    new Headers(writes[0]?.init.headers).get("Idempotency-Key"),
-  ).toBeTruthy();
-  expect(
-    Array.from(view.container.querySelectorAll("time"), (t) => t.dateTime),
-  ).toEqual([
-    "2027-03-21T08:00:00.000Z",
-    "2027-03-28T07:00:00.000Z",
-    "2027-04-04T07:00:00.000Z",
-  ]);
+  expect(fake.sent).toHaveLength(2);
+  expect(fake.sent[1]).toEqual(fake.sent[0]);
+  const [first] = fake.sent;
+  expect(first?.path).toMatch(
+    new RegExp(
+      `^${events}/[\\da-f]{8}-[\\da-f]{4}-7[\\da-f]{3}-[89ab][\\da-f]{3}-[\\da-f]{12}$`,
+    ),
+  );
+  expect(new Headers(first?.init.headers).get("Idempotency-Key")).toBeTruthy();
+  expect(first?.init.body).toContain(
+    "DTSTART;TZID=Europe/Berlin:20270321T090000",
+  );
 });
+
+test("starts a new event on the chosen day", async () => {
+  const { view } = calendar();
+  await fireEvent.click(
+    await view.findByRole("button", { name: "Next month" }),
+  );
+  const chosen = view.getByRole("gridcell", { selected: true });
+  const day = chosen.textContent.trim().padStart(2, "0");
+  await fireEvent.click(view.getByText("New event"));
+  expect(view.getByLabelText("Date")).toHaveProperty(
+    "value",
+    expect.stringMatching(new RegExp(`-${day}$`)),
+  );
+  await fireEvent.click(view.getByText("Cancel"));
+  expect(view.getByRole("grid")).toBeTruthy();
+});
+
 test("denied creation clears the draft", async () => {
-  const { view, create } = calendar(true);
+  const { view, create } = calendar(403);
   await create();
   await view.findByText("Access revoked");
   expect(view.queryByDisplayValue("Art, music; games")).toBeNull();
@@ -86,9 +86,9 @@ test("denied creation clears the draft", async () => {
 });
 
 test("a clock change cannot reverse the series duration", async () => {
-  const { view, create, writes } = calendar();
+  const { fake, view, create } = calendar();
   await create(true);
-  expect(writes).toHaveLength(0);
+  expect(fake.sent).toHaveLength(0);
   await view.findByText(/clock change/);
   expect(view.getByDisplayValue("Art, music; games")).toBeTruthy();
 });
