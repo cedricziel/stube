@@ -165,8 +165,9 @@ impl World {
             .unwrap()
         {
             assert!(started.elapsed() < DEADLINE, "Music did not settle");
-            // A picture job that meets another one waits half a minute; not here.
-            sqlx::query("UPDATE core.jobs SET run_at = now() WHERE state = 'scheduled' AND kind LIKE 'music.%'")
+            // A picture job that meets another one waits half a minute; not here. Without that
+            // pause its attempts would run out before the other one ends, so none is counted.
+            sqlx::query("UPDATE core.jobs SET run_at = now(), attempt = 0 WHERE state = 'scheduled' AND kind LIKE 'music.%'")
                 .execute(&mut admin)
                 .await
                 .unwrap();
