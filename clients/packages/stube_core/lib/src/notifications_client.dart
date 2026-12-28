@@ -42,6 +42,15 @@ class NotificationsClient implements NotificationsSource {
   Future<int> markRead(String id) async =>
       (await _api.markNotificationsRead(body: MarkRead(ids: [id]))).unreadCount;
 
+  @override
+  Future<void> dismiss(String id) =>
+      _api.dismissNotification(id: Uri.encodeComponent(id));
+
+  @override
+  Future<int> markAllRead() async =>
+      (await _api.markNotificationsRead(body: const MarkRead(all: true)))
+          .unreadCount;
+
   static Notice _notice(NotificationItem item) => Notice(
     id: item.id,
     title: item.title,

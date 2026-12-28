@@ -501,6 +501,7 @@ Where D1 to D12 and this section differ, this section holds until a later slice 
 
 - The unread count is read at start, on return and, at most once a minute, when a page over the tabs closes. A read that fails keeps the last count. There is no polling and no push.
 - Opening the list marks nothing read. Tapping a notice asks `POST /objects/resolve` for its subject: a subject the account can no longer see takes the row off the list with "This is no longer available"; otherwise the notice is marked read and the album opens in Photos, or the folder in Files.
+- Each row has a Dismiss button, without undo. A notice that is already gone just leaves the list; any other failure keeps the row and says so. "Mark all read" sends `all: true`, so it covers pages not yet read, and shows while the count is above zero. A page read across one of these changes is read again, so a late answer cannot bring a row back.
 - The list is kept in memory only and is dropped on sign-out and on a household switch. A switch that fails reads it again at once.
 - A page that cannot be read leaves what was read on screen, with words that hold whether the phone is offline or the server refused. Retry reads the page that failed.
 - The bell counts unread notices. The Photos tab counts albums with something new. Both stay: the bell is spoken as "Notifications, 3 unread", the tab as "2 new".

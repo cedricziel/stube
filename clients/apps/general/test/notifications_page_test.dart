@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/notifications/notifications_controller.dart';
 import 'package:general/notifications/notifications_page.dart';
@@ -133,5 +135,108 @@ void main() {
     await open(tester, textScale: 2);
     expect(tester.takeException(), isNull);
     expect(find.text('2 new photos'), findsOneWidget);
+  });
+
+  Finder dismiss(int n) => find.byTooltip('Dismiss $n new photos, Hillside');
+
+  testWidgets('dismiss_removes_the_row_and_its_count', (tester) async {
+    notices
+      ..items = [notice(2), notice(1)]
+      ..unread = 2;
+    await open(tester);
+    await tester.tap(dismiss(2));
+    await tester.pumpAndSettle();
+    expect(notices.dismissed, ['stube:core:notification:2']);
+    expect(find.text('2 new photos'), findsNothing);
+    expect(find.text('1 new photos'), findsOneWidget);
+    expect(controller.unread.value, 1);
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('a_notice_dismissed_elsewhere_just_leaves', (tester) async {
+    notices.items = [notice(1)];
+    await open(tester);
+    notices
+      ..items = []
+      ..changeFailure = const StubeProblem(
+        type: 'urn:stube:problem:not-found',
+        title: 'Not found',
+        status: 404,
+      );
+    await tester.tap(dismiss(1));
+    await tester.pumpAndSettle();
+    expect(find.text('No notifications'), findsOneWidget);
+  });
+
+  testWidgets('a_failed_dismiss_keeps_the_row_and_says_so', (tester) async {
+    notices
+      ..items = [notice(1)]
+      ..unread = 1
+      ..changeFailure = _down;
+    await open(tester);
+    await tester.tap(dismiss(1));
+    await tester.pumpAndSettle();
+    expect(find.text('1 new photos'), findsOneWidget);
+    expect(controller.unread.value, 1);
+    expect(find.text("Couldn't dismiss the notification."), findsOneWidget);
+  });
+
+  testWidgets('dismissing_the_last_shown_keeps_the_rest_reachable', (
+    tester,
+  ) async {
+    notices
+      ..items = [notice(2)]
+      ..next = [notice(1)];
+    await open(tester);
+    await tester.tap(dismiss(2));
+    await tester.pumpAndSettle();
+    expect(find.text('No notifications'), findsNothing);
+    await tester.tap(find.text('Show more'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 new photos'), findsOneWidget);
+  });
+
+  testWidgets('a_page_read_across_a_dismiss_does_not_bring_it_back', (
+    tester,
+  ) async {
+    notices
+      ..items = [notice(2), notice(1)]
+      ..unread = 2;
+    await open(tester);
+    final gate = notices.listGate = Completer<void>();
+    final loading = controller.load();
+    await tester.tap(dismiss(2));
+    await tester.pump();
+    gate.complete();
+    await loading;
+    await tester.pumpAndSettle();
+    expect(find.text('2 new photos'), findsNothing);
+    expect(controller.unread.value, 1);
+  });
+
+  testWidgets('mark_all_clears_the_count', (tester) async {
+    notices
+      ..items = [notice(2), notice(1)]
+      ..unread = 2;
+    await open(tester);
+    await tester.tap(find.text('Mark all read'));
+    await tester.pumpAndSettle();
+    expect(notices.allRead, 1);
+    expect(controller.unread.value, 0);
+    expect(find.bySemanticsLabel(RegExp(r'^Unread\. ')), findsNothing);
+    expect(find.text('Mark all read'), findsNothing);
+  });
+
+  testWidgets('a_failed_mark_all_leaves_them_unread', (tester) async {
+    notices
+      ..items = [notice(1)]
+      ..unread = 1
+      ..changeFailure = _down;
+    await open(tester);
+    await tester.tap(find.text('Mark all read'));
+    await tester.pumpAndSettle();
+    expect(controller.unread.value, 1);
+    expect(find.text("Couldn't mark them read."), findsOneWidget);
+    expect(find.text('Mark all read'), findsOneWidget);
   });
 }

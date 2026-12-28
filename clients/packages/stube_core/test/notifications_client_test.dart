@@ -11,7 +11,11 @@ const _notice = 'stube:core:notification:01a26f42-61de-7532-a567-24ef9be60001';
 http.Response _json(Object body, [int status = 200]) => http.Response(
   jsonEncode(body),
   status,
-  headers: {'content-type': 'application/json'},
+  headers: {
+    'content-type': status < 400
+        ? 'application/json'
+        : 'application/problem+json',
+  },
 );
 
 void main() {
@@ -139,6 +143,45 @@ void main() {
     expect(jsonDecode(requests.single.body), {
       'ids': [_notice],
     });
+  });
+
+  test('dismissing_deletes_the_notice', () async {
+    await client((_) => http.Response('', 204)).dismiss(_notice);
+
+    expect(requests.single.method, 'DELETE');
+    expect(
+      requests.single.url.path,
+      '/api/v1/notifications/${Uri.encodeComponent(_notice)}',
+    );
+    expect(requests.single.headers['idempotency-key'], isNotNull);
+  });
+
+  test('a_notice_already_gone_is_not_found', () async {
+    await expectLater(
+      client(
+        (_) => _json({
+          'type': 'urn:stube:problem:not-found',
+          'title': 'Not found',
+          'status': 404,
+        }, 404),
+      ).dismiss(_notice),
+      throwsA(
+        isA<StubeProblem>().having(
+          (p) => p.type,
+          'type',
+          'urn:stube:problem:not-found',
+        ),
+      ),
+    );
+  });
+
+  test('marking_all_read_says_all', () async {
+    final left = await client((_) => _json({'updated': 7, 'unread_count': 0}))
+        .markAllRead();
+
+    expect(left, 0);
+    expect(requests.single.url.path, '/api/v1/notifications/read');
+    expect(jsonDecode(requests.single.body), {'all': true});
   });
 
   test('a_refused_list_is_a_problem', () async {

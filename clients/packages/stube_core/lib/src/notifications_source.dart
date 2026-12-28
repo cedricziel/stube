@@ -60,6 +60,12 @@ abstract interface class NotificationsSource {
 
   /// Marks one notice read; answers with how many stay unread.
   Future<int> markRead(String id);
+
+  /// Deletes one notice. A `not-found` problem means it is already gone.
+  Future<void> dismiss(String id);
+
+  /// Marks every notice read; answers with how many stay unread.
+  Future<int> markAllRead();
 }
 
 /// Makes the list of [session]'s account. Nothing is sent once [isCurrent] says no, and a sign-in
