@@ -5376,6 +5376,7 @@ name = "stube-contacts"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "caseless",
  "futures-util",
  "http",
  "quick-xml 0.43.0",
@@ -5388,9 +5389,12 @@ dependencies = [
  "stube-identity",
  "stube-sdk",
  "stube-testkit",
+ "stube-vcard",
  "stube-web-embed",
  "tokio",
  "tower",
+ "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 
@@ -5924,6 +5928,16 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "stube-vcard"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "stube-content-lines",
+ "utoipa",
 ]
 
 [[package]]

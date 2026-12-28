@@ -1668,6 +1668,216 @@ class CompleteChore {
   Map<String, dynamic> toJson() => {'due_on': dueOn, 'take_over': takeOver};
 }
 
+/// A postal address. A part that is not there is empty.
+class ContactAddress {
+  const ContactAddress({
+    required this.city,
+    required this.country,
+    required this.extended,
+    required this.id,
+    this.label,
+    required this.poBox,
+    required this.postalCode,
+    required this.readable,
+    required this.region,
+    required this.street,
+  });
+
+  factory ContactAddress.fromJson(Map<String, dynamic> json) => ContactAddress(
+    city: json['city'] as String,
+    country: json['country'] as String,
+    extended: json['extended'] as String,
+    id: json['id'] as int,
+    label: json['label'] == null ? null : json['label'] as String,
+    poBox: json['po_box'] as String,
+    postalCode: json['postal_code'] as String,
+    readable: json['readable'] as bool,
+    region: json['region'] as String,
+    street: json['street'] as String,
+  );
+
+  final String city;
+  final String country;
+  final String extended;
+  final int id;
+  final String? label;
+  final String poBox;
+  final String postalCode;
+  final bool readable;
+  final String region;
+  final String street;
+  Map<String, dynamic> toJson() => {
+    'city': city,
+    'country': country,
+    'extended': extended,
+    'id': id,
+    if (label != null) 'label': label!,
+    'po_box': poBox,
+    'postal_code': postalCode,
+    'readable': readable,
+    'region': region,
+    'street': street,
+  };
+}
+
+/// A whole contact in one revision.
+class ContactCard {
+  const ContactCard({
+    required this.contact,
+    required this.href,
+    required this.revision,
+  });
+
+  factory ContactCard.fromJson(Map<String, dynamic> json) => ContactCard(
+    contact: ContactFields.fromJson(json['contact'] as Map<String, dynamic>),
+    href: json['href'] as String,
+    revision: json['revision'] as String,
+  );
+
+  final ContactFields contact;
+  final String href;
+  final String revision;
+  Map<String, dynamic> toJson() => {
+    'contact': contact.toJson(),
+    'href': href,
+    'revision': revision,
+  };
+}
+
+/// A phone number or an email address.
+class ContactEntry {
+  const ContactEntry({
+    required this.id,
+    this.label,
+    required this.readable,
+    required this.value,
+  });
+
+  factory ContactEntry.fromJson(Map<String, dynamic> json) => ContactEntry(
+    id: json['id'] as int,
+    label: json['label'] == null ? null : json['label'] as String,
+    readable: json['readable'] as bool,
+    value: json['value'] as String,
+  );
+
+  final int id;
+  final String? label;
+  final bool readable;
+  final String value;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    if (label != null) 'label': label!,
+    'readable': readable,
+    'value': value,
+  };
+}
+
+/// Something that another app saved and Stube shows but does not change.
+class ContactExtra {
+  const ContactExtra({required this.kind, this.label, required this.value});
+
+  factory ContactExtra.fromJson(Map<String, dynamic> json) => ContactExtra(
+    kind: json['kind'] as String,
+    label: json['label'] == null ? null : json['label'] as String,
+    value: json['value'] as String,
+  );
+
+  final String kind;
+  final String? label;
+  final String value;
+  Map<String, dynamic> toJson() => {
+    'kind': kind,
+    if (label != null) 'label': label!,
+    'value': value,
+  };
+}
+
+/// A contact as people see it.
+class ContactFields {
+  const ContactFields({
+    required this.addresses,
+    required this.birthday,
+    required this.company,
+    required this.emails,
+    required this.extras,
+    required this.firstName,
+    required this.hasPhoto,
+    required this.jobTitle,
+    required this.lastName,
+    required this.middleName,
+    required this.name,
+    required this.notes,
+    required this.phones,
+    required this.prefix,
+    required this.suffix,
+    required this.unreadable,
+  });
+
+  factory ContactFields.fromJson(Map<String, dynamic> json) => ContactFields(
+    addresses: (json['addresses'] as List<dynamic>)
+        .map((item) => ContactAddress.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    birthday: json['birthday'] == null ? null : json['birthday'] as String,
+    company: json['company'] == null ? null : json['company'] as String,
+    emails: (json['emails'] as List<dynamic>)
+        .map((item) => ContactEntry.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    extras: (json['extras'] as List<dynamic>)
+        .map((item) => ContactExtra.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    firstName: json['first_name'] as String,
+    hasPhoto: json['has_photo'] as bool,
+    jobTitle: json['job_title'] == null ? null : json['job_title'] as String,
+    lastName: json['last_name'] as String,
+    middleName: json['middle_name'] as String,
+    name: json['name'] as String,
+    notes: json['notes'] == null ? null : json['notes'] as String,
+    phones: (json['phones'] as List<dynamic>)
+        .map((item) => ContactEntry.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    prefix: json['prefix'] as String,
+    suffix: json['suffix'] as String,
+    unreadable: (json['unreadable'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final List<ContactAddress> addresses;
+  final String? birthday;
+  final String? company;
+  final List<ContactEntry> emails;
+  final List<ContactExtra> extras;
+  final String firstName;
+  final bool hasPhoto;
+  final String? jobTitle;
+  final String lastName;
+  final String middleName;
+  final String name;
+  final String? notes;
+  final List<ContactEntry> phones;
+  final String prefix;
+  final String suffix;
+  final List<String> unreadable;
+  Map<String, dynamic> toJson() => {
+    'addresses': addresses.map((item) => item.toJson()).toList(),
+    'birthday': birthday,
+    'company': company,
+    'emails': emails.map((item) => item.toJson()).toList(),
+    'extras': extras.map((item) => item.toJson()).toList(),
+    'first_name': firstName,
+    'has_photo': hasPhoto,
+    'job_title': jobTitle,
+    'last_name': lastName,
+    'middle_name': middleName,
+    'name': name,
+    'notes': notes,
+    'phones': phones.map((item) => item.toJson()).toList(),
+    'prefix': prefix,
+    'suffix': suffix,
+    'unreadable': unreadable.map((item) => item).toList(),
+  };
+}
+
 /// The body of `POST /exports`.
 class CreateExport {
   const CreateExport({required this.scope});

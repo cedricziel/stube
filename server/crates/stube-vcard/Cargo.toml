@@ -1,0 +1,21 @@
+[package]
+name = "stube-vcard"
+description = "Reads and changes the fields of one stored vCard 3.0 without touching its other lines."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[dependencies]
+base64.workspace = true
+serde.workspace = true
+stube-content-lines.workspace = true
+utoipa.workspace = true
+
+[lints]
+workspace = true

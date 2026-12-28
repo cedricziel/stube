@@ -1,0 +1,11 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:old-app
+N:Encoded;Cy;;;
+FN:Cy Encoded
+TEL;CELL;PREF:+1 202 555 0106
+TEL;ENCODING=QUOTED-PRINTABLE:=2B1
+ADR;ENCODING=QUOTED-PRINTABLE;HOME:;;Stra=C3=9Fe 1;;;;
+BDAY;VALUE=text:circa 1800
+PHOTO;VALUE=uri:https://pictures.example.test/cy.jpg
+END:VCARD

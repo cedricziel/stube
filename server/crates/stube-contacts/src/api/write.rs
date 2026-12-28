@@ -1,4 +1,5 @@
-use super::{PATH, summary};
+use super::{PATH, item};
+use crate::summaries;
 use crate::{Book, Card};
 use axum::{
     Extension,
@@ -70,18 +71,19 @@ fn new_card(uid: Uuid, input: &Create) -> Result<String, Problem> {
 
 fn corrected(card: &Card<'_>, phone: &str) -> Result<String, Problem> {
     let phone = number(phone)?;
-    let mut source = card.source.to_owned();
-    if let Some((span, header)) = &card.telephone {
-        if header.split(';').skip(1).any(|param| {
-            param.split_once('=').is_some_and(|(key, value)| {
-                key.trim().eq_ignore_ascii_case("encoding")
-                    || (key.trim().eq_ignore_ascii_case("value")
-                        && !value.trim_matches('"').eq_ignore_ascii_case("phone-number"))
-            })
+    let mut source = card.source().to_owned();
+    if let Some(line) = card.first_phone() {
+        if line.params().any(|(key, value)| {
+            key.eq_ignore_ascii_case("encoding")
+                || (key.eq_ignore_ascii_case("value")
+                    && !value.eq_ignore_ascii_case("phone-number"))
         }) {
             return Err(invalid());
         }
-        source.replace_range(span.clone(), &format!("{header}:{phone}"));
+        let header = line.text.len() - line.value().ok_or_else(invalid)?.len();
+        let end = source[line.range.clone()].trim_end().len();
+        let span = line.range.start..line.range.start + end;
+        source.replace_range(span, &format!("{}{phone}", &line.text[..header]));
     } else {
         let at = source.trim_end().len() - "END:VCARD".len();
         source.insert_str(at, &format!("TEL:{phone}\r\n"));
@@ -113,7 +115,7 @@ async fn save(book: &mut Book, create: bool, input: Value) -> Result<Value, Prob
         None => book.create(&href, &card).await?,
         Some(expected) => book.replace(&href, expected, &card).await?,
     };
-    Ok(summary(&href, tag, &card))
+    Ok(item(&href, tag, &summaries::of(&card)))
 }
 
 pub(super) async fn tool(
@@ -127,14 +129,14 @@ pub(super) async fn tool(
         "update_phone" => false,
         _ => return Err(Problem::core(CoreProblem::NotFound)),
     };
-    let mut book = Book::open(ctx, call.principal()).await?;
+    let mut book = Book::open(ctx, call.principal(), true).await?;
     if let Some(ToolReplay::Stored(value)) = call.replay() {
         book.commit().await?;
         return Ok(value.clone());
     }
     let value = save(&mut book, create, args).await?;
     if let Some(ticket) = call.replay() {
-        ticket.complete(&mut book.0, &value).await?;
+        ticket.complete(&mut book.tx, &value).await?;
     }
     book.commit().await?;
     Ok(value)
@@ -148,7 +150,7 @@ async fn write(
     replay: Option<Extension<StoredResponse>>,
     Json(input): Json<Value>,
 ) -> Result<Response, Problem> {
-    let mut book = Book::open(&ctx, &p).await?;
+    let mut book = Book::open(&ctx, &p, true).await?;
     let stored = if let Some(Extension(stored)) = replay {
         stored
     } else {
@@ -162,7 +164,7 @@ async fn write(
                 .into(),
         };
         if let Some(Extension(ticket)) = completion {
-            ticket.complete(book.0.conn(), &stored).await?;
+            ticket.complete(book.tx.conn(), &stored).await?;
         }
         stored
     };
@@ -267,7 +269,7 @@ mod tests {
         };
         let source = new_card(Uuid::nil(), &input).unwrap();
         let card = Card::parse(&source).unwrap();
-        assert_eq!(super::super::display(&card.name), input.name);
+        assert_eq!(card.summary().name, input.name);
         input.name = "Shop\nNOTE:injected".into();
         assert!(new_card(Uuid::nil(), &input).is_err());
     }

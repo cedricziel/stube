@@ -1728,6 +1728,263 @@
         ],
         "type": "object"
       },
+      "ContactAddress": {
+        "description": "A postal address. A part that is not there is empty.",
+        "properties": {
+          "city": {
+            "description": "The town or city.",
+            "type": "string"
+          },
+          "country": {
+            "description": "The country.",
+            "type": "string"
+          },
+          "extended": {
+            "description": "The apartment, floor or building.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Names this address in a change of this revision.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "description": "`home`, `work`, `other` or the person's own words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "po_box": {
+            "description": "The number of a post office box.",
+            "type": "string"
+          },
+          "postal_code": {
+            "description": "The postal code.",
+            "type": "string"
+          },
+          "readable": {
+            "description": "False when another app saved it in a form that Stube cannot read. The parts are empty\nthen, and it can only be kept or removed.",
+            "type": "boolean"
+          },
+          "region": {
+            "description": "The state, province or region.",
+            "type": "string"
+          },
+          "street": {
+            "description": "The street and number, in one or more lines.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "po_box",
+          "extended",
+          "street",
+          "city",
+          "region",
+          "postal_code",
+          "country",
+          "readable"
+        ],
+        "type": "object"
+      },
+      "ContactCard": {
+        "description": "A whole contact in one revision.",
+        "properties": {
+          "contact": {
+            "$ref": "#/components/schemas/ContactFields"
+          },
+          "href": {
+            "description": "Its name in the address book, as in the list.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Names this revision when changing or deleting the contact.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "revision",
+          "contact"
+        ],
+        "type": "object"
+      },
+      "ContactEntry": {
+        "description": "A phone number or an email address.",
+        "properties": {
+          "id": {
+            "description": "Names this entry in a change of this revision.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "description": "`mobile`, `home`, `work`, `main`, `home fax`, `work fax`, `fax`, `pager`, `other` or\nthe person's own words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "readable": {
+            "description": "False when another app saved it in a form that Stube cannot read. The value is empty\nthen, and can only be kept or removed.",
+            "type": "boolean"
+          },
+          "value": {
+            "description": "The number or address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "value",
+          "readable"
+        ],
+        "type": "object"
+      },
+      "ContactExtra": {
+        "description": "Something that another app saved and Stube shows but does not change.",
+        "properties": {
+          "kind": {
+            "description": "What it is, such as `website` or `nickname`.",
+            "type": "string"
+          },
+          "label": {
+            "description": "What the person called it, or `home`, `work` or `other`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "The text that the app saved.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ],
+        "type": "object"
+      },
+      "ContactFields": {
+        "description": "A contact as people see it.",
+        "properties": {
+          "addresses": {
+            "description": "Postal addresses in the order of the card.",
+            "items": {
+              "$ref": "#/components/schemas/ContactAddress"
+            },
+            "type": "array"
+          },
+          "birthday": {
+            "description": "`1985-04-12`, or `--04-12` without a year.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company": {
+            "description": "The company or organization.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emails": {
+            "description": "Email addresses in the order of the card.",
+            "items": {
+              "$ref": "#/components/schemas/ContactEntry"
+            },
+            "type": "array"
+          },
+          "extras": {
+            "description": "What else another app saved. Changing the contact keeps it.",
+            "items": {
+              "$ref": "#/components/schemas/ContactExtra"
+            },
+            "type": "array"
+          },
+          "first_name": {
+            "description": "The given name.",
+            "type": "string"
+          },
+          "has_photo": {
+            "description": "Whether the card holds a picture that can be shown.",
+            "type": "boolean"
+          },
+          "job_title": {
+            "description": "The job title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_name": {
+            "description": "The family name.",
+            "type": "string"
+          },
+          "middle_name": {
+            "description": "Further given names.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name that lists show.",
+            "type": "string"
+          },
+          "notes": {
+            "description": "Notes, in one or more lines.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phones": {
+            "description": "Phone numbers in the order of the card.",
+            "items": {
+              "$ref": "#/components/schemas/ContactEntry"
+            },
+            "type": "array"
+          },
+          "prefix": {
+            "description": "Such as `Dr.`.",
+            "type": "string"
+          },
+          "suffix": {
+            "description": "Such as `Jr.`.",
+            "type": "string"
+          },
+          "unreadable": {
+            "description": "The fields above that another app saved in a form that Stube cannot read. They look\nempty here and cannot be changed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "prefix",
+          "first_name",
+          "middle_name",
+          "last_name",
+          "suffix",
+          "phones",
+          "emails",
+          "addresses",
+          "birthday",
+          "company",
+          "job_title",
+          "notes",
+          "has_photo",
+          "extras",
+          "unreadable"
+        ],
+        "type": "object"
+      },
       "CreateExport": {
         "additionalProperties": false,
         "description": "The body of `POST /exports`.",
@@ -6921,6 +7178,16 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "description": "Finds this in names, numbers, emails and companies. A number is found however it is written",
+              "maxLength": 200,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6932,6 +7199,21 @@
                     "items": {
                       "items": {
                         "properties": {
+                          "company": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "emails": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "has_photo": {
+                            "type": "boolean"
+                          },
                           "href": {
                             "type": "string"
                           },
@@ -6939,13 +7221,24 @@
                             "type": "string"
                           },
                           "phone": {
+                            "description": "The first of phones",
                             "type": [
                               "string",
                               "null"
                             ]
                           },
+                          "phones": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
                           "revision": {
                             "format": "uuid",
+                            "type": "string"
+                          },
+                          "sort_name": {
+                            "description": "The name without its title. The list is in this order",
                             "type": "string"
                           }
                         },
@@ -6953,7 +7246,12 @@
                           "href",
                           "revision",
                           "name",
-                          "phone"
+                          "sort_name",
+                          "phone",
+                          "phones",
+                          "emails",
+                          "company",
+                          "has_photo"
                         ],
                         "type": "object"
                       },
@@ -6974,7 +7272,7 @@
                 }
               }
             },
-            "description": "Shared contact names and first numbers"
+            "description": "Shared contacts by name"
           },
           "401": {
             "content": {
@@ -7062,6 +7360,21 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "company": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emails": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "has_photo": {
+                      "type": "boolean"
+                    },
                     "href": {
                       "type": "string"
                     },
@@ -7069,13 +7382,24 @@
                       "type": "string"
                     },
                     "phone": {
+                      "description": "The first of phones",
                       "type": [
                         "string",
                         "null"
                       ]
                     },
+                    "phones": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "revision": {
                       "format": "uuid",
+                      "type": "string"
+                    },
+                    "sort_name": {
+                      "description": "The name without its title. The list is in this order",
                       "type": "string"
                     }
                   },
@@ -7083,7 +7407,12 @@
                     "href",
                     "revision",
                     "name",
-                    "phone"
+                    "sort_name",
+                    "phone",
+                    "phones",
+                    "emails",
+                    "company",
+                    "has_photo"
                   ],
                   "type": "object"
                 }
@@ -7193,6 +7522,21 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "company": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emails": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "has_photo": {
+                      "type": "boolean"
+                    },
                     "href": {
                       "type": "string"
                     },
@@ -7200,13 +7544,24 @@
                       "type": "string"
                     },
                     "phone": {
+                      "description": "The first of phones",
                       "type": [
                         "string",
                         "null"
                       ]
                     },
+                    "phones": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "revision": {
                       "format": "uuid",
+                      "type": "string"
+                    },
+                    "sort_name": {
+                      "description": "The name without its title. The list is in this order",
                       "type": "string"
                     }
                   },
@@ -7214,7 +7569,12 @@
                     "href",
                     "revision",
                     "name",
-                    "phone"
+                    "sort_name",
+                    "phone",
+                    "phones",
+                    "emails",
+                    "company",
+                    "has_photo"
                   ],
                   "type": "object"
                 }
@@ -7267,6 +7627,74 @@
           {
             "oidc": [
               "contacts:write"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
+    "/api/contacts/v1/cards/{name}": {
+      "get": {
+        "operationId": "getContact",
+        "parameters": [
+          {
+            "description": "The contact's href from the list",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactCard"
+                }
+              }
+            },
+            "description": "The whole contact. The quoted ETag is its revision"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:read"
             ]
           }
         ],

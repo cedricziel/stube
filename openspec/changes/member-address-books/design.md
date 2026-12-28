@@ -83,9 +83,11 @@ birthday without a year.
 
 ### 5. Fields are a projection. A change replaces only its lines
 
-`calcard-next`, in a new helper crate `stube-vcard`, reads the fields. The library
-choice is explained in `member-calendars` decision 7. `stube-content-lines` from that
-change finds the bytes of each property. The parser moves out of the module.
+A new helper crate `stube-vcard` reads the fields from the lines that
+`stube-content-lines`, from `member-calendars`, finds. The parser moves out of the
+module. Only stored 3.0 cards are read here, and an edit needs the exact line of each
+value, which a general parser does not give. `calcard-next` joins in group 11, where
+other versions are converted.
 
 | Field | Property |
 | --- | --- |
@@ -96,13 +98,14 @@ change finds the bytes of each property. The parser moves out of the module.
 | Company, job title | `ORG`, `TITLE` |
 | Notes | `NOTE` |
 | Photo | `PHOTO` with inline data |
+| Shown only: nickname, role, department, websites, messengers, profiles, other dates, related people | `extras` |
 
 Each phone, email and address is returned with an `id`, its position in this
 revision. `PATCH` with `If-Match` takes the whole list of a kind: an entry with an `id`
 keeps its line unless its value or label changed, one without is added, a missing one
 is removed with its group lines. Fields that the request does not name keep their
-bytes. A value that Stube cannot read safely is shown as "Saved by another app" and
-cannot be edited.
+bytes. A value that Stube cannot read safely is named in `unreadable`, shown as "Saved
+by another app" and cannot be edited.
 
 Cards that describe a group are kept, synced and exported, and left out of the list.
 
@@ -117,8 +120,13 @@ below its 1 MiB limit.
 ### 7. A list that is fast with many contacts
 
 A `summary` column holds name, phones, emails, company and whether there is a photo. It
-is written with the card. A daily job fills it for older rows; until then the list
-reads those cards. The list returns up to 200 contacts in a page, sorted by name, and
+is written with the card. The first list or search fills it for older rows, 15 cards in
+each transaction and for at most 10 seconds. If more are left, the list shows the
+contacts read so far, and the next one goes on, so that a request never reaches the
+30-second limit. A release build read 5,000 cards, 499 of them with a photo of 500 KB,
+in 1.8 seconds. A card that cannot be read counts as "Unreadable contact". A
+daily job would leave the first list as slow and need a new capability for work that
+happens once. The list returns up to 200 contacts in a page, sorted by name without its title, and
 `q` finds text in any of these fields, with numbers compared by digits.
 
 A book holds 10,000 contacts instead of 2,000. A full CardDAV list is then about 3 MB,
@@ -159,7 +167,7 @@ first.
 
 **Events.** Emits none. Consumes the three membership and account events that
 Calendar consumes. **On disk.** Exports hold vCard 3.0 files. **Capabilities.** The
-manifest adds `events` and `jobs`.
+manifest adds `events` and `jobs` with private books (group 9).
 
 ## Problems
 
