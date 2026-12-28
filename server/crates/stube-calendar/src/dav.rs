@@ -16,7 +16,7 @@ use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
     parse_propfind,
 };
-use stube_sdk::{ModuleCtx, Principal, PrincipalKind, ProtocolSpec};
+use stube_sdk::{CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, ProtocolSpec};
 
 const HOME: &str = "/dav/calendar/";
 const ME: &str = "/dav/calendar/me/";
@@ -363,7 +363,8 @@ async fn remove(
         return Err(Status::PRECONDITION_REQUIRED);
     }
     // A phone that repeats a deletion after a lost answer learns that nothing is left.
-    let (id, tag, _) = store.lookup(href).await?.ok_or(Status::NOT_FOUND)?;
+    let missing = store.refusal(Problem::core(CoreProblem::NotFound)).status();
+    let (id, tag, _) = store.lookup(href).await?.ok_or(missing)?;
     let current = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
     matching.check(&current).map_err(|e| e.status())?;
     store.delete(id, tag).await.map_err(|e| e.status())?;

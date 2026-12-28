@@ -395,6 +395,12 @@ async fn full_calendar_keeps_retries_and_edits_available() {
         507
     );
     assert_eq!(store.put(id, None, PICKUP).await.unwrap_err().status(), 412);
+    // Nothing is stored either way, so a caller who may not read learns nothing from it.
+    store.read = false;
+    for (id, source) in [(id, PICKUP), (Uuid::now_v7(), PICKUP), (id, &extra)] {
+        let refused = store.put(id, None, source).await.unwrap_err();
+        assert_eq!(refused.status(), 507);
+    }
     store.put(id, Some(tag), MOVED).await.unwrap();
 }
 

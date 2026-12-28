@@ -90,7 +90,9 @@ original `ical` and current `etag`. A 412 means refresh before editing again.
 To delete an event with all its days, send DELETE to the same address with the
 current `etag` as If-Match. A repeated request with the same Idempotency-Key gets
 the first answer. Without a key, an event that is already gone answers 404. There
-is no undo.
+is no undo. A caller with calendar:write and without calendar:read gets 412 for every
+deletion that finds nothing to delete, so the answer does not tell whether the event
+exists.
 
 The corresponding MCP tools are `calendar_get_event`, `calendar_put_event` and
 `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted

@@ -141,6 +141,12 @@ change does not name SHALL keep its bytes.
 - **WHEN** a guest, a caller without `calendar:write` or a member of another household deletes an event, or the request names no revision
 - **THEN** REST and MCP answer 403 `urn:stube:problem:forbidden`, 404 `urn:stube:problem:not-found` or 400 `urn:stube:problem:validation`, CalDAV answers 403, 404 or 428, and the event stays
 
+#### Scenario: Deletion by a caller who may not read
+
+- **WHEN** a caller with `calendar:write` and without `calendar:read` deletes an event
+- **THEN** REST, MCP and CalDAV delete it when `If-Match` names the current revision
+- **AND** they answer 412 when the event is missing or its revision is another one, so the answer does not tell which
+
 #### Scenario: Changed days would be lost
 
 - **WHEN** a member changes the time or repeat of a series with changed or left-out days
