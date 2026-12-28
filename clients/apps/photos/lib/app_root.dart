@@ -3114,12 +3114,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       canonicalOrigin(expected.record.server) ==
           canonicalOrigin(replacement.record.server);
 
-  Future<void> _reauthenticateLibrary(AccountSession expected) async {
+  /// Signs [expected]'s account in again, over whatever shows; true once it is open on the new
+  /// sign-in. [title] heads the dialog and [mismatch] answers another account.
+  Future<bool> _reauthenticateLibrary(
+    AccountSession expected, {
+    String title = 'Sign in again to view your library',
+    String? mismatch,
+  }) async {
     final services = _services;
     if (!_isActiveSession(expected) ||
         services == null ||
         _libraryReauthenticationOpen) {
-      return;
+      return false;
     }
     _libraryReauthenticationOpen = true;
     _libraryReauthenticationFor = expected;
@@ -3161,7 +3167,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             },
             child: Scaffold(
               appBar: AppBar(
-                title: const Text('Sign in again to view your library'),
+                title: Text(title),
                 leading: IconButton(
                   tooltip: 'Cancel sign-in',
                   onPressed: routeIsCurrent()
@@ -3189,6 +3195,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                       flow: _flow,
                       busy: _saving,
                       canAdopt: canAdopt,
+                      mismatch: mismatch,
                       isAttemptCurrent: routeIsCurrent,
                       onCommitAccepted: () {
                         if (!commitAccepted.isCompleted) {
@@ -3233,6 +3240,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           _pendingAuthenticationFailure = null;
         }
         await _openAccount(adopted, reauthenticated: true);
+        final page = _page;
+        return mounted &&
+            page is _SignedIn &&
+            _sameIdentity(expected, page.session);
       } else if (wrongAccount && _isActiveSession(expected)) {
         _show(
           capturedChoice,
@@ -3242,6 +3253,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           ),
         );
       }
+      return false;
     } finally {
       _libraryReauthenticationOpen = false;
       _libraryReauthenticationFor = null;
@@ -3375,21 +3387,29 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   Route<void>? _backupRoute;
   AccountSession? _backupRouteSession;
+  ValueNotifier<AccountSession>? _backupShown;
   NavigatorState? _backupNavigator;
 
-  /// Removes the Backup screen once the account it was opened for is no longer the signed-in one.
+  /// Rebinds or removes the Backup screen once the session it shows is no longer the active one.
   ///
-  /// The screen reads only this phone's own folder of one account, so a session replaced for the
-  /// same identity (a reauthentication) keeps it; a sign-out, another account or a server switch
-  /// removes it, and a new screen always starts from its own account's folder.
+  /// A session replaced for the same identity (a reauthentication) keeps the screen, bound to
+  /// the new session; a sign-out, another account or a server switch removes it, and a new screen
+  /// always starts from its own account's folder.
   void _closeBackupRouteIfSessionEnded() {
     final session = _backupRouteSession;
     final page = _page;
-    if (_backupRoute == null ||
-        (session != null &&
-            page is _SignedIn &&
-            mounted &&
-            _sameIdentity(session, page.session))) {
+    if (_backupRoute == null) return;
+    if (session != null &&
+        page is _SignedIn &&
+        mounted &&
+        _sameIdentity(session, page.session)) {
+      final next = page.session;
+      if (identical(session, next)) return;
+      _backupRouteSession = next;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!identical(_backupRouteSession, next)) return;
+        _backupShown?.value = next;
+      });
       return;
     }
     final route = _backupRoute!;
@@ -3645,32 +3665,46 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       record.accountId,
     );
     final scope = backupScopeFor(record.server, record.accountId);
-    final backup = _backupAllowed
-        ? _backupFor(session, services.directories)
-        : null;
+    final shown = _backupShown = ValueNotifier(session);
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: const RouteSettings(name: 'photos.backup'),
-      builder: (_) => PhotosBackupPage(
-        readReports: OwnerAlbumContentsClient(
-          session: session,
-          httpClient: widget.httpClient,
-          isCurrent: () => _isActiveSession(session),
-          onAuthenticationFailure: _authenticationFailure,
-        ).listPhoneBackups,
-        key: ValueKey<String>(record.accountKey),
-        resolve: () => resolveBackupEnrollment(
-          durable: durable,
-          scope: scope,
-          openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
-        ),
-        now: widget.now ?? DateTime.now,
-        backup: backup,
-        overdueNotice: OverdueBackupNotice(
-          read: () => _readOverdueBackup(session),
-          changes: backup?.runEnds,
-          choice: backup?.automatic?.on,
-        ),
+      builder: (_) => ValueListenableBuilder<AccountSession>(
+        valueListenable: shown,
+        builder: (context, session, _) {
+          final backup = _backupAllowed && _isActiveSession(session)
+              ? _backupFor(session, services.directories)
+              : null;
+          return PhotosBackupPage(
+            readReports: OwnerAlbumContentsClient(
+              session: session,
+              httpClient: widget.httpClient,
+              isCurrent: () => _isActiveSession(session),
+              onAuthenticationFailure: _authenticationFailure,
+            ).listPhoneBackups,
+            key: ValueKey<String>(record.accountKey),
+            resolve: () => resolveBackupEnrollment(
+              durable: durable,
+              scope: scope,
+              openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
+            ),
+            now: widget.now ?? DateTime.now,
+            backup: backup,
+            onSignIn: () => _reauthenticateLibrary(
+              session,
+              title: 'Sign in again to carry on backing up',
+              mismatch:
+                  'That was a different account. Sign in as '
+                  '${record.name} to carry on this phone’s backup.',
+            ),
+            overdueNotice: OverdueBackupNotice(
+              key: ObjectKey(session),
+              read: () => _readOverdueBackup(session),
+              changes: backup?.runEnds,
+              choice: backup?.automatic?.on,
+            ),
+          );
+        },
       ),
     );
     _backupRoute = route;

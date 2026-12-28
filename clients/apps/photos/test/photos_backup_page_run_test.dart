@@ -23,6 +23,7 @@ import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/phone_albums.dart';
+import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/screen_awake.dart';
 import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:photos/photos_backup_composition.dart';
@@ -54,6 +55,41 @@ final class _Screen implements ScreenAwake {
 
   @override
   Future<void> keepOn({required bool on}) async => asked.add(on);
+}
+
+/// A backup whose run was refused the sign-in, when told so.
+base class _Refused extends PhotosBackup {
+  _Refused({
+    required super.session,
+    required super.directories,
+    required super.httpClient,
+  }) : super(isCurrent: _always, onAuthenticationFailure: _ignore);
+
+  static bool _always() => true;
+  static Future<void> _ignore(Object _) async {}
+
+  RunObserver? _observer;
+
+  @override
+  void attach(RunObserver? observer) => _observer = observer;
+
+  void end() => _observer?.call(
+    const RunProgress(
+      runId: 1,
+      phase: RunPhase.ended,
+      itemsFound: 0,
+      itemsTotal: 0,
+      itemsDone: 0,
+      itemsSkipped: 0,
+      itemsFailed: 0,
+      itemsWaiting: 0,
+      itemsActive: 0,
+      bytesDone: 0,
+      bytesTotal: null,
+      alreadyBackedUp: null,
+      stopReason: 'sign-in-required',
+    ),
+  );
 }
 
 void main() {
@@ -125,6 +161,63 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await closeWorld(tester);
     }
+  });
+
+  group('after signing in again', () {
+    pageTest('the run keeps the network rule: the card says it waits for '
+        'Wi-Fi, not for a sign-in', (tester) async {
+      final refused = _Refused(
+        session: w.session,
+        directories: w.directories,
+        httpClient: MockClient((_) async => http.Response('{}', 500)),
+      );
+      final next = w.makeBackup();
+      await tester.runAsync(() => w.register(next));
+      w.link = NetworkLink.cellular;
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      // As the app does: a new sign-in is a new backup under the same page.
+      final bound = ValueNotifier<PhotosBackup>(refused);
+      addTearDown(bound.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: ValueListenableBuilder<PhotosBackup>(
+            valueListenable: bound,
+            builder: (context, backup, _) => PhotosBackupPage(
+              key: ValueKey(w.scope.account),
+              resolve: () => resolveBackupEnrollment(
+                durable: w.directories.durableFor(
+                  backupWorldOrigin,
+                  backupWorldAccount,
+                ),
+                scope: w.scope,
+                openLedger: openExistingBackupLedger,
+              ),
+              backup: backup,
+              screen: _Screen(),
+              onSignIn: () async {
+                bound.value = next;
+                return true;
+              },
+            ),
+          ),
+        ),
+      );
+
+      final button = find.byKey(const ValueKey('photos-backup-sign-in'));
+      await untilShown(tester, _backUpNow, 'the status');
+      refused.end();
+      await untilShown(tester, button, 'the sign-in pause');
+
+      await tester.tap(button);
+
+      await untilShown(tester, find.text('Waiting for Wi-Fi'), 'the run');
+      expect(button, findsNothing);
+      expect(find.textContaining('Sign in'), findsNothing);
+      unawaited(refused.close());
+    });
   });
 
   group('while another backup holds the lock', () {

@@ -317,6 +317,9 @@ enum PhotosBackupMainAction {
   /// The phone's settings, where the person allows what the backup waits for.
   allowInSettings,
 
+  /// Signing in again, which only the person can do.
+  signIn,
+
   /// Nothing: the app carries on by itself, or a press could not end the hold.
   none,
 }
@@ -604,7 +607,7 @@ final class PhotosBackupStatus {
         PhotosBackupHold.accessRequired ||
         PhotosBackupHold.waitingForLocation =>
           PhotosBackupMainAction.allowInSettings,
-        PhotosBackupHold.signInRequired ||
+        PhotosBackupHold.signInRequired => PhotosBackupMainAction.signIn,
         PhotosBackupHold.storageFull ||
         PhotosBackupHold.storageFullAccount ||
         PhotosBackupHold.storageFullHousehold ||
