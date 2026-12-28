@@ -80,7 +80,9 @@ In a wide window, such as an iPad in landscape, the photo opens beside the grid 
 
 ![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
 
-To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. The server finds the place from the photo's coordinates, offline: no coordinate leaves it. Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0, see the [third-party notices](third-party-notices.md)). **Back** returns to the same photo. Opening the panel doesn’t download the original.
+To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). It shows the date and local time at capture, then the place, the camera, and the file name with its dimensions and size. A row with nothing to show is left out. The server finds the place from the photo's coordinates, offline: no coordinate leaves it. Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0, see the [third-party notices](third-party-notices.md)). On a phone the info opens as a sheet over the photo: swipe it down, tap the photo above it, or choose **Close photo info** (✕). On a wider screen it opens as a page, and **Back** returns to the same photo. Opening the panel doesn’t download the original.
+
+![Photo info on a 390 dp wide screen, in a sheet over the lower part of the photo: the date and time, the place, the camera, and the file name with its dimensions and size. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-info.png)
 
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
@@ -204,7 +206,7 @@ When the Photos app can't reach your server, it shows **Offline, showing saved i
 The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory:
 
 ```sh
-for screen in library library-320-short still-viewer still-viewer-320-short still-viewer-wide library-empty library-error; do
+for screen in library library-320-short still-viewer still-viewer-320-short still-viewer-wide still-viewer-info library-empty library-error; do
   PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
   "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
 done
