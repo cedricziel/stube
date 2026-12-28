@@ -42,14 +42,18 @@ void main() {
     tasks: BackgroundTasks(),
   );
 
-  /// The file reads and writes finish on the real clock, one step at a time: give them turns.
+  /// The file reads and writes finish on the real clock, one step at a time: give them turns
+  /// until the switch can be used, however slow the disk is.
   Future<void> realIo(WidgetTester tester) async {
-    for (var i = 0; i < 60; i++) {
+    for (var i = 0; i < 1000; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       await tester.pump();
+      final tile = find.byType(SwitchListTile);
+      if (tester.widget<SwitchListTile>(tile).onChanged != null) return;
     }
+    fail('The switch still waits for an answer.');
   }
 
   Future<void> show(WidgetTester tester, {String phone = 'iPhone'}) async {
