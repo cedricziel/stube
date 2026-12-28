@@ -5927,6 +5927,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-vcard"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "stube-content-lines",
+ "utoipa",
+]
+
+[[package]]
 name = "stube-web"
 version = "0.1.0"
 dependencies = [
