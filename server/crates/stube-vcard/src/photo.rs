@@ -1,5 +1,5 @@
 //! The picture inside a card. One that is only an address is never fetched.
-use crate::Card;
+use crate::{Card, MAX_PHOTO_BYTES};
 use base64::{Engine as _, alphabet, engine::general_purpose};
 use stube_content_lines::Line;
 
@@ -65,6 +65,37 @@ fn inline<'l>(line: &'l Line<'_>) -> Option<&'l str> {
     let (kind, data) = value.split_once(',')?;
     let kind = kind.to_ascii_lowercase();
     (kind.starts_with("data:") && kind.ends_with(";base64")).then_some(data)
+}
+
+/// Why a picture was not taken.
+pub(crate) enum Unusable {
+    TooLarge,
+    /// Not base64, or not a picture that a browser can show.
+    Unknown,
+}
+
+impl Photo {
+    pub(crate) fn read(text: &str) -> Result<Self, Unusable> {
+        // Before any work: base64 takes four characters for three bytes.
+        if text.len() > MAX_PHOTO_BYTES / 3 * 4 + 4 {
+            return Err(Unusable::TooLarge);
+        }
+        let bytes = BASE64.decode(text).map_err(|_| Unusable::Unknown)?;
+        if bytes.len() > MAX_PHOTO_BYTES {
+            return Err(Unusable::TooLarge);
+        }
+        let media_type = media_type(&bytes).ok_or(Unusable::Unknown)?;
+        Ok(Self { bytes, media_type })
+    }
+
+    /// What phones put behind `TYPE=` and the base64 text.
+    pub(crate) fn written(&self) -> (String, String) {
+        let kind = self.media_type.trim_start_matches("image/");
+        (
+            format!("TYPE={}", kind.to_ascii_uppercase()),
+            general_purpose::STANDARD.encode(&self.bytes),
+        )
+    }
 }
 
 impl Card<'_> {

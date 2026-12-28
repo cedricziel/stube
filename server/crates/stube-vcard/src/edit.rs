@@ -4,6 +4,7 @@ use crate::{
     Card, ContactAddress, ContactAddressChange, ContactChange, ContactEntry, ContactEntryChange,
     ContactFields, Fault, MAX_CARD_BYTES, Refused, group, key,
     label::{known, spelled},
+    photo::{Photo, Unusable},
     read::{is_day, split},
 };
 use std::collections::{HashMap, HashSet};
@@ -533,6 +534,37 @@ impl<'c, 'a> Editor<'c, 'a> {
         }
     }
 
+    /// Puts a picture in the place of the one that is there. A card has one.
+    fn photo(&mut self, text: &str) -> Result<(), Refused> {
+        let new = match text {
+            "" => None,
+            text => match Photo::read(text) {
+                Ok(photo) => Some(photo),
+                Err(Unusable::TooLarge) => return Err(Refused::TooLarge),
+                Err(Unusable::Unknown) => {
+                    self.fault("/photo", "Choose a JPEG, PNG, GIF or WebP picture.");
+                    return Ok(());
+                }
+            },
+        };
+        if new.is_some() && new == self.card.photo() {
+            return Ok(());
+        }
+        let places = self.places("PHOTO");
+        for at in places.iter().skip(usize::from(new.is_some())) {
+            self.remove(*at);
+        }
+        if let Some(new) = new {
+            self.single("PHOTO", "kept when empty", |line| {
+                // What the old line said was about the old picture, such as its crop.
+                let (kind, data) = new.written();
+                line.params = vec!["ENCODING=b".into(), kind];
+                line.value = data;
+            });
+        }
+        Ok(())
+    }
+
     /// A single field when it differs from what is there.
     fn changed(
         &mut self,
@@ -793,6 +825,9 @@ fn changed(
     }
     if let Some(addresses) = &change.addresses {
         to.addresses(addresses, &now.addresses);
+    }
+    if let Some(photo) = &change.photo {
+        to.photo(photo)?;
     }
     if !to.faults.is_empty() {
         let mut seen = HashSet::new();

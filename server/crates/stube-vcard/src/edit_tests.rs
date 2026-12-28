@@ -538,6 +538,71 @@ fn pick(dice: &mut Dice, now: &ContactFields) -> (ContactChange, ContactFields) 
     (wanted, then)
 }
 
+const PICTURE: &str = "iVBORw0KGgoAAAANSUhEUg==";
+
+#[test]
+fn photo_change_keeps_every_other_line() {
+    let photo = |text: &str| ContactChange {
+        photo: some(text),
+        ..ContactChange::default()
+    };
+    let without = |text: &str| -> Vec<String> {
+        let card = Card::parse(text).unwrap();
+        let others = card.lines.iter().filter(|line| super::key(line) != "PHOTO");
+        others
+            .map(|line| text[line.range.clone()].to_owned())
+            .collect()
+    };
+    let mut dice = Dice(0x5eed_2027);
+    for round in 0..500 {
+        let mut source = card(&mut dice);
+        for _ in 0..dice.roll(3) {
+            let line = dice.of(&[
+                "PHOTO;VALUE=uri:https://example.test/a.jpg\r\n",
+                "PHOTO;X-ABCROP-RECTANGLE=ABC;ENCODING=b;TYPE=JPEG:/9j/4AAQ\r\n SkZJRg==\r\n",
+            ]);
+            source = source.replacen(
+                "VERSION:3.0",
+                &format!("VERSION:3.0\r\n{}", line.trim_end()),
+                1,
+            );
+        }
+        let set = change(&source, &photo(PICTURE));
+        assert_eq!(without(&set), without(&source), "{round}: {source}\n{set}");
+        let shown = Card::parse(&set).unwrap();
+        assert_eq!(shown.photo().unwrap().media_type, "image/png");
+        assert_eq!(
+            shown
+                .lines
+                .iter()
+                .filter(|line| super::key(line) == "PHOTO")
+                .count(),
+            1
+        );
+        // The same picture again changes nothing.
+        assert_eq!(change(&set, &photo(PICTURE)), set);
+        let gone = change(&set, &photo(""));
+        assert_eq!(without(&gone), without(&source), "{round}");
+        assert!(Card::parse(&gone).unwrap().photo().is_none());
+    }
+    let new = create(
+        "one",
+        &ContactChange {
+            name: some("Ada"),
+            ..photo(PICTURE)
+        },
+    )
+    .unwrap();
+    assert!(new.contains(&format!("PHOTO;ENCODING=b;TYPE=PNG:{PICTURE}\r\n")));
+    for unusable in [
+        "not base64!",
+        "PHN2Zz48L3N2Zz4=",
+        "https://example.test/a.jpg",
+    ] {
+        assert_eq!(faults(PHONE_B, &photo(unusable)), ["/photo"]);
+    }
+}
+
 #[test]
 fn change_keeps_every_other_line() {
     let mut dice = Dice(0x5eed_2026);

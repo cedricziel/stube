@@ -13,6 +13,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use household::{BOOK, CARDS, PHONE_A, Phone, callers, demote, enabled};
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
@@ -408,5 +409,58 @@ async fn approval_names_the_contact() {
         "{question}"
     );
     assert_eq!(phone.card("ada.vcf"), PHONE_A);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_photo_is_refused() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let who = callers(&f);
+    let first = phone.save("ada.vcf", PHONE_A);
+    let picture = |length: usize| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(length, 7);
+        (json!({"photo": STANDARD.encode(&bytes)}), bytes)
+    };
+    let (large, _) = picture(512 * 1024 + 1);
+    let refused = [
+        send(&f, &who.0, "ada.vcf", &first, Some(&large)).body,
+        call(&f, &who.1, "ada.vcf", &first, Some(&large))
+            .tool_problem()
+            .clone(),
+    ];
+    for problem in refused {
+        assert_eq!(problem["type"], "urn:stube:problem:payload-too-large");
+    }
+    let text = json!({"photo": STANDARD.encode("<html>")});
+    let page = send(&f, &who.0, "ada.vcf", &first, Some(&text));
+    assert_eq!(page.body["errors"][0]["pointer"], "/photo");
+    assert_eq!(phone.card("ada.vcf"), PHONE_A);
+
+    let path = format!("{CARDS}/ada.vcf/photo");
+    let (largest, bytes) = picture(512 * 1024);
+    let saved = send(&f, &who.0, "ada.vcf", &first, Some(&largest));
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    assert_eq!(f.rest(&who.0, "GET", &path, None).bytes, bytes);
+    let revision = saved.body["revision"].as_str().unwrap();
+    let (small, bytes) = picture(64);
+    let saved = call(&f, &who.1, "ada.vcf", revision, Some(&small));
+    assert_eq!(f.rest(&who.0, "GET", &path, None).bytes, bytes);
+    let revision = saved.structured()["revision"].as_str().unwrap();
+    let without = send(
+        &f,
+        &who.0,
+        "ada.vcf",
+        revision,
+        Some(&json!({"photo": null})),
+    );
+    assert_eq!(without.body["contact"]["has_photo"], false);
+    assert_eq!(f.rest(&who.0, "GET", &path, None).status, 404);
+
+    let mut new = small;
+    new["first_name"] = json!("Cy");
+    let made = f.rest(&who.0, "POST", CARDS, Some(new));
+    assert_eq!(made.body["has_photo"], true, "{}", made.text);
     f.stop().await;
 }
