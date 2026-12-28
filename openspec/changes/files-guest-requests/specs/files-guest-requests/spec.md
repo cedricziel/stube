@@ -166,7 +166,7 @@ Idempotency keys of submissions SHALL be scoped to the link. A repeat of a
 delivered file with the same bytes SHALL answer 204 without storing or charging
 it again, even when the link is full, and counts towards the 3 at once and 60 a
 minute. Other bytes under the key SHALL answer 422, and a repeat while the first
-is on the way 409. Keys, hashes and file names SHALL NOT be logged or returned.
+is on the way 409 with Retry-After. Keys, hashes and file names SHALL NOT be logged or returned.
 They SHALL be removed with the folder or the household.
 
 #### Scenario: Retry of a full link

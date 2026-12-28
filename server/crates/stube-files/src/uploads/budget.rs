@@ -15,6 +15,10 @@ const MAX_BYTES: i64 = 500 * 1024 * 1024;
 const MAX_PER_MINUTE: i32 = 60;
 const MAX_AT_ONCE: i64 = 3;
 
+/// What a retry of a file still on the way is told to wait, in seconds: a few such
+/// waits outlast the time a silent upload takes to end.
+const RUNNING_WAIT: u16 = 15;
+
 /// How much an upload of unknown length holds at a time.
 const STEP: i64 = 8 * 1024 * 1024;
 
@@ -66,7 +70,10 @@ pub(super) async fn admit(
             .map_err(internal)?;
             match found {
                 Some((_, true)) => {
-                    return Err(Problem::core(CoreProblem::Conflict).not_replayable());
+                    // A first try the client lost is noticed only once it has stalled.
+                    return Err(Problem::core(CoreProblem::Conflict)
+                        .with_header(RETRY_AFTER, RUNNING_WAIT.into())
+                        .not_replayable());
                 }
                 found => found.and_then(|(hash, _)| hash),
             }

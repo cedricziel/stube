@@ -48,7 +48,8 @@ No ModuleCtx or web contract change.
 7. A streamed body cannot be fingerprinted or replayed by the gateway, so Files
    recognises retries itself. m_files.link_uploads holds one row per upload on the
    way (bytes held, lease) and per file delivered under a key (key, content hash).
-   Admission, growth and publication take the link's budget row lock; bytes arrive
+   Admission, growth and publication take the link's budget row lock, always
+   after the folder's row where they need both; bytes arrive
    outside any transaction. A declared length is held at once, an unknown one in
    8 MiB steps. The lease is renewed while the request lives; an expired hold is
    removed at the next admission and can no longer publish. The limit over all
