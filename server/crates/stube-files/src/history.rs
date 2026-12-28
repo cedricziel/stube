@@ -311,6 +311,9 @@ pub(crate) async fn follow_rename(
     };
     let note = ObjectRef::new("files/file", replaced);
     let authz = ctx.authz()?;
+    // Even an empty batch holds the household's authorization lock through
+    // commit, so no grant lands between this comparison and the handover.
+    authz.write(tx, principal, &[], &[]).await?;
     let editors = authz.list_subjects(tx, &note, "edit").await?;
     let arriving = authz
         .list_subjects(tx, &ObjectRef::new("files/file", incoming), "edit")

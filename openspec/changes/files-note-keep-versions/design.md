@@ -98,6 +98,8 @@ default), which would
 drop its versions. So the note's versions and last text go to the incoming file,
 unless somebody may edit it who may not edit the note; then they stay with the
 trashed note. A copy sits in the note's folder and inherits its editors.
+The two audiences are compared under the household's authorization lock, so no
+grant lands between the comparison and the handover.
 
 The incoming file's own earlier saves are numbered after the note's, so numbers
 stay unique and nothing is dropped. Its empty ones are released: many clients

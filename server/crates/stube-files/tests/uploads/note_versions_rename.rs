@@ -137,3 +137,46 @@ async fn a_copy_over_a_note_keeps_its_versions() {
     assert_eq!(world.versions(id).await.len(), 0);
     assert_eq!(world.texts(saved).await, ["two", "one"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_grant_made_during_a_save_by_rename_counts() {
+    let world = World::shared().await;
+    let id = world.twice_saved().await;
+    world
+        .dav_put("/dav/files/spaces/Family/incoming.tmp", b"three")
+        .await;
+    let incoming = world.named("incoming.tmp").await;
+    // Bob's grant is under way when the move starts and lands before it ends.
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(incoming), "editor", account_of(&world.bob))],
+    )
+    .await;
+    let headers = [
+        ("host", "files.test"),
+        (
+            "destination",
+            "http://files.test/dav/files/spaces/Family/plan.md",
+        ),
+        ("overwrite", "T"),
+    ];
+    let moved = send(
+        world.app(&world.alice),
+        Method::from_bytes(b"MOVE").unwrap(),
+        "/dav/files/spaces/Family/incoming.tmp",
+        TOKEN,
+        &headers,
+        None,
+    );
+    let land = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        tx.commit().await.unwrap();
+    };
+    let ((status, _, _), ()) = tokio::join!(moved, land);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(world.named("plan.md").await, incoming);
+    assert_eq!(world.shown(&world.bob, incoming).await, Vec::<i64>::new());
+    assert_eq!(world.versions(id).await.len(), 1);
+}
