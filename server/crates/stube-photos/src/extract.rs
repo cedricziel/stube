@@ -2289,6 +2289,46 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
     }
 
+    #[tokio::test]
+    async fn a_supplement_fills_only_what_the_photo_lacks() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, Some("etag-sidecar"), "image/jpeg", "IMG_1.JPG", 1).await;
+        let file = Uuid::now_v7();
+        pair_sidecar(db, home, asset, file, ("IMG_1.JPG.xmp", 1)).await;
+        let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:stube="https://stube.dev/ns/1.0/"><stube:supplement>True</stube:supplement><exif:DateTimeOriginal>1999-01-01T00:00:00Z</exif:DateTimeOriginal><dc:description><rdf:Alt><rdf:li xml:lang="x-default">From the export</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes: exif_jpeg(),
+                etag: "etag-sidecar".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![(file, xmp.to_vec())],
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await;
+        assert!(matches!(outcome, JobOutcome::Done), "{outcome:?}");
+
+        let mut tx = crate::test_support::begin(db, home).await;
+        let (description, source): (Option<String>, String) = sqlx::query_as(
+            "SELECT description, taken_source FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(description.as_deref(), Some("From the export"));
+        assert_eq!(source, "exif");
+        tx.commit().await.unwrap();
+    }
+
     const LIVE_IDENTIFIER: &str = "6B5A1F3C-2D4E-4A7B-9C8D-0E1F2A3B4C5D";
 
     fn live_photo_jpeg(identifier: &str) -> Vec<u8> {

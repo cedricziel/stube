@@ -54,6 +54,9 @@ pub struct Metadata {
     pub document_id: Option<String>,
     /// `stube:revision`: the asset revision the sidecar was written for.
     pub revision: Option<i64>,
+    /// `stube:supplement`: the sidecar came from an imported library and only fills gaps,
+    /// so whatever the original states itself ranks before it.
+    pub supplement: bool,
 }
 
 impl Metadata {
@@ -141,7 +144,7 @@ pub(crate) mod ns {
     pub(crate) const XMP_MM: &str = "http://ns.adobe.com/xap/1.0/mm/";
     /// The RDF syntax the packet is serialized in.
     pub(crate) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-    /// Stube's own schema, the revision.
+    /// Stube's own schema, the revision and the supplement mark.
     pub(crate) const STUBE: &str = "https://stube.dev/ns/1.0/";
     /// The `xml` namespace attributes such as `xml:lang` come from.
     pub(crate) const XML: &str = "http://www.w3.org/XML/1998/namespace";

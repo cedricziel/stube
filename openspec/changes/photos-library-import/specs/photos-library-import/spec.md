@@ -1,0 +1,138 @@
+# Spec Delta
+
+## Purpose
+
+Lets a person bring a photo library exported from another service into their own private library, with its dates, places, captions and albums.
+
+## ADDED Requirements
+
+### Requirement: Choose an export
+
+Photos on the web SHALL offer a member with a home space **Import an exported library**, for one folder or for one or more ZIP files. The export SHALL be read in the browser, SHALL NOT be changed, and nothing SHALL be sent to any other service. Stube SHALL receive nothing before the person confirms, except content hashes to look up.
+
+#### Scenario: Details in another part
+
+- **WHEN** a picture is in the first ZIP file and its JSON file in the second, and the person picks both
+- **THEN** the picture gets its details
+
+#### Scenario: Denied without a home space
+
+- **WHEN** a guest without a home space, or a visitor with a link, opens Photos
+- **THEN** the import is not offered
+
+### Requirement: The export is untrusted
+
+An entry that is encrypted, is a link, has an unsafe path, or claims to unpack out of proportion SHALL be refused without being read, and unpacking SHALL stop at the size an entry claims. Refused entries SHALL be listed and the others SHALL be imported. File names, places and captions SHALL NOT be logged.
+
+#### Scenario: A path that climbs out
+
+- **WHEN** a ZIP file holds `../../secret.jpg`
+- **THEN** the entry is listed as refused and nothing is created for it
+
+#### Scenario: A ZIP bomb
+
+- **WHEN** an entry of 10 KiB claims to unpack to 10 GiB
+- **THEN** it is refused without unpacking
+
+#### Scenario: Malformed details
+
+- **WHEN** a JSON file is broken or larger than 1 MiB
+- **THEN** its picture is imported without details and listed as needing attention
+
+### Requirement: Pictures find their details
+
+The client SHALL match a picture and its JSON file across cut-off names, counters, edited copies, Live Photo videos and ZIP parts, as in design D3. A picture without a certain match SHALL be imported and listed as needing attention. It SHALL NOT get another picture's details.
+
+#### Scenario: Counter
+
+- **WHEN** a folder holds `IMG_1.JPG`, `IMG_1(1).JPG`, `IMG_1.JPG.json` and `IMG_1.JPG(1).json`
+- **THEN** each picture gets its own details
+
+#### Scenario: Ambiguous
+
+- **WHEN** two pictures fit one cut-off JSON name and its title decides for neither
+- **THEN** both are imported without details and listed
+
+### Requirement: Preview before import
+
+The preview SHALL show the number of photos and videos, the albums, what is already in Stube, identical copies, what is left out and what needs attention, each by name. It SHALL say that trashed items are skipped and archived items are imported, that albums are private and that sharing is not carried over.
+
+#### Scenario: Trash and archive
+
+- **WHEN** one item is marked trashed and one archived
+- **THEN** the preview counts one as left out and one as imported from the archive
+
+### Requirement: Private to the person
+
+Every folder and file SHALL be created on the condition that only the person can see its place. The import SHALL NOT create a share or a link and SHALL NOT add to an album that has one.
+
+#### Scenario: Denied while the home space is shared
+
+- **WHEN** another person can see the home space
+- **THEN** Files answers 403 `urn:stube:problem:forbidden`, nothing is imported, and the person is told why
+
+#### Scenario: An album of that name is shared
+
+- **WHEN** the person already shares an album with the title of an export album
+- **THEN** a new private album is created
+
+#### Scenario: Another member looks
+
+- **WHEN** another member of the household lists photos and albums after the import
+- **THEN** none of the imported photos and albums are there, over REST or MCP
+
+#### Scenario: Denied after a household switch
+
+- **WHEN** the person switches account or household in another tab during the import
+- **THEN** the import stops and creates nothing more
+
+### Requirement: Originals and details
+
+The stored bytes SHALL equal the export's. Capture time, place and caption SHALL be stored in an XMP file beside the picture, created before it, which only fills gaps. An existing XMP file and existing photos SHALL NOT be changed. Both parts of a Live Photo SHALL be imported into one folder.
+
+#### Scenario: The picture has no date
+
+- **WHEN** a picture without metadata is imported with a JSON file from 2009
+- **THEN** it appears in 2009, with its place and caption
+
+#### Scenario: An edit in Stube
+
+- **WHEN** a person edits a caption in Stube and runs the same import again
+- **THEN** the edited caption stays
+
+### Requirement: Stored once, in every album
+
+Identical bytes SHALL be stored once and SHALL be in each album whose folder held them. Photos already in Stube SHALL NOT be sent again and SHALL still join the albums.
+
+#### Scenario: A picture in a year folder and an album
+
+- **WHEN** the same bytes lie in "Photos from 2019" and in "Holiday"
+- **THEN** one file is stored and the album "Holiday" shows it
+
+### Requirement: Resume without duplicates
+
+A stopped import SHALL continue where it stopped. After a reload, picking the same export again SHALL send only what is missing, and SHALL use the albums of the first run. A create whose answer was lost SHALL be repeated with the same `Idempotency-Key`.
+
+#### Scenario: Stopped halfway
+
+- **WHEN** an import of ten pictures stops after four, the page is reloaded and the same export is imported
+- **THEN** six pictures are sent, ten are in the library and the album exists once
+
+#### Scenario: Lost answer
+
+- **WHEN** the connection breaks after a file was created and before the answer arrives
+- **THEN** the repeated request creates no second file
+
+#### Scenario: Storage is full
+
+- **WHEN** the server answers 507 `urn:stube:problem:insufficient-storage`
+- **THEN** the import stops with that reason and can be continued
+
+### Requirement: Receipt
+
+At the end the client SHALL show a receipt that accounts for every entry of the selection exactly once, with a reason for each that was not imported, and SHALL let the person save it.
+
+#### Scenario: Counts add up
+
+- **WHEN** an import ends
+- **THEN** the numbers in the receipt add up to the number of entries in the selection

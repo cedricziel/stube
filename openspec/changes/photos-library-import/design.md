@@ -1,0 +1,95 @@
+# Design
+
+## Context
+
+Photos builds its library from files in Files. It already pairs `IMG_1.JPG.xmp` with `IMG_1.JPG` in the same folder and reads capture time, place and caption from it. Files can refuse a create unless only the owner can see the folder (`private_home_only`). The web client can hash, upload with resume, look up content hashes and fill albums. What is missing is reading the export, and a rule that keeps the export's details behind the picture's own.
+
+The change owns no schema, table or migration and adds no event. Files emits `file.created` and `folder.created` as for any new file. Rollback is reverting the server and web code. Imported files, XMP files and albums stay readable. An older server would let the XMP values win over the picture's own.
+
+## Decisions
+
+### D1: Everything runs in the browser, on existing endpoints
+
+The export is on the person's computer. The browser opens it and sends ordinary files. A server job would need the whole archive uploaded first and a new endpoint, for no benefit to the person.
+
+### D2: Reading the export
+
+A source is a path, a size and a way to read the bytes. Two inputs give sources:
+
+- A folder chosen with the folder picker, by its relative paths.
+- One or more ZIP files, read in place through their directory. Nothing is extracted to disk. Parts are merged by path, so a JSON file in one part finds its picture in another.
+
+The export is untrusted. An entry is refused, listed as needing attention and never read when it is encrypted, a link, has an absolute path or a `.`, `..`, empty or backslash segment or a control character, lies deeper than 32 folders, or claims to unpack to more than 200 times its packed size plus 1 MiB. Unpacking stops at the size the entry claims. A JSON file above 1 MiB is not read. A selection above 500,000 entries is refused. A ZIP that cannot be read is named, and the others go on.
+
+Paths are used only for matching and for the names of the created folder and file. No name, place or caption is logged.
+
+### D3: Which JSON belongs to which picture
+
+A JSON file with `photoTakenTime` describes a picture. A JSON file without it but with a `title`, in a folder that holds pictures, describes the folder. This does not depend on the export's language.
+
+Within one folder, after NFC normalization, the first rule that gives exactly one picture wins:
+
+1. The JSON name without `.json` is the picture's full name.
+2. The same after removing `.supplemental-metadata` or a cut-off part of it, and moving a counter: `IMG_1.JPG(2).json` and `IMG_1.JPG.supplemental-metadata(2).json` belong to `IMG_1(2).JPG`.
+3. Names in exports are cut at about 46 characters. A JSON name of at least 40 characters that begins the picture's name, or the other way round, matches when the counters agree. When several do, the `title` inside must decide, or nothing matches.
+
+A picture left without JSON takes that of its original when its name is the original's plus a known edited suffix, such as `-edited` or `-bearbeitet`. A video takes that of the photo with the same stem, because the two are a Live Photo. Identical bytes in another folder lend their details as well.
+
+A picture still without details is imported and listed as needing attention. A JSON file without a picture is listed too: a part of the export is probably missing.
+
+### D4: What becomes an album
+
+A folder with folder JSON is an album with that title. A folder without one that holds pictures is an album named like the folder, unless the name is a year folder ("Photos from 2019" in any of the known languages, or any name without folder JSON that starts or ends with a year), an archive or trash folder, or the folder only contains the others. A title that matches the year-folder pattern is no album either.
+
+Two folders with one title become two albums, `Title` and `Title (2)`, in path order.
+
+### D5: What is left out
+
+Items whose JSON says `trashed`, and those in a trash folder, are skipped. Archived items are imported like any other. The preview says both. Other files, such as HTML pages, are left out and listed. Pictures and videos of a type Photos does not index are saved to the same folder in Files and need attention.
+
+### D6: Preview
+
+Reading gives the counts and the albums. Every picture is then hashed and looked up, so "already in Stube" is true rather than guessed. This reads the whole export once, shows progress and can be stopped. Identical bytes inside the export count once.
+
+### D7: Details beside the picture
+
+The client writes `<file name>.xmp` with `exif:DateTimeOriginal` (UTC), GPS and `dc:description`, and `stube:supplement` set to `True`. Photos then uses each of the three only when embedded XMP, EXIF and the video container state none. The supplement's time comes before a date guessed from the file name and before the file time. An override by the person stays first. Without the property an XMP file ranks as before, so files from photo editors keep winning.
+
+The XMP file is created before its picture. A picture found in Stube therefore always has its details, and an interruption cannot separate them. An XMP file that already exists is never replaced.
+
+The picture's file time is set to the capture time from the JSON. That covers videos, which own no XMP file in Photos (`photos` design D3). Their place and caption stay in the file beside them, and the preview says so. Changing that rule was rejected here: it would change pairing for every library.
+
+Placing the check in the client, by leaving out what the picture already has, was rejected. It would need a second EXIF, HEIC and RAW parser in the browser.
+
+### D8: Where files go, and privacy
+
+`Imported library` in the home space, with one folder per export folder. Every folder and file is created with `private_home_only`, so Files itself refuses when anyone else can see the place, at the moment of the create. When the home space is shared, nothing is imported and the person is told. When `Imported library` exists but is shared, the next name is used.
+
+A name taken by other bytes gets a short piece of the content hash: `IMG_1 (3fa9c2d1).jpg`. The same bytes at that name count as imported.
+
+Before each item and album the client compares the home space with the one of the preview, as `photos-web-upload` D3 does. A switch of account or household stops the import.
+
+### D9: Albums
+
+Albums are filled once the photos have appeared in Photos. The client looks at the person's own albums. One with the same title that has no share and no link is used, otherwise a new one is created. An existing shared album is never used, because adding to it would show the photos to others. So a second run finds the album of the first, and never makes a share. The preview names albums that will be added to.
+
+### D10: Interruption
+
+Stopping, a lost connection or a full disk ends the run and keeps the rows. **Continue** goes on with what is left, with the same idempotency keys. After a reload the person picks the export again. The preview then shows the finished part as already in Stube, and only the rest is sent. No progress is stored in the browser, because the server knows what it has.
+
+The import lives in module scope, so closing the Photos window does not end it. Leaving the page warns.
+
+### D11: Receipt
+
+Every entry of the selection has exactly one line: imported, already in Stube, identical to another item, saved to Files only, details used, left out, refused or failed, with a reason where there is one. The counts add up to the number of entries. The receipt can be saved as CSV. It is made in the browser and sent nowhere. Cells that a spreadsheet would run as a formula are escaped.
+
+## Portability
+
+Originals keep their bytes. Details are standard XMP files next to them. Both are ordinary files in the home space and leave with any export.
+
+## Risks
+
+- A photo the person deleted or hid in Stube is not found by the lookup, so a second run brings it back.
+- "Already in Stube" includes photos others share into the person's library, as for uploads today.
+- Times in the export are UTC. A picture without its own time shows that time without a local offset.
+- A browser holds one unpacked file at a time per transfer. Very large videos need free disk space in the browser's temporary storage.

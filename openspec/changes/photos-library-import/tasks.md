@@ -1,0 +1,38 @@
+# Tasks
+
+One PR per group, in order. Each test is written first and fails. Web tests are Vitest in `server/crates/stube-photos/web/tests/`.
+
+## 1. Details that only fill gaps (scope `photos`)
+
+Unblocks group 4: an import could otherwise replace a photo's own date.
+
+- [x] 1.1 Read and write `stube:supplement` in `stube-xmp`; prove with `parse::tests::reads_the_supplement_mark`.
+- [x] 1.2 Rank a supplement after the photo's own values; prove with `precedence::tests::a_supplement_only_fills_gaps`, `a_supplement_dates_a_photo_before_its_name_does`, `an_override_beats_a_supplement`.
+- [x] 1.3 Prove the stored result with `extract::tests::a_supplement_fills_only_what_the_photo_lacks`.
+
+## 2. Read an export (scope `photos`)
+
+Unblocks group 3. Reads only; nothing is sent.
+
+- [ ] 2.1 Read folders and ZIP parts within the limits of D2; prove with `tests/browser/library-source.browser.test.ts` (`merges_parts`, `refuses_unsafe_paths`, `refuses_a_bomb`, `stops_at_the_claimed_size`, `names_a_broken_zip`).
+- [ ] 2.2 Match details, find albums and sort out what is left out; prove with `library-export.test.ts`.
+
+## 3. Preview an export (scope `photos`)
+
+Unblocks groups 4 and 5. Asks what Stube has; stores nothing.
+
+- [ ] 3.1 Hash, look up and preview; prove with `library-import.test.ts` (`preview_counts_what_is_known`, `nothing_to_import_is_said`).
+
+## 4. Import (scope `photos`)
+
+- [ ] 4.1 Create private files with their details first; prove with `details_go_before_the_picture`, `shared_home_imports_nothing`, `identical_bytes_are_sent_once`, `a_taken_name_gets_a_piece_of_the_hash`, `an_existing_xmp_stays`, `switched_household_stops`.
+- [ ] 4.2 Fill albums; prove with `copies_join_every_album`, `a_shared_album_is_never_used`, `a_second_run_uses_the_same_album`.
+- [ ] 4.3 Stop, continue and account for everything; prove with `continue_sends_only_the_rest`, `lost_create_keeps_its_key`, `full_storage_stops`, `picking_the_export_again_sends_only_the_rest`, `receipt_adds_up`.
+
+## 5. Import an exported library on the web (scope `photos`)
+
+A person can import their library.
+
+- [ ] 5.1 Add the dialog and its receipt, and its entry; prove with `library-import-dialog.test.ts` and `tests/browser/library-import.browser.test.ts` (ZIP parts from choice to receipt, keyboard, phone width).
+- [ ] 5.2 Write `docs/photos-import-library.md` with a capture of the preview made from synthetic data.
+- [ ] 5.3 Import a synthetic export in a real browser against a disposable server, interrupt it, resume it and compare bytes, dates, places, captions, albums and what a second member sees. Run the focused checks and the `verify` skill.
