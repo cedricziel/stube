@@ -3,7 +3,10 @@ use super::{
     PATH,
     write::{Action, delete_card, patch_card, post_card, put_phone},
 };
-use crate::details::{self, inline};
+use crate::{
+    books,
+    details::{self, inline},
+};
 use axum::routing::{MethodRouter, delete, patch, post, put};
 use http::Method;
 use serde_json::{Value, json};
@@ -42,6 +45,9 @@ fn schemas() -> Result<Vec<(&'static str, RefOr<Schema>)>, ModuleError> {
     create["description"] = json!(
         "A new contact with at least a name, a company, an email address or a number. No entry has an id."
     );
+    create["properties"]["book"] = json!({"type":"string",
+        "description":"The global ID of the address book, from contacts_list_books. It says who sees the contact"});
+    create["required"] = json!(["book"]);
     create["properties"]["phone"] =
         json!({"type":"string","description":"One number without a label, in place of phones"});
     Ok(vec![
@@ -107,6 +113,7 @@ fn of_one(mut change: Value) -> Value {
         json!({"type":"string","description":"The contact's href from contacts_list_cards"});
     change["properties"]["revision"] = json!({"type":"string","format":"uuid",
         "description":"The revision from contacts_get_card. Someone else's newer change is never overwritten"});
+    change["properties"]["book"] = books::argument();
     change["required"] = json!(["card", "revision"]);
     change
 }
@@ -122,7 +129,7 @@ fn answers(status: &str, description: &str, schema: &Value) -> Value {
 pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), ModuleError> {
     let schemas = schemas()?;
     let named = |name: &str| json!({"$ref": format!("#/components/schemas/{name}")});
-    let one = json!([details::name(),
+    let one = json!([details::name(), books::parameter(),
         {"in":"header","required":true,"name":"If-Match","schema":{"type":"string"},
          "description":"The quoted revision that the change is based on"}]);
     let phone = json!({"type":"object","additionalProperties":false,"required":["href","revision","phone"],"properties":{
@@ -136,8 +143,8 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
     let offers = [
         Offer {
             name: "create_card",
-            title: "Create shared contact",
-            description: "Save a new contact that all household members except guests see, with any fields that contacts_get_card shows.",
+            title: "Create a contact",
+            description: "Save a new contact with any fields that contacts_get_card shows. Take the ID of the address book from contacts_list_books, and use the private book unless the person asked to share the contact. Every household member except guests can see and change a contact in the shared book.",
             destructive: false,
             arguments: inline("ContactCreate", &schemas),
             output: item.clone(),
@@ -152,7 +159,7 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
         Offer {
             name: "update_card",
             title: "Change a contact",
-            description: "Change any fields of a contact and keep all others, for every household member. Read it with contacts_get_card first: a list replaces the whole list, and entries stay by their id. A photo replaces the one that is there.",
+            description: "Change any fields of a contact and keep all others, for everyone who sees its address book. Read it with contacts_get_card first: a list replaces the whole list, and entries stay by their id. A photo replaces the one that is there.",
             destructive: true,
             arguments: of_one(inline("ContactChange", &schemas)),
             output: details::card_schema(),
@@ -170,7 +177,7 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
         Offer {
             name: "delete_card",
             title: "Delete a contact",
-            description: "Delete a contact for every household member and on their phones. Ask the person first.",
+            description: "Delete a contact for everyone who sees its address book, and on their phones. Ask the person first.",
             destructive: true,
             arguments: of_one(
                 json!({"type":"object","additionalProperties":false,"properties":{}}),
@@ -186,7 +193,7 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
         Offer {
             name: "update_phone",
             title: "Change first shared phone number",
-            description: "Deprecated: use contacts_update_card, which changes any number. This one changes only the first.",
+            description: "Deprecated: use contacts_update_card, which changes any number. This one changes only the first, in the shared address book.",
             destructive: true,
             arguments: phone.clone(),
             output: item.clone(),
@@ -194,7 +201,7 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
             path: PHONE,
             handler: put(put_phone),
             operation: json!({"operationId":"updateSharedPhone","tags":["contacts"],
-                "description":"Changes only the first number. Use updateContact, which changes any field.",
+                "description":"Changes only the first number, in the shared address book. Use updateContact, which changes any field.",
                 "requestBody":sends(&phone),
                 "responses":answers("200", "The changed contact", item)}),
             deprecated: true,

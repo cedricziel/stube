@@ -1,6 +1,8 @@
 //! Principal, home and address book discovery.
 
-use super::{BOOK, Book, CONTENT_TYPE, IntoResponse, Request, Response, Status, VCARD, resource};
+use super::{
+    BOOK, Books, CONTENT_TYPE, IntoResponse, Place, Request, Response, Status, VCARD, resource,
+};
 use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
     parse_propfind,
@@ -99,7 +101,8 @@ pub(super) fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -
 }
 
 pub(super) async fn find(
-    book: &mut Book,
+    books: &mut Books,
+    place: Place,
     req: &Request,
     body: &[u8],
 ) -> Result<Response, Response> {
@@ -124,8 +127,8 @@ pub(super) async fn find(
         HOME | ME | BOOK => result.push(entry(path, collection(path), &mode)),
         _ => {
             let href = resource(path).ok_or_else(|| Status::NOT_FOUND.into_response())?;
-            let (id, _) = book
-                .get(href)
+            let (id, _) = books
+                .get(place, href)
                 .await
                 .map_err(|p| p.status().into_response())?
                 .ok_or_else(|| Status::NOT_FOUND.into_response())?;
@@ -136,8 +139,8 @@ pub(super) async fn find(
         match path {
             HOME => result.push(entry(BOOK, collection(BOOK), &mode)),
             BOOK => {
-                let cards = book
-                    .listing()
+                let cards = books
+                    .listing(place)
                     .await
                     .map_err(|p| p.status().into_response())?;
                 if cards.len() > usize::try_from(crate::storage::MOST_CARDS).unwrap_or(usize::MAX) {

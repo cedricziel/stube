@@ -1,16 +1,16 @@
 //! A whole contact: reading it over REST and MCP.
-use crate::{Book, Card, api::missing};
+use crate::{Books, Card, Place, api::missing, books};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{FromRequestParts, Path, Query, State},
     response::{IntoResponse, Response},
     routing::get,
 };
-use http::Method;
-use serde::Serialize;
+use http::{Method, request::Parts};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::{
-    CoreProblem, ETag, ModuleCtx, Principal, Problem, RouteSpec,
+    CoreProblem, ETag, FieldError, ModuleCtx, Principal, Problem, RouteSpec,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
     openapi::{
@@ -33,6 +33,8 @@ pub(crate) const PATH: &str = "/cards/{name}";
 struct ContactCard {
     /// Its name in the address book, as in the list.
     href: String,
+    /// The global ID of the address book that it is in.
+    book: String,
     /// Names this revision when changing or deleting the contact.
     #[schema(value_type = String, format = "uuid")]
     revision: Uuid,
@@ -40,6 +42,15 @@ struct ContactCard {
 }
 
 pub(crate) type Named = (&'static str, RefOr<Schema>);
+
+/// These schemas under their names, for requests and answers to share.
+pub(crate) fn components(schemas: Vec<Named>) -> Components {
+    let mut components = Components::new();
+    for (name, schema) in schemas {
+        components.schemas.insert(name.into(), schema);
+    }
+    components
+}
 
 fn schemas() -> Vec<Named> {
     vec![
@@ -77,30 +88,61 @@ pub(crate) fn inline(name: &str, schemas: &[Named]) -> Value {
     schema
 }
 
-async fn read(ctx: &ModuleCtx, p: &Principal, name: &str) -> Result<ContactCard, Problem> {
-    let mut book = Book::open(ctx, p, false).await?;
-    let (revision, source) = book.get(name).await?.ok_or_else(missing)?;
-    book.commit().await?;
+/// Which address book a request is about, in its query.
+#[derive(Debug, Deserialize)]
+pub(crate) struct In {
+    pub(crate) book: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for In {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
+        let query = Query::from_request_parts(parts, state).await;
+        query
+            .map(|Query(named)| named)
+            .map_err(|e| Problem::validation([FieldError::new("/book", e.to_string())]))
+    }
+}
+
+async fn read(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    book: Option<&str>,
+    name: &str,
+) -> Result<ContactCard, Problem> {
+    let mut books = Books::open(ctx, p, false).await?;
+    let place = books.asked(book)?;
+    let (revision, source) = books.get(place, name).await?.ok_or_else(missing)?;
+    books.commit().await?;
     let card = Card::parse(&source).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
     Ok(ContactCard {
         href: name.to_owned(),
+        book: place.global(),
         revision,
         contact: card.fields(),
     })
 }
 
-/// The name that lists show, for a caller who may read it.
-pub(crate) async fn name_of(ctx: &ModuleCtx, p: &Principal, href: &str) -> Option<String> {
-    let mut book = Book::open(ctx, p, false).await.ok()?;
-    let (_, source) = book.get(href).await.ok()??;
+/// The contact's book and the name that lists show, for a caller who may read it.
+pub(crate) async fn name_of(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    book: Option<&str>,
+    href: &str,
+) -> Option<(Place, String)> {
+    let mut books = Books::open(ctx, p, false).await.ok()?;
+    let place = books.asked(book).ok()?;
+    let (_, source) = books.get(place, href).await.ok()??;
     let name = Card::parse(&source)?.summary().name;
-    Some(name).filter(|name| name.contains(char::is_alphanumeric))
+    Some((place, name)).filter(|(_, name)| name.contains(char::is_alphanumeric))
 }
 
 /// The answer to a change, in the same form.
-pub(crate) fn shown(href: &str, revision: Uuid, card: &Card<'_>) -> Value {
+pub(crate) fn shown(place: Place, href: &str, revision: Uuid, card: &Card<'_>) -> Value {
     json!(ContactCard {
         href: href.to_owned(),
+        book: place.global(),
         revision,
         contact: card.fields(),
     })
@@ -110,15 +152,16 @@ async fn show(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
     Path(name): Path<String>,
+    In { book }: In,
 ) -> Result<Response, Problem> {
-    let card = read(&ctx, &p, &name).await?;
+    let card = read(&ctx, &p, book.as_deref(), &name).await?;
     let etag = ETag::new(card.revision.to_string());
     Ok((etag, Json(card)).into_response())
 }
 
 pub(super) async fn call(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Result<Value, Problem> {
     let name = args["card"].as_str().unwrap_or_default();
-    Ok(json!(read(ctx, p, name).await?))
+    Ok(json!(read(ctx, p, args["book"].as_str(), name).await?))
 }
 
 /// Which contact a path is about.
@@ -142,16 +185,14 @@ fn operation() -> Operation {
         .operation_id(Some("getContact"))
         .tag("contacts")
         .parameter(name())
+        .parameter(books::parameter())
         .response("200", shown)
         .build()
 }
 
 pub(super) fn route() -> RouteSpec {
-    let mut components = Components::new();
-    for (name, schema) in schemas() {
-        components.schemas.insert(name.into(), schema);
-    }
-    RouteSpec::new(1, Method::GET, PATH, get(show), operation()).with_components(components)
+    RouteSpec::new(1, Method::GET, PATH, get(show), operation())
+        .with_components(components(schemas()))
 }
 
 pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
@@ -161,7 +202,8 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Read a whole contact: its name, phones, emails and addresses with labels, birthday, company, job title, notes, what else a phone saved, and whether there is a photo.",
     )
     .input_schema(json!({"type":"object","additionalProperties":false,"required":["card"],"properties":{
-        "card":{"type":"string","description":"The contact's href from contacts_list_cards"}}}))
+        "card":{"type":"string","description":"The contact's href from contacts_list_cards"},
+        "book":books::argument()}}))
     .output_schema(card_schema())
     .output_trust(OutputTrust::UserControlled)
     .annotations(ToolAnnotations::new(true, false, true, false))

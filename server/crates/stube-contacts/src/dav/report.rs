@@ -1,7 +1,7 @@
 //! A bounded addressbook-multiget with one book and no remote references.
 
 use super::{
-    Book, IntoResponse, Response, Status,
+    Books, IntoResponse, Place, Response, Status,
     discovery::{CARD, card_props, entry, xml},
     resource,
 };
@@ -70,7 +70,11 @@ fn parse(body: &[u8]) -> Option<Selection> {
     }
 }
 
-pub(super) async fn multiget(book: &mut Book, body: &[u8]) -> Result<Response, Response> {
+pub(super) async fn multiget(
+    books: &mut Books,
+    place: Place,
+    body: &[u8],
+) -> Result<Response, Response> {
     let selection = parse(body).ok_or_else(|| Status::BAD_REQUEST.into_response())?;
     let data = PropName::new(CARD, "address-data");
     let include = selection.names.contains(&data);
@@ -82,8 +86,8 @@ pub(super) async fn multiget(book: &mut Book, body: &[u8]) -> Result<Response, R
     let mut remaining = 16_usize << 20;
     for path in selection.hrefs {
         let href = resource(&path).ok_or_else(|| Status::BAD_REQUEST.into_response())?;
-        if let Some((id, source)) = book
-            .get(href)
+        if let Some((id, source)) = books
+            .get(place, href)
             .await
             .map_err(|p| p.status().into_response())?
         {

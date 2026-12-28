@@ -5,6 +5,8 @@ import { contactsAsset, contactsBuilt, contactsHostPage } from "./contacts-host.
 import { openFilesHost } from "./files-host.ts";
 
 const CARDS = "/api/contacts/v1/cards";
+const shared = "stube:contacts:book:0000";
+const books = { body: { items: [{ id: shared, kind: "shared" }] } };
 const entry = (id: number, value: string, label: string | null) => ({ id, value, label, readable: true });
 const contact = {
   name: "Ada Example", prefix: "", first_name: "Ada", middle_name: "", last_name: "Example", suffix: "",
@@ -13,7 +15,7 @@ const contact = {
   addresses: [{ id: 0, label: "home", po_box: "", extended: "", street: "1 Example Street", city: "Springfield", region: "", postal_code: "62701", country: "USA", readable: true }],
   birthday: "--04-12", company: "Example Works", job_title: null, notes: "Likes tea", has_photo: false, extras: [{ kind: "website", label: null, value: "https://example.test/ada" }], unreadable: [],
 };
-const row = { href: "ada.vcf", revision: "one", name: contact.name, sort_name: contact.name, phone: "+1 202 555 0100", phones: ["+1 202 555 0100", "+1 202 555 0101"], emails: ["ada@example.test"], company: contact.company, has_photo: false };
+const row = { book: shared, href: "ada.vcf", revision: "one", name: contact.name, sort_name: contact.name, phone: "+1 202 555 0100", phones: ["+1 202 555 0100", "+1 202 555 0101"], emails: ["ada@example.test"], company: contact.company, has_photo: false };
 
 test.skipIf(!contactsBuilt)("shows a whole contact inside Hub", async () => {
   let revoked = false;
@@ -21,7 +23,8 @@ test.skipIf(!contactsBuilt)("shows a whole contact inside Hub", async () => {
     const asset = contactsAsset(path);
     if (asset) return asset;
     if (revoked) return { status: 403, body: { title: "Access revoked", status: 403 }, type: "application/problem+json" };
-    if (path === `${CARDS}/ada.vcf`) return { body: { href: "ada.vcf", revision: "one", contact } };
+    if (path.endsWith("/books")) return books;
+    if (path === `${CARDS}/ada.vcf`) return { body: { book: shared, href: "ada.vcf", revision: "one", contact } };
     if (path.startsWith(CARDS)) return { body: { items: [row], next_cursor: null } };
     return undefined;
   }});
@@ -90,11 +93,12 @@ test.skipIf(!contactsBuilt)("shows a whole contact inside Hub", async () => {
 test.skipIf(!contactsBuilt)("corrects an address and chooses a photo inside Hub", async () => {
   const sent: { body: unknown; match: string | undefined; key: string | undefined }[] = [];
   const [address] = contact.addresses;
-  let now = { href: "ada.vcf", revision: "one", contact };
+  let now = { book: shared, href: "ada.vcf", revision: "one", contact };
   let away = true;
   const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path, method, body, headers }) => {
     const asset = contactsAsset(path);
     if (asset) return asset;
+    if (path.endsWith("/books")) return books;
     if (path !== `${CARDS}/ada.vcf`) return path.startsWith(CARDS) ? { body: { items: [row], next_cursor: null } } : undefined;
     if (method !== "PATCH") return { body: now };
     sent.push({ body: JSON.parse(body), match: headers["if-match"], key: headers["idempotency-key"]?.toString() });
@@ -137,7 +141,8 @@ test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async (
   const people = ["Ada Example", "Alma Beispiel", "Ben Muster", "Bo Sample", "Clara Probe", "David Test", "Elif Sample"];
   const items = people.map((name, at) => ({ ...row, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));
   const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path }) => contactsAsset(path)
-    ?? (path === `${CARDS}/0.vcf` ? { body: { href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
+    ?? (path.endsWith("/books") ? books : undefined)
+    ?? (path === `${CARDS}/0.vcf` ? { body: { book: shared, href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
   const browser = await chromium.launch();
   try {
     const { page } = await openFilesHost(browser, backend, { width: 900, height: 620 });

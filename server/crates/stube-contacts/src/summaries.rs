@@ -1,5 +1,5 @@
 //! What a list and a search need of each card, so that neither reads the photos.
-use crate::{Book, Card, storage::database_error};
+use crate::{Books, Card, Place, storage::database_error};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use stube_sdk::{
@@ -112,65 +112,83 @@ fn unreadable() -> Json<Summary> {
 
 /// Reads the cards that were stored before the column existed, a few in each transaction.
 /// What is left after `patience` waits for the next list.
-async fn fill(ctx: &ModuleCtx, principal: &Principal, patience: Duration) -> Result<(), Problem> {
+async fn fill(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    book: Option<&str>,
+    patience: Duration,
+) -> Result<(), Problem> {
     let started = Instant::now();
     loop {
-        let mut book = Book::open(ctx, principal, false).await?;
-        let household = book.tx.household().uuid();
+        let mut books = Books::open(ctx, principal, false).await?;
+        let place = books.asked(book)?;
+        let household = books.tx.household().uuid();
         let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT href,payload FROM cards WHERE household_id=$1 AND summary IS NULL
+            "SELECT href,payload FROM cards
+             WHERE household_id=$1 AND summary IS NULL AND book_id IS NOT DISTINCT FROM $3
              ORDER BY href LIMIT $2 FOR UPDATE",
         )
         .bind(household)
         .bind(BATCH)
-        .fetch_all(book.tx.conn())
+        .bind(place.column())
+        .fetch_all(books.tx.conn())
         .await
         .map_err(database_error)?;
         if rows.is_empty() {
-            return book.commit().await;
+            return books.commit().await;
         }
         for (href, source) in rows {
             let summary = Card::parse(&source).map_or_else(unreadable, |card| of(&card));
-            sqlx::query("UPDATE cards SET summary=$3 WHERE household_id=$1 AND href=$2")
-                .bind(household)
-                .bind(href)
-                .bind(summary)
-                .execute(book.tx.conn())
-                .await
-                .map_err(database_error)?;
+            sqlx::query(
+                "UPDATE cards SET summary=$3
+                 WHERE household_id=$1 AND href=$2 AND book_id IS NOT DISTINCT FROM $4",
+            )
+            .bind(household)
+            .bind(href)
+            .bind(summary)
+            .bind(place.column())
+            .execute(books.tx.conn())
+            .await
+            .map_err(database_error)?;
         }
-        book.commit().await?;
+        books.commit().await?;
         if started.elapsed() >= patience {
             return Ok(());
         }
     }
 }
 
-/// The contacts that `q` finds, by name without the title. Cards that describe a group are not contacts.
+/// The contacts of a book that `q` finds, by name without the title. Cards that describe a
+/// group are not contacts.
 pub(crate) async fn find(
     ctx: &ModuleCtx,
     principal: &Principal,
+    book: Option<&str>,
     q: &str,
-) -> Result<Vec<Row>, Problem> {
-    find_within(ctx, principal, q, PATIENCE).await
+) -> Result<(Place, Vec<Row>), Problem> {
+    find_within(ctx, principal, book, q, PATIENCE).await
 }
 
 pub(crate) async fn find_within(
     ctx: &ModuleCtx,
     principal: &Principal,
+    book: Option<&str>,
     q: &str,
     patience: Duration,
-) -> Result<Vec<Row>, Problem> {
-    fill(ctx, principal, patience).await?;
-    let mut book = Book::open(ctx, principal, false).await?;
+) -> Result<(Place, Vec<Row>), Problem> {
+    fill(ctx, principal, book, patience).await?;
+    let mut books = Books::open(ctx, principal, false).await?;
+    let place = books.asked(book)?;
     let rows: Vec<(String, Uuid, Json<Summary>)> = sqlx::query_as(
-        "SELECT href,etag,summary FROM cards WHERE household_id=$1 AND summary IS NOT NULL",
+        "SELECT href,etag,summary FROM cards
+         WHERE household_id=$1 AND summary IS NOT NULL AND book_id IS NOT DISTINCT FROM $2",
     )
-    .bind(book.tx.household().uuid())
-    .fetch_all(book.tx.conn())
+    .bind(books.tx.household().uuid())
+    .bind(place.column())
+    .fetch_all(books.tx.conn())
     .await
     .map_err(database_error)?;
-    book.commit().await?;
+    books.commit().await?;
     let wanted = Wanted::new(q);
     let mut found: Vec<_> = rows
         .into_iter()
@@ -183,7 +201,7 @@ pub(crate) async fn find_within(
         })
         .collect();
     found.sort_by(|a, b| (&a.order, &a.href).cmp(&(&b.order, &b.href)));
-    Ok(found)
+    Ok((place, found))
 }
 
 #[cfg(test)]

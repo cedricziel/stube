@@ -20,35 +20,52 @@ class ContactsApi {
       );
 
   /// getContact
-  Future<ContactCard> getContact({required String name}) =>
+  Future<ContactCard> getContact({required String name, String? book}) =>
       _client.get<ContactCard>(
         '/api/contacts/v1/cards/${name}',
+        query: {'book': book?.toString()},
         decode: (json) => ContactCard.fromJson(json as Map<String, dynamic>),
       );
 
   /// getContactPhoto
-  Future<void> getContactPhoto({required String name}) =>
-      _client.get<void>('/api/contacts/v1/cards/${name}/photo');
+  Future<void> getContactPhoto({required String name, String? book}) =>
+      _client.get<void>(
+        '/api/contacts/v1/cards/${name}/photo',
+        query: {'book': book?.toString()},
+      );
+
+  /// listContactBooks
+  Future<ContactBooks> listContactBooks() => _client.get<ContactBooks>(
+    '/api/contacts/v1/books',
+    decode: (json) => ContactBooks.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listSharedContacts
-  Future<Object> listSharedContacts({String? cursor, int? limit, String? q}) =>
-      _client.get<Object>(
-        '/api/contacts/v1/cards',
-        query: {
-          'cursor': cursor?.toString(),
-          'limit': limit?.toString(),
-          'q': q?.toString(),
-        },
-        decode: (json) => json as Object,
-      );
+  Future<Object> listSharedContacts({
+    String? cursor,
+    int? limit,
+    String? q,
+    String? book,
+  }) => _client.get<Object>(
+    '/api/contacts/v1/cards',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'q': q?.toString(),
+      'book': book?.toString(),
+    },
+    decode: (json) => json as Object,
+  );
 
   /// updateContact
   Future<ContactCard> updateContact({
     required String name,
+    String? book,
     String? ifMatch,
     required ContactChange body,
   }) => _client.patch<ContactCard>(
     '/api/contacts/v1/cards/${name}',
+    query: {'book': book?.toString()},
     body: body.toJson(),
     ifMatch: ifMatch,
     decode: (json) => ContactCard.fromJson(json as Map<String, dynamic>),

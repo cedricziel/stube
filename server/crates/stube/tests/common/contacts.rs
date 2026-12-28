@@ -11,6 +11,7 @@ use stube_identity::{
 use stube_sdk::{AccountId, db::sqlx};
 
 pub(crate) const CARDS: &str = "/api/contacts/v1/cards";
+pub(crate) const BOOKS: &str = "/api/contacts/v1/books";
 pub(crate) const BOOK: &str = "/dav/contacts/household/";
 pub(crate) const PHONE_A: &str = include_str!("../../../../../docs/contacts/samples/phone-a.vcf");
 pub(crate) const PHONE_B: &str = include_str!("../../../../../docs/contacts/samples/phone-b.vcf");
@@ -28,7 +29,29 @@ pub(crate) fn callers(f: &Fixture) -> (String, String) {
     )
 }
 
+/// The household's book and the person's own, as REST and MCP both name them.
+pub(crate) fn books(f: &Fixture, (rest, agent): &(String, String)) -> [String; 2] {
+    let listed = f.rest(rest, "GET", BOOKS, None);
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let tool = f.mcp_call(agent, "contacts_list_books", &json!({}));
+    assert_eq!(tool.structured(), &listed.body, "{}", tool.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    ["shared", "private"].map(|kind| {
+        let found = items.iter().find(|item| item["kind"] == kind).unwrap();
+        found["id"].as_str().unwrap().to_owned()
+    })
+}
+
+/// Makes the account a guest who never had a private book.
 pub(crate) async fn demote(f: &Fixture, account: AccountId) {
+    let pool = f.admin_pool().await;
+    sqlx::query("DELETE FROM m_contacts.books WHERE account_id=$1")
+        .bind(account)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
     let mut tx = f.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
         .bind(f.home)

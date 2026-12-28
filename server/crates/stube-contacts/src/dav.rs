@@ -1,6 +1,6 @@
 //! Conditional transfers at the native address book endpoint.
 
-use crate::{Book, Card, MAX_CARD_BYTES};
+use crate::{Books, Card, MAX_CARD_BYTES, Place};
 use axum::{
     Extension,
     body::{Body, to_bytes},
@@ -80,24 +80,28 @@ async fn handle(
         return Status::PAYLOAD_TOO_LARGE.into_response();
     };
     let write = matches!(request.method, Method::PUT | Method::DELETE);
-    let mut book = match Book::open(&ctx, &principal, write).await {
-        Ok(book) => book,
+    let mut books = match Books::open(&ctx, &principal, write).await {
+        Ok(books) => books,
+        Err(p) => return p.status().into_response(),
+    };
+    let place = match books.shared() {
+        Ok(place) => place,
         Err(p) => return p.status().into_response(),
     };
     // The conditions of a PUT and its conflicts tell which contacts exist.
     if request.method == Method::PUT
-        && let Err(p) = book.readable()
+        && let Err(p) = books.readable()
     {
         return p.status().into_response();
     }
     let result = match request.method.as_str() {
         "OPTIONS" => Ok(discovery::options()),
-        "REPORT" if request.uri.path() == BOOK => report::multiget(&mut book, &bytes).await,
-        "PROPFIND" => discovery::find(&mut book, &request, &bytes).await,
-        _ => transfer(&mut book, &request, &bytes).await,
+        "REPORT" if request.uri.path() == BOOK => report::multiget(&mut books, place, &bytes).await,
+        "PROPFIND" => discovery::find(&mut books, place, &request, &bytes).await,
+        _ => transfer(&mut books, place, &request, &bytes).await,
     };
     match result {
-        Ok(response) => match book.commit().await {
+        Ok(response) => match books.commit().await {
             Ok(()) => response,
             Err(p) => p.status().into_response(),
         },
@@ -105,7 +109,12 @@ async fn handle(
     }
 }
 
-async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Response, Response> {
+async fn transfer(
+    books: &mut Books,
+    place: Place,
+    req: &Request,
+    body: &[u8],
+) -> Result<Response, Response> {
     let href = resource(req.uri.path()).ok_or_else(|| Status::NOT_FOUND.into_response())?;
     if !matches!(
         req.method,
@@ -113,8 +122,8 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
     ) {
         return Err(Status::METHOD_NOT_ALLOWED.into_response());
     }
-    let current = book
-        .get(href)
+    let current = books
+        .get(place, href)
         .await
         .map_err(|p| p.status().into_response())?;
     if matches!(req.method, Method::GET | Method::HEAD) {
@@ -156,7 +165,8 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
     if req.method == Method::DELETE
         && let Some(id) = expected
     {
-        book.delete(href, id)
+        books
+            .delete(place, href, id)
             .await
             .map_err(|p| p.status().into_response())?;
         return Ok(Status::NO_CONTENT.into_response());
@@ -166,14 +176,17 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
         .and_then(Card::parse)
         .ok_or_else(|| error("<C:valid-address-data/>"))?;
     let (status, result) = match expected {
-        Some(id) => (Status::NO_CONTENT, book.replace(href, id, &card).await),
-        None => (Status::CREATED, book.create(href, &card).await),
+        Some(id) => (
+            Status::NO_CONTENT,
+            books.replace(place, href, id, &card).await,
+        ),
+        None => (Status::CREATED, books.create(place, href, &card).await),
     };
     let id = match result {
         Ok(id) => id,
         Err(p) if p.status() == Status::CONFLICT => {
-            let existing = book
-                .href_for_uid(card.uid())
+            let existing = books
+                .href_for_uid(place, card.uid())
                 .await
                 .map_err(|p| p.status().into_response())?;
             let target = existing

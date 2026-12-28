@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  shared,
   ada,
   entry,
   Fake,
@@ -108,6 +109,7 @@ test("makes a contact from any name, number or email", async () => {
   await press("Save");
   await view.findByRole("heading", { name: "Cy" });
   expect(fake.sent("POST")[0]?.body).toEqual({
+    book: shared,
     first_name: "Cy",
     phones: [{ value: "5", label: "mobile" }],
   });

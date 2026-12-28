@@ -1,4 +1,4 @@
-use super::{Book, Card, Contacts};
+use super::{Books, Card, Contacts};
 use std::sync::Arc;
 use stube_db::{
     ModuleTxSource,
@@ -30,13 +30,19 @@ async fn setup() -> (TestDb, ModuleCtx) {
     )
     .await
     .unwrap();
+    let ctx = context(&db);
+    (db, ctx)
+}
+
+fn context(db: &TestDb) -> ModuleCtx {
     let schema = stube_authz::schema::compile(
         stube_authz::builtins::builtins()
             .iter()
-            .map(|def| ("core", def)),
+            .map(|def| ("core", def))
+            .chain([("contacts", &crate::COLLECTIONS.authz_type())]),
     )
     .unwrap();
-    let ctx = ModuleCtxBuilder::new(
+    ModuleCtxBuilder::new(
         &Contacts::default().manifest(),
         ().into(),
         ModuleMetrics::new("contacts", Arc::new(SharedMetrics::default())),
@@ -47,14 +53,16 @@ async fn setup() -> (TestDb, ModuleCtx) {
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Authz>(
         Capability::Authz,
-        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+            "contacts",
+        )),
     )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
     .build()
-    .unwrap();
-    (db, ctx)
+    .unwrap()
 }
 
 fn user(household: HouseholdId, role: Role) -> Principal {
@@ -73,7 +81,7 @@ async fn guest_cannot_open_book() {
         .await
         .unwrap()
         .id;
-    let denied = Book::open(&ctx, &user(h, Role::Guest), true)
+    let denied = Books::open(&ctx, &user(h, Role::Guest), true)
         .await
         .unwrap_err();
     assert_eq!(denied.status().as_u16(), 403);
@@ -85,12 +93,21 @@ async fn household_card_isolation() {
     let homes = Households::new(db.db().clone());
     for name in ["North", "South"] {
         let h = homes.create(name).await.unwrap().id;
-        let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+        let mut book = Books::open(&ctx, &user(h, Role::Member), true)
             .await
             .unwrap();
-        assert!(book.get("shop.vcf").await.unwrap().is_none());
+        assert!(
+            book.get(book.shared().unwrap(), "shop.vcf")
+                .await
+                .unwrap()
+                .is_none()
+        );
         let tag = book
-            .create("shop.vcf", &Card::parse(CARD).unwrap())
+            .create(
+                book.shared().unwrap(),
+                "shop.vcf",
+                &Card::parse(CARD).unwrap(),
+            )
             .await
             .unwrap();
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM cards")
@@ -98,7 +115,11 @@ async fn household_card_isolation() {
             .await
             .unwrap();
         assert_eq!(count, 1);
-        let card = book.get("shop.vcf").await.unwrap().unwrap();
+        let card = book
+            .get(book.shared().unwrap(), "shop.vcf")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(card, (tag, CARD.to_owned()));
         book.commit().await.unwrap();
     }
@@ -112,13 +133,16 @@ async fn stale_phone_cannot_overwrite() {
         .await
         .unwrap()
         .id;
-    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+    let mut book = Books::open(&ctx, &user(h, Role::Member), true)
         .await
         .unwrap();
     let card = Card::parse(CARD).unwrap();
-    let old = book.create("shop.vcf", &card).await.unwrap();
+    let old = book
+        .create(book.shared().unwrap(), "shop.vcf", &card)
+        .await
+        .unwrap();
     assert_eq!(
-        book.create("shop.vcf", &card)
+        book.create(book.shared().unwrap(), "shop.vcf", &card)
             .await
             .unwrap_err()
             .status()
@@ -126,7 +150,7 @@ async fn stale_phone_cannot_overwrite() {
         412
     );
     assert_eq!(
-        book.create("other.vcf", &card)
+        book.create(book.shared().unwrap(), "other.vcf", &card)
             .await
             .unwrap_err()
             .status()
@@ -135,26 +159,36 @@ async fn stale_phone_cannot_overwrite() {
     );
     let other = CARD.replace("UID:shop", "UID:other");
     assert_eq!(
-        book.replace("shop.vcf", old, &Card::parse(&other).unwrap())
-            .await
-            .unwrap_err()
-            .status()
-            .as_u16(),
+        book.replace(
+            book.shared().unwrap(),
+            "shop.vcf",
+            old,
+            &Card::parse(&other).unwrap()
+        )
+        .await
+        .unwrap_err()
+        .status()
+        .as_u16(),
         409
     );
     let updated = CARD.replace("0100", "0101");
     let new = book
-        .replace("shop.vcf", old, &Card::parse(&updated).unwrap())
+        .replace(
+            book.shared().unwrap(),
+            "shop.vcf",
+            old,
+            &Card::parse(&updated).unwrap(),
+        )
         .await
         .unwrap();
     book.commit().await.unwrap();
 
-    let mut second = Book::open(&ctx, &user(h, Role::Member), true)
+    let mut second = Books::open(&ctx, &user(h, Role::Member), true)
         .await
         .unwrap();
     assert_eq!(
         second
-            .replace("shop.vcf", old, &card)
+            .replace(second.shared().unwrap(), "shop.vcf", old, &card)
             .await
             .unwrap_err()
             .status()
@@ -163,18 +197,27 @@ async fn stale_phone_cannot_overwrite() {
     );
     assert_eq!(
         second
-            .delete("shop.vcf", old)
+            .delete(second.shared().unwrap(), "shop.vcf", old)
             .await
             .unwrap_err()
             .status()
             .as_u16(),
         412
     );
-    assert_eq!(second.get("shop.vcf").await.unwrap(), Some((new, updated)));
-    second.delete("shop.vcf", new).await.unwrap();
     assert_eq!(
         second
-            .delete("shop.vcf", new)
+            .get(second.shared().unwrap(), "shop.vcf")
+            .await
+            .unwrap(),
+        Some((new, updated))
+    );
+    second
+        .delete(second.shared().unwrap(), "shop.vcf", new)
+        .await
+        .unwrap();
+    assert_eq!(
+        second
+            .delete(second.shared().unwrap(), "shop.vcf", new)
             .await
             .unwrap_err()
             .status()
@@ -377,20 +420,27 @@ async fn capacity_preserves_export() {
         .await
         .unwrap()
         .id;
-    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+    let mut book = Books::open(&ctx, &user(h, Role::Member), true)
         .await
         .unwrap();
     sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(1,10000) AS i")
         .bind(h.uuid()).bind(CARD).execute(book.tx.conn()).await.unwrap();
     assert_eq!(
-        book.create("shop.vcf", &Card::parse(CARD).unwrap())
-            .await
-            .unwrap_err()
-            .status()
-            .as_u16(),
+        book.create(
+            book.shared().unwrap(),
+            "shop.vcf",
+            &Card::parse(CARD).unwrap()
+        )
+        .await
+        .unwrap_err()
+        .status()
+        .as_u16(),
         507
     );
-    assert_eq!(book.listing().await.unwrap().len(), 10_000);
+    assert_eq!(
+        book.listing(book.shared().unwrap()).await.unwrap().len(),
+        10_000
+    );
 }
 const MULTIGET: &str = r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">
 <D:prop><D:getetag/><C:address-data/></D:prop>
@@ -480,7 +530,7 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
         .await
         .unwrap()
         .id;
-    let mut book = Book::open(&ctx, &user(h, Role::Member), true)
+    let mut book = Books::open(&ctx, &user(h, Role::Member), true)
         .await
         .unwrap();
     sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), replace($2, 'UID:shop', 'UID:' || i) FROM generate_series(100,199) AS i")
@@ -564,9 +614,9 @@ async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
         ("B", vec![("other.vcf", CARD)]),
     ] {
         let member = user(homes.create(name).await.unwrap().id, Role::Member);
-        let mut book = Book::open(&ctx, &member, true).await.unwrap();
+        let mut book = Books::open(&ctx, &member, true).await.unwrap();
         for (href, card) in cards {
-            book.create(href, &Card::parse(card).unwrap())
+            book.create(book.shared().unwrap(), href, &Card::parse(card).unwrap())
                 .await
                 .unwrap();
         }
@@ -596,15 +646,19 @@ async fn household_export_keeps_its_own_cards_and_an_account_export_none() {
 }
 
 async fn put(ctx: &ModuleCtx, h: HouseholdId, href: &str, source: &str) {
-    let mut book = Book::open(ctx, &user(h, Role::Member), true).await.unwrap();
-    book.create(href, &Card::parse(source).unwrap())
+    let mut book = Books::open(ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
+    book.create(book.shared().unwrap(), href, &Card::parse(source).unwrap())
         .await
         .unwrap();
     book.commit().await.unwrap();
 }
 
 async fn sql(ctx: &ModuleCtx, h: HouseholdId, statement: &'static str) {
-    let mut book = Book::open(ctx, &user(h, Role::Member), true).await.unwrap();
+    let mut book = Books::open(ctx, &user(h, Role::Member), true)
+        .await
+        .unwrap();
     sqlx::query(statement)
         .execute(book.tx.conn())
         .await
@@ -613,12 +667,9 @@ async fn sql(ctx: &ModuleCtx, h: HouseholdId, statement: &'static str) {
 }
 
 async fn names(ctx: &ModuleCtx, h: HouseholdId, q: &str) -> Vec<String> {
-    let found = super::summaries::find(ctx, &user(h, Role::Member), q).await;
-    found
-        .unwrap()
-        .into_iter()
-        .map(|row| row.summary.name)
-        .collect()
+    let found = super::summaries::find(ctx, &user(h, Role::Member), None, q).await;
+    let (_, found) = found.unwrap();
+    found.into_iter().map(|row| row.summary.name).collect()
 }
 
 #[tokio::test]
@@ -651,8 +702,8 @@ async fn a_slow_book_shows_what_is_read_so_far() {
     let member = user(h, Role::Member);
     for shown in [15, 20] {
         let none = std::time::Duration::ZERO;
-        let found = super::summaries::find_within(&ctx, &member, "", none).await;
-        assert_eq!(found.unwrap().len(), shown);
+        let found = super::summaries::find_within(&ctx, &member, None, "", none).await;
+        assert_eq!(found.unwrap().1.len(), shown);
     }
 }
 
@@ -705,4 +756,42 @@ async fn searches_ten_thousand_contacts() {
     let started = std::time::Instant::now();
     assert_eq!(names(&ctx, h, "contact 999").await.len(), 19);
     assert!(started.elapsed().as_secs() < 10);
+}
+
+#[tokio::test]
+async fn existing_cards_stay_shared_with_their_etags() {
+    let db = TestDb::new().await.unwrap();
+    let all = Contacts::default().migrations();
+    let sources = |contacts| {
+        [
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+            MigrationSource::module("contacts", contacts),
+        ]
+    };
+    migrate(db.db(), &sources(&all[..3])).await.unwrap();
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    let ctx = context(&db);
+    let member = user(h, Role::Member);
+    let scope = TxScope::from_principal(&member).unwrap();
+    let etag = uuid::Uuid::now_v7();
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query("INSERT INTO cards VALUES ($1,'shop.vcf','shop',$2,$3)")
+        .bind(h.uuid())
+        .bind(etag)
+        .bind(CARD)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    migrate(db.db(), &sources(all)).await.unwrap();
+    let mut books = Books::open(&ctx, &member, true).await.unwrap();
+    let shared = books.shared().unwrap();
+    let found = books.get(shared, "shop.vcf").await.unwrap();
+    assert_eq!(found, Some((etag, CARD.to_owned())));
+    let listed = books.listing(shared).await.unwrap();
+    assert_eq!(listed, [("shop.vcf".to_owned(), etag)]);
 }

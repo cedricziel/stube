@@ -16,6 +16,7 @@
     read,
     request,
     signedOut,
+    type Book,
     type Card,
   } from "./api.ts";
   import Avatar from "./Avatar.svelte";
@@ -43,6 +44,7 @@
   let {
     ctx,
     card: first,
+    places,
     route,
     lost,
     done,
@@ -50,6 +52,8 @@
     ctx: ModuleContext;
     /** The contact to change. Without it the form makes a new one. */
     card: Card | undefined;
+    /** The address books of this person. */
+    places: Book[];
     /** The form's own route, so that Back leads to what is behind it. */
     route: string;
     /** The page behind the form found out that the sign-in ended. */
@@ -245,7 +249,12 @@
         "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
         ...(card ? { "If-Match": JSON.stringify(card.revision) } : {}),
       },
-      body: JSON.stringify(changesOf(before, draft)),
+      body: JSON.stringify({
+        ...(card
+          ? {}
+          : { book: places.find(({ kind }) => kind === "shared")?.id }),
+        ...changesOf(before, draft),
+      }),
     },
     started: Date.now(),
   });

@@ -30,7 +30,7 @@ impl Exporter for Contacts {
             let household = tx.household().uuid();
             let mut file = out.file("contacts/household.vcf").await?;
             let mut cards = sqlx::query_scalar::<_, String>(
-                "SELECT payload FROM cards WHERE household_id=$1 ORDER BY href",
+                "SELECT payload FROM cards WHERE household_id=$1 AND book_id IS NULL ORDER BY href",
             )
             .bind(household)
             .fetch(tx.conn());
