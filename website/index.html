@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stube: a home cloud your family can use together</title>
+    <meta
+      name="description"
+      content="Stube keeps your household’s files, photos, calendar and contacts on a server you run. See whether it fits your family today."
+    />
+    <meta property="og:title" content="Stube: a home cloud your family can use together" />
+    <meta
+      property="og:description"
+      content="Files, photos, calendar and contacts for your household, on a server you run."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="images/stube.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="tokens/fonts.css" />
+    <link rel="stylesheet" href="tokens/tokens.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="bar wrap">
+      <a class="brand" href="./"><img src="images/stube.svg" alt="" width="36" height="36" />Stube</a>
+      <nav aria-label="Main">
+        <a href="#fit">Is it for us?</a>
+        <a href="#today">What works today</a>
+        <a href="#run">Running it</a>
+        <a href="https://github.com/cedricziel/stube">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero wrap">
+        <div>
+          <h1>A home cloud your family can use together</h1>
+          <p class="lead">
+            Stube keeps your household’s files, photos, calendar and contacts on a server you run.
+            Everyone signs in with their own account and decides which files and albums to share.
+          </p>
+          <p class="actions">
+            <a class="button" href="#fit">See if it fits your family</a>
+            <a href="#run">I’d be the one running it</a>
+          </p>
+          <p class="status">
+            <strong>Early preview.</strong> Stube is in active development. Try it with copies, and
+            keep your originals where they are.
+          </p>
+        </div>
+        <figure>
+          <img
+            src="images/calendar.png"
+            width="1180"
+            height="860"
+            alt="Stube’s calendar for March 2027 with bin collections, a piano lesson, football practice and a birthday, and the chosen day’s events beside it"
+          />
+          <figcaption>The household calendar on the web, with sample events.</figcaption>
+        </figure>
+      </section>
+
+      <section class="wrap" aria-labelledby="apps-title">
+        <h2 id="apps-title">The things a household keeps track of</h2>
+        <dl class="apps">
+          <div>
+            <dt>Files</dt>
+            <dd>
+              Each person has a private home folder. Share a folder with someone to read or to edit,
+              and take that access back later. Deleted files wait in the trash for 30 days by default.
+            </dd>
+          </div>
+          <div>
+            <dt>Photos</dt>
+            <dd>
+              Browse your library by date, build albums and share the ones you choose with people in
+              your household.
+            </dd>
+          </div>
+          <div>
+            <dt>Calendar</dt>
+            <dd>
+              One calendar for the household: school dates, bin days and who picks up whom. Repeating
+              events work, and calendar apps that support CalDAV can connect.
+            </dd>
+          </div>
+          <div>
+            <dt>Contacts</dt>
+            <dd>
+              Keep the doctor, the school and the neighbours in one address book, so a changed number
+              only needs changing once.
+            </dd>
+          </div>
+          <div>
+            <dt>Tasks</dt>
+            <dd>
+              Shopping lists and weekly chores. Finish a chore and it comes back next week with the
+              same person’s name on it.
+            </dd>
+          </div>
+          <div>
+            <dt>Music</dt>
+            <dd>Browse and play the music collection you already own.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="band" id="fit" aria-labelledby="fit-title">
+        <div class="wrap">
+          <h2 id="fit-title">Is Stube right for your family?</h2>
+          <div class="fit">
+            <div>
+              <h3>It may fit if</h3>
+              <ul>
+                <li>You want your family’s files and photos on hardware you control.</li>
+                <li>Someone at home is happy to run a small server, update it and check its backups.</li>
+                <li>You’d like separate accounts, so sharing a folder doesn’t mean sharing everything.</li>
+                <li>You’re willing to try it alongside what you use now.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Wait for now if</h3>
+              <ul>
+                <li>Nobody at home wants to look after a server.</li>
+                <li>You need apps you can install from an app store today.</li>
+                <li>You need calendar entries or contacts that other members can’t see.</li>
+                <li>It would hold the only copy of something you can’t lose.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap split" aria-labelledby="share-title">
+        <div>
+          <h2 id="share-title">Private and shared, side by side</h2>
+          <p>
+            Files in your home folder are yours until you share them. Other members can’t open them,
+            and you can end sharing at any time. Copies someone has already downloaded stay with them.
+          </p>
+          <p>
+            Calendar, contacts and tasks work differently today. Everyone in the household except
+            guests can see and change them. Private calendars and address books are planned.
+          </p>
+          <p>
+            Whoever runs the server controls the machine and its backups, so choose someone the whole
+            family trusts.
+          </p>
+        </div>
+        <figure>
+          <img
+            src="images/contacts.png"
+            width="900"
+            height="620"
+            loading="lazy"
+            alt="Stube’s contacts: a searchable list of names beside one person’s phone numbers, email and address"
+          />
+          <figcaption>Household contacts on the web, with made-up people.</figcaption>
+        </figure>
+      </section>
+
+      <section class="wrap" id="today" aria-labelledby="today-title">
+        <h2 id="today-title">What works today</h2>
+        <div class="table">
+          <table>
+            <tbody>
+              <tr>
+                <th scope="row">Web browser</th>
+                <td>
+                  <strong>Ready to try.</strong> All six apps, plus settings and household
+                  administration. Calendar stays off until an administrator turns it on.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">iPhone, iPad and Mac</th>
+                <td>
+                  <strong>In testing.</strong> The apps aren’t in the App Store. Automatic photo backup
+                  from a locked iPhone still needs checking on real devices.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Android</th>
+                <td>
+                  <strong>Not verified.</strong> The code supports Android, but nobody has checked photo
+                  backup on a physical phone.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Phone calendar and contacts</th>
+                <td>
+                  <strong>Ready to try.</strong> Connect through CalDAV and CardDAV. We haven’t yet
+                  confirmed specific phone models. Android needs a separate sync app.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Backup and restore</th>
+                <td>
+                  <strong>Ready to try.</strong> Scheduled backups to another drive, and a restore onto a
+                  clean server. Rehearse a restore before you rely on it.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The <a href="https://github.com/cedricziel/stube/blob/main/docs/roadmap.md">roadmap</a> lists
+          what comes next and what still needs proof.
+        </p>
+      </section>
+
+      <section class="band" id="run" aria-labelledby="run-title">
+        <div class="wrap">
+          <h2 id="run-title">For the person who’d run it</h2>
+          <p class="lead">
+            Stube runs with Docker Compose on Linux, on Intel/AMD or ARM. There’s no stable release yet:
+            the default image follows development.
+          </p>
+          <h3>What you’ll need</h3>
+          <ul>
+            <li>A Linux machine that stays on, with Docker Compose.</li>
+            <li>An HTTPS address your family’s devices can reach.</li>
+            <li>A second drive for backups, and a safe place for the encryption key.</li>
+            <li>Some time for updates, and for a practice restore.</li>
+          </ul>
+          <p class="actions">
+            <a
+              class="button"
+              href="https://github.com/cedricziel/stube/blob/main/docs/operations/backup.md#prepare-a-separate-copy"
+              >Set up Stube with backups</a
+            >
+            <a href="https://github.com/cedricziel/stube">Read the source</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="wrap questions" aria-labelledby="questions-title">
+        <h2 id="questions-title">Questions families ask</h2>
+        <h3>What does it cost?</h3>
+        <p>
+          The software is free and open source under the AGPL-3.0 licence. You pay for the server,
+          its drives and its electricity.
+        </p>
+        <h3>Does it work away from home?</h3>
+        <p>
+          Yes, if the server has an HTTPS address you can reach from outside. Stube doesn’t set up that
+          connection for you.
+        </p>
+        <h3>Can we leave again?</h3>
+        <p>
+          Yes. Each person can export folders, phone photos included, as ordinary files. In a supported
+          desktop browser, Stube checks every exported file against the original.
+        </p>
+        <h3>Do we have to use AI?</h3>
+        <p>
+          No. You can connect an assistant if you want one, and you approve what it may access. Everything
+          on this page works without it.
+        </p>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <p>Stube is open source under AGPL-3.0.</p>
+      <p>
+        <a href="https://github.com/cedricziel/stube/issues">Report a problem</a>
+      </p>
+    </footer>
+  </body>
+</html>
