@@ -250,6 +250,14 @@ An administrator can let a locked-out person back in without a terminal on the s
 - [x] 38.2 `GET /api/v1/admin/accounts` with a waiting link's expiry, and the audit entry naming the admin; prove with `tests/api_recovery_links.rs::an_admin_sees_waiting_links_and_owners_see_who_made_them`
 - [x] 38.3 Admin → Sign-in makes, shows once and revokes a link, naming the person, also for an instance admin without a household role; prove with `web/system/test/admin/recovery-links.test.ts`. A stale admin sign-in is renewed as administrator; prove with `web/shell/test/api.test.ts::stale_admin_sign_in_asks_for_admin`
 
+## 39. Retry after a lost refresh reply
+
+- [x] 39.1 Migration `0018_refresh_retry` and the retry in the `refresh_token` grant; prove with `tests/refresh_retry.rs` (`a_lost_reply_can_be_retried`, `a_retry_after_60_seconds_revokes`, `the_window_does_not_restart`, `a_used_successor_ends_the_retry`, `the_discarded_successor_revokes`, `the_fourth_retry_revokes`, `parallel_retries_leave_one_live_token`, `a_retry_racing_the_successor_ends_the_family`, `a_retry_racing_a_revocation_leaves_nothing`, `another_client_cannot_retry`, `a_revoked_family_or_lost_membership_wins`, `a_token_spent_by_an_exchange_is_not_retried`, `a_retry_does_not_extend_the_family`)
+- [x] 39.2 A retry ends the family's earlier access tokens and the web sessions and handoff codes begun since the rotation; prove with `tests/refresh_retry.rs::access_from_the_discarded_reply_stops`, `access_from_replies_of_the_same_second_stops`, `retries_cannot_push_token_times_far_ahead` and `web_sessions_from_the_discarded_reply_stop`, and with `stube-web`'s `tests/handoff.rs::a_discarded_reply_of_the_same_second_hands_off_nothing` and `a_code_made_while_the_retry_waits_is_refused`
+- [x] 39.3 The apps cancel a timed-out refresh, retry in time and store the new token before using it; prove with `stube_core`'s `test/token_manager_test.dart::a_refresh_that_timed_out_is_cancelled_and_asked_again` and `test/refresh_retry_live_test.dart` against a real server that loses the reply, and `clients/apps/photos/test/app_root_binding_retry_test.dart`
+- [x] 39.4 A sign-out cannot deadlock with a retry, a clock set back never lengthens an access token, and a retry decides after it waited; prove with `tests/sign_out.rs::a_sign_out_waits_for_a_refresh_retry` and `tests/refresh_retry.rs` (`a_clock_set_back_a_little_only_delays_a_refresh`, `a_clock_set_back_a_little_only_delays_a_retry`, `a_clock_set_back_far_needs_a_new_sign_in`, `a_retry_that_waits_past_60_seconds_revokes`)
+- [x] 39.5 The retry reaches MCP clients through the assembled server; prove with `stube`'s `tests/mcp_oauth.rs::discovered_public_client_with_offline_access_refreshes_and_lists_tools`
+
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings

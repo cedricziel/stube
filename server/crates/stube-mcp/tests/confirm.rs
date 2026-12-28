@@ -765,6 +765,27 @@ async fn message_names_the_target_first_whatever_the_arguments_say() {
     }
 }
 
+/// The module's word can hold what a name alone cannot, such as the day, so the ID that the
+/// call names stands beside it and not as another object.
+#[tokio::test]
+async fn message_shows_the_own_id_beside_the_name() {
+    let harness = Harness::new().await;
+    let place = format!("Only 9 March 2027: {}", "x".repeat(200));
+    let result = harness
+        .send(Call {
+            args: json!({"id": ITEM, "place": place, "a": ITEM, "b": OTHER_ITEM}),
+            ..harness.delete()
+        })
+        .await;
+    let message = result["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    let (first, others) = message.split_once('\n').unwrap();
+    let shown = format!("Only 9 March 2027: {}…", "x".repeat(101));
+    assert_eq!(first, format!("Delete item: \"{shown}\" ({ITEM})"));
+    assert_eq!(others, format!("Also named: item {OTHER_ITEM}"));
+}
+
 /// An app that may not read the module, an object the person cannot see and a failed
 /// lookup all leave the ID, and the question is still asked.
 #[tokio::test]

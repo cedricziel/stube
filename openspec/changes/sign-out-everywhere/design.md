@@ -76,7 +76,7 @@ The Photos app has no household switch, so its backup is not reached by this. Wh
 
 ## Data, events and portability
 
-- **Schema:** `core`. Migration `memberships_signed_out_at` adds a nullable `timestamptz` to `core.memberships`; no row is rewritten. An older server ignores the column, so rolling back needs no step, but it then accepts older sign-ins again.
+- **Schema:** `core`. Migration `memberships_signed_out_at` adds a nullable `timestamptz` to `core.memberships`; no row is rewritten. An older server refuses to start on a database with a migration it does not know, so rolling back means restoring the backup taken before the upgrade; the sign-outs made since are lost with it. (The comment in the migration file says that no step is needed. That is wrong, but an applied migration is checksummed and cannot be edited.)
 - **Events:** none emitted or consumed.
 - **Portability:** no user data changes and nothing is written to disk.
 - **SDK:** `Module` and `ModuleCtx` do not change.

@@ -226,7 +226,7 @@ The shell document SHALL be served with a Content Security Policy that allows sc
 
 ### Requirement: The mobile app hands its session to a webview
 
-`POST /bff/handoff` SHALL accept only a bearer token of client `stube-app` with `core:read` and return a single-use code valid for at most 60 s, stored hashed and bound to the account, household and the token's `sid`. `GET /bff/handoff` SHALL redeem it once into a new linked `stube-web` family, set the session cookie and redirect only to a validated same-origin path.
+`POST /bff/handoff` SHALL accept only a bearer token of client `stube-app` with `core:read` and return a single-use code valid for at most 60 s, stored hashed and bound to the account, household, the token's `sid` and when that token was answered. `GET /bff/handoff` SHALL redeem it once into a new linked `stube-web` family, set the session cookie and redirect only to a validated same-origin path.
 
 #### Scenario: Webview signs in
 
@@ -246,6 +246,11 @@ The shell document SHALL be served with a Content Security Policy that allows sc
 #### Scenario: Code used twice
 
 - **WHEN** the same code is loaded a second time
+- **THEN** an expired-link page is shown and no cookie is set
+
+#### Scenario: Token discarded by a refresh retry
+
+- **WHEN** the app's refresh was retried after a lost reply and a code asked for with an access token from before the retry is loaded
 - **THEN** an expired-link page is shown and no cookie is set
 
 #### Scenario: Retried code request

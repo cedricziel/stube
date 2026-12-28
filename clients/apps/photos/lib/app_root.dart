@@ -248,13 +248,12 @@ bool isCurrentSignOutSession(
 /// How long to wait before asking again for the token that gives a cold start its household, after
 /// a refresh that gave none; null when asking again would not help or would do harm.
 ///
-/// No answer at all (offline) is cheap to ask again, every [every]. An answer that is not a token
-/// (an error, 401, 403, 5xx) and a request that timed out wait twice as long each time, up to
-/// [longest]: a server that is failing is not helped by being asked every few seconds. (A timed
-/// out request may have been answered and the token rotated, and the server accepts the old token
-/// no more, so the next try can sign the person out whenever it comes; waiting longer does not
-/// change that, see design A12.) A refresh token the server declared dead, or none
-/// stored, is not asked again: the sign-in is over.
+/// No answer at all (offline) is cheap to ask again, every [every]. A request that timed out is asked
+/// again after a quarter of that: the server may have rotated the token, and it accepts the old one
+/// for only 60 s after that, of which the time-out took 30 (design A12). An answer that is not a
+/// token (an error, 401, 403, 5xx) waits twice as long each time, up to [longest]: a server that is
+/// failing is not helped by being asked every few seconds. A refresh token the server declared
+/// dead, or none stored, is not asked again: the sign-in is over.
 @visibleForTesting
 Duration? bindingRetryDelay({
   required RefreshFailure failure,
@@ -269,6 +268,7 @@ Duration? bindingRetryDelay({
     case RefreshFailure.unreachable:
       return every;
     case RefreshFailure.timedOut:
+      return every ~/ 4;
     case RefreshFailure.refused:
     case RefreshFailure.busy:
       var wait = every;

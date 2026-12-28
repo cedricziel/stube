@@ -73,7 +73,7 @@ class _FileStore implements SecretStore {
 }
 
 /// A token endpoint that rotates, records what it was sent, and refuses a
-/// token it already spent, as identity does (no grace period).
+/// token it already spent, as identity does for one it cannot retry.
 class _TokenServer {
   _TokenServer._(this._server, this.current);
 
@@ -454,6 +454,50 @@ void main() {
     expect(store.writes, isEmpty);
     expect(manager.accessToken, isNull);
     expect(manager.serverUnreachable, isTrue);
+  });
+
+  test('a_refresh_that_timed_out_is_cancelled_and_asked_again', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final cancelled = Completer<void>();
+    final presented = <String?>[];
+    server.listen((request) async {
+      final body = await utf8.decoder.bind(request).join();
+      presented.add(Uri.splitQueryString(body)['refresh_token']);
+      if (presented.length == 1) {
+        // Never answered: only the client can end the connection.
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        await socket.drain<void>();
+        socket.destroy();
+        cancelled.complete();
+        return;
+      }
+      request.response.write(
+        jsonEncode({
+          'access_token': 'access-1',
+          'refresh_token': 'refresh-1',
+          'expires_in': 3600,
+        }),
+      );
+      await request.response.close();
+    });
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: Uri.http('127.0.0.1:${server.port}', '/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      requestTimeout: const Duration(milliseconds: 300),
+    );
+
+    expect(await manager.refresh(), isNull);
+    expect(manager.lastRefreshFailure, RefreshFailure.timedOut);
+    await cancelled.future.timeout(const Duration(seconds: 5));
+    expect(await manager.refresh(), 'access-1');
+    expect(presented, ['refresh-0', 'refresh-0']);
+    expect(store.values['stube.refresh.account-1'], 'refresh-1');
   });
 
   test('an_error_answer_to_a_refresh_is_not_an_unreachable_server', () async {

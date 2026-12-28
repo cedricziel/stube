@@ -72,6 +72,17 @@ pub struct AccessClaims {
     pub auth_time: Option<i64>,
 }
 
+impl AccessClaims {
+    /// When the refresh or code behind the token was answered. Not `iat`: an
+    /// exchanged token has a later one but its subject's `exp`, and one from a
+    /// refresh retry is dated after every earlier token of its family, by `exp`.
+    #[must_use]
+    pub fn answered_at(&self) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(self.exp - TOKEN_LIFETIME.whole_seconds())
+            .unwrap_or(OffsetDateTime::UNIX_EPOCH)
+    }
+}
+
 /// What an access token is issued for.
 #[derive(Debug, Clone)]
 #[non_exhaustive]

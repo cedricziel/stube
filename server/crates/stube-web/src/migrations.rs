@@ -4,7 +4,7 @@
 use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
-const MIGRATIONS: [Migration; 3] = [
+const MIGRATIONS: [Migration; 4] = [
     Migration {
         version: 1,
         name: "web_sessions",
@@ -19,6 +19,11 @@ const MIGRATIONS: [Migration; 3] = [
         version: 3,
         name: "web_handoffs",
         sql: include_str!("../migrations/0003_web_handoffs.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "web_handoff_token_time",
+        sql: include_str!("../migrations/0004_web_handoff_token_time.sql"),
     },
 ];
 

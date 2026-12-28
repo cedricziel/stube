@@ -174,6 +174,34 @@ test("retries the same save", async () => {
   ).toBeTruthy();
 });
 
+test.each([408, 409, 425, 429, 502])(
+  "a save that ends in %i is only repeated as it was",
+  async (status) => {
+    const { fake, view, type, save } = await open(status, 201);
+    await type("Title", "Choir");
+    await save();
+    await fireEvent.click(
+      await view.findByRole("button", { name: "Try again" }),
+    );
+    await view.findByText("Choir", { selector: "button" });
+    expect(fake.sent).toHaveLength(2);
+    expect(fake.sent[1]).toEqual(fake.sent[0]);
+  },
+);
+
+test("does not repeat a new event after a day", async () => {
+  const { fake, view, type, save, value } = await open(0);
+  await type("Title", "Choir");
+  await save();
+  const again = await view.findByRole("button", { name: "Try again" });
+  vi.setSystemTime(new Date("2027-03-18T10:00:00"));
+  await fireEvent.click(again);
+  // It would make a second event, so the person has to look first.
+  await view.findByText(/too old to repeat/);
+  expect(fake.sent).toHaveLength(1);
+  expect(value("Title")).toBe("Choir");
+});
+
 test("says what is wrong at the field and keeps the draft", async () => {
   const refusal = Response.json(
     {

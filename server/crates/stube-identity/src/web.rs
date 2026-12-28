@@ -19,6 +19,7 @@ use crate::crypto::OpaqueToken;
 use crate::oauth::clients::{Client, WEB_CLIENT_ID};
 use crate::oauth::token::{Caller, Failure, Granted, TokenEndpoint};
 use crate::tokens::jwt::TOKEN_LIFETIME;
+use crate::tokens::verify::Resource;
 
 /// An access token, redacted in `Debug`.
 pub struct AccessToken(Zeroizing<String>);
@@ -148,11 +149,12 @@ impl WebTokenService {
     }
 
     /// Rotates a `stube-web` refresh token, as the `refresh_token` grant of
-    /// `/oauth/token` does: the presented token is used up, and presenting
-    /// it again revokes the whole family. The scopes stay those of the
-    /// family. The caller stores the returned refresh token before using the
-    /// access token; a web session must serialise its refreshes, since two
-    /// concurrent ones count as reuse.
+    /// `/oauth/token` does: the presented token is used up, and presenting it
+    /// again revokes the whole family unless it counts as a retry after a lost
+    /// reply. The scopes stay those of the family. The caller stores the
+    /// returned refresh token before using the access token; a web session must
+    /// serialise its refreshes, since of two concurrent ones only the later
+    /// answer works.
     ///
     /// # Errors
     ///
@@ -194,18 +196,40 @@ impl WebTokenService {
         Ok(granted.into())
     }
 
+    /// When the refresh or sign-in behind the `/api` access token
+    /// `access_token` was answered, for [`Self::exchange_handoff`]. Checks only
+    /// the token itself, not whether it was revoked.
+    ///
+    /// # Errors
+    ///
+    /// [`WebTokenError::InvalidGrant`] for a token that is forged or expired,
+    /// and [`WebTokenError::Unavailable`] when the keys cannot be read.
+    pub async fn answered_at(&self, access_token: &str) -> Result<OffsetDateTime, WebTokenError> {
+        let verifiers = self.endpoint.token_verifiers();
+        match verifiers.decode(access_token, &[Resource::Api]).await {
+            Ok(Some(claims)) => Ok(claims.answered_at()),
+            Ok(None) => Err(WebTokenError::InvalidGrant("the access token is not valid")),
+            Err(error) => {
+                tracing::error!(%error, "could not read an access token");
+                Err(WebTokenError::Unavailable)
+            }
+        }
+    }
+
     /// Begins a `stube-web` refresh family for the webview of the General
     /// app (amendment I7, design D28), linked to the app's family
     /// `parent_sid`, for `account` in `household` and at most `scopes`. The
     /// family has its own refresh token, so the app's never reaches the web
     /// session; revoking the app's family revokes this one with it.
     /// `instance:admin` is never handed down, and `core:admin` follows the
-    /// live role.
+    /// live role. `token_answered_at` is [`Self::answered_at`] of the app's
+    /// access token that asked for it.
     ///
     /// # Errors
     ///
     /// [`WebTokenError::InvalidGrant`] when `parent_sid` is not a live
-    /// `stube-app` family of `account` bound to `household`, when `scopes`
+    /// `stube-app` family of `account` bound to `household`, when the app
+    /// retried a refresh after that token was answered, when `scopes`
     /// exceed the family's, or when the account no longer belongs to the
     /// household; [`WebTokenError::Unavailable`] when the client may not use
     /// the grant, or the database or signing fails.
@@ -215,11 +239,18 @@ impl WebTokenService {
         account: AccountId,
         household: HouseholdId,
         scopes: &[String],
+        token_answered_at: OffsetDateTime,
     ) -> Result<WebGrant, WebTokenError> {
         let client = self.client().await?;
         let granted = self
             .endpoint
-            .handoff_grant(&client, parent_sid, account, household, scopes)
+            .handoff_grant(
+                &client,
+                parent_sid,
+                (account, household),
+                scopes,
+                token_answered_at,
+            )
             .await?;
         Ok(granted.into())
     }
