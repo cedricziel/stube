@@ -1,7 +1,7 @@
-import { addDays } from "./month.ts";
+import { addDays, dateFormat } from "./month.ts";
 
 /** How the form ends. */
-export type Result = "saved" | "closed" | "denied";
+export type Result = "saved" | "deleted" | "closed" | "gone" | "denied";
 
 /** An event as `POST` takes it and every answer shows it. */
 export interface Fields {
@@ -74,6 +74,39 @@ export function emptyDraft(day: string, zone: string): Draft {
   };
 }
 
+/** An event that is there already, as the form shows it. */
+export function draftOf(event: Fields, zone: string): Draft {
+  const { start, end, repeat } = event;
+  const allDay = start.date !== undefined;
+  // Seconds only when there are any.
+  const clock = (moment: Moment, other: string) =>
+    moment.date_time?.slice(11).replace(/:00$/, "") ?? other;
+  const day = start.date ?? start.date_time?.slice(0, 10) ?? "";
+  const startTime = clock(start, "09:00");
+  const empty = emptyDraft(day, zone);
+  return {
+    ...empty,
+    title: event.title,
+    allDay,
+    startTime,
+    lastStart: [day, startTime],
+    endDay: end.date
+      ? addDays(end.date, -1)
+      : (end.date_time ?? "").slice(0, 10),
+    endTime: clock(end, "10:00"),
+    zone: allDay ? zone : start.time_zone,
+    endZone: allDay ? zone : end.time_zone,
+    repeat: repeat?.frequency ?? "never",
+    interval: String(repeat?.interval ?? 1),
+    weekdays: repeat?.weekdays ?? [],
+    ends: repeat?.until ? "until" : repeat?.count ? "count" : "never",
+    until: repeat?.until ?? "",
+    count: String(repeat?.count ?? 10),
+    location: event.location ?? "",
+    notes: event.notes ?? "",
+  };
+}
+
 export const weekday = (day: string): Weekday =>
   weekdays[(new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7] ?? "mo";
 
@@ -110,16 +143,21 @@ export function chosenDays(draft: Draft): Weekday[] {
 }
 
 export type Problems = Partial<
-  Record<"title" | "start" | "end" | "interval" | "until" | "count", string>
+  Record<
+    "title" | "start" | "end" | "repeat" | "interval" | "until" | "count",
+    string
+  >
 >;
 
 const whole = (text: string, most: number) =>
   /^\d{1,5}$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most;
 
 /** What a person has to correct before the server is asked. */
-export function check(draft: Draft): Problems {
+export function check(draft: Draft, before?: Fields): Problems {
   const found: Problems = {};
-  if (!draft.title.trim()) found.title = "Enter a title.";
+  // Other programs may leave the title out.
+  if (!draft.title.trim() && before?.title !== "")
+    found.title = "Enter a title.";
   const start = draft.startDay && (draft.allDay || draft.startTime);
   const end = draft.endDay && (draft.allDay || draft.endTime);
   if (!start) found.start = "Enter when it starts.";
@@ -182,3 +220,60 @@ export function missingDates(draft: Draft): string | undefined {
     return "Only leap years have February 29. Other years are left out.";
   return undefined;
 }
+
+type Changes = Partial<Omit<Fields, "calendar">>;
+
+/** What the person changed. Everything else stays with the server as it is. */
+export function changesOf(before: Draft, after: Draft): Changes {
+  const [old, now] = [fieldsOf(before), fieldsOf(after)];
+  const same = (key: keyof Changes) =>
+    JSON.stringify(old[key]) === JSON.stringify(now[key]);
+  const changes = Object.fromEntries(
+    Object.entries(now).filter(([key]) => !same(key as keyof Changes)),
+  ) as Changes;
+  // An event that starts at another time ends when the form says.
+  return changes.start ? { ...changes, end: now.end } : changes;
+}
+
+/** Changes in words, for a person who has to make them again. */
+export function inWords(changes: Changes, locale: string): [string, string][] {
+  const date = dateFormat(locale, { dateStyle: "long" });
+  const moment = ({ date: day, date_time }: Moment, back = 0) =>
+    day
+      ? date(addDays(day, -back))
+      : `${date(date_time?.slice(0, 10) ?? "")}, ${date_time?.slice(11, 16) ?? ""}`;
+  const named = dateFormat(locale, { weekday: "long" });
+  const repeat = (repeat: Repeat | null | undefined) => {
+    if (!repeat) return "Does not repeat";
+    const { frequency, interval, weekdays: days, until, count } = repeat;
+    if (frequency === "custom") return "As before";
+    return [
+      `Every ${String(interval)} ${units[frequency]}`,
+      ...(days?.length
+        ? ["on " + days.map((day) => named(onDay(day))).join(", ")]
+        : []),
+      ...(until ? ["until " + date(until)] : []),
+      ...(count ? [`${String(count)} times`] : []),
+    ].join(", ");
+  };
+  const { title, start, end, location, notes } = changes;
+  const words: [string, string][] = [];
+  if (title !== undefined) words.push(["Title", title]);
+  if (start) words.push(["Starts", moment(start)]);
+  if (end) words.push(["Ends", moment(end, 1)]);
+  if ("repeat" in changes) words.push(["Repeats", repeat(changes.repeat)]);
+  if (location !== undefined) words.push(["Place", location ?? "None"]);
+  if (notes !== undefined) words.push(["Notes", notes ?? "None"]);
+  return words;
+}
+
+export const units = {
+  daily: "days",
+  weekly: "weeks",
+  monthly: "months",
+  yearly: "years",
+};
+
+/** Some date on a day of the week: 2027-03-01 is a Monday. */
+export const onDay = (day: Weekday) =>
+  `2027-03-0${String(weekdays.indexOf(day) + 1)}`;

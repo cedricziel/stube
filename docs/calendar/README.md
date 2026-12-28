@@ -227,7 +227,7 @@ on your device stay separate.
 
 The picture is the real page with synthetic events. To render it again, run `make web`,
 then this from the repository root, and copy `month-wide-light.png` to
-`docs/calendar/month.png`:
+`docs/calendar/month.png` and `event-wide-light.png` to `docs/calendar/event.png`:
 
 ```sh
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
@@ -248,23 +248,33 @@ Everyone in the household except guests can see and change the event. **Save** a
 and shows its day. If the connection drops, **Try again** sends the same event, so it is
 added only once.
 
-### Change a pickup
+### Change an event
 
-Choose the day and then **Move** under the event you want to change. Edit the date or
-times in the event's time zone and select **Move this occurrence**. Refresh
-the other client. If a newer revision wins, refresh and check it before
-editing again. The supported profile allows one exception per series. Once
-moved, only that occurrence can move again. Imported overnight events or
-times with seconds remain view-only in this editor, as do events with alarms or
-other details that the editor cannot keep, and events in a time zone that their
-file does not define. Change those on your phone.
+Choose its day and then the event. If it repeats, choose **Only this day** or **All
+days**. Change what you want and select **Save**. Everything else stays as the phone or
+another app stored it, including reminders.
+
+![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line about who can see it, and Save, Cancel and Delete event](event.png)
+
+- **Days changed one by one:** a new start or repeat for all days replaces them. The page
+  says how many there are and asks first. A new title, place, note or end keeps them.
+- **A repeat that the form cannot show**, such as the first Friday of a month, is named
+  **By its own rule, as before** and stays. Moving such an event to another date needs a
+  new repeat.
+- **Someone else was faster:** nothing is saved. The form shows the newer version and
+  lists what you had entered, so that you can enter it again.
+- **The connection drops:** **Try again** sends the same change, which is made only once.
+- **An event that Stube cannot read in full** can be deleted here and changed in the app
+  that made it.
+
+Invited people are not told about a change.
 
 ### Delete an event
 
-Choose one of its days and then **Delete** under the event. Read the question and choose **Delete
-event**. The event goes away with all its days, for every member and on connected
-phones at their next refresh. If someone changed the event in the meantime, it
-stays and the page says so.
+Open it as above and choose **Delete this day** or **Delete event**. Read the question
+and confirm. The day, or the event with all its days, goes away for every member and on
+connected phones at their next refresh. If someone changed the event in the meantime, it
+stays and the form shows the newer version. There is no undo.
 
 ### Check the same pickup in Hub
 
@@ -272,7 +282,7 @@ Open **Calendar** in Hub. If you signed in before Calendar became available,
 choose **Sign in again** on its tab. The month stays in the app.
 
 On web, create three weekly Berlin pickups starting March 21, 2027 at 09:00.
-Open Hub in New York. Move the middle pickup to 11:00 Berlin time in Hub,
+Open Hub in New York. Change only the middle day to 11:00 Berlin time in Hub,
 refresh on web and compare both displays with the drill above. Revoke the
 second account's access and refresh. No pickup should remain. Record the
 client versions and results with synthetic data only. The Chromium test

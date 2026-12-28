@@ -40,7 +40,7 @@ async function openMarch(page: Page) {
 
 test.skipIf(
   !existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.json")),
-)("Hub mounts Calendar and drops revoked pickups", async () => {
+)("changes one day inside Hub", async () => {
   const bundle = JSON.parse(readFileSync(manifest, "utf8")) as {
     entry: string;
     css: string[];
@@ -65,7 +65,8 @@ test.skipIf(
     },
   }).html;
   const id = "0190aa00-0000-7000-8000-000000000001";
-  let ical = readFileSync(join(root, "docs/calendar/pickup.ics"), "utf8");
+  let moved = false;
+  let change: Record<string, unknown> | undefined;
   let revoked = false;
   const backend = await startBackend({
     hostPage,
@@ -86,7 +87,6 @@ test.skipIf(
       if (path.startsWith("/api/calendar/v1/occurrences")) {
         const query = new URL(path, "http://stube.test").searchParams;
         const zone = query.get("time_zone") ?? "";
-        const moved = ical.includes("RECURRENCE-ID");
         const items = [
           "2027-03-21T08:00:00Z",
           moved ? "2027-03-28T09:00:00Z" : "2027-03-28T07:00:00Z",
@@ -102,7 +102,7 @@ test.skipIf(
             all_day: false,
             repeats: true,
             changed: moved && n === 1,
-            recurrence_id: String(n),
+            recurrence_id: `day-${String(n)}`,
             too_often: false,
           }))
           .filter(
@@ -112,15 +112,35 @@ test.skipIf(
           );
         return { body: { items, next_cursor: null, incomplete: false } };
       }
-      if (path === "/api/calendar/v1/events/" + id && method === "PUT") {
+      const event = new URL(path, "http://stube.test");
+      if (event.pathname !== "/api/calendar/v1/events/" + id) return undefined;
+      if (method === "PATCH") {
         if (headers["if-match"] !== '"tag"' || !headers["idempotency-key"])
           return { status: 412 };
-        ical = (JSON.parse(body) as { ical: string }).ical;
-        return { body: { etag: '"updated"' } };
+        change = JSON.parse(body) as Record<string, unknown>;
+        moved = true;
+        return { body: { id, etag: '"updated"', event: null } };
       }
-      if (path === "/api/calendar/v1/events/" + id)
-        return { body: { ical, etag: '"tag"' } };
-      return undefined;
+      const berlinTime = (time: string) => ({
+        date_time: `2027-03-28T${time}:00`,
+        time_zone: "Europe/Berlin",
+      });
+      return {
+        body: {
+          ical: "",
+          etag: '"tag"',
+          has_reminder: true,
+          event: {
+            calendar: "stube:calendar:calendar:" + id,
+            title: "Practice pickup",
+            start: berlinTime("09:00"),
+            end: berlinTime("09:30"),
+            repeat: null,
+            location: null,
+            notes: null,
+          },
+        },
+      };
     },
   });
   const browser = await chromium.launch();
@@ -143,14 +163,20 @@ test.skipIf(
     });
     await openMarch(berlin.page);
     await day(berlin.page, /March 28, 2027, 1 event/).click();
-    await berlin.page
-      .getByRole("button", { name: /^Move Practice pickup/ })
-      .click();
-    await berlin.page.getByLabel("Start (HH:MM)").fill("11:00");
-    await berlin.page.getByLabel("End (HH:MM)").fill("11:30");
-    await berlin.page.getByText("Move this occurrence").click();
+    const press = (name: string) =>
+      berlin.page.getByRole("button", { name, exact: true }).click();
+    await press("Practice pickup");
+    await press("Only this day");
+    await berlin.page.getByText("Only Sunday, March 28, 2027").waitFor();
+    await berlin.page.getByLabel("Starts at").fill("11:00");
+    await press("Save");
     await berlin.page.getByText("Changed", { exact: true }).waitFor();
     expect(await berlin.page.locator("time").textContent()).toContain("11:00");
+    expect(change).toEqual({
+      start: { date_time: "2027-03-28T11:00:00", time_zone: "Europe/Berlin" },
+      end: { date_time: "2027-03-28T11:30:00", time_zone: "Europe/Berlin" },
+      recurrence_id: "day-1",
+    });
     // The same day in New York, with one stop in the month and arrow keys to the others.
     await openMarch(page);
     await page.getByRole("button", { name: "Refresh" }).click();

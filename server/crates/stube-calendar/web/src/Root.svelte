@@ -1,18 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, IconButton, ProblemView, Spinner } from "@stube/ui";
-  import {
-    base,
-    expand,
-    request,
-    type Pickup,
-    type Series,
-    type Target,
-  } from "./agenda.ts";
+  import { Button, Dialog, IconButton, ProblemView, Spinner } from "@stube/ui";
+  import { asked, read, request, type Opened } from "./api.ts";
   import Day from "./Day.svelte";
-  import Delete from "./Delete.svelte";
-  import Editor from "./Editor.svelte";
   import EventForm from "./EventForm.svelte";
   import type { Result } from "./form.ts";
   import Month from "./Month.svelte";
@@ -26,9 +17,7 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
-  import type { write } from "./write.ts";
   let { ctx }: { ctx: ModuleContext } = $props();
-  type Write = ReturnType<typeof write> & { date: string };
 
   const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
   const locale = $derived(ctx.session.locale);
@@ -45,13 +34,12 @@
   let loaded = $state<string>();
   let incomplete = $state(false);
   let problem = $state.raw<ProblemError>();
-  /** The form for a new event is open. */
-  let creating = $state(false);
-  let editing = $state.raw<Pickup>();
+  /** The form is open, for a new event or for this one. */
+  let form = $state.raw<{ opened?: Opened }>();
+  /** A repeating event that was chosen: one day of it, or all? */
+  let choosing = $state.raw<Occurrence>();
+  let opening = $state(false);
   let root = $state<HTMLElement>();
-  let saving = $state(false);
-  let retry = $state.raw<Write>();
-  let deleting = $state.raw<Target>();
   let notice = $state<string>();
   let generation = 0;
 
@@ -61,11 +49,10 @@
     events = undefined;
     loaded = undefined;
     incomplete = false;
-    creating = false;
-    editing = undefined;
-    deleting = undefined;
+    form = undefined;
+    choosing = undefined;
+    opening = false;
     notice = undefined;
-    saving = false;
   }
 
   async function load(from: string, to: string) {
@@ -102,7 +89,7 @@
   /** Loads the month of the chosen day. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (saving || creating || ctx.signal.aborted) return;
+    if (form || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -127,11 +114,6 @@
     } catch (error) {
       if (current !== generation) return;
       clear();
-      if (
-        error instanceof ProblemError &&
-        [401, 403, 404].includes(error.status)
-      )
-        retry = undefined;
       problem =
         error instanceof ProblemError
           ? error
@@ -161,88 +143,75 @@
     if (moved) void refresh();
   }
 
-  async function save(change: Write) {
+  async function open(row: Occurrence, whole: boolean) {
+    choosing = undefined;
+    notice = undefined;
     const current = ++generation;
-    editing = undefined;
-    retry = undefined;
-    saving = true;
+    opening = true;
     try {
-      await request(ctx, change.path, change.init);
+      const opened = await read(ctx, asked(row, whole));
+      if (current === generation) form = { opened };
     } catch (error) {
       if (current !== generation) return;
-      if (
-        error instanceof ProblemError &&
-        error.status < 500 &&
-        error.status !== 409
-      ) {
+      const problem = error instanceof ProblemError ? error : undefined;
+      if (problem && [401, 403].includes(problem.status)) {
         clear();
-        problem = error;
-      } else retry = change;
-      return;
+        show(problem);
+      } else if (problem?.status === 404) {
+        await refresh();
+        notice = gone(asked(row, whole));
+      } else
+        notice =
+          (problem?.status === 400 ? problem.errors[0]?.detail : undefined) ??
+          `Could not open “${row.title}”. Refresh and try again.`;
     } finally {
-      if (current === generation) saving = false;
+      opening = false;
     }
-    if (current !== generation) return;
-    selected = change.date;
-    await refresh();
   }
 
-  async function created(result: Result, about?: string | ProblemError) {
-    creating = false;
+  const show = (denied: ProblemError) => (problem = denied);
+  const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
+    recurrence === null
+      ? `“${title}” is not in the calendar any more.`
+      : `“${title}” is not on that day any more.`;
+
+  /** Back to where the person came from: the event, New event, or the chosen day. */
+  function focusOn(opened: Opened | undefined) {
+    const rows = [
+      ...(root?.querySelectorAll<HTMLElement>("[data-event]") ?? []),
+    ];
+    const named = (row: HTMLElement) => row.dataset["event"] ?? "";
+    const target = opened
+      ? (rows.find(
+          (row) => named(row) === `${opened.id} ${opened.recurrence ?? ""}`,
+        ) ??
+        rows.find((row) => named(row).startsWith(opened.id + " ")) ??
+        root?.querySelector<HTMLElement>('[role="gridcell"] [tabindex="0"]'))
+      : root?.querySelector<HTMLElement>("[data-new] button");
+    target?.focus();
+  }
+
+  async function closed(result: Result, about?: string | ProblemError) {
+    const opened = form?.opened;
+    form = undefined;
     if (about instanceof ProblemError) {
       clear();
-      problem = about;
+      show(about);
       return;
     }
     if (about) selected = about;
     const loading = refresh();
     await tick();
-    root?.querySelector<HTMLElement>("[data-new] button")?.focus();
+    focusOn(opened);
     await loading;
-    if (result === "saved" && !problem) ctx.toast("Event saved");
-  }
-
-  const path = (event: Occurrence) =>
-    base + "/" + event.id.slice("stube:calendar:event:".length);
-
-  /** Moving one day is only possible for the plain weekly events that this page makes. */
-  async function move(event: Occurrence) {
-    const current = generation;
-    notice = undefined;
-    try {
-      const series = (await (await request(ctx, path(event))).json()) as Series;
-      if (current !== generation) return;
-      const start = new Date(event.start).getTime();
-      const day = expand(series, path(event)).find(
-        (day) => day.start.getTime() === start,
-      );
-      if (day?.edit) editing = day;
-      else
-        notice = `“${event.title}” cannot be moved here. Change it on your phone.`;
-    } catch (error) {
-      if (current !== generation) return;
-      if (error instanceof ProblemError && [401, 403].includes(error.status)) {
-        clear();
-        problem = error;
-      } else notice = `Could not open “${event.title}”. Refresh and try again.`;
-    }
-  }
-
-  async function deleted(
-    result: "cancelled" | "deleted" | "changed" | "denied",
-    denied?: ProblemError,
-  ) {
-    const title = deleting?.title ?? "";
-    deleting = undefined;
-    if (ctx.signal.aborted || result === "cancelled") return;
-    if (denied) {
-      clear();
-      problem = denied;
-      return;
-    }
-    await refresh();
-    if (result === "changed")
-      notice = `“${title}” was changed in the meantime and was not deleted. Check it before you delete it again.`;
+    await tick();
+    // The row may be another one now. A person who moved on is left alone.
+    const place = root?.getRootNode() as Document | ShadowRoot | undefined;
+    if (opened && !root?.contains(place?.activeElement ?? null))
+      focusOn(opened);
+    if (problem) return;
+    if (result === "gone" && opened) notice = gone(opened);
+    else if (result !== "closed") ctx.toast(`Event ${result}`);
   }
 
   onMount(() => {
@@ -253,7 +222,6 @@
     });
     function end() {
       clear();
-      retry = undefined;
       problem = undefined;
     }
     ctx.signal.addEventListener("abort", end);
@@ -272,36 +240,15 @@
   }}
 />
 <section bind:this={root} aria-label="Household calendar">
-  {#if creating}
+  {#if form}
     <EventForm
       {ctx}
       day={selected}
       {zone}
+      opened={form.opened}
       done={(result: Result, about?: string | ProblemError) =>
-        void created(result, about)}
+        void closed(result, about)}
     />
-  {:else if editing}
-    <Editor
-      selected={editing}
-      submit={(change: Write) => void save(change)}
-      cancel={() => (editing = undefined)}
-    />
-  {:else if saving}
-    <Spinner label="Saving event" />
-  {:else if retry}
-    {@const pending = retry}
-    <p role="alert">
-      Could not confirm the save. Check the calendar before starting over.
-    </p>
-    <Button onclick={() => void save(pending)}>Retry save</Button>
-    <Button
-      onclick={() => {
-        retry = undefined;
-        void refresh();
-      }}
-    >
-      Reload calendar
-    </Button>
   {:else}
     <header>
       <h2 aria-live="polite">{name}</h2>
@@ -338,7 +285,7 @@
         <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
         {#if !problem}
           <span data-new>
-            <Button variant="primary" onclick={() => (creating = true)}>
+            <Button variant="primary" onclick={() => (form = {})}>
               New event
             </Button>
           </span>
@@ -368,6 +315,7 @@
         />
         <div class="day">
           <h3>{dateFormat(locale, { dateStyle: "full" })(selected)}</h3>
+          {#if opening}<Spinner label="Opening event" />{/if}
           {#if !events}
             <Spinner label="Loading calendar" />
           {:else}
@@ -376,24 +324,38 @@
               {locale}
               {zone}
               events={events.get(selected) ?? []}
-              move={(event: Occurrence) => void move(event)}
-              remove={(event: Occurrence) =>
-                (deleting = {
-                  title: event.title || "Untitled",
-                  path: path(event),
-                  etag: event.etag,
-                  repeats: event.repeats,
-                })}
+              open={(event: Occurrence) => {
+                // Too many days to name one, or only one there is.
+                if (event.repeats && !event.too_often && event.recurrence_id)
+                  choosing = event;
+                else void open(event, event.too_often);
+              }}
             />
           {/if}
         </div>
       </div>
     {/if}
   {/if}
-  {#if deleting}
-    {#key deleting}
-      <Delete {ctx} target={deleting} done={deleted} />
-    {/key}
+  {#if choosing}
+    {@const event = choosing}
+    <Dialog
+      bind:open={
+        () => true,
+        (open) => {
+          if (!open) choosing = undefined;
+        }
+      }
+      title={event.title || "Untitled"}
+      description="This event repeats. What do you want to open?"
+    >
+      {#snippet actions()}
+        <Button onclick={() => (choosing = undefined)}>Cancel</Button>
+        <Button onclick={() => void open(event, true)}>All days</Button>
+        <Button variant="primary" onclick={() => void open(event, false)}>
+          Only this day
+        </Button>
+      {/snippet}
+    </Dialog>
   {/if}
 </section>
 

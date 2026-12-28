@@ -2,35 +2,40 @@
   import { untrack } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { request, type Target } from "./agenda.ts";
+  import { dayPath, request, type Opened } from "./api.ts";
 
   type Result = "cancelled" | "deleted" | "changed" | "denied";
   let {
     ctx,
-    target,
+    opened,
+    day,
     done,
   }: {
     ctx: ModuleContext;
-    target: Target;
+    /** The event, or the day of it, to delete. */
+    opened: Opened;
+    /** That day in words. */
+    day: string;
     /** `denied` carries the problem when the person may no longer see the calendar. */
     done: (result: Result, denied?: ProblemError) => Promise<void>;
   } = $props();
   let busy = $state(false);
-  let failed = $state(false);
+  let failed = $state<string>();
+  const one = $derived(opened.repeats && opened.recurrence !== null);
   // One key for every attempt, so that a retry after a lost answer deletes once.
   const init = untrack(() => ({
     method: "DELETE",
     headers: {
-      "If-Match": target.etag,
+      "If-Match": opened.etag,
       "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
     },
   }));
 
   async function remove() {
     busy = true;
-    failed = false;
+    failed = undefined;
     try {
-      await request(ctx, target.path, init);
+      await request(ctx, dayPath(opened), init);
       void done("deleted");
     } catch (error) {
       const status = error instanceof ProblemError ? error.status : 0;
@@ -38,7 +43,11 @@
       else if (status === 412) void done("changed");
       else if (status === 401 || status === 403)
         void done("denied", error as ProblemError);
-      else failed = true;
+      else
+        failed =
+          (status === 400
+            ? (error as ProblemError).errors[0]?.detail
+            : undefined) ?? "Could not confirm the deletion. Try again.";
     } finally {
       busy = false;
     }
@@ -52,13 +61,17 @@
       if (!open) void done("cancelled");
     }
   }
-  title="Delete “{target.title}”?"
-  description={target.repeats
-    ? "This deletes the event with all its days, for everyone in the household and on their phones."
-    : "This deletes the event for everyone in the household and on their phones."}
+  title={one
+    ? `Delete “${opened.title}” on ${day}?`
+    : `Delete “${opened.title}”?`}
+  description={one
+    ? "The other days stay. This applies to everyone in the household and to their phones."
+    : opened.repeats
+      ? "This deletes the event with all its days, for everyone in the household and on their phones."
+      : "This deletes the event for everyone in the household and on their phones."}
 >
   {#if failed}
-    <p role="alert">Could not confirm the deletion. Try again.</p>
+    <p role="alert">{failed}</p>
   {/if}
   {#snippet actions()}
     <Button
@@ -69,7 +82,7 @@
       Cancel
     </Button>
     <Button variant="danger" loading={busy} onclick={() => void remove()}>
-      Delete event
+      {one ? "Delete this day" : "Delete event"}
     </Button>
   {/snippet}
 </Dialog>

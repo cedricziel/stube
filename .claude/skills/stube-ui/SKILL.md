@@ -222,7 +222,9 @@ expand a rule in the browser to show it. `Month.svelte` is a grid with one tab s
 button names say the full date, today and the number of events. It stays local until a
 second screen needs a month. Take week start and names from the session's locale.
 `EventForm.svelte` sends fields to the server and never writes iCalendar text; `form.ts` holds its rules without a page. An all-day end
-is the last day in the form and the day after it for the server. While a save is unconfirmed the form is locked and sends the same request again. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+is the last day in the form and the day after it for the server. While a save is unconfirmed the form is locked and sends the same request again.
+The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every
+byte question on the server. A 409 with `changed_days` asks before days are lost, and a 412 loads the newer event. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
 
 ## Household shopping
 

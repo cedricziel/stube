@@ -8,7 +8,6 @@
     "build": "vite build"
   },
   "dependencies": {
-    "ical.js": "2.2.1",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
     "svelte": "catalog:"

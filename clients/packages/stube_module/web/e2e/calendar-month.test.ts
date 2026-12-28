@@ -30,7 +30,7 @@ const EVENTS: [string, number, string?, string?, number?][] = [
   ["Bin collection", 30],
 ];
 
-test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the month for the guide", async () => {
+test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the pictures for the guide", async () => {
   const bundle = JSON.parse(readFileSync(join(dist, "stube-bundle.json"), "utf8")) as {
     entry: string;
     css: string[];
@@ -56,6 +56,21 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       too_often: false,
     };
   }).sort((a, b) => a.start.localeCompare(b.start));
+  const training = (time: string) => ({ date_time: `2027-03-03T${time}:00`, time_zone: zone });
+  const football = {
+    etag: '"tag"',
+    ical: "",
+    has_reminder: true,
+    event: {
+      calendar: "stube:calendar:calendar:0190aa00-0000-7000-8000-000000000001",
+      title: "Football practice",
+      start: training("17:30"),
+      end: training("19:00"),
+      repeat: { frequency: "weekly", interval: 1, weekdays: ["mo", "we"], until: "2027-06-30" },
+      location: "Sports ground",
+      notes: "Bring shin guards and a bottle of water",
+    },
+  };
   for (const [scheme, width, height] of [
     ["light", 1180, 860],
     ["dark", 1180, 860],
@@ -88,6 +103,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
               incomplete: false,
             },
           };
+        if (path.startsWith("/api/calendar/v1/events/")) return { body: football };
         return undefined;
       },
     });
@@ -97,7 +113,19 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.clock.setFixedTime("2027-03-17T10:00:00+01:00");
       await page.reload();
       await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
-      await page.screenshot({ path: `${shots}/month-${width > 600 ? "wide" : "phone"}-${scheme}.png`, animations: "disabled" });
+      const shoot = (name: string) =>
+        page.screenshot({
+          path: `${shots}/${name}-${width > 600 ? "wide" : "phone"}-${scheme}.png`,
+          animations: "disabled",
+        });
+      await shoot("month");
+      await page.getByRole("button", { name: "Football practice" }).click();
+      await page.getByRole("dialog").waitFor();
+      await shoot("which");
+      await page.getByRole("button", { name: "All days" }).click();
+      await page.getByRole("form").waitFor();
+      await page.setViewportSize({ width: Math.min(width, 640), height: 1180 });
+      await shoot("event");
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
