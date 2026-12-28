@@ -16,10 +16,12 @@ any of the phone numbers. A number is found with or without its spaces,
 parentheses and dashes.
 
 Choose a contact to see everything a phone saved with it: numbers, emails and
-addresses with their labels, birthday, company, job title and notes, and further
-values such as a nickname or a website. Tap a number to call it and an email
-address to write to it. A website opens in the browser. **Saved by another app** means
-that the contact holds a value that Stube keeps but cannot read.
+addresses with their labels, birthday, company, job title and notes, further
+values such as a nickname or a website, and the photo. A photo that the phone saved
+only as a web address is kept but not shown, so nobody outside learns who looks at
+it. Tap a number to call it and an email address to write to it. A website opens in
+the browser. **Saved by another app** means that the contact holds a value that Stube
+keeps but cannot read.
 
 Choose **More actions → Refresh** to see a change from another device.
 
@@ -106,5 +108,5 @@ beyond that so it can be asked for again. Clients requiring addressbook-query, i
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --test contacts --test contacts_read`. It exercises two
+`cargo test -p stube --test contacts --test contacts_read --test contacts_photo`. It exercises two
 accounts and membership removal. The phone steps above remain a separate check.

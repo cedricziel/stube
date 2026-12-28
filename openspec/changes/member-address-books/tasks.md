@@ -26,7 +26,7 @@ About 380 lines. A person sees on web and in Hub everything a phone saved.
 
 About 220 lines. People recognize a contact.
 
-- [ ] 3.1 Start with `photo_is_served_with_safe_headers`, `photo_address_is_never_fetched` and `guest_gets_no_photo`. Add the photo route with its `ParityExemption`, and show it.
+- [x] 3.1 Start with `photo_is_served_with_safe_headers`, `photo_address_is_never_fetched` and `guest_gets_no_photo`. Add the photo route with its documented parity exemption, and show it.
 
 ## 4. Create, change and delete on the server
 
