@@ -187,7 +187,7 @@ impl World {
     }
 
     /// What a person or a sync client sees of the file `id`, the feeds, and how many jobs ran
-    /// other than those that only compare stored paths and names.
+    /// other than those a schedule starts and those that only compare stored paths and names.
     async fn seen(&self, id: &str, path: &str) -> Vec<Value> {
         let get = |path: &str| {
             let read = self.f.rest(&self.owner, "GET", path, None);
@@ -197,6 +197,7 @@ impl World {
         let depth = [("Depth", "0".to_owned())];
         let work: Vec<String> = sqlx::query_scalar(
             "SELECT kind || count(*) FROM core.jobs WHERE kind NOT LIKE 'core.%' \
+               AND schedule_id IS NULL \
                AND kind NOT IN ('photos.pair', 'photos.curation-check', 'music.album-refresh') \
              GROUP BY kind ORDER BY kind",
         )

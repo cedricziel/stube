@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 use stube_db::{Db, InstanceTx, ModuleTxSource};
@@ -285,9 +286,7 @@ impl BackfillWorker {
             .page_refused(&mut tx, payload, &subscriber.module)
             .await?
         {
-            tx.rollback().await.map_err(|problem| {
-                stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
-            })?;
+            tx.rollback().await.map_err(protocol)?;
             return Ok(more);
         }
         let page = self
@@ -321,15 +320,23 @@ impl BackfillWorker {
             )
             .with_snapshot()
             .with_subject_version(record.subject_version);
-            subscriber
+            let handled = subscriber
                 .subscriber
                 .handler
                 .handle(&mut delivery, &envelope)
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error, "snapshot handler failed");
-                    stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
-                })?;
+                .await;
+            if handled == Err(ErrorCode::NOT_SETTLED) {
+                if let Some(tx) = delivery.into_household() {
+                    tx.rollback().await.map_err(protocol)?;
+                }
+                // Without the lane and module locks, so the module can be turned off meanwhile.
+                tokio::time::sleep(UNSETTLED_PAUSE).await;
+                return Ok(true);
+            }
+            handled.map_err(|error| {
+                tracing::warn!(%error, "snapshot handler failed");
+                stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
+            })?;
         }
         let (next_index, next_cursor) = match page.next {
             Some(next) => (source_index, Some(next)),
@@ -351,16 +358,20 @@ impl BackfillWorker {
         .execute(tx.conn())
         .await?;
         if updated.rows_affected() == 0 {
-            tx.rollback().await.map_err(|problem| {
-                stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
-            })?;
+            tx.rollback().await.map_err(protocol)?;
             return Ok(false);
         }
-        tx.commit().await.map_err(|problem| {
-            stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
-        })?;
+        tx.commit().await.map_err(protocol)?;
         Ok(true)
     }
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the signature `map_err` calls"
+)]
+fn protocol(problem: stube_sdk::Problem) -> stube_db::DbError {
+    sqlx::Error::Protocol(problem.type_uri().to_owned()).into()
 }
 
 impl JobHandler for BackfillWorker {
@@ -417,6 +428,10 @@ pub const QUEUE: &str = "core-events";
 pub fn dedup_key(subscriber: &str, household: HouseholdId) -> String {
     format!("backfill:{subscriber}:{household}")
 }
+
+/// The pause before a page is read again that a handler refused as
+/// [`ErrorCode::NOT_SETTLED`].
+const UNSETTLED_PAUSE: Duration = Duration::from_millis(500);
 
 /// Records delivered per page.
 pub const PAGE: u32 = 500;

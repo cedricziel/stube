@@ -188,7 +188,7 @@ pub trait JobPayload: Serialize + DeserializeOwned + Send + 'static { const KIND
 pub fn typed_handler<P: JobPayload, F>(f: F) -> Arc<dyn JobHandler>;   // bad JSON → Permanent(payload-invalid)
 ```
 
-`ErrorCode` is a validated `[a-z][a-z0-9-]{0,63}` slug. Free-text errors go to logs and traces only (D6). Priority is a property of the `JobKind`, not of each enqueue, so a caller cannot raise it per request. `JobCtx` exposes:
+`ErrorCode` is a validated `[a-z][a-z0-9-]{0,63}` slug. `ErrorCode::NOT_SETTLED` (`not-settled`) has a meaning to the backfill job (D12): read the page again later, without using an attempt. Free-text errors go to logs and traces only (D6). Priority is a property of the `JobKind`, not of each enqueue, so a caller cannot raise it per request. `JobCtx` exposes:
 
 - `job_id()`, `household()`, `attempt()`;
 - `cancelled()`, a future that resolves on a cancel request, lease loss or shutdown;
@@ -251,6 +251,10 @@ Contribution records (`job-kind`, `recurring-job`, `event-type`, `event-subscrib
 5. `pg_notify('core_jobs', queue)` runs in the same transaction.
 
 Dedup matches only `scheduled` and `pending` jobs. A re-enqueue while a job is `running` creates a second job, so an edit made mid-run is not lost.
+
+A transaction whose enqueue was a no-op may still be open when a worker claims the job. The handler would then miss that transaction's change, and no other job would follow. So the worker, after the claim and before the handler, waits for the key's lock (`lock_retry_dedup`), which every keyed enqueue holds until its transaction ends, and releases it at once. Whoever holds the lock then either saw the job as pending, and the worker waits for them, or took it after the claim, found the job `running` and inserted a new one. The waiting job keeps its lease and its permit and can be cancelled. While it waits the worker holds no job row, so nothing can deadlock with it. After a statement timeout it asks again.
+
+Locking the existing row in the enqueue (`FOR SHARE`) would also keep the job back, because claims skip locked rows. It was rejected: when requests for one key overlap, the row is always locked and the job never runs, and a cancel would wait for the requesting transaction.
 
 ### D4. Fairness: start-time fair queuing without a clock table
 
@@ -574,7 +578,7 @@ The lane loop skips lanes whose `backfill_state <> 'none'`.
 3. Store the next `backfill_cursor` with `backfill_state = 'running'`.
 4. Commit.
 
-A crash resumes from the stored cursor. The dedup key limits duplicate queued jobs; it does not fence an attempt that is already running. The generation check prevents an obsolete attempt from delivering pages, advancing progress, or clearing a newer lane. Handler failures follow job retries (D5); a dead backfill job is visible to admins and retried like any job. When all sources are exhausted, the job sets `backfill_state = 'none'` only if its generation still matches; the lane then resumes live delivery from `backfill_from`.
+A crash resumes from the stored cursor. The dedup key limits duplicate queued jobs; it does not fence an attempt that is already running. The generation check prevents an obsolete attempt from delivering pages, advancing progress, or clearing a newer lane. A handler that cannot read a record yet, because transactions older than its own are still open, answers `ErrorCode::NOT_SETTLED`. The job then rolls the page back, which releases the lane row and the module lock, waits half a second and reads the page again in a new transaction. That is waiting and not a failure, so it uses no attempt; the database's statement and idle-transaction timeouts bound how long an older transaction stays open. Every other handler failure follows job retries (D5); a dead backfill job is visible to admins and retried like any job. When all sources are exhausted, the job sets `backfill_state = 'none'` only if its generation still matches; the lane then resumes live delivery from `backfill_from`.
 
 The server registers the worker on the server-only `core-events` queue because snapshot sources need the module contexts created during server startup. The event router creates missing lanes and starts lifecycle-triggered backfills in the same instance transaction that advances its scan watermark.
 
@@ -607,7 +611,7 @@ Nothing lands on disk. Jobs and the event log are operational state in Postgres,
 
 ## Problem types
 
-No new problem types. This change uses core slugs only: `unauthenticated`, `forbidden`, `household-required`, `not-found`, `conflict`, `idempotency-key-reused`, `rate-limited`, `step-up-required`. Job and lane `error_code` values such as `payload-invalid`, `lease-expired`, `panicked`, `cancelled`, `event-pruned` and `module-disabled` and `household-deleted` are data, not problem types.
+No new problem types. This change uses core slugs only: `unauthenticated`, `forbidden`, `household-required`, `not-found`, `conflict`, `idempotency-key-reused`, `rate-limited`, `step-up-required`. Job and lane `error_code` values such as `payload-invalid`, `lease-expired`, `panicked`, `cancelled`, `event-pruned`, `not-settled` and `module-disabled` and `household-deleted` are data, not problem types.
 
 ## Review findings not adopted
 

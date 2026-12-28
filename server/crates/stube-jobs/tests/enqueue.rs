@@ -226,3 +226,78 @@ async fn dedup_key_reusable_after_success() {
     assert_ne!(second, first);
     assert_eq!(fx.jobs_in_db().await.len(), 2);
 }
+
+/// Starts an enqueue of the shared key and waits until it ended or waits for `holder`.
+async fn enqueue_behind(
+    fx: &Fixture,
+    household: stube_sdk::HouseholdId,
+    holder: &mut stube_db::InstanceTx,
+) -> tokio::task::JoinHandle<stube_sdk::jobs::JobId> {
+    let mut tx = fx.tx("files", household).await;
+    let jobs = fx.jobs("files");
+    let task = tokio::spawn(async move {
+        let id = jobs
+            .enqueue(&mut tx, thumbnail().dedup_key("photo:123"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        id
+    });
+    wait_for_waiter(holder, || task.is_finished()).await;
+    task
+}
+
+/// Waits until some session waits for `holder` or `ended` is true.
+async fn wait_for_waiter(holder: &mut stube_db::InstanceTx, ended: impl Fn() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                 WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(holder.conn())
+            .await
+            .unwrap();
+            if waiting || ended() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_enqueue_that_waited_for_a_claim_a_cancel_or_a_finish_adds_a_new_job() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    for end in ["running", "cancelled", "succeeded"] {
+        let first = enqueue_key(&fx, a).await;
+        fx.promote().await;
+        let mut holder = fx.db().instance_tx().await.unwrap();
+        if end == "running" {
+            let claimed = stube_jobs::queue::claim(&mut holder, "default", &fx.registry, 1)
+                .await
+                .unwrap();
+            assert_eq!(claimed[0].id, first);
+        } else {
+            sqlx::query("UPDATE core.jobs SET state = $2::core.job_state WHERE id = $1")
+                .bind(first)
+                .bind(end)
+                .execute(holder.conn())
+                .await
+                .unwrap();
+        }
+
+        let waiting = enqueue_behind(&fx, a, &mut holder).await;
+        assert!(!waiting.is_finished(), "waits for the row, before {end}");
+        holder.commit().await.unwrap();
+
+        let second = waiting.await.unwrap();
+        assert_ne!(second, first, "{end}");
+        assert_eq!(fx.job(first).await.0, end);
+        assert_eq!(fx.job(second).await.0, "scheduled", "{end}");
+        set_state(&fx, second, "succeeded").await;
+    }
+}

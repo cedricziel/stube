@@ -60,6 +60,7 @@ pub async fn reap(db: &Db, metrics: &JobMetrics) -> Result<usize, DbError> {
             household,
             kind,
             payload: String::new(),
+            dedup_key: None,
             attempt,
             max_attempts,
             claim_token,

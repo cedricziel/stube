@@ -28,7 +28,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | MCP tools, resources, prompts | `ToolSpec`, `ResourceSpec`, `PromptSpec`                                       | mcp-host                     |
    | Object types and permissions  | `AuthzTypeDef`                                                                 | authorization                |
    | Background work               | `JobKind`, `RecurringJob`                                                      | jobs-and-events              |
-   | Emit or react to changes      | `EventType`, `EventSubscriber` (with `backfill: true` to see existing objects) | jobs-and-events              |
+   | Emit or react to changes      | `EventType`, `EventSubscriber` (with `backfill: true` to see existing objects; a handler that must wait for older open transactions answers `ErrorCode::NOT_SETTLED`) | jobs-and-events              |
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
    | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household | search-source-versions       |
