@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -14,5 +14,15 @@ describe("Files web bundle", () => {
     expect(bundle.id).toBe("files");
     // `/save` reads `Intent.uploads`, which web contract 1.3.0 added.
     expect(bundle.contract).toBe("^1.3");
+  });
+
+  it("files_bundle_stays_within_the_size_the_server_accepts", () => {
+    // `MAX_BUNDLE_BYTES` in stube-web: the server refuses to start above it.
+    const total = readdirSync(dist, { recursive: true, encoding: "utf8" })
+      .filter((path) => path !== "stube-bundle.json")
+      .map((path) => statSync(resolve(dist, path)))
+      .reduce((sum, file) => sum + (file.isFile() ? file.size : 0), 0);
+
+    expect(total).toBeLessThanOrEqual(8 * 1024 * 1024);
   });
 });

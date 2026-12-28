@@ -26,6 +26,7 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "An encrypted PDF is never read, even if it opens without a password",
         "the server deletes them in the background",
         "Words that were read already stay searchable",
+        "choose **Read scans** and use the switch",
         "`stube_files_scan_text_total{status}`",
         "the words already read from scans are erased and leave search within minutes",
         "Backups made earlier still hold the words until they expire.",

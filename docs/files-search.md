@@ -28,7 +28,7 @@ Nothing leaves your server. The pages are read by programs in the server image, 
 
 The two programs add about 61 MiB to the server image. Reading takes one page at a time on one processor core, mostly a second or two a page, and up to about 180 MB of memory while it works. It waits its turn behind other background work and pauses when the working space is nearly full.
 
-A household owner or admin turns reading off by sending `{"read_scans": false}` to `/api/v1/settings/files/household` with the `PATCH` method. No further scan is read, and the words already read from scans are erased and leave search within minutes. The scans stay findable by name. Turning reading on again reads them anew. Backups made earlier still hold the words until they expire.
+A household owner or admin turns reading off with **Read scans** in Files, on the web or in Hub: open **Upload**, or **More** in a narrow window, choose **Read scans** and use the switch. A program does the same by sending `{"read_scans": false}` to `/api/v1/settings/files/household` with the `PATCH` method. No further scan is read, and the words already read from scans are erased and leave search within minutes. The scans stay findable by name. Turning reading on again reads them anew. Backups made earlier still hold the words until they expire.
 
 The `stube_files_scan_text_total{status}` counter on the metrics listener counts the scans by outcome: `read`, `partial` (more pages or text than the limits), `no-words`, `protected` (encrypted), `failed`, `later` (to be tried again) and `off` (erased). The counter carries no household label.
 
