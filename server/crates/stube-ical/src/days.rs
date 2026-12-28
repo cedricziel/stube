@@ -142,7 +142,7 @@ pub fn occurrences(source: &str, window: &Window, budget: &Budget) -> Option<Vec
 
 fn expand(source: &str, window: &Window, budget: &Budget) -> Option<Vec<Occurrence>> {
     let mut calendar = crate::read(source)?;
-    let left_out = name_days_by_time(&mut calendar);
+    let left_out = name_days_by_the_series(&mut calendar, window);
     let mut steps = Steps::new();
     let own = match rewrite_own_zones(&mut calendar, window, &mut steps, budget) {
         Ok(own) => own,
@@ -189,49 +189,64 @@ fn expand(source: &str, window: &Window, budget: &Budget) -> Option<Vec<Occurren
     Some(found)
 }
 
-/// Some programs name a day of a timed series by its date alone, which no time of the
-/// series equals. A changed day gets the time of the series. Dates that are left out are
-/// returned, because they can stand for more than one time.
-fn name_days_by_time(calendar: &mut ICalendar) -> HashSet<Date> {
+/// A changed day names its original as another program saw fit: by its date alone, without
+/// a zone, or by a date that begins at midnight in the zone the day moved to. Read by the
+/// clocks of the series, it is the same day in every zone. Dates that a timed series leaves
+/// out are returned, because they can stand for more than one time.
+fn name_days_by_the_series(calendar: &mut ICalendar, window: &Window) -> HashSet<Date> {
     let series = calendar.components.iter().find(|part| {
         part.component_type == ICalendarComponentType::VEvent
             && part.property(&ICalendarProperty::RecurrenceId).is_none()
     });
-    let Some(series) = series.filter(|series| has_time(series)) else {
+    let Some((series, start)) =
+        series.and_then(|part| Some((part, part.property(&ICalendarProperty::Dtstart)?.clone())))
+    else {
+        return HashSet::new();
+    };
+    let Some(ICalendarValue::PartialDateTime(time)) = start.values.first() else {
         return HashSet::new();
     };
     let left_out = series
         .entries
         .iter()
-        .filter(|entry| entry.name == ICalendarProperty::Exdate)
+        .filter(|entry| time.has_time() && entry.name == ICalendarProperty::Exdate)
         .flat_map(|entry| &entry.values)
         .filter_map(date_alone)
         .collect();
-    let Some(start) = series.property(&ICalendarProperty::Dtstart).cloned() else {
-        return left_out;
-    };
-    let Some(ICalendarValue::PartialDateTime(time)) = start.values.first() else {
-        return left_out;
-    };
     let is_zone = |param: &ICalendarParameter| param.name == ICalendarParameterName::Tzid;
-    let zone = start.params.iter().find(|param| is_zone(param));
+    // A series without a zone happens by the clocks of the question.
+    let zone = start.params.iter().find(|param| is_zone(param)).cloned();
+    let zone = zone.or_else(|| {
+        let name = (!time.has_zone()).then(|| window.tz.name())??;
+        Some(ICalendarParameter::tzid(name.into_owned()))
+    });
     for entry in calendar
         .components
         .iter_mut()
         .flat_map(|part| &mut part.entries)
         .filter(|entry| entry.name == ICalendarProperty::RecurrenceId)
     {
-        if let Some(ICalendarValue::PartialDateTime(day)) = entry.values.first_mut()
-            && !day.has_time()
-        {
+        let zoned = entry.params.iter().any(is_zone);
+        if let Some(ICalendarValue::PartialDateTime(day)) = entry.values.first_mut() {
+            if time.has_time() && day.has_time() && (zoned || day.has_zone()) {
+                continue;
+            }
+            let clock = if time.has_time() && day.has_time() {
+                &**day
+            } else {
+                &**time
+            };
             **day = PartialDateTime {
                 year: day.year,
                 month: day.month,
                 day: day.day,
+                hour: clock.hour,
+                minute: clock.minute,
+                second: clock.second,
                 ..(**time).clone()
             };
             entry.params.retain(|param| !is_zone(param));
-            entry.params.extend(zone.cloned());
+            entry.params.extend(zone.clone());
         }
     }
     left_out

@@ -169,22 +169,37 @@ impl Clock {
     }
 
     /// The zone behind a name that the file defines, as its days are read.
-    pub(crate) fn defined(calendar: &ICalendar, name: &str) -> Option<Self> {
+    pub(crate) fn defined(
+        calendar: &ICalendar,
+        name: &str,
+        steps: &mut Steps,
+        budget: &Budget,
+    ) -> Option<Self> {
         let known = definition(calendar, name)?.timezone();
         known.map_or_else(
-            || Self::by_definition(calendar, name),
+            || Self::by_definition(calendar, name, steps, budget),
             |(_, tz)| Some(Self::Known(tz.to_time_zone())),
         )
     }
 
     /// The zone as another program reads it that only knows the file. `None` when the
     /// file does not define it, or not in a way that can be read.
-    pub(crate) fn by_definition(calendar: &ICalendar, name: &str) -> Option<Self> {
+    pub(crate) fn by_definition(
+        calendar: &ICalendar,
+        name: &str,
+        steps: &mut Steps,
+        budget: &Budget,
+    ) -> Option<Self> {
         let part = definition(calendar, name)?;
         // Enough for every date that a form accepts.
         let window = Window::between(None, Some("22010101T000000Z"))?;
-        let budget = Budget::new(std::time::Duration::from_secs(2), 0);
-        Zone::read(calendar, part, &window, &mut Steps::new(), &budget).map(Self::File)
+        Zone::read(calendar, part, &window, steps, budget).map(Self::File)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(calendar: &ICalendar, name: &str) -> Option<Self> {
+        let budget = Budget::new(std::time::Duration::from_secs(3_600), 0);
+        Self::by_definition(calendar, name, &mut Steps::new(), &budget)
     }
 
     /// A time that a clock skips or shows twice counts with the offset before the change.

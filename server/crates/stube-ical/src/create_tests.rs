@@ -110,7 +110,7 @@ fn every_zone_reads_back_by_its_definition() {
             // Under this name nobody knows the zone but from the file.
             let source = written(&fields).replace(zone.name(), "Own");
             let calendar = read(&source).unwrap();
-            let own = zones::Clock::by_definition(&calendar, "Own").unwrap();
+            let own = zones::Clock::of(&calendar, "Own").unwrap();
             let expected = zone.time_zone();
             let from = expected
                 .to_ambiguous_timestamp(*clock)

@@ -4,8 +4,9 @@ use crate::{
     Budget, MAX_BYTES, Moment, Occurrence, Window,
     fields::{
         Fault, Fields, Point, Repeat, UNKNOWN_ZONE, check_repeat, check_texts, check_times, fault,
-        is_utc, known_zone, rule_line, text_line, time_line, time_lines, until,
+        is_utc, known_zone, length_line, rule_line, text_line, time_line, time_lines, until,
     },
+    guard::Steps,
     occurrences,
     values::{self, at, point},
     zones::Clock,
@@ -74,7 +75,7 @@ const TOO_OFTEN: Fault = fault(
 );
 const LATER_DAYS: Fault = fault(
     ONE_DAY,
-    "Another program changed this day together with all later ones. Change the whole event.",
+    "Another program changed this day together with all later ones. Change or delete it in that program.",
 );
 const NO_ZONE: Fault = fault(
     ONE_DAY,
@@ -163,7 +164,7 @@ fn budget() -> Budget {
 /// Whether an event still happens. One that cannot be worked out is kept.
 fn has_days(source: &str) -> bool {
     let window = || {
-        let span = crate::Resource::parse(source)?.span()?;
+        let span = crate::span::followed(&crate::read(source)?)?;
         Window::around(
             Timestamp::from_second(span.first).ok()?,
             Timestamp::from_second(span.last?).ok()?,
@@ -214,6 +215,8 @@ impl<'a> Part<'a> {
 struct Day {
     /// The part that says what happens on it.
     part: usize,
+    /// Older parts about the same day, which no program shows.
+    hidden: Vec<usize>,
     /// Whether that part is about this day alone.
     own: bool,
     /// When the series has it.
@@ -221,6 +224,8 @@ struct Day {
     /// When it happens.
     start: Point,
     end: Point,
+    /// How long it lasts, when its end is a time that the clock shows twice.
+    length: Option<SignedDuration>,
 }
 
 struct File<'a> {
@@ -233,6 +238,9 @@ struct File<'a> {
     zones: Vec<(String, Range<usize>)>,
     /// Reading a definition is work, and thousands of days can name the same one.
     clocks: RefCell<HashMap<String, Option<Rc<Clock>>>>,
+    /// What reading definitions may still cost, for all of them together.
+    work: RefCell<Steps>,
+    budget: Budget,
 }
 
 impl<'a> File<'a> {
@@ -305,6 +313,8 @@ impl<'a> File<'a> {
             main,
             zones,
             clocks: RefCell::default(),
+            work: RefCell::new(Steps::for_a_change()),
+            budget: budget(),
         })
     }
 
@@ -326,7 +336,12 @@ impl<'a> File<'a> {
             return known_zone(name).map(Clock::Known);
         }
         if self.is_defined(name) {
-            return Clock::defined(&self.calendar, name);
+            return Clock::defined(
+                &self.calendar,
+                name,
+                &mut self.work.borrow_mut(),
+                &self.budget,
+            );
         }
         let used = self
             .parts
@@ -366,6 +381,20 @@ impl<'a> File<'a> {
                 let same = clock.instant(usual) == Some(instant);
                 Point::Time(if same { usual } else { shown }, Some(name.clone()))
             }
+        })
+    }
+
+    /// The same, or in UTC when the clock shows this time twice and means the other one.
+    fn exact_at(&self, instant: Timestamp, like: &Point) -> Option<Point> {
+        let shown = self.point_at(instant, like)?;
+        Some(match &shown {
+            Point::Time(clock, Some(_)) if self.instant(&shown, clock.time()) != Some(instant) => {
+                Point::Time(
+                    jiff::tz::Offset::UTC.to_datetime(instant),
+                    Some("UTC".into()),
+                )
+            }
+            _ => shown,
         })
     }
 
@@ -456,30 +485,41 @@ impl<'a> File<'a> {
                     Point::Day(day) => {
                         Point::Time(day.to_datetime(first.time()), Some(zone.clone()))
                     }
+                    // Without a zone it is a time by the clocks of the series.
+                    Point::Time(clock, None) => Point::Time(clock, Some(zone.clone())),
                     day @ Point::Time(..) => day,
                 };
                 let instant = self.instant(&day, first.time())?;
-                return Some((instant.to_string(), self.point_at(instant, &start)?));
+                return Some((instant.to_string(), self.exact_at(instant, &start)?));
             }
         };
         Some((name, day))
     }
 
     fn day(&self, name: &str) -> Result<Day, Refusal> {
+        let mut parts: Vec<(usize, String, Point)> = Vec::new();
         for (index, part) in self.parts.iter().enumerate() {
-            if let Some((_, original)) = self.name(part).filter(|(known, _)| known == name) {
-                if part.all_later_days() {
-                    return Err(LATER_DAYS.into());
-                }
-                let (start, end) = self.times(part).ok_or(Refusal::Unreadable)?;
-                return Ok(Day {
-                    part: index,
-                    own: true,
-                    original,
-                    start,
-                    end,
-                });
+            if let Some((name, original)) = self.name(part) {
+                parts.push((index, name, original));
             }
+        }
+        // When there is more than one, the last is shown.
+        let mut same = parts.iter().filter(|(_, known, _)| known == name);
+        if let Some((index, _, original)) = same.next_back() {
+            let part = &self.parts[*index];
+            if part.all_later_days() {
+                return Err(LATER_DAYS.into());
+            }
+            let (start, end) = self.times(part).ok_or(Refusal::Unreadable)?;
+            return Ok(Day {
+                part: *index,
+                hidden: same.map(|(index, ..)| *index).collect(),
+                own: true,
+                original: original.clone(),
+                start,
+                end,
+                length: None,
+            });
         }
         let main = self.main.ok_or(Refusal::NoSuchDay)?;
         let found = self.find(name)?;
@@ -498,31 +538,44 @@ impl<'a> File<'a> {
         let original = match &first {
             Point::Day(_) => crate::day(name).map(Point::Day),
             Point::Time(_, None) => name.parse().ok().map(|clock| Point::Time(clock, None)),
-            Point::Time(..) => instant(name).and_then(|at| self.point_at(at, &first)),
+            Point::Time(..) => instant(name).and_then(|at| self.exact_at(at, &first)),
         }
         .ok_or(Refusal::NoSuchDay)?;
         // The last part before this day that speaks for all later ones, or the series.
-        let part = self
-            .parts
+        let shown: HashMap<_, _> = parts
             .iter()
-            .enumerate()
-            .filter(|(_, part)| part.all_later_days())
-            .filter_map(|(index, part)| Some((self.name(part)?.0, index)))
-            .filter(|(from, _)| from.as_str() < name)
+            .map(|(index, from, _)| (from.as_str(), *index))
+            .collect();
+        let part = shown
+            .into_iter()
+            .filter(|(from, index)| *from < name && self.parts[*index].all_later_days())
             .max()
             .map_or(main, |(_, index)| index);
         if found.changed && part == main {
             return Err(Refusal::NoSuchDay);
         }
         let (start, end) = self.times(&self.parts[part]).ok_or(Refusal::Unreadable)?;
+        let start = match found.start {
+            Moment::Day(day) => Some(Point::Day(day)),
+            Moment::Time(at) => self.exact_at(at, &start),
+        };
+        let end = self.moment(found.end, &end).ok_or(Refusal::Unreadable)?;
+        let length = match (found.start, found.end, &end) {
+            (Moment::Time(from), Moment::Time(to), Point::Time(clock, Some(_)))
+                if self.instant(&end, clock.time()) != Some(to) =>
+            {
+                Some(from.duration_until(to))
+            }
+            _ => None,
+        };
         Ok(Day {
             part,
+            hidden: Vec::new(),
             own: false,
             original,
-            start: self
-                .moment(found.start, &start)
-                .ok_or(Refusal::Unreadable)?,
-            end: self.moment(found.end, &end).ok_or(Refusal::Unreadable)?,
+            start: start.ok_or(Refusal::Unreadable)?,
+            end,
+            length,
         })
     }
 
@@ -595,7 +648,11 @@ impl<'a> File<'a> {
             faults.extend(check_repeat(&new.repeat, new.start.date()));
         }
         if moved || new.end != old.end {
-            faults.extend(self.edit_times(&mut edits, part, &new, None).err());
+            faults.extend(
+                self.check(&new)
+                    .and_then(|()| self.edit_times(&mut edits, part, &new, None))
+                    .err(),
+            );
         }
         if !faults.is_empty() {
             return Err(Refusal::Fields(faults));
@@ -652,10 +709,13 @@ impl<'a> File<'a> {
         if !moved && edits.is_empty() && faults.is_empty() {
             return Ok(self.source.to_owned());
         }
+        if moved {
+            faults.extend(self.check(&new).err());
+        }
         // The lines of the series are about its first day.
-        let original = (!day.own).then_some(&day.original);
-        if moved || !day.own {
-            faults.extend(self.edit_times(&mut edits, part, &new, original).err());
+        if (moved || !day.own) && faults.is_empty() {
+            let copied = (!day.own).then_some((&day.original, day.length.filter(|_| !moved)));
+            faults.extend(self.edit_times(&mut edits, part, &new, copied).err());
         }
         if !faults.is_empty() {
             return Err(Refusal::Fields(faults));
@@ -681,15 +741,20 @@ impl<'a> File<'a> {
 
     fn without(&self, day: &Day, now: Timestamp) -> Result<Option<String>, Refusal> {
         let mut edits = Edits::default();
+        let mut gone = 0;
         if day.own {
-            edits.replace(self.parts[day.part].range.clone(), String::new());
+            for part in day.hidden.iter().chain([&day.part]) {
+                edits.replace(self.parts[*part].range.clone(), String::new());
+                gone += 1;
+            }
         }
         let Some(main) = self.main.map(|main| &self.parts[main]) else {
             return Ok(
-                (self.parts.len() > 1).then(|| edits.apply(self.source, 0..self.source.len()))
+                (self.parts.len() > gone).then(|| edits.apply(self.source, 0..self.source.len()))
             );
         };
-        self.define_zone(&mut edits, &day.original)?;
+        self.define_zone(&mut edits, &day.original)
+            .map_err(|_| NO_ZONE)?;
         let line = fold(&time_line("EXDATE", &day.original));
         edits.replace(main.own_end..main.own_end, line);
         edits.mark(main, now, true);
@@ -744,6 +809,10 @@ impl<'a> File<'a> {
         faults
     }
 
+    fn check(&self, new: &Fields) -> Result<(), Fault> {
+        check_times(&new.start, &new.end, &|name| self.clock(name)).map(|_| ())
+    }
+
     /// The rules that a form cannot show, for another time on the same date.
     fn rules_at(
         &self,
@@ -768,21 +837,27 @@ impl<'a> File<'a> {
         Some(lines)
     }
 
-    /// Writes start and end, and for a new changed day which one it is.
+    /// Writes start and end. For a new changed day, also which one it is and its length
+    /// when no clock can tell its end.
     fn edit_times(
         &self,
         edits: &mut Edits,
         part: &Part<'_>,
         new: &Fields,
-        original: Option<&Point>,
+        copied: Option<(&Point, Option<SignedDuration>)>,
     ) -> Result<(), Fault> {
-        check_times(&new.start, &new.end, &|name| self.clock(name))?;
         let mut lines = Vec::new();
+        let original = copied.map(|(original, _)| original);
         for point in [&new.start, &new.end].into_iter().chain(original) {
             self.define_zone(edits, point)?;
         }
         lines.extend(original.map(|day| time_line("RECURRENCE-ID", day)));
-        lines.extend(time_lines(&new.start, &new.end));
+        match copied.and_then(|(_, length)| length) {
+            Some(length) => {
+                lines.extend([time_line("DTSTART", &new.start), length_line(length)]);
+            }
+            None => lines.extend(time_lines(&new.start, &new.end)),
+        }
         if original.is_some() {
             edits.remove(part, "RECURRENCE-ID");
         }
@@ -802,12 +877,18 @@ impl<'a> File<'a> {
         let defined = self.zones.iter().find(|(known, _)| known == name);
         let Some(zone) = known_zone(name) else {
             // Another program's name is as good as the definition beside it.
-            return defined.map(|_| ()).ok_or(UNKNOWN_ZONE);
+            let known = defined.is_some() || self.clock(name).is_some();
+            return known.then_some(()).ok_or(UNKNOWN_ZONE);
         };
         let wanted = Clock::Known(zone.clone())
             .instant(*clock)
             .ok_or(UNKNOWN_ZONE)?;
-        let written = Clock::by_definition(&self.calendar, name);
+        let written = Clock::by_definition(
+            &self.calendar,
+            name,
+            &mut self.work.borrow_mut(),
+            &self.budget,
+        );
         if written.is_some_and(|written| written.instant(*clock) == Some(wanted)) {
             return Ok(());
         }

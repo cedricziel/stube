@@ -27,6 +27,15 @@ impl Steps {
         }
     }
 
+    /// For a change of one file, over every zone that it names: enough for some dozens that
+    /// begin in 1601.
+    pub(crate) fn for_a_change() -> Self {
+        Self {
+            left: 10 * MAX_STEPS,
+            exceeded: false,
+        }
+    }
+
     /// Whether this much was left. If not, nothing is taken.
     pub(crate) fn take(&mut self, steps: u64) -> bool {
         let left = self.left.checked_sub(steps);

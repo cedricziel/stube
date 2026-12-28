@@ -1,6 +1,10 @@
 //! What a change does not name stays: every other day of the event, at its exact time.
 use super::*;
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 const SAMPLES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -59,6 +63,13 @@ fn times(start: &str, end: &str, zone: &str) -> Change {
     }
 }
 
+fn title() -> Change {
+    Change {
+        title: Some("New".into()),
+        ..Change::default()
+    }
+}
+
 fn faults(refusal: &Refusal) -> Vec<&'static str> {
     match refusal {
         Refusal::Fields(faults) => faults.iter().map(|fault| fault.field).collect(),
@@ -96,6 +107,10 @@ fn hard() -> Vec<String> {
             "DURATION:PT1H\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20270625T160000Z",
         ),
         event(
+            "DTSTART;TZID=W. Europe Standard Time:20270305T200000\nRRULE:FREQ=WEEKLY;COUNT=3",
+            &[],
+        ),
+        event(
             "DTSTART;VALUE=DATE:20270305\nRRULE:FREQ=WEEKLY;COUNT=3",
             &[
                 "RECURRENCE-ID;VALUE=DATE:20270312\nDTSTART;TZID=Europe/Berlin:20270313T100000\nDTEND;TZID=Europe/Berlin:20270313T110000",
@@ -120,6 +135,70 @@ fn samples() -> Vec<String> {
         .map(|path| fs::read_to_string(Path::new(&path)).unwrap())
         .chain(hard())
         .collect()
+}
+
+/// Without the titles, which the change is about.
+fn when(source: &str, zone: &str) -> Vec<(Option<String>, String, String)> {
+    days_in(source, zone)
+        .into_iter()
+        .map(|(id, start, end, _)| (id, start, end))
+        .collect()
+}
+
+/// A change that names neither times nor the repeat moves no day, for anyone.
+#[test]
+fn other_changes_keep_every_time() {
+    const ZONES: [&str; 2] = ["Europe/Berlin", "America/New_York"];
+    let mut changed_days = 0;
+    for source in samples() {
+        let before = ZONES.map(|zone| when(&source, zone));
+        let ids = days_in(&source, "UTC").into_iter().filter_map(|day| day.0);
+        for id in std::iter::once(None).chain(ids.map(Some)) {
+            let changed = match change(&source, id.as_deref(), now(), &title()) {
+                Ok(changed) => changed,
+                // One day that speaks for all later ones, or no series to change.
+                Err(refusal) => {
+                    assert!(
+                        source.contains("THISANDFUTURE") || id.is_none(),
+                        "{id:?} {refusal:?} {source}"
+                    );
+                    continue;
+                }
+            };
+            assert!(Resource::parse(&changed).is_some());
+            assert_eq!(
+                ZONES.map(|zone| when(&changed, zone)),
+                before,
+                "{id:?} {changed}"
+            );
+            if let Some(id) = &id {
+                let new = days_in(&changed, "UTC")
+                    .into_iter()
+                    .filter(|day| day.3 == "New");
+                assert_eq!(new.map(|day| day.0).collect::<Vec<_>>(), [Some(id.clone())]);
+                // Asked for again, nothing is left to do.
+                assert_eq!(
+                    change(&changed, Some(id), now(), &title()).unwrap(),
+                    changed
+                );
+                changed_days += 1;
+            }
+            // Deleting takes this day only.
+            if let Some(id) = &id {
+                let left = delete_day(&source, id, now()).unwrap();
+                for (zone, before) in ZONES.iter().zip(&before) {
+                    let after = left
+                        .as_deref()
+                        .map(|left| when(left, zone))
+                        .unwrap_or_default();
+                    let mut expected = before.clone();
+                    expected.retain(|day| day.0.as_ref() != Some(id));
+                    assert_eq!(after, expected, "{id} {zone} {source}");
+                }
+            }
+        }
+    }
+    assert!(changed_days > 90, "{changed_days}");
 }
 
 /// An event that moves within its first date keeps the number of its days.
@@ -280,5 +359,165 @@ fn a_later_weekday_keeps_the_last_date() {
     assert_eq!(
         starts(&changed, "Europe/Berlin"),
         ["2027-03-04T17:00:00+01:00", "2027-03-11T17:00:00+01:00"]
+    );
+}
+
+#[test]
+fn a_changed_day_replaces_its_all_day_original() {
+    let source = event(
+        "DTSTART;VALUE=DATE:20270305\nRRULE:FREQ=WEEKLY;COUNT=3",
+        &[
+            "RECURRENCE-ID;VALUE=DATE:20270312\nDTSTART;TZID=Europe/Berlin:20270313T100000\nDTEND;TZID=Europe/Berlin:20270313T110000",
+        ],
+    );
+    for (zone, moved) in [
+        ("UTC", "2027-03-13T09:00:00+00:00"),
+        ("America/New_York", "2027-03-13T04:00:00-05:00"),
+        ("Pacific/Auckland", "2027-03-13T22:00:00+13:00"),
+    ] {
+        assert_eq!(
+            starts(&source, zone),
+            ["2027-03-05", moved, "2027-03-19"],
+            "{zone}"
+        );
+    }
+    let left = delete_day(&source, "2027-03-12", now()).unwrap().unwrap();
+    assert_eq!(starts(&left, "UTC"), ["2027-03-05", "2027-03-19"]);
+}
+
+#[test]
+fn an_event_without_days_is_gone() {
+    for (rule, count) in [
+        ("FREQ=MONTHLY;COUNT=2", 2),
+        ("FREQ=YEARLY;COUNT=1", 1),
+        ("FREQ=DAILY;BYDAY=FR,SA;COUNT=2", 2),
+        ("FREQ=MONTHLY;BYDAY=1FR;COUNT=3", 3),
+    ] {
+        let mut source = event(&format!("DTSTART:20270305T200000Z\nRRULE:{rule}"), &[]);
+        let ids: Vec<_> = days_in(&source, "UTC")
+            .into_iter()
+            .map(|day| day.0.unwrap())
+            .collect();
+        assert_eq!(ids.len(), count, "{rule}");
+        for (at, id) in ids.iter().enumerate() {
+            match delete_day(&source, id, now()).unwrap() {
+                Some(left) => {
+                    assert!(at + 1 < count, "{rule} {left}");
+                    source = left;
+                }
+                None => assert_eq!(at + 1, count, "{rule}"),
+            }
+        }
+    }
+    // The next day comes in 300 years, or cannot be found within bounds.
+    for rule in [
+        "FREQ=YEARLY;INTERVAL=300;COUNT=2",
+        "FREQ=DAILY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29;BYDAY=MO;COUNT=4",
+        "FREQ=SECONDLY;INTERVAL=86400;BYDAY=FR,MO;COUNT=2000",
+    ] {
+        let source = event(&format!("DTSTART:20270305T200000Z\nRRULE:{rule}"), &[]);
+        match delete_day(&source, "2027-03-05T20:00:00Z", now()) {
+            Ok(left) => assert!(left.is_some(), "{rule}"),
+            Err(refusal) => assert_eq!(faults(&refusal), ["recurrence_id"], "{rule}"),
+        }
+    }
+}
+
+#[test]
+fn a_day_named_without_a_zone_is_a_day_of_the_series() {
+    let source = event(
+        "DTSTART;TZID=Europe/Berlin:20270305T100000\nRRULE:FREQ=DAILY;COUNT=3",
+        &["RECURRENCE-ID:20270306T100000\nDTSTART;TZID=America/New_York:20270306T120000"],
+    );
+    let id = "2027-03-06T09:00:00Z";
+    for zone in ["UTC", "America/New_York", "Europe/Berlin"] {
+        let ids: Vec<_> = days_in(&source, zone)
+            .into_iter()
+            .map(|day| day.0.unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["2027-03-05T09:00:00Z", id, "2027-03-07T09:00:00Z"],
+            "{zone}"
+        );
+    }
+    assert_eq!(
+        details(&source, Some(id)).unwrap().fields.start,
+        Point::time("2027-03-06T12:00:00", Some("America/New_York")).unwrap()
+    );
+    let left = delete_day(&source, id, now()).unwrap().unwrap();
+    assert_eq!(starts(&left, "UTC").len(), 2);
+}
+
+#[test]
+fn a_day_that_was_changed_twice_is_one_day() {
+    let of = |title: &str, from: &str| {
+        format!("RECURRENCE-ID{from}\nDTSTART:20270306T110000Z\nX-A:{title}\nDESCRIPTION:{title}")
+    };
+    let source = event(
+        "DTSTART;TZID=Europe/Berlin:20270305T100000\nRRULE:FREQ=DAILY;COUNT=3",
+        &[
+            &of("old", ";TZID=Europe/Berlin:20270306T100000"),
+            &of("shown", ":20270306T090000Z"),
+        ],
+    );
+    let id = "2027-03-06T09:00:00Z";
+    assert_eq!(days_in(&source, "UTC").len(), 3);
+    assert_eq!(
+        details(&source, Some(id)).unwrap().fields.notes.as_deref(),
+        Some("shown")
+    );
+    let changed = change(&source, Some(id), now(), &title()).unwrap();
+    let titles: Vec<_> = days_in(&changed, "UTC")
+        .into_iter()
+        .map(|day| day.3)
+        .collect();
+    assert_eq!(titles, ["One", "New", "One"]);
+    let left = delete_day(&source, id, now()).unwrap().unwrap();
+    assert!(!left.contains("RECURRENCE-ID"), "{left}");
+    assert_eq!(
+        starts(&left, "UTC"),
+        ["2027-03-05T09:00:00+00:00", "2027-03-07T09:00:00+00:00"]
+    );
+}
+
+#[test]
+fn a_zone_of_another_program_needs_no_definition_to_leave_a_day_out() {
+    let source = event(
+        "DTSTART;TZID=W. Europe Standard Time:20270305T200000\nRRULE:FREQ=WEEKLY;COUNT=3",
+        &[],
+    );
+    let left = delete_day(&source, "2027-03-12T19:00:00Z", now())
+        .unwrap()
+        .unwrap();
+    assert!(left.contains("EXDATE;TZID=W. Europe Standard Time:20270312T200000\r\n"));
+    assert_eq!(starts(&left, "UTC").len(), 2);
+}
+
+/// The time for one change counts for the whole file, not for each zone in it.
+#[test]
+fn many_zones_cost_as_little_as_one() {
+    use std::fmt::Write as _;
+    let mut zones = String::new();
+    let mut parts = String::new();
+    for n in 0..900 {
+        write!(zones, "BEGIN:VTIMEZONE\nTZID:Zone {n}\nBEGIN:STANDARD\nDTSTART:16010101T030000\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:16010101T020000\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\nEND:DAYLIGHT\nEND:VTIMEZONE\n").unwrap();
+        let date = day("2027-03-05")
+            .unwrap()
+            .checked_add(jiff::Span::new().days(n))
+            .unwrap()
+            .strftime("%Y%m%d");
+        write!(parts, "BEGIN:VEVENT\nUID:one\nSUMMARY:One\nRECURRENCE-ID;TZID=Zone {n}:{date}T100000\nDTSTART;TZID=Zone {n}:{date}T110000\nEND:VEVENT\n").unwrap();
+    }
+    let source = format!("BEGIN:VCALENDAR\nVERSION:2.0\n{zones}BEGIN:VEVENT\nUID:one\nSUMMARY:One\nDTSTART;TZID=Zone 0:20270305T100000\nRRULE:FREQ=DAILY\nEND:VEVENT\n{parts}END:VCALENDAR\n").replace('\n', "\r\n");
+    assert!(Resource::parse(&source).is_some());
+    let started = Instant::now();
+    let _ = change(&source, Some("2029-01-01T09:00:00Z"), now(), &title());
+    let _ = delete_day(&source, "2029-01-01T09:00:00Z", now());
+    // Two calls; unoptimized code reads one such zone in some milliseconds.
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        started.elapsed()
     );
 }
