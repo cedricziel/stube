@@ -883,24 +883,61 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
         .collect()
 }
 
-/// A blob store that accepts release of absent references but rejects blob writes.
+/// A blob store that takes every write and keeps none, so a read of one fails.
 #[derive(Debug)]
 pub struct NoBlobs;
 
-fn no_writes() -> stube_sdk::BlobError {
-    stube_sdk::BlobError::Backend("the content tests never write blobs".into())
+fn not_kept() -> stube_sdk::BlobError {
+    stube_sdk::BlobError::Backend("the tests keep no blobs".into())
 }
 
 impl stube_sdk::Blobs for NoBlobs {
     fn put<'a>(
         &'a self,
-        _: &'a TxScope,
-        _: stube_sdk::ByteStream,
+        scope: &'a TxScope,
+        body: stube_sdk::ByteStream,
         _: Option<stube_sdk::BlobHash>,
-        _: Option<&'a str>,
+        media_type: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(stube_sdk::BlobMeta, stube_sdk::PutReceipt), stube_sdk::BlobError>>
     {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async move {
+            let bytes = body
+                .map(|chunk| {
+                    chunk.map_err(|error| stube_sdk::BlobError::Backend(error.to_string()))
+                })
+                .collect::<Vec<_>>()
+                .await
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?
+                .concat();
+            let hash = stube_sdk::BlobHash::from_bytes(*blake3::hash(&bytes).as_bytes());
+            let size = u64::try_from(bytes.len()).unwrap();
+            let media_type = media_type.map(str::to_owned);
+            let meta = stube_sdk::BlobMeta::new(
+                hash,
+                size,
+                [0; 32],
+                media_type,
+                OffsetDateTime::UNIX_EPOCH,
+            );
+            let module = stube_music::MODULE_ID;
+            Ok((
+                meta,
+                stube_sdk::PutReceipt::mint(hash, scope.household(), module),
+            ))
+        })
+    }
+
+    fn reference_scoped<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a TxScope,
+        _: &'a stube_sdk::BlobHash,
+        _: &'a GlobalId,
+        _: &'a stube_sdk::PutReceipt,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::BlobError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn read<'a>(
@@ -910,7 +947,7 @@ impl stube_sdk::Blobs for NoBlobs {
         _: &'a stube_sdk::BlobHash,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<stube_sdk::BlobRead, stube_sdk::BlobError>> {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async { Err(not_kept()) })
     }
 
     fn reference<'a>(
@@ -922,7 +959,7 @@ impl stube_sdk::Blobs for NoBlobs {
         _: stube_sdk::Grant<'a>,
         _: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), stube_sdk::BlobError>> {
-        Box::pin(async { Err(no_writes()) })
+        Box::pin(async { Err(not_kept()) })
     }
 
     fn release<'a>(

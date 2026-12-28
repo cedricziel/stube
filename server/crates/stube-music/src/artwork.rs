@@ -120,10 +120,10 @@ async fn run_until_cancelled(
     };
     let mut artist_albums = BTreeMap::<Uuid, Vec<ArtistAlbum>>::new();
     let mut image_cache = ArtworkTemplateCache::default();
-    let artists_with_artwork = match tokio::select! {
+    let (artists_with_artwork, household_artists) = match tokio::select! {
         biased;
         () = &mut cancelled => return cancellation_requested(),
-        artists = load_artists_with_artwork(ctx, scope) => artists,
+        artists = load_artists(ctx, scope) => artists,
     } {
         Ok(artists) => artists,
         Err(outcome) => return outcome,
@@ -135,6 +135,11 @@ async fn run_until_cancelled(
     let mut failed_artist_ids = BTreeSet::new();
     let mut retry_pending = false;
     for album in albums {
+        if album.leading_tracks().any(|track| track.waiting) {
+            // The pictures stay as they are. The index job asks for this one again.
+            failed_artist_ids.extend(album.artist_ids.iter().copied());
+            continue;
+        }
         let selected = tokio::select! {
             biased;
             () = &mut cancelled => return cancellation_requested(),
@@ -151,6 +156,7 @@ async fn run_until_cancelled(
         albums_to_persist.push((album, staged, selected.folder_candidates));
     }
     artist_albums.retain(|artist_id, _| !failed_artist_ids.contains(artist_id));
+    keep_leading_albums(&mut artist_albums, &household_artists);
     let artist_selection = tokio::select! {
         biased;
         () = &mut cancelled => return cancellation_requested(),
@@ -215,6 +221,23 @@ struct TrackSnapshot {
     disc: Option<i16>,
     track: Option<i16>,
     content_etag: Option<String>,
+    link_id: Option<Uuid>,
+    /// Has new content that the index job has not read yet.
+    waiting: bool,
+}
+
+impl AlbumSnapshot {
+    fn leading_link(&self) -> Option<Uuid> {
+        crate::origin::leading(self.tracks.iter().map(|track| track.link_id))
+    }
+
+    /// The tracks that give the album its picture; validation covers all of them.
+    fn leading_tracks(&self) -> impl Iterator<Item = &TrackSnapshot> {
+        let leading = self.leading_link();
+        self.tracks
+            .iter()
+            .filter(move |track| track.link_id == leading)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,6 +250,7 @@ struct FolderSnapshot {
     size: i64,
     role: String,
     content_etag: Option<String>,
+    link_id: Option<Uuid>,
 }
 
 struct ArtistAlbum {
@@ -235,6 +259,7 @@ struct ArtistAlbum {
     year: Option<i16>,
     release_date: Option<String>,
     has_artwork: bool,
+    link_id: Option<Uuid>,
 }
 
 fn add_album_artists(
@@ -244,8 +269,7 @@ fn add_album_artists(
 ) {
     let track_locations = Arc::new(
         album
-            .tracks
-            .iter()
+            .leading_tracks()
             .map(|track| (track.space_id, track.folder_path.clone()))
             .collect::<Vec<_>>(),
     );
@@ -259,7 +283,24 @@ fn add_album_artists(
                 year: album.year,
                 release_date: album.release_date.clone(),
                 has_artwork,
+                link_id: album.leading_link(),
             });
+    }
+}
+
+/// Leaves each artist the albums of its leading origin, so that no guest gives the picture of
+/// an artist the household has. `household` credits come through no link.
+fn keep_leading_albums(
+    artist_albums: &mut BTreeMap<Uuid, Vec<ArtistAlbum>>,
+    household: &BTreeSet<Uuid>,
+) {
+    for (artist_id, albums) in artist_albums {
+        let leading = if household.contains(artist_id) {
+            None
+        } else {
+            crate::origin::leading(albums.iter().map(|album| album.link_id))
+        };
+        albums.retain(|album| album.link_id == leading);
     }
 }
 
@@ -359,17 +400,18 @@ async fn load_albums(ctx: &ModuleCtx, scope: &TxScope) -> Result<Vec<AlbumSnapsh
     .map_err(|_| retry("database-unavailable"))?;
     let mut albums = Vec::with_capacity(rows.len());
     for (id, folder_path, year, release_date, revision) in rows {
-        let tracks = sqlx::query_as::<_, (Uuid, i64, i64, Uuid, String, Option<i16>, Option<i16>, Option<String>)>(
-            "SELECT file_id,file_version,revision,space_id,folder_path,disc_no,track_no,content_etag FROM m_music.tracks \
+        let tracks = sqlx::query_as::<_, (Uuid, i64, i64, Uuid, String, Option<i16>, Option<i16>, Option<String>, Option<Uuid>, bool)>(
+            "SELECT file_id,file_version,revision,space_id,folder_path,disc_no,track_no,content_etag,link_id, \
+                    state='pending' FROM m_music.tracks \
              WHERE household_id=core.current_household() AND album_id=$1 AND trashed_at IS NULL \
-               AND state IN ('indexed','failed') ORDER BY disc_no NULLS LAST,track_no NULLS LAST,file_id",
+             ORDER BY disc_no NULLS LAST,track_no NULLS LAST,file_id",
         )
         .bind(id)
         .fetch_all(tx.conn())
         .await
         .map_err(|_| retry("database-unavailable"))?
         .into_iter()
-        .map(|(file_id, version, revision, space_id, folder_path, disc, track, content_etag)| TrackSnapshot {
+        .map(|(file_id, version, revision, space_id, folder_path, disc, track, content_etag, link_id, waiting)| TrackSnapshot {
             file_id,
             version,
             revision,
@@ -378,6 +420,8 @@ async fn load_albums(ctx: &ModuleCtx, scope: &TxScope) -> Result<Vec<AlbumSnapsh
             disc,
             track,
             content_etag,
+            link_id,
+            waiting,
         })
         .collect::<Vec<_>>();
         let artist_ids = sqlx::query_scalar::<_, Uuid>(
@@ -428,8 +472,8 @@ async fn fetch_artist_images(
     locations: &BTreeSet<(Uuid, String)>,
 ) -> Result<Vec<FolderSnapshot>, sqlx::Error> {
     let (spaces, paths): (Vec<_>, Vec<_>) = locations.iter().cloned().unzip();
-    let rows = sqlx::query_as::<_, (Uuid, i64, Uuid, String, i16, i64, String, Option<String>)>(
-        "SELECT file_id,file_version,space_id,folder_path,priority,size,role,content_etag FROM m_music.folder_images \
+    let rows = sqlx::query_as::<_, (Uuid, i64, Uuid, String, i16, i64, String, Option<String>, Option<Uuid>)>(
+        "SELECT file_id,file_version,space_id,folder_path,priority,size,role,content_etag,link_id FROM m_music.folder_images \
          WHERE household_id=core.current_household() AND trashed_at IS NULL AND role='artist' \
            AND EXISTS (SELECT 1 FROM unnest($1::uuid[], $2::text[]) AS location(space_id,folder_path) \
              WHERE location.space_id=folder_images.space_id AND location.folder_path=folder_images.folder_path) \
@@ -442,7 +486,17 @@ async fn fetch_artist_images(
     let images = rows
         .into_iter()
         .map(
-            |(file_id, version, space_id, folder_path, priority, size, role, content_etag)| {
+            |(
+                file_id,
+                version,
+                space_id,
+                folder_path,
+                priority,
+                size,
+                role,
+                content_etag,
+                link_id,
+            )| {
                 FolderSnapshot {
                     file_id,
                     version,
@@ -452,6 +506,7 @@ async fn fetch_artist_images(
                     size,
                     role,
                     content_etag,
+                    link_id,
                 }
             },
         )
@@ -475,16 +530,25 @@ fn parent_path(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
-async fn load_artists_with_artwork(
+/// The artists that have a picture now, and those a live track from no link credits.
+async fn load_artists(
     ctx: &ModuleCtx,
     scope: &TxScope,
-) -> Result<Vec<Uuid>, JobOutcome> {
+) -> Result<(Vec<Uuid>, BTreeSet<Uuid>), JobOutcome> {
     let mut tx = ctx
         .begin(scope)
         .await
         .map_err(|_| retry("database-unavailable"))?;
-    let artists = sqlx::query_scalar::<_, Uuid>(
+    let with_artwork = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM m_music.artists WHERE household_id=core.current_household() AND artwork_id IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|_| retry("database-unavailable"))?;
+    let household = sqlx::query_scalar::<_, Uuid>(
+        "SELECT DISTINCT ta.artist_id FROM m_music.track_artists ta \
+         JOIN m_music.tracks t ON t.household_id=ta.household_id AND t.id=ta.track_id \
+         WHERE ta.household_id=core.current_household() AND t.link_id IS NULL AND t.trashed_at IS NULL",
     )
     .fetch_all(tx.conn())
     .await
@@ -492,7 +556,7 @@ async fn load_artists_with_artwork(
     tx.commit()
         .await
         .map_err(|_| retry("database-unavailable"))?;
-    Ok(artists)
+    Ok((with_artwork, household.into_iter().collect()))
 }
 
 enum SelectedImage {
@@ -512,6 +576,7 @@ enum ArtistArtwork {
 
 struct ArtistArtworkSnapshot {
     artist_id: Uuid,
+    link_id: Option<Uuid>,
     locations: BTreeSet<(Uuid, String)>,
     folder_candidates: Vec<FolderSnapshot>,
     artwork: Option<ArtistArtwork>,
@@ -533,7 +598,7 @@ async fn select_album_image(
 ) -> Result<AlbumImageSelection, JobOutcome> {
     let mut selection = Some(image_selection_permit()?);
     let mut fallback: Option<PreparedEmbeddedImage> = None;
-    for track in &album.tracks {
+    for track in album.leading_tracks() {
         let (etag, pictures) =
             crate::index::read_embedded_pictures(ctx, scope, track.file_id).await?;
         if track
@@ -703,17 +768,11 @@ async fn load_album_images(
     scope: &TxScope,
     album: &AlbumSnapshot,
 ) -> Result<Vec<FolderSnapshot>, JobOutcome> {
-    let locations = album
-        .tracks
-        .iter()
-        .map(|track| (track.space_id, track.folder_path.clone()))
-        .collect::<BTreeSet<_>>();
-    let (spaces, paths): (Vec<_>, Vec<_>) = locations.into_iter().unzip();
     let mut tx = ctx
         .begin(scope)
         .await
         .map_err(|_| retry("database-unavailable"))?;
-    let images = fetch_album_images(tx.conn(), &spaces, &paths)
+    let images = fetch_album_images(tx.conn(), album)
         .await
         .map_err(|_| retry("database-unavailable"))?;
     tx.commit()
@@ -724,23 +783,28 @@ async fn load_album_images(
 
 async fn fetch_album_images(
     conn: &mut sqlx::PgConnection,
-    spaces: &[Uuid],
-    paths: &[String],
+    album: &AlbumSnapshot,
 ) -> Result<Vec<FolderSnapshot>, sqlx::Error> {
-    sqlx::query_as::<_, (Uuid, i64, Uuid, String, i16, i64, String, Option<String>)>(
-        "SELECT file_id,file_version,space_id,folder_path,priority,size,role,content_etag FROM m_music.folder_images \
+    let leading = album.leading_link();
+    let locations = album
+        .leading_tracks()
+        .map(|track| (track.space_id, track.folder_path.clone()))
+        .collect::<BTreeSet<_>>();
+    let (spaces, paths): (Vec<_>, Vec<_>) = locations.into_iter().unzip();
+    sqlx::query_as::<_, (Uuid, i64, Uuid, String, i16, i64, String, Option<String>, Option<Uuid>)>(
+        "SELECT file_id,file_version,space_id,folder_path,priority,size,role,content_etag,link_id FROM m_music.folder_images \
          WHERE household_id=core.current_household() AND trashed_at IS NULL AND role='album' \
            AND EXISTS (SELECT 1 FROM unnest($1::uuid[], $2::text[]) AS location(space_id,folder_path) \
              WHERE location.space_id=folder_images.space_id AND location.folder_path=folder_images.folder_path) \
          ORDER BY priority,file_id",
     )
-    .bind(spaces)
-    .bind(paths)
+    .bind(&spaces)
+    .bind(&paths)
     .fetch_all(conn)
     .await
     .map(|rows| {
         rows.into_iter()
-            .map(|(file_id, version, space_id, folder_path, priority, size, role, content_etag)| {
+            .map(|(file_id, version, space_id, folder_path, priority, size, role, content_etag, link_id)| {
                 FolderSnapshot {
                     file_id,
                     version,
@@ -750,8 +814,10 @@ async fn fetch_album_images(
                     size,
                     role,
                     content_etag,
+                    link_id,
                 }
             })
+            .filter(|image| crate::origin::image_counts(image.link_id, leading))
             .collect()
     })
 }
@@ -887,6 +953,7 @@ async fn select_artist_images(
     let mut failed = BTreeSet::new();
     let mut retry_pending = false;
     for (artist_id, albums) in albums {
+        let link_id = crate::origin::leading(albums.iter().map(|album| album.link_id));
         let locations = albums
             .iter()
             .flat_map(|album| album.track_locations.iter())
@@ -896,6 +963,7 @@ async fn select_artist_images(
             .iter()
             .filter(|folder| {
                 folder.role == "artist"
+                    && crate::origin::image_counts(folder.link_id, link_id)
                     && locations.contains(&(folder.space_id, folder.folder_path.clone()))
             })
             .cloned()
@@ -915,6 +983,7 @@ async fn select_artist_images(
             cache.remember_selected(&image.template);
             results.push(ArtistArtworkSnapshot {
                 artist_id: *artist_id,
+                link_id,
                 locations,
                 folder_candidates,
                 artwork: Some(ArtistArtwork::Folder(Box::new(image))),
@@ -931,6 +1000,7 @@ async fn select_artist_images(
         });
         results.push(ArtistArtworkSnapshot {
             artist_id: *artist_id,
+            link_id,
             locations,
             folder_candidates,
             artwork: latest
@@ -1203,13 +1273,7 @@ async fn validate_album_snapshots(
         .map_err(|_| retry("database-unavailable"))?;
     for (album, _, folder_candidates) in albums {
         if let Some(expected) = folder_candidates {
-            let locations = album
-                .tracks
-                .iter()
-                .map(|track| (track.space_id, track.folder_path.clone()))
-                .collect::<BTreeSet<_>>();
-            let (spaces, paths): (Vec<_>, Vec<_>) = locations.into_iter().unzip();
-            let current = fetch_album_images(tx.conn(), &spaces, &paths)
+            let current = fetch_album_images(tx.conn(), album)
                 .await
                 .map_err(|_| retry("database-unavailable"))?;
             if !same_folder_candidate_set(expected, &current) {
@@ -1240,7 +1304,7 @@ async fn validate_album_snapshots(
         }
         let live_count = sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM m_music.tracks WHERE household_id=core.current_household() \
-             AND album_id=$1 AND trashed_at IS NULL AND state IN ('indexed','failed')",
+             AND album_id=$1 AND trashed_at IS NULL",
         )
         .bind(album.id)
         .fetch_optional(tx.conn())
@@ -1273,9 +1337,10 @@ async fn validate_artist_snapshots(
     artists: &[ArtistArtworkSnapshot],
 ) -> Result<(), JobOutcome> {
     for artist in artists {
-        let current = fetch_artist_images(tx, &artist.locations)
+        let mut current = fetch_artist_images(tx, &artist.locations)
             .await
             .map_err(|_| retry("database-unavailable"))?;
+        current.retain(|image| crate::origin::image_counts(image.link_id, artist.link_id));
         if !same_folder_candidate_set(&artist.folder_candidates, &current) {
             return Err(retry("library-changed"));
         }
@@ -2185,6 +2250,8 @@ mod tests {
                 disc: None,
                 track: None,
                 content_etag: None,
+                link_id: None,
+                waiting: false,
             }],
             artist_ids: vec![Uuid::from_u128(4), Uuid::from_u128(5)],
         };
@@ -2403,6 +2470,7 @@ mod tests {
             size: i64::try_from(bytes.len()).unwrap(),
             role: "album".to_owned(),
             content_etag: Some(etag),
+            link_id: None,
         };
         let mut selection = Some(IMAGE_SELECTION.clone().acquire_owned().await.unwrap());
 
@@ -2496,6 +2564,7 @@ mod tests {
             size: i64::try_from(bytes.len()).unwrap(),
             role: "album".to_owned(),
             content_etag: Some(etag),
+            link_id: None,
         };
         let mut selection = Some(IMAGE_SELECTION.clone().acquire_owned().await.unwrap());
 
@@ -2533,6 +2602,7 @@ mod tests {
             size: 128,
             role: "album".to_owned(),
             content_etag: Some("\"c7-current\"".to_owned()),
+            link_id: None,
         };
         let mut selection = None;
 
@@ -2672,6 +2742,7 @@ mod tests {
                 year: Some(2024),
                 release_date: None,
                 has_artwork: true,
+                link_id: None,
             }],
         )]);
         let mut cache = ArtworkTemplateCache::default();
@@ -2758,6 +2829,7 @@ mod tests {
             size: 10,
             role: "album".to_owned(),
             content_etag: None,
+            link_id: None,
         };
         let tracks = [TrackSnapshot {
             file_id: Uuid::from_u128(2),
@@ -2768,6 +2840,8 @@ mod tests {
             disc: None,
             track: None,
             content_etag: None,
+            link_id: None,
+            waiting: false,
         }];
         let artist = ArtistAlbum {
             album_id: Uuid::from_u128(3),
@@ -2775,6 +2849,7 @@ mod tests {
             year: None,
             release_date: None,
             has_artwork: false,
+            link_id: None,
         };
         assert!(album_folder_matches(&album, &tracks));
         assert!(artist_folder_matches(
@@ -2814,6 +2889,7 @@ mod tests {
             size: 10,
             role: "album".to_owned(),
             content_etag: None,
+            link_id: None,
         };
         let preferred = FolderSnapshot {
             file_id: Uuid::from_u128(3),
@@ -2938,5 +3014,316 @@ mod tests {
         result.extend_from_slice(&tiff);
         result.extend_from_slice(&jpeg[2..]);
         result
+    }
+
+    /// Where a file came from: from the household, or through one of two links.
+    #[derive(Clone, Copy)]
+    enum Origin {
+        Home,
+        Link(u128),
+    }
+
+    use Origin::{Home, Link};
+
+    impl Origin {
+        fn id(self) -> Option<Uuid> {
+            match self {
+                Home => None,
+                Link(link) => Some(Uuid::from_u128(link)),
+            }
+        }
+    }
+
+    /// A library whose pictures all have another width, so the width names the picture.
+    struct Library {
+        db: stube_db::testing::TestDb,
+        household: stube_sdk::HouseholdId,
+        space: Uuid,
+        files: common::Files,
+        world: common::World,
+    }
+
+    impl Library {
+        async fn new() -> Self {
+            let db = common::migrated().await;
+            let household = common::household(db.db(), "Artwork origins").await;
+            let files = common::Files::default();
+            let world = common::world(db.db(), &files);
+            Self {
+                db,
+                household,
+                space: Uuid::now_v7(),
+                files,
+                world,
+            }
+        }
+
+        /// A track of `album` by `Band` in `folder`, with a front cover when `cover` has a width.
+        async fn track(&self, folder: &str, album: (&str, &str), from: Origin, cover: Option<u32>) {
+            let bytes = cover.map_or_else(test_wav, |width| flac_with_cover(&png(width, 1)));
+            let file = self.files.managed(self.household, &bytes);
+            let (title, year) = album;
+            let tags = serde_json::json!({
+                "album": title, "album_artists": ["Band"], "artists": ["Band"], "year": year,
+            });
+            let mut tx = common::begin(self.db.db(), self.household).await;
+            sqlx::query(
+                "INSERT INTO m_music.tracks \
+                 (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path, \
+                  file_name,state,title,sort_title,title_key,tag_metadata,link_id) \
+                 VALUES (core.current_household(),$1,$2,1,$3,$3,48,'audio/flac',$4, \
+                         'song.flac','indexed','Song','Song','song',$5,$6)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(file.uuid())
+            .bind(self.space)
+            .bind(folder)
+            .bind(tags)
+            .bind(from.id())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn set_state(&self, from: Origin, state: &str) {
+            let mut tx = common::begin(self.db.db(), self.household).await;
+            sqlx::query(
+                "UPDATE m_music.tracks SET state=$1 WHERE household_id=core.current_household() \
+                   AND link_id IS NOT DISTINCT FROM $2",
+            )
+            .bind(state)
+            .bind(from.id())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn image(&self, folder: &str, name: &str, from: Origin, width: u32) {
+            let bytes = png(width, 1);
+            let file = self.files.managed(self.household, &bytes);
+            let (role, priority) = classify_folder_image(name).unwrap();
+            let mut tx = common::begin(self.db.db(), self.household).await;
+            sqlx::query(
+                "INSERT INTO m_music.folder_images \
+                 (household_id,file_id,file_version,space_id,folder_id,folder_path,role,priority,size,link_id) \
+                 VALUES (core.current_household(),$1,1,$2,$2,$3,$4,$5,$6,$7)",
+            )
+            .bind(file.uuid())
+            .bind(self.space)
+            .bind(folder)
+            .bind(role)
+            .bind(priority)
+            .bind(i64::try_from(bytes.len()).unwrap())
+            .bind(from.id())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// The width of the picture each album shows by title, and of the one `Band` shows.
+        async fn shown(&self) -> (BTreeMap<String, Option<i32>>, Option<i32>) {
+            let scope = TxScope::for_job(self.household, ARTWORK_JOB);
+            let payload = crate::assemble::AlbumRefreshPayload::default();
+            let refreshed = crate::assemble::run(&self.world.music, &scope, payload).await;
+            assert!(matches!(refreshed, JobOutcome::Done), "{refreshed:?}");
+            let drawn = run(&self.world.music, &scope, ArtworkPayload::default()).await;
+            assert!(matches!(drawn, JobOutcome::Done), "{drawn:?}");
+            let mut tx = common::begin(self.db.db(), self.household).await;
+            let albums = sqlx::query_as::<_, (String, Option<i32>)>(
+                "SELECT a.title, w.width FROM m_music.albums a LEFT JOIN m_music.artwork w \
+                   ON w.household_id=a.household_id AND w.id=a.artwork_id \
+                 WHERE a.household_id=core.current_household()",
+            )
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            let band = sqlx::query_scalar::<_, Option<i32>>(
+                "SELECT w.width FROM m_music.artists a LEFT JOIN m_music.artwork w \
+                   ON w.household_id=a.household_id AND w.id=a.artwork_id \
+                 WHERE a.household_id=core.current_household() AND a.name='Band'",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            (albums.into_iter().collect(), band)
+        }
+
+        async fn cover(&self) -> Option<i32> {
+            self.shown().await.0["Album"]
+        }
+    }
+
+    fn flac_with_cover(png: &[u8]) -> Vec<u8> {
+        fn length(bytes: &[u8]) -> [u8; 4] {
+            u32::try_from(bytes.len()).unwrap().to_be_bytes()
+        }
+        let mime = b"image/png";
+        let mut picture = 3_u32.to_be_bytes().to_vec();
+        picture.extend(length(mime));
+        picture.extend(mime);
+        picture.extend([0; 20]);
+        picture.extend(length(png));
+        picture.extend(png);
+        let mut stream_info = [0_u8; 34];
+        stream_info[0..2].copy_from_slice(&4096_u16.to_be_bytes());
+        stream_info[2..4].copy_from_slice(&4096_u16.to_be_bytes());
+        let properties = (44_100_u64 << 44) | (1 << 41) | (15 << 36) | 0xac44;
+        stream_info[10..18].copy_from_slice(&properties.to_be_bytes());
+        let mut file = b"fLaC\x00\x00\x00\x22".to_vec();
+        file.extend(stream_info);
+        file.push(0x86);
+        file.extend(&length(&picture)[1..]);
+        file.extend(picture);
+        file
+    }
+
+    const ALBUM: (&str, &str) = ("Album", "2001");
+
+    #[tokio::test]
+    async fn a_folder_cover_from_a_link_counts_only_for_tracks_of_that_link() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        for (tracks, image, expected) in [
+            (vec![Home], Link(1), None),
+            (vec![Link(1)], Link(1), Some(9)),
+            (vec![Link(1)], Link(2), None),
+            (vec![Link(1)], Home, Some(9)),
+            (vec![Home], Home, Some(9)),
+            (vec![Home, Link(1)], Link(1), None),
+            (vec![Link(1), Home], Link(1), None),
+        ] {
+            let library = Library::new().await;
+            for from in tracks {
+                library.track("Band/Album", ALBUM, from, None).await;
+            }
+            library.image("Band/Album", "cover.png", image, 9).await;
+            assert_eq!(library.cover().await, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_households_cover_stays_beside_a_better_named_one_from_a_link() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let library = Library::new().await;
+        library.track("Band/Album", ALBUM, Home, None).await;
+        library.image("Band/Album", "folder.png", Home, 8).await;
+        library.image("Band/Album", "cover.png", Link(1), 9).await;
+        assert_eq!(library.cover().await, Some(8));
+    }
+
+    #[tokio::test]
+    async fn an_embedded_cover_from_a_link_counts_only_for_an_album_of_that_link() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        for (ours, expected) in [(Home, None), (Link(1), Some(9)), (Link(2), Some(9))] {
+            let library = Library::new().await;
+            library.track("Band/Album", ALBUM, ours, None).await;
+            library.track("Sent", ALBUM, Link(1), Some(9)).await;
+            library.image("Sent", "folder.png", Link(1), 7).await;
+            assert_eq!(library.cover().await, expected);
+        }
+
+        let library = Library::new().await;
+        library.track("Band/Album", ALBUM, Home, Some(8)).await;
+        library.track("Sent", ALBUM, Link(1), Some(9)).await;
+        assert_eq!(library.cover().await, Some(8));
+    }
+
+    /// The household's track has new content, which the index job has not read yet.
+    #[tokio::test]
+    async fn pictures_stay_while_a_track_waits_to_be_read_again() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        for embedded in [Some(8), None] {
+            let library = Library::new().await;
+            library.track("Band/Album", ALBUM, Home, embedded).await;
+            library.image("Band/Album", "folder.png", Home, 8).await;
+            library.track("Sent", ALBUM, Link(1), Some(9)).await;
+            let before = library.shown().await;
+            assert_eq!(before.1, Some(8));
+            for state in ["pending", "indexed"] {
+                library.set_state(Home, state).await;
+                assert_eq!(library.shown().await, before, "{embedded:?} {state}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guests_track_that_waits_to_be_read_holds_no_picture_back() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let library = Library::new().await;
+        library.track("Band/Album", ALBUM, Home, None).await;
+        library.track("Sent", ALBUM, Link(1), Some(9)).await;
+        assert_eq!(library.cover().await, None);
+        library.set_state(Link(1), "pending").await;
+        library.image("Band/Album", "folder.png", Home, 8).await;
+        assert_eq!(library.cover().await, Some(8));
+    }
+
+    #[tokio::test]
+    async fn an_artist_picture_from_a_link_counts_only_for_an_artist_of_that_link() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        for (tracks, image, expected) in [
+            (Home, Link(1), None),
+            (Link(1), Link(1), Some(9)),
+            (Link(1), Link(2), None),
+            (Link(1), Home, Some(9)),
+        ] {
+            let library = Library::new().await;
+            library.track("Band/Album", ALBUM, tracks, None).await;
+            library.image("Band", "artist.png", image, 9).await;
+            assert_eq!(library.shown().await.1, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_newer_album_from_a_link_does_not_give_the_households_artist_its_picture() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let library = Library::new().await;
+        library.track("Band/Album", ALBUM, Home, Some(8)).await;
+        library
+            .track("Sent/New", ("New", "2020"), Link(1), Some(9))
+            .await;
+        library.image("Sent", "artist.png", Link(1), 7).await;
+        let (albums, band) = library.shown().await;
+        assert_eq!(albums["Album"], Some(8));
+        assert_eq!(albums["New"], Some(9), "the guest's own album");
+        assert_eq!(band, Some(8));
+    }
+
+    /// An artist the household knows only from a guest appearance has no album of its own here.
+    #[tokio::test]
+    async fn an_album_from_a_link_gives_no_picture_to_an_artist_the_household_credits() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let library = Library::new().await;
+        library.track("Mix", ("Mix", "2001"), Home, None).await;
+        let mut tx = common::begin(library.db.db(), library.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET tag_metadata=jsonb_set(tag_metadata,'{album_artists}','[\"Host\"]') \
+             WHERE household_id=core.current_household()",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        library
+            .track("Sent/New", ("New", "2020"), Link(1), Some(9))
+            .await;
+        let (albums, band) = library.shown().await;
+        assert_eq!(albums["New"], Some(9));
+        assert_eq!(band, None);
+    }
+
+    #[tokio::test]
+    async fn a_cover_from_a_link_does_not_restart_a_running_refresh() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let library = Library::new().await;
+        library.track("Band/Album", ALBUM, Home, None).await;
+        library.image("Band/Album", "folder.png", Home, 8).await;
+        library.image("Band", "artist.png", Link(1), 7).await;
+        library.image("Band/Album", "cover.png", Link(1), 9).await;
+        // `shown` asserts that the job is done and not `library-changed`.
+        assert_eq!(library.shown().await.1, Some(8));
     }
 }

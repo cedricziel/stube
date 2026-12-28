@@ -133,6 +133,36 @@ async fn page_says_what_each_area_allows_and_whom_it_acts_for() {
 }
 
 #[tokio::test]
+async fn page_groups_what_the_app_may_do_and_keeps_refusing_beside_allowing() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let page = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "openid core:read files:write"))
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+
+    let at = |needle: &str| {
+        page.body
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {}", page.body))
+    };
+    // A write scope also deletes, so its group says so.
+    let order = [
+        at("Can view, change and delete</h2>"),
+        at("<li>See and change your files</li>"),
+        at("Can view only</h2>"),
+        at("<li>See your account and household"),
+        at("Your sign-in</h2>"),
+        at("<li>Confirm who you are</li>"),
+    ];
+    assert!(order.is_sorted(), "{order:?}: {}", page.body);
+    // The two answers are next to each other.
+    let between = &page.body[at(r#"value="allow""#)..at(r#"value="deny""#)];
+    assert_eq!(between.matches("<button").count(), 1, "{between}");
+    assert!(page.body.contains(r#"<p class="intro">"#), "{}", page.body);
+}
+
+#[tokio::test]
 async fn page_for_two_households_says_the_choice_decides() {
     let fx = Fixture::new().await;
     let (browser, _, _) = member_of_two(&fx).await;

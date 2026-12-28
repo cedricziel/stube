@@ -64,7 +64,7 @@ button.primary, a.button.primary { width: 100%; border-color: var(--accent); bac
 input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: var(--focus-ring); }
 a { color: var(--accent); }
 /* The main way in is one button; the frame's other controls are as wide, and quieter. */
-.card > button, .card > a.button, .card > form button { width: 100%; }
+.card > button, .card > a.button, .card > form button, .card section button, .card section a.button { width: 100%; }
 #passkey-sign-in { margin-top: 0; }
 /* Other ways, set apart below. */
 .alternatives { margin: var(--space-6) 0 0; padding: var(--space-3) 0 0; border-top: 1px solid var(--line); text-align: center; list-style: none; }
@@ -89,6 +89,7 @@ code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .codes { font-size: 1.125rem; }
 .have-account { margin: calc(-1 * var(--space-4)) 0 0; text-align: center; color: var(--ink-muted); }
 .have-account a { display: inline-block; padding: var(--space-2); }
+.tools li.warning { margin-block: var(--space-2); }
 .steps { margin: 0; padding-left: var(--space-6); }
 .steps li { margin-bottom: var(--space-2); }
 #copy-codes { width: 100%; }
