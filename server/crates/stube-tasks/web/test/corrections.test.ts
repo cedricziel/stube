@@ -10,6 +10,7 @@ const alex = { ...sam, id: "alex", display_name: "Alex", username: "alex" };
 
 /** A household with one item, one chore and an empty list, as the server keeps it. */
 function household() {
+  const members = [sam, alex];
   const items = [{ id: "milk", label: "Mlik", checked: false, revision: 1 }];
   const chores = [
     {
@@ -28,6 +29,7 @@ function household() {
   const replies = new Map<string, { status: number; body: unknown }>();
   const writes: { method: string; path: string; body: unknown }[] = [];
   const server = {
+    members,
     items,
     chores,
     lists,
@@ -75,7 +77,7 @@ function household() {
   }
   function fetch(url: string, init?: RequestInit): Response {
     if (url === "/api/v1/household/members")
-      return Response.json({ items: [sam, alex] });
+      return Response.json({ items: members });
     const [path = ""] = url.slice("/api/tasks/v1".length).split("?");
     const method = init?.method ?? "GET";
     if (method === "GET") {
@@ -364,6 +366,32 @@ test("typing survives another member completing the task", async () => {
   expect(view.value("Name")).toBe("Milk");
 });
 
+test("an assignee who left must be replaced before saving", async () => {
+  const server = household();
+  const view = open(server);
+  const save = () => view.getByRole("button", { name: "Save" });
+  await view.click("Edit Bins");
+  await view.fill("Name", "Recycling");
+  // Another member changes the chore, and its assignee leaves meanwhile.
+  Object.assign(server.chores[0] ?? {}, { due_on: "2027-01-12", revision: 9 });
+  server.members.shift();
+  server.status = 409;
+  await view.click("Save");
+  await view.findByText(/^Someone else changed this task/);
+  await waitFor(() => {
+    expect(view.getByLabelText("Name").hasAttribute("disabled")).toBe(false);
+  });
+  expect(view.value("Name")).toBe("Recycling");
+  expect(save().hasAttribute("disabled")).toBe(true);
+  await fireEvent.click(view.getByRole("combobox", { name: "Assigned to" }));
+  await fireEvent.click(view.getByRole("option", { name: "Alex" }));
+  await view.click("Save");
+  await view.findByRole("button", { name: "Edit Recycling" });
+  expect(server.writes.at(-1)?.body).toMatchObject({
+    assignee: "alex",
+    revision: 9,
+  });
+});
 test("a lost delete reply tells one story", async () => {
   const server = household();
   const view = open(server);

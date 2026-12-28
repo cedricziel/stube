@@ -35,7 +35,9 @@
   let due = $state(untrack(() => initial.due));
   let assignee = $state(untrack(() => initial.assignee));
   let form: HTMLFormElement | undefined = $state();
-  const incomplete = $derived(!name.trim() || (weekly && (!due || !assignee)));
+  // Someone who left stays the value although the field shows no one.
+  const assigned = $derived(options.some((o) => o.value === assignee));
+  const incomplete = $derived(!name.trim() || (weekly && (!due || !assigned)));
   onMount(() => form?.querySelector("input")?.focus());
 </script>
 
