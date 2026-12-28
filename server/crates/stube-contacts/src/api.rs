@@ -1,4 +1,5 @@
 mod contribute;
+mod transfer;
 mod write;
 use crate::{
     Place, books, details, photo,
@@ -96,9 +97,19 @@ async fn list(
 /// The book of the contact that a tool changes and who sees it, then its name. The name comes
 /// last, so that it cannot stand in for the rest. Who may not read it, and who names none, gets
 /// back only the name that they sent.
-pub(super) async fn target(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Option<String> {
+pub(super) async fn target(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    action: &str,
+    args: &Value,
+) -> Option<String> {
     let href = args["card"].as_str().or_else(|| args["href"].as_str())?;
     let found = details::name_of(ctx, p, args["book"].as_str(), href).await;
+    if action == "move_card" {
+        let to = transfer::destination(ctx, p, args).await;
+        let name = found.map_or_else(|| href.to_owned(), |(_, name)| name);
+        return Some(format!("To {}: {name}", to.unwrap_or("another book")));
+    }
     Some(found.map_or_else(
         || href.to_owned(),
         |(place, name)| format!("{}: {name}", place.words()),
@@ -118,6 +129,7 @@ pub(super) async fn call(
         }
         "list_books" => books::call(ctx, call.principal()).await,
         "get_card" => details::call(ctx, call.principal(), &args).await,
+        "move_card" => transfer::call(ctx, call, args).await,
         _ => write::tool(ctx, call, action, args).await,
     }
 }
@@ -131,6 +143,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         "phones":{"type":"array","items":{"type":"string"}},"emails":{"type":"array","items":{"type":"string"}},
         "company":{"type":["string","null"]},"has_photo":{"type":"boolean"}}});
     contribute::contribute(out, &item)?;
+    transfer::contribute(out)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"},
         "q":{"type":"string","maxLength":LONGEST_SEARCH,"description":"Finds this in names, numbers, emails and companies. A number is found however it is written"},

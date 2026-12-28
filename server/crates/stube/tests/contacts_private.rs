@@ -912,3 +912,292 @@ async fn phone_with_another_version_learns_why_it_is_refused() {
     }
     f.stop().await;
 }
+
+const MOVE: &str = "contacts_move_card";
+const CONFLICT: &str = "urn:stube:problem:conflict";
+const STALE: &str = "urn:stube:problem:precondition-failed";
+
+/// One contact in one revision.
+struct Shown {
+    book: String,
+    href: String,
+    revision: String,
+}
+
+impl Shown {
+    fn of(answer: &Value) -> Self {
+        let text = |key: &str| answer[key].as_str().unwrap().to_owned();
+        Self {
+            book: text("book"),
+            href: text("href"),
+            revision: text("revision"),
+        }
+    }
+
+    fn args(&self, to: &str, key: &str) -> Value {
+        json!({"card": self.href, "book": self.book, "revision": self.revision, "to": to,
+               "idempotency_key": key})
+    }
+}
+
+fn yes() -> Value {
+    json!({"action": "accept", "content": {"confirm": true}})
+}
+
+impl Person {
+    fn save(&self, f: &Fixture, book: &str, name: &str) -> Shown {
+        let (href, revision) = self.create(f, book, name);
+        Shown {
+            book: book.to_owned(),
+            href,
+            revision,
+        }
+    }
+
+    fn move_by_rest(&self, f: &Fixture, card: &Shown, to: &str, key: &str) -> Reply {
+        let path = format!("{CARDS}/{}/move?book={}", card.href, card.book);
+        self.rest_once(f, "POST", &path, &card.revision, &json!({"to": to}), key)
+    }
+
+    /// What the assistant asks before it moves a contact.
+    fn asked(&self, f: &Fixture, args: &Value) -> Reply {
+        f.mcp_call_as(&self.callers.1, MOVE, args, &json!({"elicitation": {}}))
+    }
+
+    /// Moves through the assistant, with an answer to its question.
+    fn move_by_tool(&self, f: &Fixture, args: &Value, answer: &Value) -> Reply {
+        self.answer(f, args, self.asked(f, args), answer)
+    }
+
+    fn answer(&self, f: &Fixture, args: &Value, asked: Reply, answer: &Value) -> Reply {
+        let state = &asked.body["result"]["requestState"];
+        if state.is_null() {
+            return asked;
+        }
+        let params = json!({"arguments": args, "requestState": state,
+                            "inputResponses": {"confirm": answer}});
+        f.mcp_call_params(&self.callers.1, MOVE, params, &json!({"elicitation": {}}))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_card_parity() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.account).await;
+    let [shared, private] = anna.books(&f);
+    // With lines that Stube does not know.
+    let made = anna
+        .phone
+        .send("PUT", &format!("{PRIVATE}ada.vcf"), &NEW, PHONE_A);
+    let mine = Shown {
+        book: private.clone(),
+        href: "ada.vcf".into(),
+        revision: made.headers["etag"].trim_matches('"').into(),
+    };
+
+    let public = anna.move_by_rest(&f, &mine, &shared, "there");
+    assert_eq!(public.status, 200, "{}", public.text);
+    let there = Shown::of(&public.body);
+    assert_eq!(there.book, shared);
+    assert_eq!(public.headers["etag"], format!("\"{}\"", there.revision));
+    assert_ne!(there.href, mine.href);
+    assert_eq!(ben.phone.card(&there.href), PHONE_A);
+    let seen = ben.read(&f, &shared, &there.href);
+    assert_eq!(seen.body["revision"], there.revision);
+
+    let back = anna.move_by_tool(&f, &there.args(&private, "back"), &yes());
+    let here = Shown::of(back.structured());
+    assert_eq!(here.book, private);
+    let path = format!("{PRIVATE}{}", here.href);
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, PHONE_A);
+    assert_eq!(ben.read(&f, &shared, &there.href).status, 404);
+
+    // The other book holds a contact with the same UID.
+    anna.phone.save("same.vcf", PHONE_A);
+    let old = Shown {
+        revision: fresh(),
+        ..Shown::of(back.structured())
+    };
+    for (card, to, status, problem) in [
+        (&here, &shared, 409, CONFLICT),
+        (&old, &shared, 412, STALE),
+        (&here, &private, 400, INVALID),
+    ] {
+        let rest = anna.move_by_rest(&f, card, to, &fresh());
+        assert_eq!((rest.status, rest.problem()), (status, problem));
+        let tool = anna.move_by_tool(&f, &card.args(to, &fresh()), &yes());
+        assert!(tool.text.contains(problem), "{}", tool.text);
+    }
+    let path = format!("{CARDS}/{}/move?book={private}", here.href);
+    let body = json!({"to": shared});
+    let unnamed = anna.rest(&f, "POST", &path, "", &body);
+    assert_eq!((unnamed.status, unnamed.problem()), (400, INVALID));
+    assert_eq!(anna.read(&f, &private, &here.href).status, 200);
+    assert_eq!(count(&f, ALL_CARDS).await, 2);
+
+    let scopes = "core:read contacts:write";
+    let writer = Person {
+        callers: (
+            f.token_for(anna.account, "user", scopes, "/api"),
+            f.token_for(anna.account, "agent", scopes, "/mcp"),
+        ),
+        ..anna
+    };
+    let rest = writer.move_by_rest(&f, &here, &shared, "writer");
+    assert_eq!(rest.status, 403, "{}", rest.text);
+    let args = here.args(&shared, "assistant");
+    let asked = writer.asked(&f, &args);
+    assert!(!asked.text.contains("Ada"), "{}", asked.text);
+    let tool = writer.answer(&f, &args, asked, &yes());
+    assert!(tool.text.contains("\"status\":403"), "{}", tool.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moved_card_has_no_old_name() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.account).await;
+    let [shared, private] = anna.books(&f);
+    let old = anna.save(&f, &shared, SECRET);
+    assert_eq!(ben.read(&f, &shared, &old.href).status, 200);
+    let new = Shown::of(&anna.move_by_rest(&f, &old, &private, "mine").body);
+
+    for (who, href) in [(&anna, &old.href), (&ben, &old.href), (&ben, &new.href)] {
+        let unknown = format!("{}.vcf", fresh());
+        let gone = who.read(&f, &shared, href);
+        let none = who.read(&f, &shared, &unknown);
+        assert_eq!(gone.status, 404);
+        assert_eq!(shape(&gone, href), shape(&none, &unknown));
+        let gone = who.phone.send("GET", &format!("{BOOK}{href}"), &[], "");
+        assert_eq!(gone.status, 404);
+    }
+    // Naming the private book with either name says nothing to the others.
+    assert_same(&f, &ben, &private, &new.href, &new.revision);
+    assert_eq!(ben.list(&f, &shared, "clinic").body["items"], json!([]));
+    for phone in [&anna.phone, &ben.phone] {
+        let listing = phone.send("PROPFIND", BOOK, &[("Depth", "1")], "");
+        assert!(!listing.text.contains(".vcf"), "{}", listing.text);
+    }
+    let own = format!("{PRIVATE}{}", new.href);
+    assert_eq!(anna.phone.send("GET", &own, &[], "").status, 200);
+    assert_eq!(ben.phone.send("GET", &own, &[], "").status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_into_a_foreign_book_is_not_found() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.account).await;
+    let guest = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.books(&f);
+    let mine = anna.save(&f, &private, SECRET);
+    let ours = anna.save(&f, &shared, "Plumber");
+    let own = guest.save(&f, &guest.books(&f)[1], "Their own");
+    role(&f, owner.account, "owner").await;
+    set_role(&f, guest.account, "guest").await;
+    let of_owner = owner.books(&f)[1].clone();
+    let nothing = nowhere();
+
+    // Somebody else's contact, their book, and for a guest the household's.
+    for (who, card, to) in [
+        (&owner, &mine, &shared),
+        (&owner, &mine, &of_owner),
+        (&owner, &ours, &private),
+        (&anna, &mine, &of_owner),
+        (&guest, &mine, &private),
+        (&guest, &ours, &private),
+        (&guest, &own, &shared),
+    ] {
+        let denied = who.move_by_rest(&f, card, to, &fresh());
+        assert_eq!((denied.status, denied.problem()), (404, NOT_FOUND));
+        let none = who.move_by_rest(&f, card, &nothing, &fresh());
+        assert_eq!(shape(&denied, &card.href), shape(&none, &card.href));
+        let args = card.args(to, &fresh());
+        // Neither the contact nor what kind of book it is.
+        let asked = who.asked(&f, &args);
+        if card.href == mine.href {
+            let knows = who.account == anna.account;
+            assert_eq!(asked.text.contains(SECRET), knows, "{}", asked.text);
+        }
+        if *to == private || *to == of_owner && who.account == anna.account {
+            assert!(asked.text.contains("To another book"), "{}", asked.text);
+        }
+        let tool = who.answer(&f, &args, asked, &yes());
+        assert!(tool.text.contains(NOT_FOUND), "{}", tool.text);
+    }
+    f.join_other().await;
+    let scopes = "core:read contacts:read contacts:write";
+    let away = Person {
+        callers: (f.token("user", scopes, "/api", f.other), String::new()),
+        ..owner
+    };
+    let denied = away.move_by_rest(&f, &mine, &shared, &fresh());
+    assert_eq!((denied.status, denied.problem()), (404, NOT_FOUND));
+    let kept = anna.read(&f, &private, &mine.href);
+    assert_eq!(kept.body["revision"], mine.revision);
+    let kept = anna.read(&f, &shared, &ours.href);
+    assert_eq!(kept.body["revision"], ours.revision);
+    assert_eq!(count(&f, ALL_CARDS).await, 3);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_move_makes_one_contact() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.books(&f);
+    let clinic = anna.save(&f, &private, SECRET);
+    let first = anna.move_by_rest(&f, &clinic, &shared, "once");
+    let again = anna.move_by_rest(&f, &clinic, &shared, "once");
+    assert!(again.idempotency_replayed());
+    assert_eq!((again.status, &again.body), (200, &first.body));
+
+    let other = anna.save(&f, &private, "Dentist");
+    let args = other.args(&shared, "twice");
+    let first = anna.move_by_tool(&f, &args, &yes());
+    let again = anna.move_by_tool(&f, &args, &yes());
+    assert_eq!(first.structured(), again.structured(), "{}", again.text);
+    assert_eq!(count(&f, ALL_CARDS).await, 2);
+
+    // The earlier answer names a contact that a guest can no longer see.
+    set_role(&f, anna.account, "guest").await;
+    let again = anna.move_by_rest(&f, &clinic, &shared, "once");
+    assert_eq!((again.status, again.problem()), (404, NOT_FOUND));
+    let again = anna.move_by_tool(&f, &args, &yes());
+    assert!(again.text.contains(NOT_FOUND), "{}", again.text);
+    f.stop().await;
+}
+
+/// Also with the approval to change things unattended, which the fixture gives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn assistant_asks_before_every_move() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let [shared, private] = anna.books(&f);
+    let mine = anna.save(&f, &private, SECRET);
+    let args = mine.args(&shared, "move");
+    let refused = f.mcp_call(&anna.callers.1, MOVE, &args);
+    let required = "urn:stube:problem:mcp:confirmation-required";
+    assert!(refused.text.contains(required), "{}", refused.text);
+    let asked = anna.asked(&f, &args);
+    let question = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+    let question = question.as_str().unwrap();
+    let start = format!(
+        "Move a contact to another address book: \"To Household, seen by all but guests: {SECRET}\""
+    );
+    assert!(question.starts_with(&start), "{question}");
+    let no = anna.move_by_tool(&f, &args, &json!({"action": "decline"}));
+    let declined = "urn:stube:problem:mcp:confirmation-declined";
+    assert!(no.text.contains(declined), "{}", no.text);
+    assert_eq!(anna.read(&f, &private, &mine.href).status, 200);
+
+    let answer = anna.move_by_tool(&f, &args, &yes());
+    let there = Shown::of(answer.structured());
+    let asked = anna.asked(&f, &there.args(&private, "back"));
+    let start = format!("To Private, seen only by you: {SECRET}");
+    assert!(asked.text.contains(&start), "{}", asked.text);
+    f.stop().await;
+}

@@ -71,10 +71,10 @@ impl Module for Contacts {
     fn call_target<'a>(
         &'a self,
         call: &'a dyn stube_sdk::mcp::ToolCallCtx,
-        _action: &'a str,
+        action: &'a str,
         args: &'a serde_json::Value,
     ) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { api::target(self.0.get()?, call.principal(), args).await })
+        Box::pin(async move { api::target(self.0.get()?, call.principal(), action, args).await })
     }
 
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {

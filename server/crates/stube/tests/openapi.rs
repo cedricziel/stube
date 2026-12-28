@@ -79,9 +79,10 @@ fn module_toggle_documents_its_refusals() {
 
 /// Path parameters that name something other than an object: a module, a month, a
 /// configuration key, a content hash, a download address.
-const NOT_AN_ID: [(&str, &str); 12] = [
+const NOT_AN_ID: [(&str, &str); 13] = [
     ("/api/contacts/v1/cards/{name}", "name"),
     ("/api/contacts/v1/cards/{name}/photo", "name"),
+    ("/api/contacts/v1/cards/{name}/move", "name"),
     ("/api/photos/v1/downloads/{token}", "token"),
     ("/api/photos/v1/assets/{id}/thumbnail/{variant}", "variant"),
     ("/api/photos/v1/timeline/buckets/{key}", "key"),

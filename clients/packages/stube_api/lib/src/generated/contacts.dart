@@ -57,6 +57,20 @@ class ContactsApi {
     decode: (json) => json as Object,
   );
 
+  /// moveContact
+  Future<ContactMoved> moveContact({
+    required String name,
+    String? book,
+    String? ifMatch,
+    required ContactMove body,
+  }) => _client.post<ContactMoved>(
+    '/api/contacts/v1/cards/${name}/move',
+    query: {'book': book?.toString()},
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => ContactMoved.fromJson(json as Map<String, dynamic>),
+  );
+
   /// updateContact
   Future<ContactCard> updateContact({
     required String name,
