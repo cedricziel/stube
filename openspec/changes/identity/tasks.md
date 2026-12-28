@@ -241,6 +241,12 @@ An administrator can let a locked-out person back in without a terminal on the s
 - [x] 38.2 `GET /api/v1/admin/accounts` with a waiting link's expiry, and the audit entry naming the admin; prove with `tests/api_recovery_links.rs::an_admin_sees_waiting_links_and_owners_see_who_made_them`
 - [x] 38.3 Admin → Sign-in makes, shows once and revokes a link, naming the person, also for an instance admin without a household role; prove with `web/system/test/admin/recovery-links.test.ts`. A stale admin sign-in is renewed as administrator; prove with `web/shell/test/api.test.ts::stale_admin_sign_in_asks_for_admin`
 
+## 39. Retry after a lost refresh reply
+
+- [x] 39.1 Migration `0018_refresh_retry` and the retry in the `refresh_token` grant; prove with `tests/refresh_retry.rs` (`a_lost_reply_can_be_retried`, `a_retry_after_60_seconds_revokes`, `the_window_does_not_restart`, `a_used_successor_ends_the_retry`, `the_discarded_successor_revokes`, `the_fourth_retry_revokes`, `parallel_retries_leave_one_live_token`, `another_client_cannot_retry`, `a_revoked_family_or_lost_membership_wins`, `a_token_spent_by_an_exchange_is_not_retried`, `a_retry_does_not_extend_the_family`)
+- [x] 39.2 A retry ends the family's earlier access tokens and the web sessions and handoff codes begun since the rotation; prove with `tests/refresh_retry.rs::access_from_the_discarded_reply_stops` and `web_sessions_from_the_discarded_reply_stop`
+- [ ] 39.3 The apps retry in time and store the new token before using it; prove with `stube_core`'s `test/refresh_retry_live_test.dart` against a real server that loses the reply, and `clients/apps/photos/test/app_root_binding_retry_test.dart`
+
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings

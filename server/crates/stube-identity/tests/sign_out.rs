@@ -188,9 +188,10 @@ async fn linked_grants_stay_with_this_device() {
     let (app, other) = (home.phone().await, home.phone().await);
     let mut pages = Vec::new();
     for parent in [app.sid, other.sid] {
+        let now = stube_identity::clock::Clock::now(&*home.fx.clock);
         pages.push(
             home.web
-                .exchange_handoff(parent, home.account, home.household, &scopes)
+                .exchange_handoff(parent, home.account, home.household, &scopes, now)
                 .await
                 .unwrap(),
         );

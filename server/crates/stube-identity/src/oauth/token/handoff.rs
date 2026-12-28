@@ -26,6 +26,7 @@ struct Parent {
     auth_time: OffsetDateTime,
     absolute_expires_at: OffsetDateTime,
     revoked_at: Option<OffsetDateTime>,
+    retried_at: Option<OffsetDateTime>,
     amr: Vec<String>,
 }
 
@@ -33,7 +34,7 @@ impl Parent {
     async fn lock(tx: &mut InstanceTx, sid: Uuid) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as(
             "SELECT client_id, account_id, household_id, resource, scopes, auth_time, \
-               absolute_expires_at, revoked_at, amr \
+               absolute_expires_at, revoked_at, retried_at, amr \
              FROM core.refresh_families WHERE id = $1 FOR UPDATE",
         )
         .bind(sid)
@@ -48,19 +49,21 @@ fn not_valid() -> Failure {
 
 impl TokenEndpoint {
     /// Begins a `stube-web` refresh family linked to the live `stube-app`
-    /// family `parent`, for the `account` and `household` it is bound to
-    /// and at most the `requested` scopes. The family inherits the parent's
-    /// `auth_time` and absolute expiry; `instance:admin` is never handed
-    /// down, and `core:admin` follows the live role. The parent's row stays
-    /// locked until the child is stored, so a concurrent revocation of the
-    /// parent finds the child and revokes it too.
+    /// family `parent`, for the `account` and `household` it is bound to and
+    /// at most the `requested` scopes. The family inherits the parent's
+    /// `auth_time` and absolute expiry; a handoff asked for before the app's
+    /// last refresh retry (`issued_at`) is refused, as its access token is;
+    /// `instance:admin` is never handed down, and `core:admin` follows the
+    /// live role. The parent's row stays locked until the child is stored, so
+    /// a concurrent revocation of the parent finds the child and revokes it
+    /// too.
     pub(crate) async fn handoff_grant(
         &self,
         client: &Client,
         parent: Uuid,
-        account: AccountId,
-        household: HouseholdId,
+        (account, household): (AccountId, HouseholdId),
         requested: &[String],
+        issued_at: OffsetDateTime,
     ) -> Result<Granted, Failure> {
         may_use(client, GRANT_TOKEN_EXCHANGE)?;
         let now = self.0.clock.now();
@@ -74,6 +77,7 @@ impl TokenEndpoint {
             || held.resource != self.api_resource()
             || held.revoked_at.is_some()
             || held.absolute_expires_at <= now
+            || held.retried_at.is_some_and(|at| issued_at < at)
         {
             return Err(not_valid());
         }

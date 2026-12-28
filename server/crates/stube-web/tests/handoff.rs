@@ -211,7 +211,13 @@ async fn web_client_token_is_403_forbidden() {
     let web = h
         .identity
         .web_token_service()
-        .exchange_handoff(app.sid, account, household, &["core:read".to_owned()])
+        .exchange_handoff(
+            app.sid,
+            account,
+            household,
+            &["core:read".to_owned()],
+            stube_identity::clock::Clock::now(&*h.clock),
+        )
         .await
         .unwrap();
 
@@ -858,4 +864,30 @@ async fn code_of_a_signed_out_app_session_is_refused() {
     assert_expired_page(&load(&h, &mut webview, &code, "/", "none").await);
     assert!(webview.jar.is_empty());
     assert_eq!(h.web_sessions().await, 0);
+}
+
+#[tokio::test]
+async fn code_from_before_a_refresh_retry_is_refused() {
+    let h = Harness::new().await;
+    let (_, _, token) = member(&h, APP_SCOPE).await;
+    let refresh = || async {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "refresh_token")
+            .append_pair("client_id", "stube-app")
+            .append_pair("refresh_token", &token.refresh)
+            .finish();
+        let mut app = Browser::default();
+        let answer = h
+            .send(&mut app, Method::POST, "/oauth/token", Some(form))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    };
+    refresh().await;
+    let code = code(&h, &token).await;
+    h.clock.advance(Duration::seconds(1));
+    refresh().await;
+
+    let mut webview = Browser::default();
+    assert_expired_page(&load(&h, &mut webview, &code, "/", "none").await);
+    assert!(webview.jar.is_empty());
 }

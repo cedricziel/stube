@@ -28,7 +28,7 @@ use stube_identity::web::WebTokenError;
 use stube_sdk::principal::{INSTANCE_ADMIN_SCOPE, PrincipalKind};
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::{AccountId, HouseholdId};
-use time::Duration;
+use time::{Duration, OffsetDateTime};
 
 use super::return_to::{DEFAULT, validate_handoff_return_to};
 use super::store::{self, Family};
@@ -276,10 +276,16 @@ async fn redeemed(
     headers: &HeaderMap,
     code: &str,
 ) -> Result<String, Unredeemed> {
-    let (account, household, parent, scopes) = consume(bff, code).await?;
+    let (account, household, parent, scopes, expires_at) = consume(bff, code).await?;
     let grant = bff
         .tokens
-        .exchange_handoff(parent, account, household, &scopes)
+        .exchange_handoff(
+            parent,
+            account,
+            household,
+            &scopes,
+            expires_at - CODE_LIFETIME,
+        )
         .await
         .map_err(|error| match error {
             WebTokenError::InvalidGrant(reason) => {
@@ -317,12 +323,18 @@ async fn redeemed(
     }
 }
 
+/// Account, household, parent family, scopes and expiry of a handoff code.
+type Handoff = (
+    AccountId,
+    HouseholdId,
+    uuid::Uuid,
+    Vec<String>,
+    OffsetDateTime,
+);
+
 /// Spends `code`: deletes its row if it has not expired and returns what it
 /// was issued for. Two requests with one code: one gets the row.
-async fn consume(
-    bff: &BffServices,
-    code: &str,
-) -> Result<(AccountId, HouseholdId, uuid::Uuid, Vec<String>), Unredeemed> {
+async fn consume(bff: &BffServices, code: &str) -> Result<Handoff, Unredeemed> {
     let unavailable = |error: &dyn std::fmt::Display| {
         tracing::error!(%error, "could not redeem a handoff code");
         Unredeemed::Unavailable
@@ -334,7 +346,7 @@ async fn consume(
         .map_err(|error| unavailable(&error))?;
     let row = sqlx::query_as(
         "DELETE FROM core.web_handoffs WHERE code_hash = $1 AND expires_at > $2 \
-         RETURNING account_id, household_id, parent_sid, scopes",
+         RETURNING account_id, household_id, parent_sid, scopes, expires_at",
     )
     .bind(Sha256::digest(code.as_bytes()).as_slice())
     .bind(bff.clock.now())

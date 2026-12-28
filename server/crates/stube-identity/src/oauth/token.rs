@@ -5,11 +5,11 @@
 //!
 //! Every grant runs in one instance transaction that consumes what it is
 //! given (the code, or the presented refresh token) before anything is
-//! issued, so a replayed code or a reused refresh token is noticed even
-//! under concurrency and revokes the whole refresh family, whose ID is the
-//! `sid` of every access token it issued. Tokens are signed before the
-//! transaction commits, with keys loaded before it starts, so a signing
-//! failure consumes nothing.
+//! issued, so a replayed code or a reused refresh token (other than a retry
+//! after a lost reply, `rotation`) is noticed even under concurrency and
+//! revokes the whole refresh family, whose ID is the `sid` of every access
+//! token it issued. Tokens are signed before the transaction commits, with
+//! keys loaded before it starts, so a signing failure consumes nothing.
 //!
 //! Errors use the RFC 6749 §5.2 JSON form; only rate limiting answers with
 //! 429 `urn:stube:problem:rate-limited`.
@@ -54,6 +54,7 @@ use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 mod exchange;
 mod handoff;
 mod revocation;
+mod rotation;
 
 use exchange::{Exchange, Subject};
 
@@ -681,9 +682,6 @@ impl TokenEndpoint {
         Ok(granted)
     }
 
-    /// Rotates the `presented` refresh token of `client`, which may use the
-    /// grant, narrowing the scopes to `requested` if given. Signing happens
-    /// before the transaction commits, like for codes.
     /// Rebinds a `stube-web` refresh token, and the family behind it, to
     /// `household` by the token exchange (RFC 8693, design "Token exchange"):
     /// the presented token is rotated and the new one is issued for the target.
@@ -709,6 +707,12 @@ impl TokenEndpoint {
         .await
     }
 
+    /// Rotates the `presented` refresh token of `client`, which may use the
+    /// grant, narrowing the scopes to `requested` if given. Signing happens
+    /// before the transaction commits, like for codes.
+    ///
+    /// A token rotated moments ago is accepted again while its successor is
+    /// unused, for an app that never got the reply (`rotation`).
     pub(crate) async fn refresh_grant(
         &self,
         client: &Client,
@@ -720,7 +724,6 @@ impl TokenEndpoint {
         let Some(token) = OpaqueToken::parse(OpaqueKind::Refresh, presented) else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
-        let hash = token.hash();
         let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
         // Another client's token is refused without touching it.
@@ -752,23 +755,18 @@ impl TokenEndpoint {
             }
             None => None,
         };
-        // Exactly one request rotates a token; a second one waits for the
-        // first to commit and then finds nothing to rotate.
-        let rotated = sqlx::query(
-            "UPDATE core.refresh_tokens SET rotated_at = $2 \
-             WHERE token_hash = $1 AND rotated_at IS NULL",
-        )
-        .bind(hash.as_bytes().as_slice())
-        .bind(now)
-        .execute(tx.conn())
-        .await?
-        .rows_affected();
-        if rotated == 0 {
+        let retried = if rotation::rotate(&mut tx, &token, now).await? {
+            None
+        } else if family.expires_at() > now
+            && let Some(retry) = rotation::retry(&mut tx, &token, family.id, now).await?
+        {
+            Some(retry)
+        } else {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
             tracing::warn!(client = %client.id, sid = %family.id, "refresh token reused; family revoked");
             return Err(invalid_grant("the refresh token was already used"));
-        }
+        };
         let at = Some(family.auth_time);
         let Some(standing) =
             standing_since(&mut tx, family.account_id, family.household_id, at).await?
@@ -780,6 +778,7 @@ impl TokenEndpoint {
         // `core:admin` follows the live role.
         let scopes = standing.allowed(narrowed.unwrap_or(family.scopes));
         let refresh = insert_refresh(&mut tx, family.id, now, family.absolute_expires_at).await?;
+        rotation::answered_with(&mut tx, &token, &refresh).await?;
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
@@ -802,6 +801,9 @@ impl TokenEndpoint {
             )
             .await?;
         tx.commit().await?;
+        if let Some(retry) = retried {
+            tracing::info!(client = %client.id, sid = %family.id, retry, "refresh retried after a lost reply");
+        }
         Ok(granted)
     }
 
@@ -1210,16 +1212,27 @@ pub(crate) async fn revoke_children(
     parent: Uuid,
     now: OffsetDateTime,
 ) -> Result<(), sqlx::Error> {
+    revoke_children_since(tx, parent, OffsetDateTime::UNIX_EPOCH, now).await
+}
+
+/// [`revoke_children`] for the families begun at `since` or later.
+async fn revoke_children_since(
+    tx: &mut InstanceTx,
+    parent: Uuid,
+    since: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "WITH revoked AS ( \
            UPDATE core.refresh_families SET revoked_at = $2 \
-           WHERE parent_sid = $1 AND revoked_at IS NULL RETURNING id) \
+           WHERE parent_sid = $1 AND revoked_at IS NULL AND created_at >= $4 RETURNING id) \
          INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
          SELECT id, $2, $3 FROM revoked ON CONFLICT (sid) DO NOTHING",
     )
     .bind(parent)
     .bind(now)
     .bind(now + REVOKED_SID_KEEP)
+    .bind(since)
     .execute(tx.conn())
     .await?;
     Ok(())

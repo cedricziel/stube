@@ -72,9 +72,19 @@ fn scopes(names: &[&str]) -> Vec<String> {
 }
 
 impl Setup {
+    fn now(&self) -> time::OffsetDateTime {
+        stube_identity::clock::Clock::now(&*self.fx.clock)
+    }
+
     async fn handoff(&self, requested: &[&str]) -> Result<WebGrant, WebTokenError> {
         self.service
-            .exchange_handoff(self.sid, self.account, self.household, &scopes(requested))
+            .exchange_handoff(
+                self.sid,
+                self.account,
+                self.household,
+                &scopes(requested),
+                self.now(),
+            )
             .await
     }
 
@@ -277,6 +287,7 @@ async fn handoff_refuses_a_parent_that_is_not_a_live_app_family() {
             s.account,
             s.household,
             &scopes(&["core:read"]),
+            s.now(),
         )
         .await;
     assert_invalid_grant(&unknown);
@@ -286,7 +297,7 @@ async fn handoff_refuses_a_parent_that_is_not_a_live_app_family() {
     s.fx.member(s.household, bob, "member").await;
     let other_account = s
         .service
-        .exchange_handoff(s.sid, bob, s.household, &scopes(&["core:read"]))
+        .exchange_handoff(s.sid, bob, s.household, &scopes(&["core:read"]), s.now())
         .await;
     assert_invalid_grant(&other_account);
 
@@ -295,7 +306,7 @@ async fn handoff_refuses_a_parent_that_is_not_a_live_app_family() {
     s.fx.member(other, s.account, "member").await;
     let other_household = s
         .service
-        .exchange_handoff(s.sid, s.account, other, &scopes(&["core:read"]))
+        .exchange_handoff(s.sid, s.account, other, &scopes(&["core:read"]), s.now())
         .await;
     assert_invalid_grant(&other_household);
 
@@ -303,7 +314,13 @@ async fn handoff_refuses_a_parent_that_is_not_a_live_app_family() {
     let web = s.handoff(&["core:read"]).await.unwrap();
     let from_web = s
         .service
-        .exchange_handoff(web.sid, s.account, s.household, &scopes(&["core:read"]))
+        .exchange_handoff(
+            web.sid,
+            s.account,
+            s.household,
+            &scopes(&["core:read"]),
+            s.now(),
+        )
         .await;
     assert_invalid_grant(&from_web);
 
@@ -402,7 +419,13 @@ async fn switching_the_app_household_revokes_its_children() {
     let second_sid: Uuid = second_claims["sid"].as_str().unwrap().parse().unwrap();
     let bystander = s
         .service
-        .exchange_handoff(second_sid, s.account, s.household, &scopes(&["core:read"]))
+        .exchange_handoff(
+            second_sid,
+            s.account,
+            s.household,
+            &scopes(&["core:read"]),
+            s.now(),
+        )
         .await
         .unwrap();
 
@@ -455,7 +478,9 @@ async fn reusing_the_parent_refresh_token_revokes_children() {
         let rotated = refresh(&s.router, APP_CLIENT_ID, &s.refresh_token).await;
         assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.body);
 
-        // The rotated token comes back, at the token endpoint or the exchange.
+        s.fx.clock.advance_secs(60);
+
+        // The rotated token comes back too late, at the token endpoint or the exchange.
         let reused = if by_exchange {
             exchange_into(&s, &s.refresh_token, s.household).await
         } else {

@@ -200,12 +200,13 @@ impl WebTokenService {
     /// family has its own refresh token, so the app's never reaches the web
     /// session; revoking the app's family revokes this one with it.
     /// `instance:admin` is never handed down, and `core:admin` follows the
-    /// live role.
+    /// live role. `issued_at` is when the app's access token asked for it.
     ///
     /// # Errors
     ///
     /// [`WebTokenError::InvalidGrant`] when `parent_sid` is not a live
-    /// `stube-app` family of `account` bound to `household`, when `scopes`
+    /// `stube-app` family of `account` bound to `household`, when the app
+    /// retried a refresh after `issued_at`, when `scopes`
     /// exceed the family's, or when the account no longer belongs to the
     /// household; [`WebTokenError::Unavailable`] when the client may not use
     /// the grant, or the database or signing fails.
@@ -215,11 +216,12 @@ impl WebTokenService {
         account: AccountId,
         household: HouseholdId,
         scopes: &[String],
+        issued_at: OffsetDateTime,
     ) -> Result<WebGrant, WebTokenError> {
         let client = self.client().await?;
         let granted = self
             .endpoint
-            .handoff_grant(&client, parent_sid, account, household, scopes)
+            .handoff_grant(&client, parent_sid, (account, household), scopes, issued_at)
             .await?;
         Ok(granted.into())
     }

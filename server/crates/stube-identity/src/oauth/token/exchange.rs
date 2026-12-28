@@ -14,6 +14,7 @@ use stube_sdk::principal::INSTANCE_ADMIN_SCOPE;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::rotation::rotate;
 use super::{
     Caller, Failure, FamilyRow, Form, Granted, Issued, TokenEndpoint, insert_refresh,
     invalid_grant, invalid_request, mark_used, oauth, revoke_children, revoke_family, standing,
@@ -222,6 +223,8 @@ impl TokenEndpoint {
             self.mcp_resource(),
         )
         .await?;
+        // Never a retry: it could move an app into a household whose switch it
+        // reported as failed.
         if !rotate(&mut tx, &token, now).await? {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
@@ -350,24 +353,6 @@ async fn decide(
         }
     }
     Ok((household, scopes, standing))
-}
-
-/// Marks the presented token rotated; `false` when it already was.
-async fn rotate(
-    tx: &mut InstanceTx,
-    token: &OpaqueToken,
-    now: OffsetDateTime,
-) -> Result<bool, sqlx::Error> {
-    let rotated = sqlx::query(
-        "UPDATE core.refresh_tokens SET rotated_at = $2 \
-         WHERE token_hash = $1 AND rotated_at IS NULL",
-    )
-    .bind(token.hash().as_bytes().as_slice())
-    .bind(now)
-    .execute(tx.conn())
-    .await?
-    .rows_affected();
-    Ok(rotated == 1)
 }
 
 /// Binds the family `family` to `household` and `scopes`, so its later
